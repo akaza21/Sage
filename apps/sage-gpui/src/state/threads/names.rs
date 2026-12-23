@@ -31,13 +31,13 @@ impl WorkbenchState {
 
     pub fn chat_status(&self, chat_id: &str) -> Option<Status> {
         let row = self.thread_of_chat(chat_id)?;
-        let rail = if row.thread.thread_id == chat_id {
-            row.main_chat_rail
+        let work = if row.thread.thread_id == chat_id {
+            &row.main_chat
         } else {
             let mut side_chats = row.side_chats.iter();
-            side_chats.find(|chat| chat.chat_id == chat_id)?.rail
+            &side_chats.find(|chat| chat.chat_id == chat_id)?.work
         };
-        self.status_of_thread(&row.thread.thread_id, &[chat_id.to_owned()], rail)
+        self.status_of_thread(&row.thread.thread_id, &work.chat_ids, work.rail)
     }
 
     pub fn thread_title(&self, chat_id: Option<&str>) -> String {
