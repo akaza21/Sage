@@ -819,7 +819,7 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
              FROM chats WHERE id IN ('t-1','t-2');
              INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
                client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-             VALUES('turn-1','{project_id}','t-1','s-t-1',1,0,'i-1','running','correlated',2,2,NULL),
+             VALUES('turn-1','{project_id}','t-1','s-t-1',1,0,'i-1','completed','correlated',2,2,2),
                ('turn-2','{project_id}','t-2','s-t-2',1,0,'i-2','completed','correlated',1,1,1);
              PRAGMA foreign_keys=ON;"
         ))
@@ -859,7 +859,8 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     }
 
     bench.read(|s| {
-        assert_eq!(s.chat_status("t-1"), Some(Status::Running));
+        let main_chat = s.chat_status("t-1");
+        assert_eq!(main_chat, Some(Status::Running), "its subagent still runs");
         assert_eq!(s.chat_status("t-2"), Some(Status::Review));
     });
     bench.click("thread-chat-t-3");
