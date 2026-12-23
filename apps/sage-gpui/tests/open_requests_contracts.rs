@@ -718,6 +718,23 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
+
+    now.state.update(now.cx, |s, cx| {
+        s.continue_in_surface(&old, cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "After a restart".into(), cx);
+    });
+    now.settle(1_500);
+    now.state.update(now.cx, |s, cx| {
+        *s = WorkbenchState::new(rt.clone());
+        cx.notify();
+    });
+    install_every_agent(&mut now);
+    now.settle(0);
+    assert_eq!(own(&mut now).0, "antigravity");
+    now.click("composer-new-thread");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
 }
 
 #[gpui::test]
