@@ -978,3 +978,18 @@ fn dense_sdk_tool_result_compacts_preserving_tool_outcome_and_live_turn() {
         "non-density structural errors must fail closed"
     );
 }
+
+#[test]
+fn a_resume_claude_answers_with_no_such_conversation_reports_a_missing_session() {
+    let mut runtime = runtime();
+    send(&mut runtime, AdapterCommand::Initialize);
+    let missing = frame(
+        json!({"type":"result","subtype":"error_during_execution","is_error":true,
+        "num_turns":0,"session_id":"session-claude-sdk","usage":{},
+        "errors":["No conversation found with session ID: 11111111-2222-4333-8444-555555555555"]}),
+    );
+    assert!(matches!(
+        runtime.ingest(&missing, &Mapper),
+        Err(AdapterRuntimeError::SessionNotFound)
+    ));
+}

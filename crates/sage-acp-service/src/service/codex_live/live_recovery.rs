@@ -268,7 +268,7 @@ impl Lane<'_> {
     }
 }
 
-fn requires_live_recovery(error: &sage_acp_runtime::HostError) -> bool {
+pub(super) fn requires_live_recovery(error: &sage_acp_runtime::HostError) -> bool {
     matches!(
         error,
         sage_acp_runtime::HostError::Unavailable
