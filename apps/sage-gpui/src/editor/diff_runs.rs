@@ -26,6 +26,21 @@ pub(super) fn split_runs(lines: &[DiffLine]) -> Vec<(bool, Range<usize>)> {
     runs
 }
 
+/// The line of the new file where a run of changes stands. For removed lines it is the line after
+/// them, or the last line of the file.
+pub(super) fn first_new_line(lines: &[DiffLine], run: &Range<usize>) -> u32 {
+    lines[run.start..]
+        .iter()
+        .find_map(|line| line.new_line)
+        .or_else(|| {
+            lines[..run.start]
+                .iter()
+                .rev()
+                .find_map(|line| line.new_line)
+        })
+        .unwrap_or(1)
+}
+
 pub(super) fn folded_part(
     lines: &[DiffLine],
     run: &Range<usize>,

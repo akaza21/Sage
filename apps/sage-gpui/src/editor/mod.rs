@@ -4,10 +4,14 @@
 //! `drag_rail_width` during splitter drags (committing once on drop) and subscribing
 //! directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates.
 
+mod change_marks;
+mod change_peek;
+mod change_peek_view;
 mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
 mod code_tab_io;
+mod code_tab_keys;
 mod code_tab_sync;
 mod diff_blocks;
 pub(crate) mod diff_inline;

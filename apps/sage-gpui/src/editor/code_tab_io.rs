@@ -8,7 +8,7 @@ use sage_domain::editor::{EditorDocument, EditorSaveResult};
 use crate::state::EditorTabKind;
 
 use super::code_tab::{CodeTabEvent, CodeTabView};
-use super::code_tab_bar::{compute_gutter_decorations, file_basename};
+use super::code_tab_bar::file_basename;
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
 use crate::ui::toast;
 
@@ -95,17 +95,6 @@ impl CodeTabView {
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn apply_gutter_decorations(&self, cx: &mut Context<Self>) {
-        let Some(diff) = &self.last_diff else {
-            self.gutter_decorations.set(Vec::new(), cx);
-            return;
-        };
-        let palette = self.state.read(cx).palette();
-        let content = self.editor.read(cx).value();
-        let decs = compute_gutter_decorations(&content, diff, palette);
-        self.gutter_decorations.set(decs, cx);
     }
 
     pub(super) fn sync_tab_dirty(&self, dirty: bool, cx: &mut Context<Self>) {
@@ -288,6 +277,25 @@ impl CodeTabView {
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn replace_text_in_place(
+        &mut self,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = window.focused(cx);
+        self.editor.update(cx, |editor, cx| {
+            let (cursor, scroll) = (editor.cursor_position(), editor.scroll_offset());
+            editor.set_value(content, window, cx);
+            editor.set_cursor_position(cursor, window, cx);
+            editor.set_scroll_offset(scroll, cx);
+        });
+        match focused {
+            Some(focused) => focused.focus(window, cx),
+            None => window.blur(cx),
+        }
     }
 
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
