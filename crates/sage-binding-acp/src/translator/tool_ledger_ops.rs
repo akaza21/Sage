@@ -14,6 +14,25 @@ impl StandardAcpTranslator {
             .set_pinned(id, has_unsettled_diff || has_active_permission);
     }
 
+    pub(super) fn reported_state(
+        &self,
+        tool_id: &str,
+        current: ToolState,
+        reported: ToolState,
+    ) -> ToolState {
+        let open = matches!(
+            current,
+            ToolState::InProgress | ToolState::WaitingForApproval
+        );
+        if !open || reported != ToolState::Pending {
+            reported
+        } else if self.resolved_permissions.values().any(|id| id == tool_id) {
+            current
+        } else {
+            ToolState::WaitingForApproval
+        }
+    }
+
     pub(super) fn admit_tool_state(&mut self, id: &str, state: ToolState) -> bool {
         match self.tools.insert(id.to_owned(), state) {
             ToolInsertOutcome::Inserted => {}

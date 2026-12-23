@@ -106,6 +106,7 @@ pub(super) fn render_harness_bar(
         bar = bar.child(
             v_flex()
                 .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
+                .debug_selector(|| format!("h-tab-{slot_tag}-{}", h.id))
                 .when(!scrollable, |d| d.flex_1().min_w(px(64.0)))
                 .when(scrollable, |d| d.flex_shrink_0().min_w(px(68.0)))
                 .h(px(46.0))

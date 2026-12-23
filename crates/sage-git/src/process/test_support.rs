@@ -273,10 +273,6 @@ impl GitProcessTestHarness {
             .map(drop)
     }
 
-    pub async fn reap_quarantine(&self, deadline: Duration) -> AppResult<()> {
-        containment::reap_quarantine(&self.registry, deadline).await
-    }
-
     fn controlled_policy(
         &self,
         command_timeout: Duration,

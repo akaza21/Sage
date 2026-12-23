@@ -6,7 +6,7 @@ mod parts;
 
 use gpui::{
     AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, SharedString, Styled, div, prelude::*, px,
+    ParentElement, Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::v_flex;
 use sage_acp_store::{ItemContent, ItemProjection};
@@ -17,12 +17,15 @@ use self::parts::{
 };
 use super::ChatPane;
 use super::approval::{
-    build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
-    is_plan_approval_card, resolve_permission,
+    build_approval_options_for_request, deny_and_send_alternative, is_plan_approval_card,
+    resolve_permission,
 };
-use super::plan_card::{render_approval_header, render_approval_summary_body};
+use super::plan_card::render_approval_header;
+use super::summary_box::Summary;
 use crate::state::PermissionTarget;
 use crate::theme::SagePalette;
+
+const OPENED_SUMMARY_HEIGHT: Pixels = px(360.0);
 
 pub(super) fn render_docked_approval_card(
     pane_ref: &ChatPane,
@@ -33,6 +36,7 @@ pub(super) fn render_docked_approval_card(
     cx: &App,
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
+    let view = pane.entity_id();
     let selected_idx = pane_ref.selected_approval_idx;
     let focus = &pane_ref.approval_focus;
     let alt_input = &pane_ref.approval_input;
@@ -79,7 +83,6 @@ pub(super) fn render_docked_approval_card(
         *is_plan_approval,
     );
     let is_plan = is_plan_approval_card(*is_plan_approval, summary.as_str());
-    let is_hidden_cmd = is_hidden_command_summary(summary.as_str());
     let write_in_active = !alt_input.read(cx).value().trim().is_empty();
     let in_flight = wb
         .read(cx)
@@ -155,7 +158,16 @@ pub(super) fn render_docked_approval_card(
                     win.focus(&click_focus, cx);
                 })
                 .on_key_down(move |ev: &KeyDownEvent, win, cx| {
-                    if !key_focus.is_focused(win) || ev.is_held || ev.keystroke.modifiers.modified()
+                    if !key_focus.is_focused(win) {
+                        return;
+                    }
+                    if key_pane.update(cx, |pane, cx| pane.write_refusal(ev, win, cx)) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key_pane.update(cx, |pane, cx| pane.too_soon_to_answer(cx))
+                        || ev.is_held
+                        || ev.keystroke.modifiers.modified()
                     {
                         return;
                     }
@@ -215,14 +227,25 @@ pub(super) fn render_docked_approval_card(
                     palette,
                 ))
                 .when(!summary.as_str().is_empty(), |d| {
-                    d.child(render_approval_summary_body(
+                    let summary = Summary {
                         slot_tag,
                         item_id,
-                        summary.as_str(),
-                        is_plan,
-                        is_hidden_cmd,
-                        palette,
-                    ))
+                        text: summary.as_str(),
+                        is_plan_approval: *is_plan_approval,
+                        opened_height: Some(OPENED_SUMMARY_HEIGHT),
+                    };
+                    let pane = pane.clone();
+                    let show_all = move |_: &mut Window, cx: &mut App| {
+                        pane.update(cx, |pane, cx| {
+                            pane.approval_summary.show_all();
+                            cx.notify();
+                        });
+                    };
+                    d.child(
+                        pane_ref
+                            .approval_summary
+                            .render(&summary, view, palette, show_all),
+                    )
                 })
                 .child(rows)
                 .child(write_in_row)

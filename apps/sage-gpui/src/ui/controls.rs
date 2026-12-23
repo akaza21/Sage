@@ -5,7 +5,8 @@ use gpui::{
     Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
@@ -142,8 +143,11 @@ pub fn action_button(
     } else {
         palette.text_primary
     };
+    let id = id.into();
+    let selector = id.clone();
     h_flex()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(28.0))
@@ -161,6 +165,8 @@ pub fn action_button(
         .text_color(fg)
         .when(!disabled, |el| {
             el.cursor_pointer()
+                .tab_index(0)
+                .focus_visible(move |s| s.border_color(palette.accent))
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
@@ -225,4 +231,100 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
                 .text_color(palette.text_muted)
                 .child(subtitle),
         )
+}
+
+pub fn confirm_buttons(
+    id: &str,
+    label: impl Into<SharedString>,
+    palette: SagePalette,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let (cancel, ok) = (format!("{id}-cancel"), format!("{id}-ok"));
+    let ok_selector = ok.clone();
+    h_flex()
+        .justify_end()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .child(
+            Button::new(SharedString::from(cancel))
+                .ghost()
+                .xsmall()
+                .bg(palette.fill_soft)
+                .label("Cancel")
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() <= 1 {
+                        on_cancel(window, cx);
+                    }
+                }),
+        )
+        .child(
+            Button::new(SharedString::from(ok))
+                .debug_selector(move || ok_selector.clone())
+                .ghost()
+                .xsmall()
+                .bg(palette.danger_surface)
+                .border_1()
+                .border_color(palette.danger)
+                .text_color(palette.text_primary)
+                .label(label.into())
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() <= 1 {
+                        on_confirm(window, cx);
+                    }
+                }),
+        )
+}
+
+pub fn text_button(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let (hover, text) = (palette.row_selected, text.into());
+    h_flex()
+        .id(id)
+        .flex_shrink_0()
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(move |button| button.bg(hover))
+        .role(Role::Button)
+        .aria_label(text.clone())
+        .font_medium()
+        .text_color(palette.text_primary)
+        .child(text)
+}
+
+pub fn outlined_button(
+    id: &'static str,
+    label: &'static str,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let (hover, focus) = (palette.fill_soft, palette.accent);
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex_shrink_0()
+        .h(px(32.0))
+        .px(px(13.0))
+        .gap(px(8.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .bg(palette.row_selected)
+        .cursor_pointer()
+        .hover(move |button| button.bg(hover))
+        .tab_index(0)
+        .focus_visible(move |button| button.border_color(focus))
+        .role(Role::Button)
+        .aria_label(label)
+        .text_size(px(13.0))
+        .font_medium()
+        .text_color(palette.text_primary)
+        .child(label)
 }

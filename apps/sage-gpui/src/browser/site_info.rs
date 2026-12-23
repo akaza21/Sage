@@ -88,7 +88,7 @@ pub(super) fn render_site_info_popover(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(p.text_muted)
-                                    .child("Clears sign-in and reloads this site"),
+                                    .child("Signs you out here and on related sites, and reloads"),
                             ),
                     )
                     .child(
@@ -277,7 +277,7 @@ impl BrowserPane {
             let _ = this.update_in(cx, |pane, window, cx| {
                 super::favicons::flush_dropped_favicons(cx);
                 match res {
-                    Ok(_) => {
+                    Ok(()) => {
                         if reload_after {
                             pane.reload_page(window, cx);
                         }

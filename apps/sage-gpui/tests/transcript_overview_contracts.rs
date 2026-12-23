@@ -385,3 +385,60 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+#[test]
+fn a_tool_call_that_waits_or_was_refused_is_not_reported_as_done() {
+    use sage_acp_protocol::contract::{
+        EntityRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
+        SageTurnId,
+    };
+    use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
+    use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection};
+    use sage_gpui::agent::transcript_display_prefs::{
+        group_summary_label, latest_working_item_preview,
+    };
+    use sage_gpui::agent::transcript_format::group_tool_runs;
+
+    let id = || uuid::Uuid::new_v4().to_string();
+    let edit = |state| ItemProjection {
+        id: SageItemId::parse(id()).unwrap(),
+        project_id: SageProjectId::parse(id()).unwrap(),
+        chat_id: SageChatId::parse(id()).unwrap(),
+        session_id: SageAgentSessionId::parse(id()).unwrap(),
+        turn_id: SageTurnId::parse(id()).unwrap(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 1,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: ItemLifecycle::Streaming,
+        tool_state: Some(state),
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 10,
+        updated_at: 20,
+        terminal_at: None,
+        content: ItemContent::ToolCall {
+            presentation: ToolPresentation::Edit {
+                label: SafeText::new("label", "Edited u/lines.txt").unwrap(),
+                resources: BoundedVec::default(),
+                additions: None,
+                deletions: None,
+                preview_hunk: None,
+            },
+            input_summary: None,
+            output_summary: None,
+        },
+    };
+    for (state, line) in [
+        (ToolState::WaitingForApproval, "Wants to edit u/lines.txt"),
+        (ToolState::Declined, "Edit u/lines.txt · declined"),
+        (ToolState::Completed, "Edited u/lines.txt"),
+    ] {
+        let shown = latest_working_item_preview(&[&edit(state)], Default::default());
+        assert_eq!(shown.as_deref(), Some(line));
+    }
+    let items = [ToolState::Completed, ToolState::Declined].map(edit);
+    assert_eq!(
+        group_summary_label(&group_tool_runs(&items.each_ref())[0], false),
+        "Edited 1 file, 1 declined"
+    );
+}

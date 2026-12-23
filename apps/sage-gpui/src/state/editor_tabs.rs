@@ -11,8 +11,8 @@ use sage_workbench_store::EditorPlace;
 
 use super::editor_resource_ops::editor_tab_id;
 use super::{
-    ActiveOverlay, ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind,
-    MAX_EDITOR_TABS, SavedChatScroll, WorkbenchState,
+    ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind, MAX_EDITOR_TABS,
+    SavedChatScroll, SurfacePage, WorkbenchState,
 };
 
 impl WorkbenchState {
@@ -128,44 +128,36 @@ impl WorkbenchState {
         true
     }
 
-    /// Opens Settings: modal in Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                self.overlay = Some(ActiveOverlay::SettingsModal);
-            }
-            WorkbenchWindowMode::Editor => {
-                let id = "settings".to_owned();
-                if !self.editor_tabs.iter().any(|t| t.id == id) {
-                    if !self.ensure_editor_tab_slot() {
-                        cx.notify();
-                        return;
-                    }
-                    self.editor_tabs.push(EditorTab::settings());
-                }
-                self.active_editor_tab_id = Some(id);
-                self.save_editor_tabs_soon(cx);
-            }
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.open_editor_settings_tab(cx);
+        } else {
+            self.open_settings_page(cx);
         }
-        cx.notify();
     }
 
-    pub(crate) fn resolve_chat_title(&self, chat_id: Option<&str>) -> String {
-        let raw = chat_id
-            .and_then(|cid| {
-                self.chat_pages
-                    .get(cid)
-                    .map(|l| l.page.title.as_str().to_owned())
-                    .filter(|t| !t.trim().is_empty())
-                    .or_else(|| {
-                        self.all_chat_containers()
-                            .flat_map(|p| p.rail_chats.iter())
-                            .find(|c| c.id == cid)
-                            .map(|c| c.title.clone())
-                    })
-            })
-            .unwrap_or_default();
-        crate::shell::display_chat_title(&raw)
+    pub fn settings_page_open(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Surface
+            && self.surface_page == SurfacePage::Settings
+    }
+
+    pub(super) fn open_settings_page(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        self.open_surface_page(SurfacePage::Settings, cx);
+    }
+
+    pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
+        let id = "settings".to_owned();
+        if !self.editor_tabs.iter().any(|t| t.id == id) {
+            if !self.ensure_editor_tab_slot() {
+                cx.notify();
+                return;
+            }
+            self.editor_tabs.push(EditorTab::settings());
+        }
+        self.active_editor_tab_id = Some(id);
+        self.save_editor_tabs_soon(cx);
+        cx.notify();
     }
 
     /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.
@@ -182,7 +174,7 @@ impl WorkbenchState {
         Some(EditorOriginChat {
             project_id: project.id.clone(),
             chat_id: chat_id.clone(),
-            chat_title: self.resolve_chat_title(Some(chat_id)),
+            chat_title: self.shown_chat_title(chat_id),
             scroll_y: saved.map(|s| s.scroll_y),
             following: saved.is_none_or(|s| s.following),
         })

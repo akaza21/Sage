@@ -15,8 +15,9 @@ use super::{
 
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
-fn cleanup_policy(policy: GitProcessPolicy) -> containment::CleanupPolicy {
+fn cleanup_policy(root: &Path, policy: GitProcessPolicy) -> containment::CleanupPolicy<'_> {
     containment::CleanupPolicy {
+        root,
         reap_timeout: policy.reap_timeout,
         visible_effect: policy.visible_effect,
         #[cfg(any(test, feature = "test-support"))]
@@ -121,7 +122,7 @@ pub(super) async fn run_admitted(
                 message: message.into(),
                 reaped: false,
             },
-            cleanup_policy(policy),
+            cleanup_policy(root, policy),
             registry,
             root_authority,
         )
@@ -137,7 +138,7 @@ pub(super) async fn run_admitted(
                 message: "injected Git failure after spawn and reader setup".into(),
                 reaped: false,
             },
-            cleanup_policy(policy),
+            cleanup_policy(root, policy),
             registry,
             root_authority,
         )
@@ -212,7 +213,7 @@ pub(super) async fn run_admitted(
                 readers,
                 reaper_lease,
                 failure,
-                cleanup_policy(policy),
+                cleanup_policy(root, policy),
                 registry,
                 root_authority,
             )

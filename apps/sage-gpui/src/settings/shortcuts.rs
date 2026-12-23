@@ -10,12 +10,14 @@ use crate::platform::{TargetPlatform, format_shortcut_for};
 use crate::theme::SagePalette;
 
 pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+1", "Switch to Agent mode"),
-    ("Ctrl+2", "Switch to Editor mode"),
+    ("Ctrl+1", "Switch to Surface"),
+    ("Ctrl+2", "Switch to Agent mode"),
+    ("Ctrl+3", "Switch to Editor mode"),
     ("Ctrl+Shift+E", "Toggle Agent / Editor mode"),
     ("Ctrl+B", "Toggle left sidebar"),
     ("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search chats"),
+    ("Ctrl+I", "Answer what needs you"),
     ("Ctrl+F", "Find in chat (Agent mode)"),
     ("Ctrl+P", "Quick Open file"),
     ("Ctrl+Shift+P", "Command Palette"),

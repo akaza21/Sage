@@ -10,7 +10,4 @@ pub trait ScopePolicy {
     fn thread_closed<'a>(&self, frame: &'a Value) -> Option<&'a str>;
     fn is_handshake_request(&self, method: &str) -> bool;
     fn is_handshake_notification(&self, method: &str) -> bool;
-    fn is_fork_request(&self, _method: &str) -> bool {
-        false
-    }
 }

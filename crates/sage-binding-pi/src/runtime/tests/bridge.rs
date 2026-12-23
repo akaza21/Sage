@@ -297,7 +297,7 @@ fn a_written_refusal_reason_reaches_the_bridge_after_sages_fixed_lead() {
 
     assert_eq!(
         deliver(&mut j.runtime, deny)["value"],
-        format!("{}: approved", Refusal::Denied.message())
+        format!("{}. The user said:\napproved", Refusal::Denied.message())
     );
     assert!(!j.root.join("a.txt").exists());
     let plain = Journey::with_bridge(SessionAccessMode::WorkspaceWrite, false);
@@ -533,6 +533,14 @@ fn pi_bridge_journey_shell_command_asks_and_its_approval_frees_the_slot() {
         summary.as_str()
     );
     j.allow();
+    let started = j.runtime.answers_delivered(&Mapper).unwrap().unwrap();
+    assert!(matches!(
+        started.events(),
+        [AdapterEvent::Item {
+            tool_state: Some(ToolState::InProgress),
+            ..
+        }]
+    ));
     assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
     let commit = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
     assert_eq!(

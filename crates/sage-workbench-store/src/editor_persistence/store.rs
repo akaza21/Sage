@@ -13,6 +13,8 @@ pub trait EditorBufferStore {
         root_id: Option<&str>,
     ) -> AppResult<Vec<PersistedEditorBuffer>>;
 
+    fn unsaved_editor_files(&self, project_id: &str) -> AppResult<Vec<ResourceRef>>;
+
     fn persist_editor_buffer(
         &self,
         project_id: &str,
@@ -125,6 +127,22 @@ impl EditorBufferStore for Database {
             validate_resource_for_project(&connection, project_id, &buffer.resource)?;
         }
         Ok(buffers)
+    }
+
+    fn unsaved_editor_files(&self, project_id: &str) -> AppResult<Vec<ResourceRef>> {
+        let connection = self.connection();
+        let mut statement = connection
+            .prepare("SELECT root_id, relative_path FROM editor_buffers WHERE project_id = ?1")
+            .db()?;
+        let files = statement
+            .query_map([project_id], |row| {
+                Ok(ResourceRef {
+                    root_id: row.get(0)?,
+                    relative_path: row.get(1)?,
+                })
+            })
+            .db()?;
+        files.collect::<Result<_, _>>().db()
     }
 
     fn persist_editor_buffer(

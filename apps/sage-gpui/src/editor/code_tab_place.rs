@@ -1,18 +1,30 @@
-//! Keeps the cursor and scroll place of a File tab, so it comes back after a
-//! folder switch or a restart.
-
 use std::time::Duration;
 
-use gpui::Context;
+use gpui::{Context, Task};
 use sage_workbench_store::EditorPlace;
 
 use super::code_tab::CodeTabView;
+use crate::state::WorkbenchState;
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
 
+pub(super) struct PlaceMemory {
+    to_restore: Option<EditorPlace>,
+    recording: Option<Task<()>>,
+}
+
+impl PlaceMemory {
+    pub(super) fn of_tab(tab_id: &str, state: &WorkbenchState) -> Self {
+        Self {
+            to_restore: state.editor_place(tab_id),
+            recording: None,
+        }
+    }
+}
+
 impl CodeTabView {
     pub(super) fn restore_place(&mut self, cx: &mut Context<Self>) {
-        let Some(place) = self.pending_place.take() else {
+        let Some(place) = self.place.to_restore.take() else {
             return;
         };
         if self.pending_jump.is_some() || place == EditorPlace::default() {
@@ -25,13 +37,13 @@ impl CodeTabView {
     }
 
     pub(super) fn record_place_soon(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.pending_place.is_some() || self.place_task.is_some() {
+        if self.loading || self.place.to_restore.is_some() || self.place.recording.is_some() {
             return;
         }
-        self.place_task = Some(cx.spawn(async move |this, cx| {
+        self.place.recording = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RECORD_DELAY).await;
             let _ = this.update(cx, |view, cx| {
-                view.place_task = None;
+                view.place.recording = None;
                 let editor = view.editor.read(cx);
                 let place = EditorPlace {
                     cursor: editor.selected_range().end,

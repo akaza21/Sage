@@ -41,8 +41,8 @@ pub use browser_pinned_apps::types::{
     default_access_for_url, is_sensitive_origin, sanitize_title as sanitize_pinned_app_title,
     validate_icon as validate_pinned_app_icon,
 };
-pub use chat::archive::ChatArchiveStore;
 pub use chat::archive::delete::{ArchivedChatDeleteStore, is_archived_chat};
+pub use chat::archive::{ArchivedThreadChat, ChatArchiveStore};
 pub use chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
 pub use chat::lifecycle::ChatRenameStore;
 pub use chat::lifecycle::create::{ChatCreateStore, insert_new_chat};
@@ -122,14 +122,12 @@ pub use notifications::receipts::{
 };
 pub use private_chat::{
     cleanup_empty as cleanup_empty_private_chats, create as create_private_chat,
+    create_in_background as create_background_private_chat,
     require_movable_source as require_movable_private_source,
     require_user_target as require_user_move_target, set_project as set_private_chat_project,
 };
 pub use project_registry::create::{ProjectCreateStore, project_name};
-pub use project_registry::{
-    MAX_EXPANDED_RAIL_CHATS, ProjectRegistryStore, RailChatLimits, active_project_id, folder_name,
-    root_records,
-};
+pub use project_registry::{ProjectRegistryStore, active_project_id, folder_name, root_records};
 pub use sage_images::encode_bgra_snapshot_jpeg;
 pub use session_events::SessionEventStore;
 #[cfg(any(test, feature = "test-support"))]
@@ -162,12 +160,15 @@ pub use settings_store::review_snapshots::{
     MarkReviewedResult, ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput,
     TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
 };
+pub use settings_store::saved_thread_views::SavedThreadView;
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
+pub use settings_store::surface_preferences::SurfacePreferences;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{
     ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
     UiFontFamily, UiTheme,
 };
+pub use settings_store::unsent_work::UnsentWorkRow;
 pub use settings_store::voice_preferences::VoicePreferences;
 pub use settings_store::window_placement::WindowPlacement;
 pub use side_chat_storage::SideChatStore;

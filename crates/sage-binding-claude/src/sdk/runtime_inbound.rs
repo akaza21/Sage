@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, FailedPending, Inbound},
-    runtime_translate::auth_refusal_detail,
+    runtime_translate::{auth_refusal_detail, conversation_missing},
 };
 use super::{
     ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
@@ -22,18 +22,42 @@ impl ClaudeSdkRuntime {
         if self.started.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
+        if self.active.is_none() && conversation_missing(&sdk) {
+            return Err(AdapterRuntimeError::SessionNotFound);
+        }
         self.log_init_tool_roster(&sdk);
-        let mut inbound = self
+        let inbound = self
             .bridge()?
             .inbound(&sdk)
             .map_err(|_| AdapterRuntimeError::Frame)?;
         let mut batch = AdapterBatchBuilder::new();
+        let mut observed = self.translate_or_start(&mut batch, inbound, resources)?;
+        if let Some(ended) = self.bridge()?.settled_turn_end() {
+            observed |= self.translate(&mut batch, ended, resources)?;
+        }
+        let outlived = self.bridge()?.ask_outlived();
+        if let Some(asked) = outlived.map_err(|_| AdapterRuntimeError::Frame)? {
+            observed |= self.translate_or_start(&mut batch, asked, resources)?;
+        }
+        if !observed {
+            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
+        }
+        Ok(batch.finish())
+    }
+
+    fn translate_or_start(
+        &mut self,
+        batch: &mut AdapterBatchBuilder,
+        mut inbound: Inbound,
+        resources: &dyn ResourceMapper,
+    ) -> Result<bool, AdapterRuntimeError> {
         if inbound.started && self.harness_turn_admitted() {
             let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
             let id = self.session_identity(active.external_id.clone());
             self.started = Some(inbound);
-            batch.push_event(AdapterEvent::TurnStarted { id })?;
-            return Ok(batch.finish());
+            self.held
+                .push_event(batch, AdapterEvent::TurnStarted { id })?;
+            return Ok(true);
         }
         if inbound.started {
             inbound = self
@@ -41,14 +65,7 @@ impl ClaudeSdkRuntime {
                 .decline()
                 .map_err(|_| AdapterRuntimeError::Frame)?;
         }
-        let mut observed = self.translate(&mut batch, inbound, resources)?;
-        if let Some(ended) = self.bridge()?.settled_turn_end() {
-            observed |= self.translate(&mut batch, ended, resources)?;
-        }
-        if !observed {
-            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
-        }
-        Ok(batch.finish())
+        self.translate(batch, inbound, resources)
     }
 
     pub(super) fn adopt_turn_inner(
@@ -68,7 +85,6 @@ impl ClaudeSdkRuntime {
         let external_turn_id = ExternalId::new("externalTurnId", format!("prompt-{seq}"))
             .map_err(|_| AdapterRuntimeError::Operation)?;
         let native_mode = self.selected_mode.ok_or(AdapterRuntimeError::Operation)?;
-        let prev_mode = self.selected_mode;
         self.next_turn_seq = seq;
         self.translator.begin_prompt(&client_request_id);
         self.bridge()?
@@ -83,7 +99,6 @@ impl ClaudeSdkRuntime {
             native_mode,
             sanctioned_mode: None,
         });
-        let _ = prev_mode;
         let mut batch = AdapterBatchBuilder::new();
         if !self.translate(&mut batch, inbound, resources)? {
             self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
@@ -151,8 +166,7 @@ impl ClaudeSdkRuntime {
         observed: &mut bool,
     ) -> Result<bool, AdapterRuntimeError> {
         match event {
-            BridgeEvent::Initialized { settings, commands } => {
-                let _ = (&settings, &commands);
+            BridgeEvent::Initialized { .. } => {
                 let goal = self
                     .bridge
                     .as_ref()
@@ -218,18 +232,15 @@ impl ClaudeSdkRuntime {
                     return Ok(true);
                 }
             }
-            BridgeEvent::PendingFailed { pending, message } => {
-                let _ = message;
-                match pending {
-                    FailedPending::Mode | FailedPending::Option => {
-                        self.pending_config = false;
-                        return Err(AdapterRuntimeError::ConfigMutationRejected);
-                    }
-                    FailedPending::Initialize | FailedPending::Session => {
-                        return Err(AdapterRuntimeError::Frame);
-                    }
+            BridgeEvent::PendingFailed { pending, .. } => match pending {
+                FailedPending::Mode | FailedPending::Option => {
+                    self.pending_config = false;
+                    return Err(AdapterRuntimeError::ConfigMutationRejected);
                 }
-            }
+                FailedPending::Initialize | FailedPending::Session => {
+                    return Err(AdapterRuntimeError::Frame);
+                }
+            },
             BridgeEvent::AuthRequired { detail } => {
                 self.refusal_detail = auth_refusal_detail(&detail);
                 if self.pending_session_open.take().is_some() {
@@ -323,12 +334,14 @@ impl ClaudeSdkRuntime {
                         name,
                         input,
                         display_title,
+                        asked_again,
                     } => self.translator.translate_tool_start(
                         super::super::runtime_translate::turn::ToolStartInput {
                             id,
                             name,
                             input,
                             display_title,
+                            asked_again,
                         },
                         &ids,
                         resources,
@@ -357,9 +370,9 @@ impl ClaudeSdkRuntime {
                             &mut out,
                         )?;
                     }
-                    BridgeEvent::PermissionWithdrawn(wire_id) => {
+                    BridgeEvent::PermissionWithdrawn(withdrawal) => {
                         self.translator.resolve_withdrawn(
-                            &wire_id,
+                            &withdrawal,
                             &ids,
                             &mut self.denials,
                             resources,

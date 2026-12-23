@@ -13,7 +13,6 @@ use super::WorkbenchState;
 pub const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
-pub const ICON_RAIL_PX: f32 = 48.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 pub const AGENT_SPLIT_CHAT_MIN_PX: f32 = 420.0;
@@ -21,6 +20,7 @@ pub const AGENT_SPLIT_CENTER_MIN_PX: f32 = AGENT_SPLIT_CHAT_MIN_PX * 2.0;
 const RIGHT_INLINE_MIN_PX: f32 = 360.0;
 const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
 const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
+const RIGHT_DRAWER_GAP_PX: f32 = 68.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AgentRightPaneMode {
@@ -103,7 +103,7 @@ pub fn resolve_agent_layout(
             };
         }
     }
-    let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
+    let max_sheet = (viewport_w - RIGHT_DRAWER_GAP_PX).max(280.0);
     let width = preferred_right_w
         .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
         .min(max_sheet);
@@ -162,7 +162,7 @@ impl WorkbenchState {
             }
         } else {
             InitialLayout {
-                window_mode: WorkbenchWindowMode::Agent,
+                window_mode: WorkbenchWindowMode::Surface,
                 agent_sidebar_width: f32::from(AGENT_SIDEBAR_BOUNDS.1),
                 editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
                 right_pane_open: false,
@@ -171,7 +171,7 @@ impl WorkbenchState {
         }
     }
 
-    /// Direct mode switch (TitleBar toggle, Ctrl+1/2, Ctrl+Shift+E): clears any `editor_origin`
+    /// Direct level switch (TitleBar toggle, Ctrl+1/2/3, Ctrl+Shift+E): clears any `editor_origin`
     /// so entering Editor directly never displays a stale Back-to-chat control (`F1`).
     pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
         self.editor_origin = None;
@@ -188,11 +188,7 @@ impl WorkbenchState {
         }
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
-        if mode != WorkbenchWindowMode::Agent
-            && self.overlay == Some(super::ActiveOverlay::SettingsModal)
-        {
-            self.overlay = None;
-        }
+        self.sync_chats_with_level();
         self.record_current_nav_entry();
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
@@ -257,11 +253,11 @@ impl WorkbenchState {
     ) -> (f32, AgentLayoutPlan) {
         let panel_w = sidebar_override.unwrap_or(self.agent_sidebar_width);
         let sidebar_w = if self.sidebar_collapsed {
-            ICON_RAIL_PX
+            0.0
         } else if viewport_w <= 960.0 {
-            ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
+            panel_w.min(SIDEBAR_NARROW_CAP_PX)
         } else {
-            ICON_RAIL_PX + panel_w
+            panel_w
         };
         let right_w =
             right_override.unwrap_or_else(|| self.resolved_agent_right_pane_width(viewport_w));
@@ -298,6 +294,7 @@ impl WorkbenchState {
         if opening && self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
         }
+        self.set_overview_popover_open(self.overview_dock.popover_open && !opening, cx);
         self.persist_layout();
         cx.notify();
     }
@@ -307,17 +304,14 @@ impl WorkbenchState {
             self.right_pane_tabs.push(lens);
         }
         self.right_pane_lens = lens;
+        self.set_overview_popover_open(false, cx);
         let active_browser_id = match lens {
             super::RightPaneLens::Browser(id) => Some(id),
             _ => None,
         };
         self.update_active_browser_tab_marker(active_browser_id, cx);
-        let expanded = self.right_pane_expanded;
-        if !self.right_pane_open {
-            self.set_right_pane(true, expanded, cx);
-        } else {
-            cx.notify();
-        }
+        self.set_right_pane(true, self.right_pane_expanded, cx);
+        cx.notify();
     }
 
     pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
@@ -361,17 +355,15 @@ impl WorkbenchState {
         self.open_right_pane_lens(super::RightPaneLens::Artifacts, cx);
     }
 
-    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode,
-    /// bottom dock in Editor mode.
+    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode
+    /// (entered from Surface, which has no terminal), bottom dock in Editor mode.
     pub fn open_terminal_surface(&mut self, cx: &mut Context<Self>) {
-        match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
-            }
-            WorkbenchWindowMode::Editor => {
-                self.terminal_open = true;
-                cx.notify();
-            }
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.terminal_open = true;
+            cx.notify();
+        } else {
+            self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+            self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
         }
     }
 
@@ -380,12 +372,14 @@ impl WorkbenchState {
     /// bottom dock in Editor mode (`T4`).
     pub fn toggle_terminal(&mut self, cx: &mut Context<Self>) {
         match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                if self.right_pane_open && self.right_pane_lens == super::RightPaneLens::Terminal {
-                    self.set_right_pane(false, false, cx);
-                } else {
-                    self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
-                }
+            WorkbenchWindowMode::Agent
+                if self.right_pane_open
+                    && self.right_pane_lens == super::RightPaneLens::Terminal =>
+            {
+                self.set_right_pane(false, false, cx);
+            }
+            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
+                self.open_terminal_surface(cx);
             }
             WorkbenchWindowMode::Editor => {
                 self.terminal_open = !self.terminal_open;

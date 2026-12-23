@@ -158,6 +158,7 @@ pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };
 pub use super::tool_detail::{extract_file_target_hint, format_file_tool_display};
+pub use super::tool_wording::file_tool_line;
 
 /// Returns `true` when a tool label denotes an MCP tool call (including legacy `Execute`
 /// projections whose title starts with `MCP Tool `, `mcp:`, or `mcp/`).
@@ -334,6 +335,9 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
         let ItemContent::FileChangeDiff { changes, truncated } = &item.content else {
             continue;
         };
+        if !crate::state::is_edit_made(item) {
+            continue;
+        }
         any_truncated |= *truncated;
         for ch in changes.as_slice() {
             let key = change_key(&ch.resource);

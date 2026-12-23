@@ -1,0 +1,234 @@
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{Icon, IconName, h_flex};
+
+use super::page::{page_column, page_frame, page_note, row_text, search_field};
+use super::row_list::{ListPage, RowList};
+use crate::agent::{
+    archived_place, confirm_delete_label, delete_archived_chat_confirmed, restore_archived_chat,
+};
+use crate::shell::display_chat_title;
+use crate::state::{SettingsSection, SurfacePage, WorkbenchState};
+use crate::ui::{action_button, confirm_buttons};
+
+const ROW_PX: f32 = 67.0;
+
+pub(super) struct ArchivePage {
+    state: Entity<WorkbenchState>,
+    chats: Vec<ArchivedChat>,
+    drawn_from: Option<u64>,
+    search: Entity<InputState>,
+    deleting: Option<String>,
+    list: RowList,
+    _subscriptions: [Subscription; 2],
+}
+
+struct ArchivedChat {
+    project_id: String,
+    place: SharedString,
+    delete_label: SharedString,
+    id: String,
+    title: SharedString,
+}
+
+impl ArchivePage {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search archived threads…"));
+        let _subscriptions = [
+            cx.observe(&state, |this, _, cx| this.sync(cx)),
+            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.rebuild(cx);
+                }
+            }),
+        ];
+        let mut page = Self {
+            state,
+            chats: Vec::new(),
+            drawn_from: None,
+            search,
+            deleting: None,
+            list: RowList::new(cx),
+            _subscriptions,
+        };
+        page.sync(cx);
+        page
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let (showing, opened) = self.track_showing(cx);
+        if opened {
+            self.deleting = None;
+        }
+        if showing && self.drawn_from != Some(self.state.read(cx).rail_revision) {
+            self.rebuild(cx);
+        }
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        self.drawn_from = Some(state.rail_revision);
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.chats.clear();
+        for project in state.all_chat_containers() {
+            let name = if project.name.is_empty() {
+                "No project"
+            } else {
+                &project.name
+            };
+            let in_project = name.to_lowercase().contains(&query);
+            for chat in &project.rail_archived {
+                let title = display_chat_title(&chat.title);
+                if in_project || title.to_lowercase().contains(&query) {
+                    self.chats.push(ArchivedChat {
+                        project_id: project.id.clone(),
+                        place: archived_place(name, chat.other_chats).into(),
+                        delete_label: confirm_delete_label(chat.other_chats).into(),
+                        id: chat.id.clone(),
+                        title: title.into(),
+                    });
+                }
+            }
+        }
+        let keys: Vec<_> = self.chats.iter().map(|chat| chat.id.clone()).collect();
+        self.set_rows(keys.into_iter().map(|key| (Some(key), ROW_PX)), cx);
+    }
+
+    fn set_deleting(&mut self, chat_id: Option<String>, cx: &mut Context<Self>) {
+        self.deleting = chat_id;
+        self.list.refocus();
+        cx.notify();
+    }
+
+    fn on_escape(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        if self.deleting.is_some() {
+            self.set_deleting(None, cx);
+        } else if self.search.focus_handle(cx).is_focused(window) {
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.list.refocus();
+            self.rebuild(cx);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+}
+
+impl ListPage for ArchivePage {
+    const PAGE: SurfacePage = SurfacePage::Archive;
+
+    fn state(&self) -> &Entity<WorkbenchState> {
+        &self.state
+    }
+
+    fn list(&self) -> &RowList {
+        &self.list
+    }
+
+    fn list_mut(&mut self) -> &mut RowList {
+        &mut self.list
+    }
+
+    fn open(&mut self, _: &str, _: &mut Context<Self>) {}
+
+    fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let palette = self.state.read(cx).palette();
+        let chat = &self.chats[index];
+        let (id, project_id) = (chat.id.clone(), chat.project_id.clone());
+        let row = self.row(&chat.id, ROW_PX, window, cx).child(row_text(
+            chat.title.clone(),
+            chat.place.clone(),
+            &palette,
+        ));
+        if self.deleting.as_ref() == Some(&chat.id) {
+            let (cancel, page, state) = (cx.weak_entity(), cx.weak_entity(), self.state.clone());
+            return row
+                .child(confirm_buttons(
+                    &format!("archive-delete-{id}"),
+                    chat.delete_label.clone(),
+                    palette,
+                    move |_, cx| {
+                        let _ = cancel.update(cx, |this, cx| this.set_deleting(None, cx));
+                    },
+                    move |_, cx| {
+                        delete_archived_chat_confirmed(&state, &project_id, &id, cx);
+                        let _ = page.update(cx, |this, cx| this.set_deleting(None, cx));
+                    },
+                ))
+                .into_any_element();
+        }
+        let delete_id = id.clone();
+        row.child(self.row_button(
+            &chat.id,
+            "restore",
+            IconName::Undo2,
+            "Restore chat",
+            cx,
+            move |this, cx| restore_archived_chat(&this.state, &project_id, &id, cx),
+        ))
+        .child(
+            self.row_button(
+                &chat.id,
+                "delete",
+                IconName::Delete,
+                "Delete permanently",
+                cx,
+                move |this, cx| this.set_deleting(Some(delete_id.clone()), cx),
+            )
+            .text_color(palette.danger),
+        )
+        .into_any_element()
+    }
+}
+
+impl Render for ArchivePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_focus(window, cx);
+        let palette = self.state.read(cx).palette();
+        let state = self.state.clone();
+        let cleanup = action_button(
+            "archive-cleanup",
+            "Bulk cleanup in Settings…",
+            IconName::Settings,
+            false,
+            palette,
+            move |_, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.open_settings_section(SettingsSection::Data, cx);
+                });
+            },
+        );
+        let tools = h_flex()
+            .mt(px(20.0))
+            .mb(px(12.0))
+            .gap(px(12.0))
+            .justify_between()
+            .child(search_field(&self.search, palette))
+            .child(cleanup);
+        let none = self.chats.is_empty().then(|| {
+            if self.search.read(cx).value().trim().is_empty() {
+                "No archived threads."
+            } else {
+                "No archived threads match."
+            }
+        });
+        page_frame("archive", "Archived threads", None::<Icon>, palette)
+            .on_key_down(cx.listener(Self::on_escape))
+            .child(page_column(tools).flex_shrink_0())
+            .children(none.map(|line| page_column(page_note(line, palette)).flex_shrink_0()))
+            .child(self.render_list("surface-archive", None, cx))
+    }
+}

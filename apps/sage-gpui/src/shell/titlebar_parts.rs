@@ -1,10 +1,10 @@
 //! TitleBar helpers: theme toggle, active titles,
-//! Editor Command Center pill, and `[ Agent | Editor ]` mode radiogroup.
+//! and `[ Surface | Agent | Editor ]` level switch.
 
 use gpui::{
     App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    WindowControlArea, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled,
+    Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
@@ -12,7 +12,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use super::close_guard;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::platform::label;
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -43,25 +44,6 @@ pub fn display_chat_title(raw: &str) -> String {
     } else {
         stripped.to_owned()
     }
-}
-
-pub(super) fn active_title(snap: &WorkbenchState) -> String {
-    if let Some(cid) = snap.active_chat_id.as_deref() {
-        if let Some(loaded) = snap.chat_pages.get(cid)
-            && !loaded.page.title.as_str().trim().is_empty()
-        {
-            return display_chat_title(loaded.page.title.as_str());
-        }
-        if let Some(rail) = snap
-            .all_chat_containers()
-            .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == cid)
-            && !rail.title.trim().is_empty()
-        {
-            return display_chat_title(&rail.title);
-        }
-    }
-    "New chat".to_owned()
 }
 
 pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
@@ -120,86 +102,78 @@ pub(super) fn svg_chrome_btn(
     )
 }
 
-pub(super) fn render_editor_center(
+pub(super) fn render_recording_sign(
     state: &Entity<WorkbenchState>,
-    label: String,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let quick_st = state.clone();
+    let state = state.clone();
     h_flex()
-        .id("titlebar-command-center")
-        .occlude()
+        .debug_selector(|| "titlebar-recording".into())
         .flex_shrink_0()
-        .min_w(px(180.0))
-        .w(px(280.0))
         .h(px(28.0))
-        .px(px(12.0))
+        .pl(px(10.0))
+        .pr(px(3.0))
         .gap(px(6.0))
         .items_center()
         .rounded(px(8.0))
-        .bg(palette.row_hover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.fill_soft))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(move |_, _, cx| {
-            quick_st.update(cx, |s, cx| {
-                s.overlay = Some(ActiveOverlay::QuickOpen);
-                cx.notify();
-            });
-        })
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(14.0))
-                .text_color(palette.text_muted),
-        )
+        .bg(palette.danger_surface)
+        .text_size(px(12.0))
+        .text_color(palette.text_primary)
+        .child(div().size(px(7.0)).rounded_full().bg(palette.danger))
+        .child("Recording")
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.0))
-                .text_color(palette.text_primary)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(crate::platform::label("Cmd+P", "Ctrl+P")),
+                .debug_selector(|| "titlebar-recording-stop".into())
+                .child(
+                    Button::new("titlebar-recording-stop")
+                        .ghost()
+                        .xsmall()
+                        .label("Stop")
+                        .labeled("Stop dictation and keep the text")
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |s, cx| s.stop_dictation_keeping_words(cx));
+                        }),
+                ),
         )
 }
 
 pub(super) fn render_mode_toggle(
     state: &Entity<WorkbenchState>,
     active_mode: WorkbenchWindowMode,
+    has_threads: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let pill = |id: &'static str, label: &'static str, target: WorkbenchWindowMode| {
-        let active = active_mode == target;
-        let st = state.clone();
-        h_flex()
-            .id(id)
-            .h(px(24.0))
-            .items_center()
-            .px(px(10.0))
-            .rounded_full()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .when(active, |this| {
-                this.bg(palette.seg_active).text_color(palette.text_primary)
-            })
-            .when(!active, |this| {
-                this.text_color(palette.text_muted)
-                    .hover(|s| s.text_color(palette.text_primary))
-            })
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
-            .child(label)
-    };
+    let segment =
+        |id: &'static str, name: &'static str, tip: &'static str, target: WorkbenchWindowMode| {
+            let active = active_mode == target;
+            let dimmed = !active && target != WorkbenchWindowMode::Surface && !has_threads;
+            let st = state.clone();
+            h_flex()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .labeled(tip)
+                .aria_toggled(if active {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .h(px(24.0))
+                .items_center()
+                .px(px(10.0))
+                .rounded_full()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .text_color(palette.text_muted)
+                .hover(|s| s.text_color(palette.text_primary))
+                .when(active, |this| {
+                    this.bg(palette.seg_active).text_color(palette.text_primary)
+                })
+                .when(dimmed, |this| this.opacity(0.45))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
+                .child(name)
+        };
     h_flex()
         .flex_shrink_0()
         .h(px(28.0))
@@ -210,17 +184,27 @@ pub(super) fn render_mode_toggle(
         .bg(palette.hairline)
         .border_1()
         .border_color(palette.hairline)
-        .child(pill(
+        .child(segment(
+            "mode-toggle-surface",
+            "Surface",
+            label("Surface (Cmd+1)", "Surface (Ctrl+1)"),
+            WorkbenchWindowMode::Surface,
+        ))
+        .child(segment(
             "mode-toggle-agent",
             "Agent",
+            label("Agent (Cmd+2)", "Agent (Ctrl+2)"),
             WorkbenchWindowMode::Agent,
         ))
-        .child(pill(
+        .child(segment(
             "mode-toggle-editor",
             "Editor",
+            label("Editor (Cmd+3)", "Editor (Ctrl+3)"),
             WorkbenchWindowMode::Editor,
         ))
 }
+
+const WINDOW_CONTROL_PX: f32 = 36.0;
 
 pub(super) fn render_window_controls(
     state: &Entity<WorkbenchState>,
@@ -250,7 +234,7 @@ pub(super) fn render_window_controls(
             .id(id)
             .role(gpui::Role::Button)
             .aria_label(label)
-            .w(px(36.0))
+            .w(px(WINDOW_CONTROL_PX))
             .h_full()
             .flex_shrink_0()
             .items_center()

@@ -3,7 +3,10 @@ use std::time::Instant;
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
-use super::{helpers::map_slot_error, types::LiveHostRecoveryPhase};
+use super::{
+    helpers::{map_host_error, map_slot_error},
+    live_recovery::requires_live_recovery,
+};
 
 impl Lane<'_> {
     pub(crate) fn send_session_turn(
@@ -22,6 +25,7 @@ impl Lane<'_> {
             .runtime
             .for_owner(&owner)
             .inspect_err(|error| {
+                self.recover_failed_session(&owner);
                 sage_acp_runtime::log_prompt_failed(
                     "service.runtime_owner",
                     started,
@@ -33,11 +37,16 @@ impl Lane<'_> {
             .map_err(sage_acp_core::PromptSendError::not_started)?;
         match host.send(intent) {
             Ok(outcome) => Ok(outcome),
-            Err(failure) if failure.error == sage_acp_runtime::HostError::SignInRequired => {
-                self.settle_refused_prompt(owner, host);
-                Err(sage_acp_core::PromptSendError::unknown(
-                    CodexSessionError::SignInRequired,
-                ))
+            Err(failure)
+                if failure.error == sage_acp_runtime::HostError::SignInRequired
+                    || requires_live_recovery(&failure.error)
+                    || self.host_failed_closed(&host) =>
+            {
+                self.settle_refused_prompt(owner, host, &failure.error);
+                Err(failure.map(|error| match map_host_error(error) {
+                    CodexSessionError::Intent => CodexSessionError::Recovery,
+                    error => error,
+                }))
             }
             Err(failure) => {
                 sage_acp_runtime::log_prompt_failed(
@@ -51,14 +60,7 @@ impl Lane<'_> {
                         host.lifecycle.load(std::sync::atomic::Ordering::Acquire),
                     ),
                 );
-                Err(failure.map(|error| {
-                    self.retain_live_host_error(
-                        owner,
-                        host,
-                        LiveHostRecoveryPhase::SendEffect,
-                        error,
-                    )
-                }))
+                Err(failure.map(map_host_error))
             }
         }
     }

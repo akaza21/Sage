@@ -1,5 +1,3 @@
-//! Each folder keeps its own open Editor files, and unsaved text survives a folder switch.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -7,13 +5,16 @@ use std::time::{Duration, Instant};
 use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
 };
-use sage_domain::chat::WorkbenchWindowMode::Editor;
+use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
+use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::confirm_quit_text;
-use sage_gpui::state::{ActiveOverlay, UnsavedFiles, WorkbenchState};
-use sage_workbench_store::{EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs};
+use sage_gpui::state::{ActiveOverlay, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_workbench_store::{
+    EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
+};
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
@@ -293,72 +294,136 @@ fn quitting_asks_about_unsaved_files_of_another_folder(cx: &mut TestAppContext) 
         assert_eq!(title, "1 file is not saved");
         assert!(detail.contains("in api"), "{detail}");
     });
-    let (title, detail) = confirm_quit_text(
-        2,
-        &UnsavedFiles {
-            count: 3,
-            folders: vec!["api".into(), "web".into()],
-        },
-        true,
-    );
-    assert_eq!(title, "2 agents are still working");
-    assert!(detail.contains("3 files are not saved. Quitting loses the changes in api, web."));
 }
 
 #[gpui::test]
-fn stored_tabs_keep_two_sides_and_drop_what_is_gone(cx: &mut TestAppContext) {
+fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext) {
     let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
-    let file = |resource| SavedEditorTab::File {
-        resource,
-        place: EditorPlace::default(),
+    let side = |files: &[ResourceRef], active| SavedEditorSide {
+        tabs: files
+            .iter()
+            .map(|resource| SavedEditorTab::File {
+                resource: resource.clone(),
+                place: EditorPlace::default(),
+            })
+            .collect(),
+        active: Some(active),
     };
-    let mut saved = SavedEditorTabs {
-        active_side: SavedEditorSide {
-            tabs: vec![file(web.file("gone.txt")), file(web.file("one.txt"))],
-            active: Some(1),
-        },
-        other_side: Some(SavedEditorSide {
-            tabs: vec![file(web.file("two.txt")), SavedEditorTab::Settings],
-            active: Some(0),
-        }),
+    let saved = SavedEditorTabs {
+        active_side: side(
+            &[
+                web.file("two.txt"),
+                api.file("one.txt"),
+                web.file("one.txt"),
+            ],
+            2,
+        ),
+        other_side: Some(side(&[web.file("long.txt")], 0)),
         right_is_active: true,
     };
-    let mut with_foreign_root = saved.clone();
-    with_foreign_root
-        .active_side
-        .tabs
-        .insert(1, file(api.file("one.txt")));
-    with_foreign_root.active_side.active = Some(2);
     rt.settings()
-        .set_editor_open_tabs(&web.project_id, &with_foreign_root)
+        .set_editor_open_tabs(&web.project_id, &saved)
         .unwrap();
     switch(&state, &web, &mut vcx);
     assert_eq!(
         shown(&state, &vcx),
-        tabs(&["gone.txt", "one.txt"], "one.txt")
+        tabs(&["two.txt", "one.txt"], "one.txt")
     );
 
     state.update(&mut vcx, |s, cx| {
-        let first = s.editor_tabs[0].id.clone();
-        s.close_editor_tab(&first, cx);
+        s.close_resource_tabs(&web.project_id, &web.file("two.txt"), cx);
+        s.open_settings(cx);
         s.flush_editor_tabs();
     });
-    saved.active_side.tabs.remove(0);
-    saved.active_side.active = Some(0);
-    assert_eq!(
-        rt.settings().editor_open_tabs(&web.project_id).unwrap(),
-        Some(saved)
-    );
+    let stored = rt.settings().editor_open_tabs(&web.project_id).unwrap();
+    let left = SavedEditorTabs {
+        active_side: SavedEditorSide {
+            active: None,
+            ..side(&[web.file("one.txt")], 0)
+        },
+        ..saved
+    };
+    assert_eq!(stored, Some(left));
+}
+
+#[gpui::test]
+fn a_save_that_ends_during_the_quit_question_goes_on_with_quitting(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("x", &mut vcx);
+    let quit = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            sage_gpui::shell::close_guard::handle_explicit_quit(&state, window, cx);
+        });
+        settle(vcx);
+    };
+    let overlay = |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
+    quit(&mut vcx);
+    assert_eq!(overlay(&vcx), Some(ActiveOverlay::ConfirmQuit));
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    settle(&mut vcx);
+    type_text(SAVE, &mut vcx);
+    quit(&mut vcx);
+    wait_until(&mut vcx, "the question to go away", |vcx| {
+        overlay(vcx).is_none()
+    });
+    let saved = fs::read_to_string(api.path.join("one.txt")).unwrap();
+    assert!(saved.contains('x'));
+}
+
+#[gpui::test]
+fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &mut TestAppContext) {
+    let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
+    let on_disk = |name| {
+        rt.open_editor_document(&api.project_id, &api.file(name))
+            .unwrap()
+    };
+    let left_by_failed_save = BufferSnapshotRequest {
+        resource: api.file("one.txt"),
+        base: on_disk("one.txt").base,
+        line_ending: "lf".into(),
+        content: "two\n".into(),
+        revision: 1,
+    };
+    rt.database()
+        .persist_editor_buffer(
+            &api.project_id,
+            &left_by_failed_save,
+            "two\n",
+            &on_disk("two.txt").base.fingerprint,
+        )
+        .unwrap();
+    let stored = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    open(&state, api.file("one.txt"), &mut vcx);
+    open(&state, api.file("two.txt"), &mut vcx);
+    switch(&state, &web, &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    state.update(&mut vcx, |s, cx| {
+        s.set_window_mode(Surface, cx);
+        s.open_surface_page(SurfacePage::Projects, cx);
+    });
+    settle(&mut vcx);
+    let more = format!("surface-more-{}", api.project_id).leak();
+    for target in [&*more, "pa-rm", "proj-rm-ok"] {
+        let bounds = vcx.debug_bounds(target).expect(target);
+        vcx.simulate_click(bounds.center(), Modifiers::default());
+        settle(&mut vcx);
+    }
+    let kept = state.read_with(&vcx, |s, _| {
+        s.projects.iter().any(|p| p.id == api.project_id)
+    });
+    assert!(kept);
+    assert_eq!(stored(), [api.file("one.txt")]);
 
     switch(&state, &api, &mut vcx);
-    state.update(&mut vcx, |s, cx| {
-        for gone in ["one.txt", "two.txt"] {
-            s.close_resource_tabs(&web.project_id, &web.file(gone), cx);
-        }
-        s.flush_editor_tabs();
-    });
-    let left = rt.settings().editor_open_tabs(&web.project_id).unwrap();
-    let left = left.unwrap();
-    assert!(left.active_side.tabs.is_empty());
-    assert_eq!(left.other_side.unwrap().tabs, [SavedEditorTab::Settings]);
+    assert_eq!(
+        shown(&state, &vcx),
+        tabs(&["one.txt", "two.txt"], "two.txt")
+    );
+    assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
 }

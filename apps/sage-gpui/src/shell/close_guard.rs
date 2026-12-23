@@ -188,6 +188,22 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
     }
 }
 
+pub(super) fn quit_once_everything_is_saved(
+    state: &Entity<WorkbenchState>,
+    window: &Window,
+    cx: &mut App,
+) {
+    let s = state.read(cx);
+    if s.overlay == Some(ActiveOverlay::ConfirmQuit)
+        && s.confirm_quit_active_turns == 0
+        && s.active_turn_count() == 0
+        && s.unsaved_files().count == 0
+    {
+        state.update(cx, |s, _| s.overlay = None);
+        quit(window, cx);
+    }
+}
+
 /// Title and detail of the quit question.
 pub fn confirm_quit_text(
     active_turns: usize,
@@ -203,7 +219,7 @@ pub fn confirm_quit_text(
         unsaved.folders.join(", ")
     );
     let tray = "You can keep Sage running in the system tray instead.";
-    if active_turns == 0 && unsaved.count > 0 {
+    if active_turns == 0 {
         return (
             files,
             if has_tray {
@@ -214,7 +230,7 @@ pub fn confirm_quit_text(
         );
     }
     let title = match active_turns {
-        0 | 1 => "1 agent is still working".to_owned(),
+        1 => "1 agent is still working".to_owned(),
         n => format!("{n} agents are still working"),
     };
     let mut detail = vec![if has_tray {

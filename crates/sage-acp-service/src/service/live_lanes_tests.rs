@@ -368,6 +368,7 @@ fn an_idle_runtime_answering_a_control_is_passed_over_for_eviction() {
     let pending = Arc::new(Mutex::new(None));
     let answering = engine::IdleEngine {
         answering: Some(Arc::clone(&pending)),
+        ..Default::default()
     };
     let mut leases = vec![occupied_lane_with(&service, 0, true, true, answering)];
     leases.extend((1..LIVE_RUNTIME_LANES).map(|index| idle_lane(&service, index, true)));
@@ -408,6 +409,7 @@ fn a_full_house_of_runtimes_answering_controls_says_so() {
         let pending = Arc::new(Mutex::new(None));
         let answering = engine::IdleEngine {
             answering: Some(Arc::clone(&pending)),
+            ..Default::default()
         };
         leases.push(occupied_lane_with(&service, index, true, true, answering));
         answers.push((answering_control(&service, index, &pending), pending));
@@ -433,6 +435,7 @@ fn archiving_a_chat_whose_harness_is_answering_a_control_says_so() {
     let pending = Arc::new(Mutex::new(None));
     let answering = engine::IdleEngine {
         answering: Some(Arc::clone(&pending)),
+        ..Default::default()
     };
     let _lease = occupied_lane_with(&service, 0, true, true, answering);
     let control = answering_control(&service, 0, &pending);
@@ -456,6 +459,87 @@ fn archiving_a_chat_whose_harness_is_answering_a_control_says_so() {
         .unwrap()
         .complete(Ok(sage_acp_core::NativeRpcReply::UsageRead));
     assert!(control.join().unwrap().is_ok());
+}
+
+enum SessionFailure {
+    ReadBeforeSend,
+    LostWhileSending,
+    ProcessGoneBeforeWrite,
+    AlreadyFailed,
+}
+
+fn send_on_a_failing_session(failure: SessionFailure) -> CodexSessionError {
+    let service = AcpService::new_with_registry_publisher_for_test(
+        crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap(),
+        Arc::new(crate::service::registry::BindingRegistry::default()),
+        Arc::new(AlwaysPublished),
+    )
+    .unwrap();
+    let owner = owner("idle-0", 1);
+    let turn = sage_acp_protocol::contract::SageTurnId::parse("turn-unsent").unwrap();
+    let pending = Arc::new(Mutex::new(None));
+    let engine = engine::IdleEngine {
+        answering: Some(Arc::clone(&pending)),
+        prepares: Some(turn.clone()),
+        process_gone: matches!(failure, SessionFailure::ProcessGoneBeforeWrite),
+    };
+    let lease = occupied_lane_with(&service, 0, true, false, engine);
+    service.database.connection().execute("INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at) VALUES(?1,'project-lanes',?2,?3,1,0,'unsent','queued','notWritten',1,1)", rusqlite::params![turn.as_str(),owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
+    service.database.connection().execute("INSERT INTO acp_project_usage(project_id,chat_count,session_count,turn_count,item_count,fact_count,payload_bytes,revision) VALUES('project-lanes',1,1,1,0,0,0,0)", []).unwrap();
+    service.database.connection().execute("INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision) VALUES('project-lanes',?1,?2,1,0,0,0,0,0,0)", [owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
+    let read = matches!(failure, SessionFailure::ReadBeforeSend)
+        .then(|| answering_control(&service, 0, &pending));
+    if matches!(failure, SessionFailure::AlreadyFailed) {
+        let host = service.lanes[0].runtime.for_owner(&owner).unwrap();
+        service.retain_config_effect_recovery(owner.clone(), host);
+    }
+
+    let refused = service
+        .send_session_turn(sage_acp_runtime::HostPromptIntent {
+            command: sage_acp_store::PrepareTurnCommand {
+                project_id: owner.project_id.clone(),
+                project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),
+                chat_id: owner.chat_id.clone(),
+                session_id: owner.session_id.clone(),
+                runtime_epoch: owner.runtime_epoch,
+                expected_projection_revision: sage_acp_protocol::contract::ProjectionRevision::ZERO,
+                client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
+                prompt: sage_acp_core::Prompt::new("prompt", "unsent").unwrap(),
+                now_millis: 2,
+            },
+            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        })
+        .unwrap_err();
+
+    assert!(read.is_none_or(|read| read.join().unwrap().is_err()));
+    assert!(
+        service.turn_is_terminal(&owner, &turn),
+        "the unsent turn no longer runs"
+    );
+    assert!(
+        service.lane_for(&owner).is_none(),
+        "the next send starts fresh"
+    );
+    drop(lease);
+    refused.error
+}
+
+#[test]
+fn a_message_on_a_failing_session_stops_running_and_says_if_it_may_have_arrived() {
+    for failure in [
+        SessionFailure::ReadBeforeSend,
+        SessionFailure::ProcessGoneBeforeWrite,
+        SessionFailure::AlreadyFailed,
+    ] {
+        assert!(matches!(
+            send_on_a_failing_session(failure),
+            CodexSessionError::Recovery
+        ));
+    }
+    assert!(matches!(
+        send_on_a_failing_session(SessionFailure::LostWhileSending),
+        CodexSessionError::DeliveryUnknown
+    ));
 }
 
 #[test]

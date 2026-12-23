@@ -1,12 +1,11 @@
-//! The open Editor tabs of each folder. The shown folder's active side lives in
-//! `WorkbenchState::editor_tabs`; everything else waits here until it is shown again.
-
 use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::{EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs};
+use sage_workbench_store::{
+    EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
+};
 
 mod unsaved;
 
@@ -36,7 +35,6 @@ pub(super) struct EditorFolders {
     pub other_side: Option<EditorSide>,
     pub right_is_active: bool,
     shown: Option<String>,
-    /// Folders not shown now, the least recently shown first.
     parked: Vec<(Option<String>, FolderTabs)>,
     changed: BTreeSet<String>,
     save_task: Option<Task<()>>,
@@ -61,24 +59,24 @@ pub(super) fn close_tab_in(
 }
 
 fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSide {
-    SavedEditorSide {
-        tabs: tabs
-            .iter()
-            .map(|tab| match &tab.kind {
-                EditorTabKind::File { resource, .. } => SavedEditorTab::File {
-                    resource: resource.clone(),
-                    place: tab.place,
-                },
-                EditorTabKind::Diff { resource, .. } => SavedEditorTab::Diff {
-                    resource: resource.clone(),
-                },
-                EditorTabKind::Settings => SavedEditorTab::Settings,
-            })
-            .collect(),
-        active: tabs
-            .iter()
-            .position(|t| Some(t.id.as_str()) == active_tab_id),
+    let mut saved = SavedEditorSide::default();
+    for tab in tabs {
+        let saved_tab = match &tab.kind {
+            EditorTabKind::File { resource, .. } => SavedEditorTab::File {
+                resource: resource.clone(),
+                place: tab.place,
+            },
+            EditorTabKind::Diff { resource, .. } => SavedEditorTab::Diff {
+                resource: resource.clone(),
+            },
+            EditorTabKind::Settings => continue,
+        };
+        if active_tab_id == Some(tab.id.as_str()) {
+            saved.active = Some(saved.tabs.len());
+        }
+        saved.tabs.push(saved_tab);
     }
+    saved
 }
 
 impl FolderTabs {
@@ -96,7 +94,6 @@ impl FolderTabs {
 }
 
 impl WorkbenchState {
-    /// Shows the tabs of the project that is active now and keeps those of the previous one.
     pub(super) fn show_active_folder_tabs(&mut self) {
         let next = self.active_project.as_ref().map(|p| p.id.clone());
         if self.editor_folders.shown == next {
@@ -153,6 +150,14 @@ impl WorkbenchState {
 
     fn restored_side(&self, project_id: &str, saved: SavedEditorSide) -> EditorSide {
         let active = saved.active;
+        let unsaved = self
+            .runtime
+            .database()
+            .unsaved_editor_files(project_id)
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "failed to read the unsaved files");
+                Vec::new()
+            });
         let mut side = EditorSide::default();
         for (index, tab) in saved.tabs.into_iter().take(MAX_EDITOR_TABS).enumerate() {
             let tab = match tab {
@@ -165,8 +170,8 @@ impl WorkbenchState {
                         title: self.disambiguated_tab_title(&resource, false),
                         kind: EditorTabKind::File {
                             project_id: project_id.to_owned(),
+                            dirty: unsaved.contains(&resource),
                             resource,
-                            dirty: false,
                         },
                         place,
                     }
@@ -185,7 +190,6 @@ impl WorkbenchState {
                         place: EditorPlace::default(),
                     }
                 }
-                SavedEditorTab::Settings => EditorTab::settings(),
             };
             if active == Some(index) {
                 side.active_tab_id = Some(tab.id.clone());
@@ -230,7 +234,6 @@ impl WorkbenchState {
             )
     }
 
-    /// Tabs whose view must stay alive: the shown folder, the last few others, and unsaved files.
     pub(crate) fn editor_tabs_with_live_views(&self) -> HashSet<String> {
         let parked = &self.editor_folders.parked;
         let first_recent = parked.len().saturating_sub(FOLDERS_WITH_LIVE_VIEWS);
@@ -324,7 +327,6 @@ impl WorkbenchState {
         }));
     }
 
-    /// Writes tab changes that still wait for their delay. Called when Sage quits.
     pub fn flush_editor_tabs(&mut self) {
         let folders = self.take_changed_editor_folders();
         write_editor_folders(&self.runtime, folders);
@@ -333,6 +335,7 @@ impl WorkbenchState {
     fn take_changed_editor_folders(&mut self) -> Vec<(String, SavedEditorTabs)> {
         std::mem::take(&mut self.editor_folders.changed)
             .into_iter()
+            .filter(|id| self.projects.iter().any(|project| project.id == *id))
             .filter_map(|id| self.saved_folder_tabs(&id).map(|tabs| (id, tabs)))
             .collect()
     }

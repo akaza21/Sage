@@ -208,6 +208,7 @@ impl BrowserPane {
             menu_trigger_focus: cx.focus_handle(),
             pending_preview_focus: false,
             pointer_selecting: false,
+            pointer_presses: 0,
             last_pointer_css: None,
             last_pointer_move: None,
             hover_trailing: None,

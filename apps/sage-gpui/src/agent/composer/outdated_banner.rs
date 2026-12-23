@@ -3,7 +3,7 @@
 //! exact update command with Copy, `"Re-check"`, and `"Settings"` drawer link.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -238,13 +238,7 @@ pub(super) fn render_send_error_banner(
         .into_any_element()
 }
 
-pub(super) fn render_access_notice_banner(
-    msg: String,
-    slot_tag: &str,
-    composer: &Entity<super::ComposerView>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let dismiss_c = composer.clone();
+pub(super) fn render_notice(msg: impl Into<SharedString>, palette: &SagePalette) -> Div {
     h_flex()
         .mb(px(6.0))
         .px(px(10.0))
@@ -268,8 +262,18 @@ pub(super) fn render_access_notice_banner(
                 .whitespace_normal()
                 .text_size(px(11.5))
                 .text_color(palette.text_secondary)
-                .child(msg),
+                .child(msg.into()),
         )
+}
+
+pub(super) fn render_access_notice_banner(
+    msg: String,
+    slot_tag: &str,
+    composer: &Entity<super::ComposerView>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let dismiss_c = composer.clone();
+    render_notice(msg, palette)
         .child(
             ghost_icon_button(
                 format!("comp-acc-notice-x-{slot_tag}"),

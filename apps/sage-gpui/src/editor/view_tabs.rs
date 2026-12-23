@@ -2,7 +2,7 @@
 
 use gpui::{AnyElement, Context, Window, prelude::*};
 
-use crate::settings::SettingsView;
+use crate::settings::EditorSettingsTab;
 use crate::state::{EditorTab, EditorTabKind};
 use crate::theme::SagePalette;
 
@@ -69,9 +69,6 @@ impl EditorView {
         self.confirm_close_tab = None;
         if let Some(view) = self.code_tabs.get(tab_id).map(|(v, _)| v.clone()) {
             view.update(cx, |tab, cx| tab.save_and_close(cx));
-        } else {
-            self.state
-                .update(cx, |st, cx| st.close_editor_tab(tab_id, cx));
         }
         cx.notify();
     }
@@ -197,8 +194,8 @@ impl EditorView {
             EditorTabKind::Settings => {
                 self.pending_jump = None;
                 let view = self
-                    .settings_view
-                    .get_or_insert_with(|| cx.new(|cx| SettingsView::new(state, window, cx)))
+                    .settings_tab
+                    .get_or_insert_with(|| cx.new(|cx| EditorSettingsTab::new(state, cx)))
                     .clone();
                 (view.into_any_element(), ActiveTabMeta::default())
             }

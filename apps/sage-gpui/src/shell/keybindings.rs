@@ -10,6 +10,7 @@ use crate::browser::keys::{
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
 const WORKBENCH_NON_INPUT_CONTEXT: &str =
     "Workbench && !Input && !Terminal && !CodeEditor && !BrowserPage";
+const WORKBENCH_NON_TERMINAL_CONTEXT: &str = "Workbench && !BrowserPage && !Terminal";
 const WORKBENCH_NON_BROWSER_PAGE_CONTEXT: &str = "Workbench && !BrowserPage";
 
 actions!(
@@ -19,6 +20,7 @@ actions!(
         ToggleSidebar,
         ToggleRightPane,
         ToggleWindowMode,
+        SwitchToSurface,
         SwitchToAgentMode,
         SwitchToEditorMode,
         NewChat,
@@ -26,6 +28,8 @@ actions!(
         OpenQuickOpen,
         OpenCommandPalette,
         OpenChatSearch,
+        OpenInbox,
+        MarkAllDone,
         ToggleOverview,
         ToggleTerminal,
         OpenSettings,
@@ -59,13 +63,24 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new("]", ToggleRightPane, Some(WORKBENCH_NON_INPUT_CONTEXT)),
         KeyBinding::new(c("cmd-b", "ctrl-b"), ToggleSidebar, np),
         KeyBinding::new(c("cmd-shift-e", "ctrl-shift-e"), ToggleWindowMode, ctx),
-        KeyBinding::new(c("cmd-1", "ctrl-1"), SwitchToAgentMode, np),
-        KeyBinding::new(c("cmd-2", "ctrl-2"), SwitchToEditorMode, np),
+        KeyBinding::new(c("cmd-1", "ctrl-1"), SwitchToSurface, np),
+        KeyBinding::new(c("cmd-2", "ctrl-2"), SwitchToAgentMode, np),
+        KeyBinding::new(c("cmd-3", "ctrl-3"), SwitchToEditorMode, np),
         KeyBinding::new(c("cmd-n", "ctrl-n"), NewChat, np),
         KeyBinding::new(c("cmd-f", "ctrl-f"), FindInChat, np),
         KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
         KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
+        KeyBinding::new(
+            c("cmd-i", "ctrl-i"),
+            OpenInbox,
+            Some(WORKBENCH_NON_TERMINAL_CONTEXT),
+        ),
+        KeyBinding::new(
+            c("cmd-shift-d", "ctrl-shift-d"),
+            MarkAllDone,
+            Some(WORKBENCH_NON_INPUT_CONTEXT),
+        ),
         KeyBinding::new(c("cmd-alt-o", "ctrl-alt-o"), ToggleOverview, ctx),
         KeyBinding::new(c("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
         KeyBinding::new(c("cmd-j", "ctrl-j"), ToggleTerminal, ctx),

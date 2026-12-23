@@ -91,6 +91,7 @@ pub struct MoveChatRequest {
 pub struct ArchivedChatSummary {
     pub id: String,
     pub title: String,
+    pub other_chats: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,10 +126,11 @@ pub struct AgentChatSplit {
     pub split_percent: u8,
 }
 
-/// Top-level two-mode workbench switch owned by the title bar (D0).
+/// Top-level Surface / Agent / Editor switch owned by the title bar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkbenchWindowMode {
+    Surface,
     #[default]
     Agent,
     Editor,

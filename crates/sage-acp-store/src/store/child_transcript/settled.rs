@@ -10,7 +10,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
-use sage_acp_protocol::contract::{ProjectionRevision, SafeText};
+use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::ChildTranscriptScope;
@@ -176,9 +176,12 @@ pub(super) fn record_child_state(
     }
     let row: Option<(Option<String>, bool)> = transaction
         .query_row(
-            "SELECT (SELECT json_extract(s.value,'$[1]')
+            "SELECT COALESCE((SELECT json_extract(s.value,'$[1]')
                        FROM json_each(i.payload_json,'$.payload.agentStates') s
                       WHERE json_extract(s.value,'$[0]')=?2),
+                    CASE WHEN json_extract(i.payload_json,'$.payload.agentKey')=?2
+                     AND json_extract(i.payload_json,'$.payload.operation')
+                         IN ('started','interacted') THEN 'running' END),
                     t.terminal_at IS NOT NULL
                FROM items i
                JOIN turns t ON t.id=i.turn_id AND t.project_id=i.project_id
@@ -281,6 +284,8 @@ pub(crate) fn project_settled_children(
     let id = item.id.as_str().to_owned();
     let mut ended_at = None;
     let ItemContent::Collaboration {
+        operation,
+        agent_key,
         agent_states,
         untimed_agents,
         current_agents,
@@ -289,6 +294,18 @@ pub(crate) fn project_settled_children(
     else {
         return Ok(());
     };
+    if let Some(key) = agent_key
+        && agent_states.as_slice().is_empty()
+        && matches!(
+            operation.as_ref().map(|operation| operation.as_str()),
+            Some("started" | "interacted")
+        )
+    {
+        let running = SafeText::new("agentState", "running")
+            .map_err(|_| StoreError::Corrupt("agent state"))?;
+        *agent_states = BoundedVec::new("agentStates", vec![(key.clone(), running)])
+            .map_err(|_| StoreError::Corrupt("agent state"))?;
+    }
     for (key, state) in agent_states.as_mut_slice() {
         let Some(recorded) = recorded_state(connection, &id, key.as_str())? else {
             continue;

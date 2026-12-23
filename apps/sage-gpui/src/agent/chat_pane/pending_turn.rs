@@ -208,14 +208,14 @@ pub(super) enum OverviewPlacement {
     Hidden,
     /// Persistent non-modal card docked right of the transcript column.
     Docked,
-    /// Too narrow to dock: transcript + composer keep the full width, and Overview opens
+    /// Too narrow to dock, or the right pane uses the space: transcript + composer keep the full width, and Overview opens
     /// as a floating popover from the single titlebar Overview toggle or `Ctrl+Alt+O`.
     Collapsed { popover_open: bool },
 }
 
 /// Resolves placement from the measured pane width (column plus the side panel if docked last
 /// frame), and records the collapsed state so the titlebar / `Ctrl+Alt+O` toggles target the
-/// floating popover while the pane is narrow.
+/// floating popover while the panel cannot dock.
 pub(super) fn resolve_overview_dock(
     pane: &mut ChatPane,
     owns: bool,
@@ -234,11 +234,11 @@ pub(super) fn resolve_overview_dock(
     } else {
         min_w + OVERVIEW_DOCK_HYSTERESIS
     };
-    let fits = full_w >= threshold;
-    let (open, dock) = {
+    let (open, dock, right_pane_open) = {
         let s = pane.state.read(cx);
-        (s.overview_open, s.overview_dock)
+        (s.overview_open, s.overview_dock, s.right_pane_open)
     };
+    let fits = !right_pane_open && full_w >= threshold;
     pane.overview_docked_right = owns && open && fits;
     if !owns {
         return OverviewPlacement::Hidden;
@@ -378,6 +378,8 @@ pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> 
     (
         in_agent && loaded.is_some_and(chat_has_live_work),
         in_agent && pending,
-        loaded.is_some_and(|l| !l.view.turns.is_empty()),
+        loaded.is_some_and(|l| {
+            !l.view.turns.is_empty() || !s.queued_prompts_for(chat_key).is_empty()
+        }),
     )
 }

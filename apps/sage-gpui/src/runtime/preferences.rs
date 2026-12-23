@@ -291,14 +291,6 @@ impl BackendRuntime {
         self.inner.settings.set_chat_done(chat_id, done)
     }
 
-    pub fn done_tray_height(&self) -> f32 {
-        self.inner.settings.done_tray_height().unwrap_or(148.0)
-    }
-
-    pub fn set_done_tray_height(&self, height: f32) -> AppResult<()> {
-        self.inner.settings.set_done_tray_height(height)
-    }
-
     pub fn keep_in_tray(&self) -> bool {
         self.inner.settings.keep_in_tray().unwrap_or(true)
     }

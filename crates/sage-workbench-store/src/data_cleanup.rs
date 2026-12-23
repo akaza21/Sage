@@ -54,7 +54,7 @@ pub trait DataCleanupStore {
 
 #[derive(Debug)]
 pub struct CleanupOutcome {
-    pub deleted: usize,
+    pub deleted: Vec<String>,
     pub refusal: Option<AppError>,
 }
 
@@ -90,7 +90,7 @@ impl DataCleanupStore for Database {
     fn clean_up(&self, project: &str, scope: CleanupScope) -> AppResult<CleanupOutcome> {
         validate_chat_identifier("Project ID", project)?;
         admit_project(&self.connection(), project, scope, true)?;
-        let mut deleted = 0;
+        let mut deleted = Vec::new();
         let stopped = (|| -> AppResult<()> {
             loop {
                 let page = chat_page(&self.connection(), project, scope, true, PAGE)?;
@@ -101,7 +101,7 @@ impl DataCleanupStore for Database {
                     self.purge_chat(project, &chat, |connection| {
                         admit_chat(connection, project, &chat, scope)
                     })?;
-                    deleted += 1;
+                    deleted.push(chat);
                 }
             }
             if scope == CleanupScope::Project {
@@ -118,7 +118,7 @@ impl DataCleanupStore for Database {
         })()
         .err();
         match stopped {
-            Some(error) if deleted == 0 => Err(error),
+            Some(error) if deleted.is_empty() => Err(error),
             refusal => Ok(CleanupOutcome { deleted, refusal }),
         }
     }

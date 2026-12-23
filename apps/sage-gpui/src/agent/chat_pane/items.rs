@@ -207,7 +207,9 @@ pub(super) fn render_working_markdown(
     {
         md = md.annotation_marks(marks.clone());
     }
+    let selector = format!("wmd-{slot_tag}-{item_id}");
     v_flex()
+        .debug_selector(move || selector)
         .w_full()
         .gap(px(4.0))
         .text_size(px(14.0))

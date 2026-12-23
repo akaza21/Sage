@@ -19,7 +19,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use crate::chips::filter_chip;
 
-use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SidebarRailTab, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SurfacePage, WorkbenchState};
 use crate::theme::SagePalette;
 
 const TRIGGER_TOGGLE_GUARD: Duration = Duration::from_millis(2_000);
@@ -183,7 +183,7 @@ type DismissCallback = Rc<dyn Fn(&mut App) -> bool>;
 pub struct PopoverContextSig {
     window_mode: WorkbenchWindowMode,
     active_chat_id: Option<String>,
-    sidebar_rail_tab: SidebarRailTab,
+    surface_page: SurfacePage,
     right_pane_open: bool,
     right_pane_lens: RightPaneLens,
     active_editor_tab_id: Option<String>,
@@ -197,7 +197,7 @@ impl PopoverContextSig {
         Self {
             window_mode: s.window_mode,
             active_chat_id: s.active_chat_id.clone(),
-            sidebar_rail_tab: s.sidebar_rail_tab,
+            surface_page: s.surface_page,
             right_pane_open: s.right_pane_open,
             right_pane_lens: s.right_pane_lens,
             active_editor_tab_id: s.active_editor_tab_id.clone(),

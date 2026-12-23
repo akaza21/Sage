@@ -348,6 +348,7 @@ impl CodeTabView {
         editor: &Entity<EditorState>,
         cx: &mut Context<Self>,
     ) {
+        self.record_place_soon(cx);
         let pos = editor.read(cx).cursor_position();
         let next = (pos.line as usize + 1, pos.character as usize + 1);
         if next == self.last_cursor {

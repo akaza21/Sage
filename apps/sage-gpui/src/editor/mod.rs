@@ -55,7 +55,7 @@ use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
 use sage_git::diff::GitDiffScope;
 use sage_ui_model::EditorChatPopoverMode;
 
-use crate::settings::SettingsView;
+use crate::settings::EditorSettingsTab;
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
@@ -90,7 +90,7 @@ pub struct EditorView {
     code_tabs: HashMap<String, (Entity<CodeTabView>, Subscription)>,
     image_tabs: HashMap<String, Entity<ImageTabView>>,
     diff_tabs: HashMap<String, Entity<DiffTabView>>,
-    settings_view: Option<Entity<SettingsView>>,
+    settings_tab: Option<Entity<EditorSettingsTab>>,
     pub(super) confirm_close_tab: Option<String>,
     pub(super) hovered_tab: Option<String>,
     pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
@@ -151,7 +151,7 @@ impl EditorView {
             code_tabs: HashMap::new(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
-            settings_view: None,
+            settings_tab: None,
             confirm_close_tab: None,
             hovered_tab: None,
             tab_context_menu: None,
@@ -221,7 +221,7 @@ impl EditorView {
         }
         self.diff_tabs.retain(|id, _| open_ids.contains(id));
         if !open_ids.contains("settings") {
-            self.settings_view = None;
+            self.settings_tab = None;
         }
         if let Some(hovered) = &self.hovered_tab
             && !shown_ids.contains(hovered)
@@ -281,6 +281,7 @@ impl Render for EditorView {
             editor_origin.as_ref(),
             &self.state,
             palette,
+            window,
             cx,
         );
         let confirm_banner = self.confirm_close_tab.clone().and_then(|pending_id| {

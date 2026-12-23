@@ -12,11 +12,10 @@ use gpui::{
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
-    TabSize,
+    Rope, TabSize,
 };
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::EditorPlace;
 
 use crate::state::WorkbenchState;
 
@@ -25,6 +24,7 @@ use super::code_tab_bar::{
     render_revert_confirm_banner, render_toolbar, sync_editor_settings_and_line,
 };
 use super::code_tab_find::render_floating_find;
+use super::code_tab_place::PlaceMemory;
 use super::rail_search_model::SearchJumpTarget;
 use super::tab_strip::open_tab_for_project;
 
@@ -91,6 +91,7 @@ pub(super) struct CodeTabView {
     pub(super) find_open: bool,
     pub(super) goto_open: bool,
     pub(super) find_matches: Vec<Range<usize>>,
+    pub(super) matched_text: Rope,
     pub(super) active_match_idx: usize,
     pub(super) saved_content: String,
     pub(super) doc_base: Option<DocumentVersion>,
@@ -115,8 +116,7 @@ pub(super) struct CodeTabView {
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
     pub(super) pending_jump: Option<SearchJumpTarget>,
-    pub(super) pending_place: Option<EditorPlace>,
-    pub(super) place_task: Option<Task<()>>,
+    pub(super) place: PlaceMemory,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
     pub(super) load_task: Option<Task<()>>,
@@ -197,7 +197,6 @@ impl CodeTabView {
         });
         let cursor_sub = cx.observe(&editor, |this, editor, cx| {
             this.sync_cursor_position(&editor, cx);
-            this.record_place_soon(cx);
         });
         let find_sub =
             cx.subscribe_in(
@@ -237,7 +236,7 @@ impl CodeTabView {
             }
         });
 
-        let pending_place = state.read(cx).editor_place(&tab_id);
+        let place = PlaceMemory::of_tab(&tab_id, state.read(cx));
         let mut view = Self {
             state,
             tab_id,
@@ -252,6 +251,7 @@ impl CodeTabView {
             find_open: false,
             goto_open: false,
             find_matches: Vec::new(),
+            matched_text: Rope::new(),
             active_match_idx: 0,
             saved_content: String::new(),
             doc_base: None,
@@ -276,8 +276,7 @@ impl CodeTabView {
             editor_font_size: font_size,
             pending_editor_content: None,
             pending_jump: None,
-            pending_place,
-            place_task: None,
+            place,
             focus_find_pending: false,
             focus_goto_pending: false,
             load_task: None,
@@ -378,6 +377,9 @@ impl Render for CodeTabView {
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));
             self.apply_gutter_decorations(cx);
             self.restore_place(cx);
+            if self.find_open {
+                self.recompute_matches(cx);
+            }
         }
         if !self.loading
             && self.load_error.is_none()

@@ -7,6 +7,7 @@ pub(in crate::agent) mod attachment_names;
 mod attachments;
 mod branch_menu;
 mod branch_ops;
+mod carried_summary;
 mod citation_chips;
 mod citation_popover;
 mod context_popover;
@@ -28,6 +29,7 @@ mod project_menu;
 mod queued;
 mod render_view;
 mod state_ops;
+mod target;
 mod voice_bar;
 
 use std::rc::Rc;
@@ -40,11 +42,13 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
 use sage_git::LocalBranchList;
 
+use self::carried_summary::CarriedEditor;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
-use super::{ChatSlot, resolve_slot_chat_id};
+use self::target::{slot_project, slot_repositories};
+use super::{ChatSlot, resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::WorkbenchState;
 
 pub use self::footer::{FooterLayoutSpec, resolve_footer_layout};
 pub use self::inline_popovers::ranked_slash_entries;
@@ -52,8 +56,6 @@ pub use self::model_flyouts::composer_bar_harnesses;
 pub(in crate::agent) use self::project_menu::render_hero_project_popover;
 pub(in crate::agent) use self::voice_bar::render_scrolling_waveform;
 pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color};
-
-pub(super) const MAX_PER_CHAT_DRAFTS: usize = 16;
 
 pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
@@ -78,6 +80,7 @@ pub(in crate::agent) enum ComposerPopover {
     Slash,
     Mention,
     Citations,
+    Carried,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +91,7 @@ pub(super) enum ModelFlyout {
     Effort,
 }
 
-pub(super) struct ComposerView {
+pub(crate) struct ComposerView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
     pub(super) focus_handle: FocusHandle,
@@ -123,20 +126,20 @@ pub(super) struct ComposerView {
     pub(super) mention_loading: bool,
     pub(super) mention_task: Option<Task<()>>,
     pub(super) voice_meter_task: Option<Task<()>>,
+    carried_editor: Option<Entity<CarriedEditor>>,
     on_edit_citation: Option<EditCitationCallback>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ComposerView {
-    pub(super) fn new(
+    pub(crate) fn new(
         state: Entity<WorkbenchState>,
         slot: ChatSlot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial_key =
-            resolve_slot_chat_id(state.read(cx), slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        let initial_pid = state.read(cx).active_project.as_ref().map(|p| p.id.clone());
+        let initial_key = slot_chat_key(state.read(cx), slot);
+        let initial_pid = slot_project(state.read(cx), slot).map(|project| project.id);
         let textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
@@ -150,7 +153,7 @@ impl ComposerView {
         let new_branch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("feat/my-branch"));
         let state_sub = cx.observe(&state, |this, st, cx| {
-            let pid = st.read(cx).active_project.as_ref().map(|p| p.id.clone());
+            let pid = slot_project(st.read(cx), this.slot).map(|project| project.id);
             if this.last_observed_project_id != pid {
                 this.last_observed_project_id = pid;
                 this.mention_files.clear();
@@ -185,8 +188,7 @@ impl ComposerView {
                             .find(|p| project_matches_query(p, &needle))
                             .map(|p| p.id.clone());
                         if let Some(pid) = top_pid {
-                            this.state
-                                .update(cx, |s, cx| s.attach_active_chat_to_project(&pid, cx));
+                            this.choose_project(Some(&pid), cx);
                             this.close_popover(win, cx);
                         }
                     }
@@ -200,10 +202,7 @@ impl ComposerView {
         });
         let new_branch_sub = cx.subscribe_in(&new_branch_input, window, |this, _, ev, win, cx| {
             if matches!(ev, InputEvent::PressEnter { .. })
-                && let Some(rid) = this
-                    .state
-                    .read(cx)
-                    .repositories
+                && let Some(rid) = slot_repositories(this.state.read(cx), this.slot)
                     .roots
                     .first()
                     .map(|r| r.root_id.clone())
@@ -216,14 +215,14 @@ impl ComposerView {
                 this.persist_current_draft(cx);
                 this.sync_inline_popovers(cx);
             }
-            InputEvent::PressEnter { shift, .. } if !shift => {
+            InputEvent::PressEnter { shift, secondary } if !shift => {
                 if matches!(
                     this.active_popover,
                     Some(ComposerPopover::Slash | ComposerPopover::Mention)
                 ) {
                     this.accept_inline_selection(true, win, cx);
                 } else {
-                    this.send_or_queue(win, cx);
+                    this.send_or_queue(*secondary, win, cx);
                 }
             }
             InputEvent::Focus => {
@@ -301,6 +300,7 @@ impl ComposerView {
             mention_loading: false,
             mention_task: None,
             voice_meter_task: None,
+            carried_editor: None,
             on_edit_citation: None,
             _subscriptions: vec![
                 state_sub,
@@ -313,8 +313,17 @@ impl ComposerView {
         }
     }
 
-    pub(in crate::agent) fn textarea_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+    pub(crate) fn textarea_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
         self.textarea.focus_handle(cx)
+    }
+
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.contains_focused(window, cx)
+    }
+
+    pub(in crate::agent) fn is_focused_and_empty(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.textarea.focus_handle(cx).is_focused(window)
+            && self.textarea.read(cx).value().is_empty()
     }
 
     pub(in crate::agent) fn set_on_edit_citation(&mut self, cb: EditCitationCallback) {
@@ -356,8 +365,7 @@ impl ComposerView {
     ) {
         if text.is_empty() {
             let old_key = self.active_chat_key.clone();
-            let cur_key = resolve_slot_chat_id(self.state.read(cx), self.slot)
-                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let cur_key = slot_chat_key(self.state.read(cx), self.slot);
             self.active_chat_key = cur_key.clone();
             self.state.update(cx, |s, _| {
                 s.composer_drafts.remove(&old_key);
@@ -371,7 +379,7 @@ impl ComposerView {
         self.persist_current_draft(cx);
     }
 
-    pub(super) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.replace_draft(text, window, cx);
         self.close_popover(window, cx);
     }

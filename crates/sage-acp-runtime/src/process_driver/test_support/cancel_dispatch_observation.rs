@@ -18,7 +18,6 @@ use sage_acp_protocol::{
 #[cfg(feature = "fixture")]
 use sage_acp_store::{DatabaseAcpStore, PrepareTurnCommand, SendObservation};
 
-#[cfg(any(test, feature = "fixture"))]
 pub(crate) mod support;
 #[cfg(feature = "fixture")]
 use support::{

@@ -36,9 +36,7 @@ impl HarnessCatalogRestore for NoCatalog {
 }
 
 fn live_layout(db: &sage_db::database::Database, project_id: &str) -> ProjectLayoutRequest {
-    let snap = db
-        .bootstrap_snapshot_with_catalog(&NoCatalog, &Default::default())
-        .unwrap();
+    let snap = db.bootstrap_snapshot_with_catalog(&NoCatalog).unwrap();
     ProjectLayoutRequest {
         project_id: project_id.to_owned(),
         tabs: snap.tabs,
@@ -110,7 +108,7 @@ fn data_cleanup_purges_deleted_chats_from_chat_search_index() {
     );
 
     let outcome = db.clean_up(&project.id, CleanupScope::Archived).unwrap();
-    assert_eq!(outcome.deleted, 1);
+    assert_eq!(outcome.deleted.len(), 1);
     assert!(outcome.refusal.is_none());
 
     let remaining = db

@@ -230,14 +230,15 @@ pub(super) fn cdp_key_mapping<'a>(key: &'a str, text: Option<&'a str>) -> (&'a s
 fn finish_input(
     session: &mut ChromiumSession,
     delay_ms: u64,
-    timeout: Duration,
 ) -> Result<Option<FrameSnapshot>, CdpError> {
     if session.screencast_active && session.sandbox.is_none() {
         session.audio.title_dirty = true;
         return session.poll_screencast_frame(Duration::ZERO);
     }
-    thread::sleep(Duration::from_millis(delay_ms));
-    session.capture_frame_with_timeout(timeout).map(Some)
+    session
+        .input_frame_due
+        .get_or_insert_with(|| Instant::now() + Duration::from_millis(delay_ms));
+    Ok(None)
 }
 
 pub(super) fn dispatch_key(
@@ -260,7 +261,7 @@ pub(super) fn dispatch_key(
         session.send_cdp("Input.dispatchKeyEvent", p)?;
     }
     session.send_cdp("Input.dispatchKeyEvent", key_msg("keyUp"))?;
-    finish_input(session, 16, super::cdp_pipe::IO_TIMEOUT)
+    finish_input(session, 16)
 }
 
 pub(super) fn insert_text(
@@ -269,7 +270,7 @@ pub(super) fn insert_text(
 ) -> Result<Option<FrameSnapshot>, CdpError> {
     tracing::debug!(len = text.len(), "browser cdp Input.insertText");
     session.send_cdp("Input.insertText", json!({ "text": text }))?;
-    finish_input(session, 16, super::cdp_pipe::IO_TIMEOUT)
+    finish_input(session, 16)
 }
 
 fn cmd_err(msg: &str) -> CdpError {
@@ -335,7 +336,7 @@ impl ChromiumSession {
         if !capture {
             return Ok(None);
         }
-        finish_input(self, 40, super::cdp_pipe::INPUT_TIMEOUT)
+        finish_input(self, 40)
     }
 
     pub(super) fn build_frame_snapshot(

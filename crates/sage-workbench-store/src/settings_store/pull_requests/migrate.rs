@@ -3,9 +3,11 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
+
+use super::super::backup::{backup_once, table_sql};
 
 const LEGACY_TABLE: &str = "chat_pull_requests";
 const BACKUP_SUFFIX: &str = "pre-pull-request-links.bak";
@@ -17,30 +19,8 @@ pub(in super::super) fn backup_before_migrate(
     connection: &Connection,
     path: &Path,
 ) -> AppResult<bool> {
-    if !table_exists(connection, LEGACY_TABLE)? {
-        return Ok(true);
-    }
-    let Some(name) = path.file_name().filter(|_| path != Path::new(":memory:")) else {
-        return Ok(true);
-    };
-    let mut backup_name = name.to_os_string();
-    backup_name.push(".");
-    backup_name.push(BACKUP_SUFFIX);
-    let backup = path.with_file_name(backup_name);
-    if backup.exists() {
-        return Ok(true);
-    }
-    let Some(target) = backup.to_str() else {
-        return Ok(false);
-    };
-    match connection.execute("VACUUM INTO ?1", [target]) {
-        Ok(_) => Ok(true),
-        Err(error) => {
-            tracing::warn!(%error, "settings backup failed; pull request links not migrated");
-            let _ = std::fs::remove_file(&backup);
-            Ok(false)
-        }
-    }
+    Ok(table_sql(connection, LEGACY_TABLE)?.is_none()
+        || backup_once(connection, path, BACKUP_SUFFIX))
 }
 
 pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool) -> AppResult<()> {
@@ -81,7 +61,7 @@ pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool)
                ON chat_pull_request_links(host, repo, number);",
         )
         .db()?;
-    if legacy_backed_up && table_exists(connection, LEGACY_TABLE)? {
+    if legacy_backed_up && table_sql(connection, LEGACY_TABLE)?.is_some() {
         // Keep one row per pull request: a known state beats `unknown`, then the newest.
         connection
             .execute_batch(
@@ -109,16 +89,4 @@ pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool)
             .db()?;
     }
     Ok(())
-}
-
-fn table_exists(connection: &Connection, table: &str) -> AppResult<bool> {
-    connection
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [table],
-            |_| Ok(()),
-        )
-        .optional()
-        .db()
-        .map(|row| row.is_some())
 }

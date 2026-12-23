@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::NoResources as ForeignResources;
-use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
+use sage_acp_protocol::{
+    intent::{NormalizedPayload, ToolCategory},
+    lifecycle::ItemLifecycle,
+};
 use sage_binding_acp::{StandardAcpEvent as AdapterEvent, StandardAcpTranslator, profile_for};
 
 struct ToolCase<'a> {
@@ -544,4 +547,44 @@ fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
     )));
 
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_antigravity_edit_that_did_not_succeed_is_stored_as_failed() {
+    let profile = profile_for("antigravity").expect("antigravity profile");
+    for (status, settled) in [
+        ("completed", ItemLifecycle::Completed),
+        ("failed", ItemLifecycle::Failed),
+    ] {
+        let mut translator = StandardAcpTranslator::new(profile, "session-1").expect("translator");
+        translator.begin_prompt("prompt-1").expect("prompt");
+        let mut send = |update: Value| {
+            let frame = json!({"method":"session/update",
+                "params":{"sessionId":"session-1","update":update}});
+            translator
+                .translate_notification_value(frame, &ForeignResources)
+                .expect("translated")
+        };
+        send(
+            json!({"sessionUpdate":"tool_call","toolCallId":"edit-1","name":"edit_file",
+            "kind":"edit","title":"Edit","status":"pending","content":[
+                {"type":"diff","path":"/w/a.txt","oldText":"a","newText":"b"}]}),
+        );
+        let events = send(
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"edit-1",
+            "status":status}),
+        );
+        let edits: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AdapterEvent::Item {
+                    lifecycle,
+                    payload: NormalizedPayload::FileChangeDiff { .. },
+                    ..
+                } => Some(*lifecycle),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(edits, [settled], "{status}");
+    }
 }

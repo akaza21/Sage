@@ -12,7 +12,7 @@ pub(crate) const MAX_FORK_RELEASE_ATTEMPTS: u8 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ForkState {
     Loaded,
-    Wanted { delete: bool },
+    Wanted(RequestKind),
     Released,
 }
 
@@ -28,7 +28,20 @@ struct PendingRelease {
     id: u64,
     index: usize,
     background: bool,
-    delete: bool,
+    kind: RequestKind,
+}
+
+pub(crate) struct ForkRelease {
+    pub(crate) background: bool,
+    pub(crate) archived: bool,
+}
+
+fn first_release(delete: bool) -> RequestKind {
+    if delete {
+        RequestKind::ForkDelete
+    } else {
+        RequestKind::ForkArchive
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,13 +70,13 @@ impl ForkLedger {
             .position(|entry| entry.thread.as_str() == thread && entry.state != ForkState::Released)
     }
 
-    fn next_wanted(&self, bound: Option<&str>) -> Option<(usize, bool)> {
+    fn next_wanted(&self, bound: Option<&str>) -> Option<(usize, RequestKind)> {
         self.threads
             .iter()
             .enumerate()
             .find_map(|(index, entry)| match entry.state {
-                ForkState::Wanted { delete } if Some(entry.thread.as_str()) != bound => {
-                    Some((index, delete))
+                ForkState::Wanted(kind) if Some(entry.thread.as_str()) != bound => {
+                    Some((index, kind))
                 }
                 _ => None,
             })
@@ -95,7 +108,7 @@ impl ForkLedger {
         }
     }
 
-    fn release_failed(&mut self, index: usize, delete: bool) {
+    fn release_failed(&mut self, index: usize, kind: RequestKind) {
         let Some(entry) = self.threads.get_mut(index) else {
             return;
         };
@@ -106,7 +119,7 @@ impl ForkLedger {
         entry.state = if entry.failures >= MAX_FORK_RELEASE_ATTEMPTS {
             ForkState::Released
         } else {
-            ForkState::Wanted { delete }
+            ForkState::Wanted(kind)
         };
     }
 
@@ -115,7 +128,7 @@ impl ForkLedger {
             && pending.id == id
         {
             self.pending_release = None;
-            self.release_failed(pending.index, pending.delete);
+            self.release_failed(pending.index, pending.kind);
         }
     }
 }
@@ -163,7 +176,7 @@ impl CodexAdapter {
         let Some(index) = self.forks.position_unreleased(thread) else {
             return false;
         };
-        self.forks.threads[index].state = ForkState::Wanted { delete };
+        self.forks.threads[index].state = ForkState::Wanted(first_release(delete));
         true
     }
 
@@ -180,14 +193,7 @@ impl CodexAdapter {
         if self.forks.pending_release.is_some() || self.bound_thread_id() == Some(thread) {
             return Err(AdapterError::ForeignRequest);
         }
-        let request = self.reserve(OutgoingRequest::fork_release(id, thread, delete)?)?;
-        self.forks.pending_release = Some(PendingRelease {
-            id,
-            index,
-            background: false,
-            delete,
-        });
-        Ok(request)
+        self.request_release(id, index, first_release(delete), false)
     }
 
     pub fn defer_fork_release(&mut self, thread: &str, delete: bool) -> bool {
@@ -202,7 +208,7 @@ impl CodexAdapter {
         else {
             return false;
         };
-        entry.state = ForkState::Wanted { delete };
+        entry.state = ForkState::Wanted(first_release(delete));
         true
     }
 
@@ -219,18 +225,42 @@ impl CodexAdapter {
         if !self.has_deferred_fork_release() {
             return Err(AdapterError::ForeignRequest);
         }
-        let (index, delete) = self
+        let (index, kind) = self
             .forks
             .next_wanted(self.bound_thread_id())
             .ok_or(AdapterError::ForeignRequest)?;
+        self.request_release(id, index, kind, true)
+    }
+
+    pub(crate) fn unarchive_fork(
+        &mut self,
+        id: u64,
+        background: bool,
+    ) -> Result<OutgoingRequest, AdapterError> {
+        let index = self
+            .forks
+            .threads
+            .iter()
+            .position(|entry| entry.state == ForkState::Wanted(RequestKind::ForkUnarchive))
+            .ok_or(AdapterError::ForeignRequest)?;
+        self.request_release(id, index, RequestKind::ForkUnarchive, background)
+    }
+
+    fn request_release(
+        &mut self,
+        id: u64,
+        index: usize,
+        kind: RequestKind,
+        background: bool,
+    ) -> Result<OutgoingRequest, AdapterError> {
         let thread = self.forks.threads[index].thread.clone();
-        let request = self.reserve(OutgoingRequest::fork_release(id, thread.as_str(), delete)?)?;
+        let request = self.reserve(OutgoingRequest::fork_release(id, thread.as_str(), kind)?)?;
         self.forks.threads[index].state = ForkState::Loaded;
         self.forks.pending_release = Some(PendingRelease {
             id,
             index,
-            background: true,
-            delete,
+            background,
+            kind,
         });
         Ok(request)
     }
@@ -239,36 +269,36 @@ impl CodexAdapter {
         &mut self,
         id: u64,
         released: bool,
-    ) -> Result<bool, AdapterError> {
+    ) -> Result<ForkRelease, AdapterError> {
         let Some(PendingRelease {
             id: pending,
             index,
             background,
-            delete,
+            kind,
         }) = self.forks.pending_release
         else {
             return Err(AdapterError::ForeignRequest);
         };
-        let kind = self.pending_kind(id);
-        if pending != id
-            || !matches!(
-                kind,
-                Some(RequestKind::ForkRelease | RequestKind::ForkDelete)
-            )
-        {
+        if pending != id || self.pending_kind(id) != Some(kind) {
             return Err(AdapterError::ForeignRequest);
         }
         self.forks.pending_release = None;
-        if released {
-            if let Some(entry) = self.forks.threads.get_mut(index) {
-                entry.state = ForkState::Released;
-            }
-        } else {
-            self.forks.release_failed(index, delete);
+        let archived = released && kind == RequestKind::ForkArchive;
+        if !released {
+            self.forks.release_failed(index, kind);
+        } else if let Some(entry) = self.forks.threads.get_mut(index) {
+            entry.state = if archived {
+                ForkState::Wanted(RequestKind::ForkUnarchive)
+            } else {
+                ForkState::Released
+            };
         }
         let removed = self.take_pending(id);
-        debug_assert_eq!(removed, kind);
-        Ok(background)
+        debug_assert_eq!(removed, Some(kind));
+        Ok(ForkRelease {
+            background,
+            archived,
+        })
     }
 
     pub fn fork(&mut self, id: u64, before: Option<&str>) -> Result<OutgoingRequest, AdapterError> {

@@ -10,6 +10,10 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[[test]]
+name = "voice_worker_contracts"
+harness = false
+
 [lints]
 workspace = true
 

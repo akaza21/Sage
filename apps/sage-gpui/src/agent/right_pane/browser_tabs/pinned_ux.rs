@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, Context, Entity, Task, Window};
 use sage_workbench_store::PinnedAppScope;
 
 use crate::browser::snapshot_cache::{
@@ -134,6 +134,16 @@ impl AgentRightPane {
             && let Some(action) = self.browser_lifecycle.on_hover_leave(prev_tid)
         {
             self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+        }
+    }
+
+    pub(in crate::agent::right_pane) fn dismiss_rail_hover_once_mounted(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).hovered_rail_pinned_app.is_some() {
+            cx.defer_in(window, |this, _, cx| this.dismiss_rail_hover_prewarm(cx));
         }
     }
 

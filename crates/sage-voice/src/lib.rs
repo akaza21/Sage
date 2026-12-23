@@ -14,7 +14,9 @@ mod stabilizer;
 mod worker;
 mod worker_loader;
 
-pub use capture::{capture_stream_error, list_input_devices};
+pub use capture::{
+    CaptureFeed, OpenSoundSource, SoundSource, capture_stream_error, list_input_devices,
+};
 pub use download::{VoiceDownloadProgress, delete_all_artifacts, download_all_artifacts};
 pub use error::VoiceError;
 pub use manifest::{
@@ -41,4 +43,4 @@ pub use segmenter::{
     SpeechSegmenter, VAD_FRAME_SAMPLES,
 };
 pub use stabilizer::{LocalAgreementStabilizer, StabilizedPartial};
-pub use worker::run_stdio_worker_if_requested;
+pub use worker::{run_stdio_worker_if_requested, run_stdio_worker_with_source_if_requested};

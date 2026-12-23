@@ -57,14 +57,12 @@ struct Pending {
     host_id: u64,
     own_id: Value,
     opens: bool,
-    is_fork: bool,
 }
 
 #[derive(Default)]
 struct Lease {
     generation: u64,
     threads: Vec<String>,
-    forked_threads: Vec<String>,
     requests: Vec<Pending>,
     server_requests: Vec<Value>,
 }
@@ -195,24 +193,16 @@ impl<P: ScopePolicy> HostRouter<P> {
                     return Err(RouterError::PendingFull);
                 }
                 if let Some(thread) = self.policy.thread_released(&frame).map(str::to_owned) {
-                    let lease = self.lease_mut(slot)?;
-                    lease.threads.retain(|owned| *owned != thread);
-                    if let Some(pos) = lease.forked_threads.iter().position(|id| id == &thread) {
-                        // FF1: releasing a committed fork hands off routing ownership without
-                        // unsubscribing it in the shared app-server so the child's thread/resume
-                        // finds the freshly forked thread in memory even before rollout flush.
-                        lease.forked_threads.swap_remove(pos);
-                        return Ok(Outbound::Answer(json!({"id": own_id, "result": {}})));
-                    }
+                    self.lease_mut(slot)?
+                        .threads
+                        .retain(|owned| *owned != thread);
                 }
                 let host_id = self.take_host_id();
                 let opens = self.policy.opens_thread(&method);
-                let is_fork = self.policy.is_fork_request(&method);
                 let pending = Pending {
                     host_id,
                     own_id,
                     opens,
-                    is_fork,
                 };
                 self.lease_mut(slot)?.requests.push(pending);
                 frame["id"] = json!(host_id);
@@ -280,13 +270,6 @@ impl<P: ScopePolicy> HostRouter<P> {
         routed.deliveries.push((slot, frame));
         if let Some(thread) = opened {
             self.bind_into(routed, slot, &thread);
-            if pending.is_fork
-                && let Ok(lease) = self.lease_mut(slot)
-                && !lease.forked_threads.iter().any(|id| id == &thread)
-                && lease.forked_threads.len() < MAX_THREADS_PER_LEASE
-            {
-                lease.forked_threads.push(thread);
-            }
         }
     }
 

@@ -1,6 +1,6 @@
 use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
-    contract::{ProjectionRevision, SageProjectId, SageRootId},
+    contract::{ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
     file_diff::{DiffRef, SnapshotData, SnapshotReadError},
     scheduler::RuntimeOwner,
 };
@@ -206,51 +206,36 @@ pub fn read_file_snapshot(
     crate::read_snapshot(&connection, diff_ref, &parsed)
 }
 
-pub fn load_handoff_text_items(
+pub fn load_cut_off_turn_texts(
     database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-) -> Result<Option<Vec<(String, String)>>, StoreError> {
+    session: &SageAgentSessionId,
+    runtime_epoch: RuntimeEpoch,
+) -> Result<Vec<String>, StoreError> {
     let connection = database.connection();
-    let has_turns: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",
-            params![project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(true);
-    let carry: Option<i64> = connection
-        .query_row(
-            "SELECT json_extract(payload_json, '$.carryContext')
-             FROM session_facts
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind='sessionHarnessSwitch'
-             ORDER BY sequence DESC LIMIT 1",
-            params![project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    if has_turns || carry != Some(1) {
-        return Ok(None);
-    }
-    let mut statement = connection.prepare(concat!(
-        "SELECT i.kind, i.payload_json
-         FROM items i
-         JOIN agent_sessions s ON s.id = i.session_id
-         JOIN turns t ON t.id = i.turn_id
-         WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id<>?3
-           AND i.origin='primary' AND i.kind IN ('text','userPrompt')
-           AND i.payload_bytes <= 262144
-           AND ",
-        crate::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
-        " ORDER BY s.ordinal DESC, t.ordinal DESC, i.ordinal DESC LIMIT 24"
+    let mut statement = connection.prepare_cached(concat!(
+        "WITH latest AS (
+           SELECT t.id,t.state,t.session_id,t.runtime_epoch,s.binding_id
+           FROM agent_sessions current
+           JOIN agent_sessions s ON s.id IN (current.id,current.resumes_session_id)
+           JOIN turns t ON t.session_id=s.id AND t.delivery_state='correlated'
+           WHERE current.id=?1 AND ",
+        crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+        " ORDER BY s.ordinal DESC,t.ordinal DESC LIMIT 1)
+         SELECT i.payload_json FROM latest
+         JOIN items i ON i.session_id=latest.session_id AND i.turn_id=latest.id
+         WHERE latest.state IN ('failed','deliveryUnknown')
+           AND NOT (latest.session_id=?1 AND latest.runtime_epoch=?2)
+           AND i.origin='primary' AND i.kind='text'
+           AND i.payload_bytes<=262144
+           AND NOT (latest.binding_id='codex-app-server'
+                    AND json_extract(i.payload_json,'$.kind')='userPrompt')
+         ORDER BY i.ordinal DESC LIMIT 24"
     ))?;
     let rows = statement
-        .query_map(params![project_id, chat_id, session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
+        .query_map(
+            params![session.as_str(), runtime_epoch.get() as i64],
+            |row| row.get(0),
+        )?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(rows))
+    Ok(rows)
 }

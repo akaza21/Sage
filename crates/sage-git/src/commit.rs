@@ -5,7 +5,6 @@ use crate::{RepositoryBoundary, budget};
 use sage_workspace::Workspace;
 
 pub(crate) const MAX_GIT_COMMIT_MESSAGE_BYTES: usize = 8 * 1024;
-const MAX_GIT_IDENTITY_BYTES: usize = 512;
 const MAX_GIT_CONNECTIVITY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_GIT_REF_BYTES: usize = 4 * 1024;
 struct PreparedCommit {
@@ -71,6 +70,10 @@ pub async fn commit_staged_with_policy(
         ));
     }
     let merge_parent = crate::merge_commit::admit_merge_parent_oid(workspace).await?;
+    if merge_parent.is_none() {
+        crate::filters::refuse_staged_without_lfs(workspace).await?;
+    }
+    let identity = crate::identity::required(workspace.root()).await?;
     let prepared = prepare_index(
         workspace,
         head_ref,
@@ -79,22 +82,13 @@ pub async fn commit_staged_with_policy(
     )
     .await?;
 
-    let name = local_identity_value(workspace, "user.name").await?;
-    let email = local_identity_value(workspace, "user.email").await?;
-    let name_config = format!("user.name={name}");
-    let email_config = format!("user.email={email}");
-    let mut commit_arguments = vec![
-        "-c",
-        name_config.as_str(),
-        "-c",
-        email_config.as_str(),
-        "-c",
-        "user.useConfigOnly=true",
-        "-c",
-        "commit.gpgSign=false",
-        "commit-tree",
-        prepared.tree_oid.as_str(),
-    ];
+    let mut commit_arguments = identity
+        .iter()
+        .map(String::as_str)
+        .chain(["user.useConfigOnly=true", "commit.gpgSign=false"])
+        .flat_map(|setting| ["-c", setting])
+        .collect::<Vec<_>>();
+    commit_arguments.extend(["commit-tree", prepared.tree_oid.as_str()]);
     if let Some(parent_oid) = prepared.parent_oid.as_deref() {
         commit_arguments.extend(["-p", parent_oid]);
     }
@@ -269,38 +263,6 @@ pub fn normalize_message(message: &str) -> AppResult<String> {
         )));
     }
     Ok(normalized.into())
-}
-
-async fn local_identity_value(workspace: &Workspace, key: &str) -> AppResult<String> {
-    let output = crate::workspace::run_git(
-        workspace,
-        &["config", "--local", "--no-includes", "--get", key],
-        MAX_GIT_IDENTITY_BYTES + 2,
-    )
-    .await?;
-    if output.exit_code() == Some(1) {
-        return Err(AppError::InvalidRequest(format!(
-            "Git commit requires repository-local {key}"
-        )));
-    }
-    crate::ensure_success(&output)?;
-    if output.stdout_truncated {
-        return Err(AppError::InvalidRequest(format!(
-            "repository-local {key} exceeds its bounded contract"
-        )));
-    }
-    let value = std::str::from_utf8(&output.stdout)
-        .map_err(|_| AppError::InvalidRequest(format!("repository-local {key} is not UTF-8")))?
-        .trim_end_matches(['\r', '\n']);
-    if value.is_empty()
-        || value.len() > MAX_GIT_IDENTITY_BYTES
-        || value.chars().any(char::is_control)
-    {
-        return Err(AppError::InvalidRequest(format!(
-            "repository-local {key} is not a valid bounded identity"
-        )));
-    }
-    Ok(value.into())
 }
 
 async fn reject_unfinished_history(workspace: &Workspace) -> AppResult<()> {

@@ -124,6 +124,14 @@ fn insert_in(
 }
 
 pub fn create(database: &Database, chat: &str) -> AppResult<()> {
+    create_chat(database, chat, true)
+}
+
+pub fn create_in_background(database: &Database, chat: &str) -> AppResult<()> {
+    create_chat(database, chat, false)
+}
+
+fn create_chat(database: &Database, chat: &str, activate: bool) -> AppResult<()> {
     if !Uuid::parse_str(chat).is_ok_and(|uuid| uuid.to_string() == chat) {
         return Err(AppError::InvalidRequest(
             "Chat identity must be a canonical UUID".into(),
@@ -134,7 +142,16 @@ pub fn create(database: &Database, chat: &str) -> AppResult<()> {
     let result = (|| {
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
+        let previous = sage_acp_store::active_project_in(&transaction)?;
         insert_in(&transaction, &project, &folder, Some(chat))?;
+        if !activate {
+            transaction
+                .execute(
+                    "UPDATE app_state SET active_project_id=?1 WHERE singleton=1",
+                    [previous],
+                )
+                .db()?;
+        }
         transaction.commit().db()
     })();
     drop(storage);
@@ -352,11 +369,14 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                 } else {
                     vec![]
                 },
-                rail_chats_truncated: false,
                 rail_archived: if attached {
                     vec![]
                 } else {
-                    vec![sage_domain::chat::ArchivedChatSummary { id: chat_id, title }]
+                    vec![sage_domain::chat::ArchivedChatSummary {
+                        id: chat_id,
+                        title,
+                        other_chats: 0,
+                    }]
                 },
             })
         })

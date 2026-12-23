@@ -50,7 +50,7 @@ pub(super) fn build_summary(
     }
     let shown = match category {
         ToolCategory::SwitchMode => with_plan_text(label, spec.plan_text.as_deref()),
-        ToolCategory::Edit | ToolCategory::Delete => {
+        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete => {
             pending_file_action(label).unwrap_or_else(|| label.to_owned())
         }
         _ => label.to_owned(),
