@@ -2,6 +2,7 @@ use std::{
     path::Path,
     process::{ExitStatus, Stdio},
     sync::Arc,
+    time::Instant,
 };
 
 use sage_core::error::{AppError, AppResult, GitCredentialHelperFailure};
@@ -251,6 +252,7 @@ async fn read_host_config(
         cmd.current_dir(p);
     }
     let mut child = sage_process::spawn::spawn_suspended_tokio(&mut cmd).map_err(|_| err)?;
+    let started = Instant::now();
     let Ok(tree) = ProcessTree::contain(&child) else {
         let _ = child.start_kill();
         return Err(err);
@@ -282,6 +284,8 @@ async fn read_host_config(
         let _ = (tree.terminate(), child.start_kill());
     }
     tree.close();
+    let shown = [&["config", "--list", "-z"], scope].concat();
+    crate::command_log::record(&shown, started.elapsed());
     let (st, out, e) = done?;
     if !out.truncated && st.success() {
         Ok(out.bytes)

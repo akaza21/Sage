@@ -146,3 +146,32 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
         .contains("supported: manager")
     );
 }
+
+#[tokio::test]
+async fn the_command_log_hides_what_signs_in_to_a_remote() {
+    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-git-command-log");
+    sage_test_support::factories::init_fixture_git_repo(dir.path());
+    let lines = sage_git::command_log::subscribe();
+    for (args, shown) in [
+        (
+            &["-c", "http.extraHeader=X-Key: hush", "status", "a b"][..],
+            r#"> git status "a b" ["#,
+        ),
+        (
+            &["ls-remote", "http://me:hush@127.0.0.1:1/r?access=hush"],
+            "> git ls-remote http://<redacted>@127.0.0.1:1/r?<redacted> [",
+        ),
+        (
+            &["config", "--get", "http.extraHeader", "Private-Token: hush"],
+            r#"> git config --get http.extraHeader Private-Token:<redacted> ["#,
+        ),
+    ] {
+        let _ = sage_git::run_git(dir.path(), args, 1024).await;
+        let logged = lines.borrow().iter().cloned().collect::<Vec<_>>();
+        assert!(
+            logged.iter().any(|line| line.starts_with(shown)),
+            "{logged:#?}"
+        );
+        assert!(!logged.iter().any(|line| line.contains("hush")));
+    }
+}
