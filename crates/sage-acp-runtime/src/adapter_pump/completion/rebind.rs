@@ -52,6 +52,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         next_synthetic_item: self.next_synthetic_item,
                         idle_decoder: self.idle_decoder,
                         turn_started: self.turn_started,
+                        started_child_turns: self.started_child_turns,
                     },
                     AdapterPumpError::Journal(error),
                 )));

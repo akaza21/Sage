@@ -127,6 +127,7 @@ impl WorkbenchState {
         let _ = self.runtime.settings().clear_chat_draft_access(chat_id);
         let hid = sel.harness_id.clone();
         self.insert_chat_selection(chat_id.to_owned(), sel.clone());
+        self.access_step_downs.remove(chat_id);
         if self.active_chat_id.as_deref() == Some(chat_id) {
             self.selected_harness_id = sel.harness_id;
             self.selected_model_id = sel.model_id;
@@ -399,6 +400,7 @@ impl WorkbenchState {
         }
         if let Some(sel) = selection {
             self.insert_chat_selection(new_cid.clone(), sel);
+            self.carry_access_step_down(old_cid, &new_cid);
             self.sync_active_selection_fields();
         }
         if let Some(priv_pid) = old_private_pid {

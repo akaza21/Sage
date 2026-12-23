@@ -335,7 +335,7 @@ impl Render for ComposerView {
         let access_notice = self
             .access_change_notice
             .clone()
-            .filter(|notice| s.is_access_stepped_down(&chat_key, notice));
+            .filter(|notice| s.is_access_stepped_down(&chat_key, self.plan_mode, notice));
         let target_gone = s.new_thread_target_gone().filter(|_| starts_thread);
 
         v_flex()

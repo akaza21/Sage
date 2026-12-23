@@ -30,6 +30,7 @@ impl WorkbenchState {
                 self.apply_new_chat_defaults_to_chat(&chat, cx);
             } else {
                 self.chat_selections.remove(&key);
+                self.access_step_downs.remove(&key);
                 self.apply_default_agent_to_active_untouched_draft();
             }
         } else if keeps_unsaved {

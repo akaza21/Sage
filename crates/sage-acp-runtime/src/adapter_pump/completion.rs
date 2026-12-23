@@ -1,14 +1,19 @@
+use std::collections::HashSet;
+
 use sage_acp_core::{
     AdapterEvent, AdapterRuntimeError, EgressTransport, Frame, HarnessAdapter,
     IncrementalFrameDecoder, ResourceMapper,
 };
-use sage_acp_protocol::{intent::session_event::PendingSessionEvents, lifecycle::TurnState};
+use sage_acp_protocol::{
+    intent::{ExternalId, session_event::PendingSessionEvents},
+    lifecycle::TurnState,
+};
 use sage_acp_store::AdapterTurnCursor;
 
 use crate::TurnNotice;
 
 use super::{
-    AdapterPump, CompletedPumpParts, PumpHandoff, SessionPumpIntent,
+    AdapterPump, CompletedPumpParts, PumpHandoff, STARTED_CHILD_TURNS, SessionPumpIntent,
     batch_journal::AdapterBatchJournal,
     error::{AdapterPumpError, NonfatalRefusal},
     events::{DurableAdapterEvent, TurnScope},
@@ -128,6 +133,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                     payload,
                                 } => {
                                     let measured = super::payload::payload_measure(&payload)?;
+                                    let notice = self.child_item_notice(&child_turn_id);
                                     let scope = TurnScope {
                                         project_id: self.session_intent.project_id.clone(),
                                         chat_id: self.session_intent.chat_id.clone(),
@@ -155,7 +161,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                         )
                                         .await
                                         .map_err(AdapterPumpError::Journal)?;
-                                    self.publish_child_epoch(&receipt, TurnNotice::None);
+                                    self.publish_child_epoch(&receipt, notice);
                                 }
                                 AdapterEvent::ChildTurnStatus {
                                     child_thread_id,
@@ -276,6 +282,17 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         Ok(())
     }
 
+    fn child_item_notice(&mut self, child_turn: &ExternalId) -> TurnNotice {
+        if self.started_child_turns.contains(child_turn) {
+            return TurnNotice::None;
+        }
+        if self.started_child_turns.len() == STARTED_CHILD_TURNS {
+            self.started_child_turns.clear();
+        }
+        self.started_child_turns.insert(child_turn.clone());
+        TurnNotice::Possible
+    }
+
     fn publish_child_epoch(&self, receipt: &super::JournalReceipt, turn_notice: TurnNotice) {
         let Some(child_projection_epoch) = receipt.child_projection_epoch else {
             return;
@@ -391,6 +408,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             next_synthetic_item: self.next_synthetic_item,
             idle_decoder: self.decoder,
             turn_started: self.next_turn_started,
+            started_child_turns: HashSet::new(),
         })
     }
 }

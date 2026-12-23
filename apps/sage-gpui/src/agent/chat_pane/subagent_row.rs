@@ -80,19 +80,19 @@ pub(crate) fn render_subagent_status_chip(
                 None,
                 false,
             ),
-            SubagentUiState::Cancelled | SubagentUiState::TimedOut | SubagentUiState::Unknown => (
-                ui_state.label().to_owned(),
-                palette.text_muted,
-                palette.fill_soft,
-                None,
-                false,
-            ),
             SubagentUiState::Orphaned => (
                 ui_state.label().to_owned(),
                 palette.text_dim,
                 palette.fill_soft,
                 None,
                 true,
+            ),
+            _ => (
+                ui_state.label().to_owned(),
+                palette.text_muted,
+                palette.fill_soft,
+                None,
+                false,
             ),
         }
     };

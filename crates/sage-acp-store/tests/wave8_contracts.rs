@@ -270,7 +270,7 @@ fn a_child_that_outlives_its_turn_counts_as_work_until_it_ends() {
         tx.commit().unwrap();
     };
     assert_eq!(shown(true), "running");
-    assert_eq!(shown(false), "unknown");
+    assert_eq!(shown(false), "interrupted");
     assert!(!works(), "it has been silent for years");
 
     report(&child_turn, TurnState::Completed, now);
@@ -288,7 +288,7 @@ fn a_child_that_outlives_its_turn_counts_as_work_until_it_ends() {
         )
         .unwrap();
     assert!(!works());
-    assert_eq!(shown(true), "unknown", "its agent has died");
+    assert_eq!(shown(true), "interrupted", "its agent has died");
 
     assert_eq!(
         child_thread_parent_id(

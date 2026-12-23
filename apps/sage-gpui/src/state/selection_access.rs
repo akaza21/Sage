@@ -137,10 +137,17 @@ impl WorkbenchState {
         (next.resolved_mode, next.notice)
     }
 
-    pub(crate) fn is_access_stepped_down(&self, chat_key: &str, notice: &str) -> bool {
-        self.access_step_downs
-            .get(chat_key)
-            .is_some_and(|step| step.notice == notice)
+    pub(super) fn carry_access_step_down(&mut self, from: &str, to: &str) {
+        if let Some(step) = self.access_step_downs.remove(from) {
+            self.access_step_downs.insert(to.to_owned(), step);
+        }
+    }
+
+    pub fn is_access_stepped_down(&self, chat_key: &str, plan_mode: bool, notice: &str) -> bool {
+        self.access_step_downs.get(chat_key).is_some_and(|step| {
+            step.notice == notice
+                && self.effective_access_mode_for(chat_key, plan_mode) == step.used
+        })
     }
 
     pub(super) fn persisted_access_mode_for(

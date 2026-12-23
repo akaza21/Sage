@@ -69,8 +69,8 @@ pub fn transcript_subagents<'a>(
                             .as_ref()
                             .is_none_or(|id| seen.insert(id.clone()))
                             .then(|| TranscriptSubagent {
+                                state: SubagentUiState::of_sage_run_call(child.as_deref(), item),
                                 child_thread_id: child,
-                                state: SubagentUiState::Unknown,
                                 origin: SubagentOrigin::SageRun,
                                 ..TranscriptSubagent::from_item(item, label.as_str())
                             })

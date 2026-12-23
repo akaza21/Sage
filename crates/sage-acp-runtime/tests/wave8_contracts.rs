@@ -888,7 +888,7 @@ impl NotificationSink for AnotherProjectOpen {
 }
 
 #[tokio::test]
-async fn a_subagent_ending_after_its_parent_is_told_to_a_project_that_is_not_open() {
+async fn a_subagent_working_after_its_parent_is_told_to_a_project_that_is_not_open() {
     let (db, intent, owner, _) = setup_running_turn();
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db));
     let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
@@ -906,6 +906,18 @@ async fn a_subagent_ending_after_its_parent_is_told_to_a_project_that_is_not_ope
     }
     assert_eq!(sink.0.lock().unwrap().len(), 1, "the parent ended");
     let mut idle = pump.try_into_completed_parts().map_err(|f| f.1).unwrap();
+    for text in ["Looking", "Still looking"] {
+        let said = json!({"type":"assistant","parent_tool_use_id":"one","uuid":text,
+            "message":{"id":text,"content":[{"type":"text","text":text}]}});
+        idle.accept_idle_stdout_chunk(format!("{said}\n").as_bytes(), now, &mut Written::default())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        sink.0.lock().unwrap().len(),
+        2,
+        "its first words show it works"
+    );
     let finished = json!({"type":"system","subtype":"task_notification","task_id":"agent-one",
         "tool_use_id":"one","status":"completed","summary":"Looked"});
     idle.accept_idle_stdout_chunk(
@@ -916,7 +928,7 @@ async fn a_subagent_ending_after_its_parent_is_told_to_a_project_that_is_not_ope
     .await
     .unwrap();
     let notices = sink.0.lock().unwrap().clone();
-    assert!(notices.len() > 1 && notices[1..].iter().all(|child| *child > 0));
+    assert!(notices.len() > 2 && notices[1..].iter().all(|child| *child > 0));
 
     drop(idle);
     handle.shutdown();
