@@ -38,6 +38,46 @@ fn renames_one_regular_file_without_changing_content() {
     }));
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
+fn moves_a_file_to_another_folder_and_never_onto_another_file() {
+    let fixture = Fixture::new();
+    let text = |path: &str| fs::read_to_string(fixture.root.join(path)).unwrap();
+    fs::write(fixture.root.join("old.rs"), "top\n").unwrap();
+    fs::create_dir_all(fixture.root.join("lib/deep")).unwrap();
+    let folder = |path: &str| sage_domain::resource::ResourceRef {
+        root_id: "root".into(),
+        relative_path: path.into(),
+    };
+    let source = fixture.workspace.resource("src/old.rs").unwrap();
+
+    assert!(fixture.workspace.move_file(&source, &folder("")).is_err());
+    assert!(
+        fixture
+            .workspace
+            .move_file(&source, &folder("src"))
+            .is_err()
+    );
+    assert!(
+        fixture
+            .workspace
+            .move_file(&folder("src"), &folder("lib"))
+            .is_err()
+    );
+    assert_eq!(
+        (text("src/old.rs"), text("old.rs")),
+        ("preserve\n".into(), "top\n".into())
+    );
+
+    let moved = fixture
+        .workspace
+        .move_file(&source, &folder("lib/deep"))
+        .unwrap();
+    assert_eq!(moved.relative_path, "lib/deep/old.rs");
+    assert!(!fixture.root.join("src/old.rs").exists());
+    assert_eq!(text("lib/deep/old.rs"), "preserve\n");
+}
+
 #[test]
 fn collision_fails_without_overwriting_either_file() {
     let fixture = Fixture::new();

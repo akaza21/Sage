@@ -1,4 +1,7 @@
 pub mod batch;
+mod block_patch;
+mod block_undo;
+pub mod blocks;
 pub mod branch_create;
 pub mod branch_diff;
 mod branch_diff_parse;
@@ -7,17 +10,21 @@ pub mod budget;
 pub mod change_stamp;
 pub mod checkout;
 mod cli;
+pub mod command_log;
 pub mod commit;
+pub mod commit_graph;
 #[cfg(test)]
 mod config_refusal_tests;
 pub mod conflict;
 pub mod diff;
 mod diff_parse;
 pub mod discovery;
+pub mod file_history;
 mod filters;
 mod history;
 mod identity;
 mod in_progress;
+pub mod last_commit;
 #[cfg(test)]
 mod leftover_lock_tests;
 mod merge_commit;
@@ -32,19 +39,24 @@ mod remotes;
 pub mod revert;
 pub mod sequence_abort;
 mod sequence_continue;
+pub mod stash;
 mod status;
 mod status_cache;
 pub mod summary;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixture;
 mod workspace;
+pub mod worktrees;
 
 pub use crate::branch_diff::{
     BranchDiffGap, BranchDiffResolution, BranchDiffTarget, MAX_BRANCH_DIFF_FILES_PER_ROOT,
     MAX_BRANCH_DIFF_ROOTS, MultiRepoBranchDiff, RootBranchDiff, multi_repo_branch_diff,
     root_branch_diff,
 };
-pub use crate::branches::{LocalBranchList, list_local_branches};
+pub use crate::branches::{
+    BranchDetail, LocalBranchList, delete_merged_branch, list_branches_by_last_commit,
+    list_local_branches,
+};
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;
 pub(crate) use crate::cli::{

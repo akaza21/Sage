@@ -19,13 +19,7 @@ pub mod types;
 pub use contained_file::handle_contract_relative;
 pub use control::SearchControl;
 pub use path_filter::search_globs;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceSearchHit {
-    pub resource: sage_domain::resource::ResourceRef,
-    pub line_number: usize,
-    pub preview: String,
-}
+pub use types::WorkspaceSearchMatch;
 
 /// The Search panel's matching flags and path filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,6 +33,23 @@ pub struct WorkspaceSearchOptions {
     /// Also search what `files.exclude`, `.gitignore`, `.ignore` and Git's
     /// exclude files exclude ("Use exclude settings and ignore files" off).
     pub include_ignored: bool,
+    pub rules: SearchRules,
+}
+
+/// What the saved settings leave out of a search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchRules {
+    pub use_ignore_files: bool,
+    pub files_exclude: Vec<String>,
+}
+
+impl Default for SearchRules {
+    fn default() -> Self {
+        Self {
+            use_ignore_files: true,
+            files_exclude: crate::path_glob::default_files_exclude(),
+        }
+    }
 }
 
 /// Bounded interactive wall-clock cap for in-process editor search.
@@ -59,8 +70,8 @@ pub(crate) fn interactive_engine(control: &SearchControl) -> engine::SearchEngin
     engine
 }
 
-/// Multi-root search backed by the parallel prefetched `SearchEngine`: one hit
-/// per matching line, at most `types::MAX_SEARCH_RESULTS` matches, and
+/// Multi-root search backed by the parallel prefetched `SearchEngine`: every
+/// match, at most `types::MAX_SEARCH_RESULTS`, and
 /// `truncated` when a limit stopped it. `control` reports the live match count
 /// and cancels; a cancelled search returns `AppError::TaskInterrupted`.
 pub fn search_workspaces(
@@ -69,7 +80,7 @@ pub fn search_workspaces(
     query: &str,
     options: &WorkspaceSearchOptions,
     control: &SearchControl,
-) -> sage_core::error::AppResult<(Vec<WorkspaceSearchHit>, bool)> {
+) -> sage_core::error::AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
     let engine = interactive_engine(control);
     search_workspaces_with(project_id, workspaces, query, options, &engine)
 }
@@ -80,7 +91,7 @@ pub(crate) fn search_workspaces_with(
     query: &str,
     options: &WorkspaceSearchOptions,
     engine: &engine::SearchEngine,
-) -> sage_core::error::AppResult<(Vec<WorkspaceSearchHit>, bool)> {
+) -> sage_core::error::AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok((Vec::new(), false));
@@ -97,8 +108,12 @@ pub(crate) fn search_workspaces_with(
         use_regex: options.use_regex,
         include_patterns: options.include_patterns.clone(),
         exclude_patterns: options.exclude_patterns.clone(),
-        use_ignore_files: !options.include_ignored,
-        files_exclude: options.include_ignored.then(Vec::new),
+        use_ignore_files: options.rules.use_ignore_files && !options.include_ignored,
+        files_exclude: Some(if options.include_ignored {
+            Vec::new()
+        } else {
+            options.rules.files_exclude.clone()
+        }),
     };
     let roots = workspaces
         .into_iter()
@@ -124,17 +139,7 @@ pub(crate) fn search_workspaces_with(
             "workspace search was cancelled".into(),
         ));
     }
-    let mut hits: Vec<WorkspaceSearchHit> = response
-        .matches
-        .into_iter()
-        .map(|found| WorkspaceSearchHit {
-            resource: found.resource,
-            line_number: found.line_number as usize,
-            preview: found.preview,
-        })
-        .collect();
-    hits.dedup_by(|b, a| a.line_number == b.line_number && a.resource == b.resource);
-    Ok((hits, response.truncated))
+    Ok((response.matches, response.truncated))
 }
 
 /// Test-only requests, for this crate's tests and the app's search command

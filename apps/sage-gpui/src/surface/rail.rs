@@ -17,6 +17,7 @@ use super::quota_ring::{
 };
 use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
 use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
+use crate::shell::{OpenSettings, with_keys};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
@@ -243,7 +244,7 @@ impl SurfaceView {
                     "surface-rail-settings",
                     Icon::new(IconName::Settings),
                     "Settings",
-                    crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)"),
+                    with_keys("Settings", &OpenSettings, cx),
                     current == SurfacePage::Settings,
                     open,
                     palette,

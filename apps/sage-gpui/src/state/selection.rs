@@ -286,7 +286,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         if let Some(notice) = self.select_harness_for_chat_with_notice(chat_key, harness_id, cx) {
-            self.access_notice = Some(self.next_toast_id);
+            self.access_memory.notice = Some(self.next_toast_id);
             self.push_toast(notice, false);
             cx.notify();
         }
@@ -302,7 +302,7 @@ impl WorkbenchState {
     ) -> Option<String> {
         let prev_sel = self.selection_for_chat(chat_key);
         let same_harness = prev_sel.harness_id.as_deref() == Some(harness_id.as_str());
-        if !same_harness && let Some(outdated) = self.access_notice.take() {
+        if !same_harness && let Some(outdated) = self.access_memory.notice.take() {
             self.dismiss_toast(outdated, cx);
         }
         let cached_default =

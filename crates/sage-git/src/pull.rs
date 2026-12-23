@@ -34,7 +34,7 @@ async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<String> {
     let status = crate::status(workspace).await?;
     if status.truncated || !status.changes.is_empty() {
         return Err(AppError::InvalidRequest(
-            "Git pull requires no local changes and a complete repository projection".into(),
+            "Commit or stash your changes first, then pull again".into(),
         ));
     }
     let branch = branches::named_branch(status.branch.as_deref())

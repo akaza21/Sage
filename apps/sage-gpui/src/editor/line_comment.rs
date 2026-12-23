@@ -1,0 +1,149 @@
+//! The place of an open line comment. It follows its code when the file changes.
+
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+use sage_domain::editor::{DiffLine, FileDiff};
+use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
+
+use super::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
+
+const LINES_AROUND: usize = 2;
+const FOLLOW_TIME_LIMIT: Duration = Duration::from_millis(20);
+
+fn number_on(side: DiffSide, line: &DiffLine) -> Option<u32> {
+    match side {
+        DiffSide::Old => line.old_line,
+        DiffSide::New => line.new_line,
+    }
+}
+
+fn lines_of(side: DiffSide, diff: &FileDiff) -> Vec<&DiffLine> {
+    let lines = diff.hunks.iter().flat_map(|hunk| &hunk.lines);
+    lines
+        .filter(|line| number_on(side, line).is_some())
+        .collect()
+}
+
+fn has_lines(diff: &FileDiff) -> bool {
+    !diff.binary && !diff.hunks.is_empty()
+}
+
+pub(crate) struct LineComment {
+    pub(crate) row: usize,
+    pub(crate) line: u32,
+    lines_changed: bool,
+    side: DiffSide,
+    code: String,
+    seen: String,
+    last_diff: Option<FileDiff>,
+    followed: bool,
+}
+
+impl LineComment {
+    pub(crate) fn at_row(prepared: &PreparedDiff, row: usize) -> Option<Self> {
+        let (side, line) = prepared.rows.get(row)?.comment_target()?;
+        let first = row.saturating_sub(LINES_AROUND);
+        let mut seen = String::new();
+        for (ix, shown) in prepared.rows.iter().enumerate().skip(first) {
+            if ix > row + LINES_AROUND {
+                break;
+            }
+            let mark = if ix == row { '>' } else { ' ' };
+            for (sign, text) in shown.signed_lines() {
+                let _ = writeln!(seen, "{mark} {sign}{text}");
+            }
+        }
+        Some(Self {
+            row,
+            line,
+            lines_changed: false,
+            side,
+            code: prepared.row_raw_text(row)?,
+            seen,
+            last_diff: None,
+            followed: false,
+        })
+    }
+
+    /// Finds the commented line of `old` in `new`. A line that is gone leaves the comment where
+    /// it stood.
+    pub(crate) fn follow(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
+        let old = old.filter(has_lines).or_else(|| self.last_diff.take());
+        let Some(old) = old else {
+            return;
+        };
+        let after = new.filter(|diff| has_lines(diff));
+        let after = after.map(|diff| lines_of(self.side, diff));
+        let Some(after) = after.filter(|lines| !lines.is_empty()) else {
+            self.last_diff = Some(old);
+            return;
+        };
+        let before = lines_of(self.side, &old);
+        let at = |line: &&DiffLine| number_on(self.side, line) == Some(self.line);
+        let Some(index) = before.iter().position(at) else {
+            return;
+        };
+        let texts_before: Vec<_> = before.iter().map(|line| line.text.as_str()).collect();
+        let texts_after: Vec<_> = after.iter().map(|line| line.text.as_str()).collect();
+        let steps = capture_diff_slices_deadline(
+            Algorithm::Myers,
+            &texts_before,
+            &texts_after,
+            Some(Instant::now() + FOLLOW_TIME_LIMIT),
+        );
+        let step = steps.iter().find(|step| step.old_range().contains(&index));
+        let is_kept = matches!(step, Some(DiffOp::Equal { .. }));
+        let next = step.map_or(index, |step| {
+            let (old, new) = (step.old_range(), step.new_range());
+            new.start + (index - old.start).min(new.len().saturating_sub(1))
+        });
+        let line = after[next.min(after.len() - 1)];
+        if let Some(new_line) = line.new_line {
+            (self.side, self.line) = (DiffSide::New, new_line);
+        } else {
+            self.line = line.old_line.unwrap_or(self.line);
+        }
+        self.lines_changed = line.text != self.code || is_kept == self.lines_changed;
+        self.followed = true;
+    }
+
+    /// Puts the comment on the row that shows its line. Returns the row it left when it followed
+    /// a change of the file.
+    pub(crate) fn place(&mut self, prepared: &PreparedDiff) -> Option<usize> {
+        let left = self.row;
+        let on_line = |row: &PreparedDiffRow| row.line_on(self.side) == Some(self.line);
+        self.row = prepared
+            .rows
+            .iter()
+            .position(on_line)
+            .unwrap_or_else(|| left.min(prepared.rows.len().saturating_sub(1)));
+        std::mem::take(&mut self.followed).then_some(left)
+    }
+
+    pub(crate) fn hidden_in(&self, prepared: &PreparedDiff) -> Option<u32> {
+        prepared.rows.iter().find_map(|row| match row {
+            PreparedDiffRow::Fold { first_line, hidden }
+                if (*first_line..)
+                    .zip(0..*hidden)
+                    .any(|(line, _)| line == self.line) =>
+            {
+                Some(*first_line)
+            }
+            _ => None,
+        })
+    }
+
+    pub(crate) fn lines_changed(&self) -> bool {
+        self.lines_changed || self.last_diff.is_some()
+    }
+
+    /// The text to send, with the lines the person saw when these are no longer there.
+    pub(crate) fn message(&self, body: &str) -> String {
+        if !self.lines_changed() || body.trim().is_empty() {
+            return body.to_owned();
+        }
+        let seen = &self.seen;
+        format!("The lines changed while this comment was written. It is about:\n{seen}\n{body}")
+    }
+}

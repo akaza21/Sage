@@ -7,6 +7,7 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{default_selection_for_item, latest_pending_permission_item};
+use crate::agent::ChatSlot;
 use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
 use crate::state::LoadedChat;
 
@@ -46,6 +47,7 @@ impl ChatPane {
                 return;
             }
             let own_field_is_empty = self.own_field_is_empty(window, cx);
+            let may_take_keyboard = self.slot != ChatSlot::Editor || self.has_keyboard(window, cx);
             self.last_approval_request_id = pending_approval_id;
             self.approval_focus = cx.focus_handle();
             self.answering.selected = pending_info.map_or(0, |(_, idx)| idx);
@@ -54,7 +56,11 @@ impl ChatPane {
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));
             self.sync_question_inputs(chat_id, window, cx);
-            if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
+            if has_new
+                && may_take_keyboard
+                && self.state.read(cx).overlay.is_none()
+                && self.question_inputs.is_empty()
+            {
                 cx.defer_in(window, move |pane, window, cx| {
                     let writing =
                         in_a_field(window) || pane.composer.read(cx).is_dictating_slot(cx);
@@ -64,6 +70,15 @@ impl ChatPane {
                 });
             }
         }
+    }
+
+    pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let composer = self.composer.read(cx).textarea_focus_handle(cx);
+        let inputs = std::iter::once(&self.approval_input).chain(self.question_inputs.values());
+        inputs
+            .map(|input| input.focus_handle(cx))
+            .chain([composer, self.approval_focus.clone()])
+            .any(|focus| focus.contains_focused(window, cx))
     }
 
     fn own_field_is_empty(&self, window: &Window, cx: &App) -> bool {

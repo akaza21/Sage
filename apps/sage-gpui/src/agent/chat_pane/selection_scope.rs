@@ -33,6 +33,7 @@ use super::annotations::marks::occurrence_index_for_range;
 pub enum ChatScopeSlot {
     Primary,
     Secondary,
+    Editor,
     Subagent,
 }
 
@@ -40,6 +41,7 @@ impl ChatScopeSlot {
     pub fn from_tag(tag: &str) -> Self {
         match tag {
             "secondary" => Self::Secondary,
+            "editor" => Self::Editor,
             "subagent" => Self::Subagent,
             _ => Self::Primary,
         }

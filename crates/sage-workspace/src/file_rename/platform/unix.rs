@@ -148,23 +148,31 @@ fn stat_at(parent: &File, name: &CString) -> std::io::Result<libc::stat> {
     Ok(stat)
 }
 
-fn rename_without_replacing(parent: &File, source: &CString, target: &CString) -> AppResult<()> {
-    let fd = parent.as_raw_fd();
-    // SAFETY: both names are NUL-terminated and both refer to the held parent.
+fn rename_without_replacing(from: (&File, &CString), to: (&File, &CString)) -> AppResult<()> {
+    let (from_fd, source) = (from.0.as_raw_fd(), from.1);
+    let (to_fd, target) = (to.0.as_raw_fd(), to.1);
+    // SAFETY: both names are NUL-terminated and each refers to its held parent.
     #[cfg(target_os = "linux")]
     let renamed = unsafe {
         libc::renameat2(
-            fd,
+            from_fd,
             source.as_ptr(),
-            fd,
+            to_fd,
             target.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
     };
     // SAFETY: as above.
     #[cfg(target_os = "macos")]
-    let renamed =
-        unsafe { libc::renameatx_np(fd, source.as_ptr(), fd, target.as_ptr(), libc::RENAME_EXCL) };
+    let renamed = unsafe {
+        libc::renameatx_np(
+            from_fd,
+            source.as_ptr(),
+            to_fd,
+            target.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
     if renamed == 0 {
         return Ok(());
     }
@@ -230,7 +238,7 @@ fn case_insensitive(_parent: &File) -> bool {
 
 fn rename_once(parent: &File, from: &CString, to: &CString, mode: RenameMode) -> AppResult<()> {
     if mode == RenameMode::NoReplace {
-        return rename_without_replacing(parent, from, to);
+        return rename_without_replacing((parent, from), (parent, to));
     }
     let fd = parent.as_raw_fd();
     // SAFETY: both names are NUL-terminated and both refer to the held parent.
@@ -361,6 +369,40 @@ where
         listing,
         target_identity_confirmed,
     })
+}
+
+pub(in crate::file_rename) fn move_file_noreplace(
+    from: ParentAuthority<'_>,
+    to: ParentAuthority<'_>,
+    name: &str,
+) -> AppResult<()> {
+    let name = c_name(name)?;
+    let (from, to) = (open_parent(from)?, open_parent(to)?);
+    let (Some(from), Some(to)) = (from.last(), to.last()) else {
+        return Err(AppError::InvalidRequest(
+            "file move folders are unavailable".into(),
+        ));
+    };
+    let held = open_source(from, &name)?;
+    let source = root_identity_metadata(&held.metadata()?)?;
+    match stat_at(to, &name) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
+    }
+    rename_without_replacing((from, &name), (to, &name))?;
+    if !file_identity_at(to, &name).is_ok_and(|moved| moved == source) {
+        let _ = rename_without_replacing((to, &name), (from, &name));
+        return Err(AppError::InvalidRequest(
+            "the file was replaced while it was being moved".into(),
+        ));
+    }
+    for folder in [to, from] {
+        if let Err(error) = folder.sync_all() {
+            tracing::warn!(%error, "a moved file could not be confirmed on disk");
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::file_rename) fn observe_recovery<L>(

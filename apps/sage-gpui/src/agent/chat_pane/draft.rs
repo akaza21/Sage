@@ -14,7 +14,7 @@ use super::pane_ops;
 use super::pinned_request::render_pinned_request;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
-use crate::platform::MOD_KEY;
+use crate::shell::{OpenCommandPalette, ToggleWindowMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
@@ -48,7 +48,7 @@ pub(super) struct ChatPaneRenderSnapshot<'a> {
     pub return_pill: Option<ReferencedThreadReturn>,
     pub harness_brand: Option<HarnessBrand>,
     pub active_pid: Option<String>,
-    pub hdr: AnyElement,
+    pub hdr: Option<AnyElement>,
     pub draft: DraftViewProps<'a>,
 }
 
@@ -132,11 +132,14 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
         let pinned = chat_id.filter(|_| sub_stack_len == 0).and_then(|chat_id| {
             render_pinned_request(state, state_entity, chat_id, args.slot_tag, &palette)
         });
-        let hdr = v_flex()
-            .flex_shrink_0()
-            .child(header)
-            .children(pinned)
-            .into_any_element();
+        let shows_header = args.slot != ChatSlot::Editor || sub_stack_len > 0;
+        let hdr = shows_header.then(|| {
+            v_flex()
+                .flex_shrink_0()
+                .child(header)
+                .children(pinned)
+                .into_any_element()
+        });
         let draft = DraftViewProps {
             slot_tag: args.slot_tag,
             project_label,
@@ -167,21 +170,6 @@ pub(super) fn make_overflow_toggle(
             }
         });
     })
-}
-
-pub(super) fn compute_chat_pane_width(state: &WorkbenchState, viewport_w: f32) -> (bool, f32) {
-    let (sidebar_w, plan) = state.resolve_agent_layout_with_overrides(viewport_w, None, None);
-    let right_w = match plan.right_mode {
-        crate::state::AgentRightPaneMode::Inline { width } => width,
-        _ => 0.0,
-    };
-    let center_w = (viewport_w - sidebar_w - right_w).max(0.0);
-    let pane_w = if plan.show_split {
-        center_w * 0.5
-    } else {
-        center_w
-    };
-    (plan.show_split, pane_w)
 }
 
 pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Context<ChatPane>) {
@@ -403,10 +391,10 @@ pub(super) fn render_draft_view(
                         .text_size(px(11.5))
                         .text_color(palette.text_muted)
                         .child("Switch to Editor")
-                        .child(kbd(format!("{MOD_KEY}+Shift+E")))
+                        .child(kbd(keys_of(&ToggleWindowMode, cx)))
                         .child("·")
                         .child("Command Palette")
-                        .child(kbd(format!("{MOD_KEY}+Shift+P"))),
+                        .child(kbd(keys_of(&OpenCommandPalette, cx))),
                 ),
         )
         .child(composer.clone())

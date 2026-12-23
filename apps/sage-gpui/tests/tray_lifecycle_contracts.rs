@@ -1,8 +1,8 @@
 //! Black-box contract tests for Windows tray background residency, close guard, and single-instance activation.
 //!
 //! Contracts locked in:
-//! 1. `decide_window_close_for_platform` covers the full active-turns × keep_in_tray ×
-//!    explicit_quit × has_system_tray matrix and tray labels reflect 0, 1, and N active agents.
+//! 1. `decide_window_close_for_platform` covers the full active-turns × unsaved files ×
+//!    keep_in_tray × explicit_quit × has_system_tray matrix and tray labels reflect 0, 1, and N active agents.
 //! 2. `should_bypass_single_instance` bypasses for all 5 stdio/MCP/voice helper flags and
 //!    `SAGE_ALLOW_MULTI_INSTANCE=1` while locking normal GUI launches per normalized profile path.
 //! 3. `keep_in_tray` defaults to `true` and persists through `BackendRuntime` / `SettingsStore`.
@@ -25,29 +25,36 @@ fn close_guard_decision_matrix_and_tray_labels() {
     let hide = |n| CloseAction::HideToTray { active_turns: n };
     let ask = |n| CloseAction::ConfirmQuit { active_turns: n };
     let cases = [
-        (0, false, false, true, quit),
-        (0, true, false, true, hide(0)),
-        (2, false, false, true, hide(2)),
-        (3, true, false, true, hide(3)),
-        (0, false, true, true, quit),
-        (0, true, true, true, quit),
-        (1, false, true, true, ask(1)),
-        (4, true, true, true, ask(4)),
-        (0, true, false, false, quit),
-        (2, true, false, false, ask(2)),
-        (0, false, true, false, quit),
-        (1, true, true, false, ask(1)),
+        (0, 0, false, false, true, quit),
+        (0, 0, true, false, true, hide(0)),
+        (2, 0, false, false, true, hide(2)),
+        (3, 0, true, false, true, hide(3)),
+        (0, 0, false, true, true, quit),
+        (0, 0, true, true, true, quit),
+        (1, 0, false, true, true, ask(1)),
+        (4, 0, true, true, true, ask(4)),
+        (0, 0, true, false, false, quit),
+        (2, 0, true, false, false, ask(2)),
+        (0, 0, false, true, false, quit),
+        (1, 0, true, true, false, ask(1)),
+        (0, 2, false, false, true, ask(0)),
+        (0, 2, true, false, true, hide(0)),
+        (0, 1, true, true, true, ask(0)),
+        (0, 1, true, false, false, ask(0)),
+        (2, 1, false, false, true, hide(2)),
+        (2, 1, true, true, true, ask(2)),
     ];
-    for (active_turns, keep_in_tray, explicit_quit, has_system_tray, expected) in cases {
+    for (active_turns, unsaved, keep_in_tray, explicit_quit, has_system_tray, expected) in cases {
         assert_eq!(
             decide_window_close_for_platform(
                 active_turns,
+                unsaved,
                 keep_in_tray,
                 explicit_quit,
                 has_system_tray,
             ),
             expected,
-            "turns={active_turns} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
+            "turns={active_turns} unsaved={unsaved} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
         );
     }
 
@@ -105,6 +112,18 @@ fn keep_in_tray_preference_persists_and_active_turns_starts_zero() {
     assert!(reopened.set_keep_in_tray(true).expect("persist true"));
     drop(reopened);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+fn the_main_thread_has_room_to_draw_every_view() {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_sage-gpui")).unwrap();
+    let at = |offset: usize| {
+        let bytes = program[offset..offset + 4].try_into().unwrap();
+        u32::from_le_bytes(bytes) as usize
+    };
+    let stack_reserve = at(at(0x3c) + 96);
+    assert_eq!(stack_reserve, 8 << 20);
 }
 
 #[test]

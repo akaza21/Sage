@@ -17,7 +17,7 @@ mod usage_bars;
 mod usage_popover;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::h_flex;
@@ -177,6 +177,12 @@ impl SurfaceView {
 }
 
 impl SurfaceView {
+    pub(crate) fn composer_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let state = self.state.read(cx);
+        let is_shown = state.window_mode == WorkbenchWindowMode::Surface && state.shows_composer();
+        is_shown.then(|| self.now.read(cx).composer_focus(cx))
+    }
+
     pub(crate) fn close_open_settings_part(&self, cx: &mut App) -> bool {
         self.settings
             .update(cx, |settings, cx| settings.close_innermost_open_part(cx))

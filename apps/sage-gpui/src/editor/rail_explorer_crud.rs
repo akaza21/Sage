@@ -1,17 +1,18 @@
 //! Explorer CRUD actions (New File, New Folder, Rename, Move to Trash) via `sage-workspace`.
 
-use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, FontWeight, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::resource::ResourceRef;
+use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer::{ExplorerCrudMode, ExplorerState};
-use crate::ui::toast;
+use crate::ui::{ButtonTone, Dialog, dialog_over_window, toast};
 
 impl ExplorerState {
     pub(super) fn sync_crud_input(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
@@ -68,13 +69,47 @@ impl ExplorerState {
 
     pub(super) fn request_trash(
         &mut self,
+        state: &Entity<WorkbenchState>,
         res: ResourceRef,
         is_dir: bool,
         cx: &mut Context<EditorRail>,
     ) {
+        let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        if self.crud_busy || refuse_if_dirty(state, &project_id, &res, "deleting it", cx) {
+            return;
+        }
         self.crud_mode = None;
-        self.confirm_trash = Some((res, is_dir));
-        cx.notify();
+        if !is_dir {
+            self.confirm_trash = Some((res, is_dir));
+            cx.notify();
+            return;
+        }
+        self.crud_task = Some(cx.spawn(async move |rail, cx| {
+            let (folder, project) = (res.clone(), project_id.clone());
+            let checked = cx
+                .background_executor()
+                .spawn(async move { runtime.check_folder_can_be_trashed(&project, &folder) })
+                .await;
+            let _ = rail.update(cx, |rail, cx| {
+                if rail.explorer.tree.project_id() != Some(project_id.as_str()) {
+                    return;
+                }
+                if let Err(error) = checked {
+                    let (path, error) = (&res.relative_path, error.public_message());
+                    toast(
+                        &rail.state,
+                        format!("Could not delete {path}: {error}"),
+                        true,
+                        cx,
+                    );
+                    return;
+                }
+                rail.explorer.confirm_trash = Some((res, is_dir));
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn cancel_crud(&mut self, cx: &mut Context<EditorRail>) {
@@ -134,6 +169,9 @@ impl ExplorerState {
             let _ = this.update(cx, |rail, cx| {
                 rail.explorer.crud_busy = false;
                 rail.explorer.crud_task = None;
+                if let (Some(src), Ok((res, _))) = (&renamed_from, &outcome) {
+                    rail.file_moved(&expected_pid, src, res, cx);
+                }
                 if rail.explorer.tree.project_id() != Some(expected_pid.as_str()) {
                     return;
                 }
@@ -143,11 +181,8 @@ impl ExplorerState {
                         rail.explorer.reveal(&rail.state, &res, cx);
                         rail.state.update(cx, |st, cx| {
                             st.push_toast(msg, false);
-                            if let Some(src) = renamed_from {
-                                st.close_resource_tabs(&expected_pid, &src, cx);
-                            }
                             if !is_folder {
-                                st.open_file_tab(res.clone(), cx);
+                                st.open_file_to_type_in(res.clone(), cx);
                             }
                         });
                         rail.explorer.selected_resource = Some(res);
@@ -179,7 +214,7 @@ impl ExplorerState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
-        if refuse_if_dirty(state, &pid, &res, "moving it to Trash", cx) {
+        if refuse_if_dirty(state, &pid, &res, "deleting it", cx) {
             return;
         }
         self.crud_busy = true;
@@ -208,9 +243,19 @@ impl ExplorerState {
                         rail.state.update(cx, |st, cx| {
                             st.close_resource_tabs(&expected_pid, &trashed, cx);
                         });
-                        toast(&rail.state, format!("Moved {label} to Trash"), false, cx);
+                        toast(
+                            &rail.state,
+                            format!("Moved {label} to the {TRASH_NAME}"),
+                            false,
+                            cx,
+                        );
                     }
-                    Err(err) => toast(&rail.state, format!("Trash failed: {err}"), true, cx),
+                    Err(err) => toast(
+                        &rail.state,
+                        format!("Could not delete {label}: {err}"),
+                        true,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -280,52 +325,52 @@ impl ExplorerState {
                     .into_any_element(),
             );
         }
-        if let Some((res, _)) = &self.confirm_trash {
-            return Some(
-                v_flex()
-                    .mx_2()
-                    .my_1()
-                    .p_2()
-                    .gap_1()
-                    .rounded(px(6.0))
-                    .bg(p.danger_surface)
-                    .border_1()
-                    .border_color(p.danger)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.text_primary)
-                            .truncate()
-                            .child(format!("Move {} to Trash?", res.relative_path)),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new("exp-trash-ok")
-                                    .xsmall()
-                                    .danger()
-                                    .disabled(self.crud_busy)
-                                    .icon(IconName::Delete)
-                                    .label("Move to Trash")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.explorer.confirm_trash_action(&this.state, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("exp-trash-cancel")
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.explorer.cancel_crud(cx);
-                                    })),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
         None
+    }
+
+    pub(super) fn render_trash_question(
+        &self,
+        palette: SagePalette,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) -> Option<AnyElement> {
+        let (resource, is_dir) = self.confirm_trash.as_ref()?;
+        let path = &resource.relative_path;
+        let kind = if *is_dir { "folder" } else { "file" };
+        let (deleting, cancelling) = (cx.weak_entity(), cx.weak_entity());
+        let cancel = move |window: &mut Window, cx: &mut App| {
+            let _ = cancelling.update(cx, |rail, cx| {
+                rail.explorer.cancel_crud(cx);
+                window.focus(&rail.explorer.focus, cx);
+            });
+        };
+        let dialog = Dialog {
+            id: "explorer-trash-question",
+            icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
+            title: format!("Are you sure you want to delete \u{201c}{path}\u{201d}?").into(),
+            detail: format!("You can restore this {kind} from the {TRASH_NAME}.").into(),
+            buttons: Vec::new(),
+            focus: self.question_focus.clone(),
+            palette,
+        }
+        .button(
+            "explorer-trash-confirm",
+            format!("Move to {TRASH_NAME}"),
+            ButtonTone::Danger,
+            move |window, cx| {
+                let _ = deleting.update(cx, |rail, cx| {
+                    rail.explorer.confirm_trash_action(&rail.state, cx);
+                    window.focus(&rail.explorer.focus, cx);
+                });
+            },
+        )
+        .button(
+            "explorer-trash-cancel",
+            "Cancel",
+            ButtonTone::Primary,
+            cancel.clone(),
+        );
+        Some(dialog_over_window(dialog, cancel, window, cx))
     }
 }
 
@@ -338,7 +383,7 @@ fn dir_display(res: &ResourceRef) -> &str {
 }
 
 /// Refuses an Explorer rename or trash of a file whose open tab holds unsaved edits.
-fn refuse_if_dirty(
+pub(super) fn refuse_if_dirty(
     state: &Entity<WorkbenchState>,
     project_id: &str,
     res: &ResourceRef,

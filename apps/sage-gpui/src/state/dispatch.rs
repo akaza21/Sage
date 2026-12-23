@@ -190,12 +190,21 @@ impl WorkbenchState {
         true
     }
 
+    pub(crate) fn take_chat_of_draft(&mut self) -> Option<String> {
+        self.async_refresh.chat_of_draft.take()
+    }
+
     pub(super) fn finish_created_chat(
         &mut self,
         from_draft: bool,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
+        if from_draft {
+            self.async_refresh
+                .chat_of_draft
+                .get_or_insert_with(|| chat_id.clone());
+        }
         let had_draft_sel = from_draft && self.move_unsent_content_to(&chat_id);
         self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);

@@ -9,26 +9,34 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::platform::{TargetPlatform, label, titlebar_chrome};
+use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
+use crate::shell::{NewChat, OpenChatSearch, ToggleOverview, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, sage_mark_icon};
 use crate::ui::Labeled as _;
 
-use super::notch::{Notch, notch_room};
+use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
+use super::notch::{Notch, NotchRoom, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    SHRINKS_BEFORE_THE_PROJECT, chrome_icon_btn, render_mode_toggle, render_recording_sign,
-    render_window_controls, svg_chrome_btn,
+    SHRINKS_BEFORE_THE_PROJECT, chat_button, chrome_icon_btn, history_buttons, render_mode_toggle,
+    render_recording_sign, render_window_controls, right_side_icon, sidebar_button, svg_chrome_btn,
 };
+
+const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
 
 fn render_left(
     state: &Entity<WorkbenchState>,
     snap: &WorkbenchState,
     palette: SagePalette,
+    menus: &Entity<EditorMenus>,
+    room: NotchRoom,
     max_width: f32,
+    cx: &App,
 ) -> impl IntoElement {
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
+    let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
     let collapsed = !snap.sidebar_open();
     let is_split = snap.split_chats.is_some();
     let project = snap
@@ -41,21 +49,7 @@ fn render_left(
     } else {
         snap.thread_title(snap.active_chat_id.as_deref())
     };
-    let (side_st, back_st, fwd_st, search_st, new_st) = (
-        state.clone(),
-        state.clone(),
-        state.clone(),
-        state.clone(),
-        state.clone(),
-    );
-
-    let left_svg = if collapsed {
-        "chrome/panel-left.svg"
-    } else {
-        "chrome/panel-left-open-filled.svg"
-    };
-    let can_back = snap.can_navigate_back();
-    let can_fwd = snap.can_navigate_forward();
+    let (search_st, new_st) = (state.clone(), state.clone());
     h_flex()
         .flex_1()
         .max_w(px(max_width))
@@ -70,59 +64,20 @@ fn render_left(
                 .items_center()
                 .gap(px(2.0))
                 .occlude()
-                .child(
-                    svg_chrome_btn(
-                        "titlebar-toggle-sidebar",
-                        left_svg,
-                        16.0,
-                        !collapsed,
-                        label("Toggle sidebar (Cmd+B)", "Toggle sidebar (Ctrl+B)"),
-                        palette,
-                    )
-                    .on_click(move |_, _, cx| {
-                        side_st.update(cx, |s, cx| s.toggle_sidebar(cx));
-                    }),
-                )
-                .child(
-                    chrome_icon_btn(
-                        "titlebar-nav-back",
-                        Icon::new(IconName::ArrowLeft).size(px(15.0)),
-                        if can_back {
-                            palette.text_secondary
-                        } else {
-                            palette.text_muted
-                        },
-                        false,
-                        !can_back,
-                        label("Back (Cmd+[)", "Back (Alt+Left)"),
-                        palette,
-                    )
-                    .when(can_back, |b| {
-                        b.on_click(move |_, _, cx| {
-                            back_st.update(cx, |s, cx| s.navigate_back(cx));
-                        })
-                    }),
-                )
-                .child(
-                    chrome_icon_btn(
-                        "titlebar-nav-forward",
-                        Icon::new(IconName::ArrowRight).size(px(15.0)),
-                        if can_fwd {
-                            palette.text_secondary
-                        } else {
-                            palette.text_muted
-                        },
-                        false,
-                        !can_fwd,
-                        label("Forward (Cmd+])", "Forward (Alt+Right)"),
-                        palette,
-                    )
-                    .when(can_fwd, |b| {
-                        b.on_click(move |_, _, cx| {
-                            fwd_st.update(cx, |s, cx| s.navigate_forward(cx));
-                        })
-                    }),
-                )
+                .map(|row| {
+                    if is_editor {
+                        row.child(
+                            h_flex()
+                                .w(px(28.0))
+                                .justify_center()
+                                .child(sage_mark_icon(16.0, palette.text_secondary)),
+                        )
+                        .child(menus.clone())
+                    } else {
+                        row.child(sidebar_button(state, snap, palette, cx))
+                            .children(history_buttons(state, snap, true, palette, cx))
+                    }
+                })
                 .when(is_agent && collapsed, |row| {
                     row.child(
                         chrome_icon_btn(
@@ -131,7 +86,7 @@ fn render_left(
                             palette.text_secondary,
                             false,
                             false,
-                            label("Search chats (Cmd+K)", "Search chats (Ctrl+K)"),
+                            with_keys("Search chats", &OpenChatSearch, cx),
                             palette,
                         )
                         .on_click(move |_, _, cx| {
@@ -148,7 +103,7 @@ fn render_left(
                             palette.text_secondary,
                             false,
                             false,
-                            label("New chat (Cmd+N)", "New chat (Ctrl+N)"),
+                            with_keys("New chat", &NewChat, cx),
                             palette,
                         )
                         .on_click(move |_, _, cx| {
@@ -159,6 +114,25 @@ fn render_left(
                     )
                 }),
         )
+        .when(is_editor, |this| {
+            this.when(room.viewport >= ALL_TITLES_VIEWPORT, |row| {
+                row.justify_between()
+            })
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(4.0))
+                    .pl(px(4.0))
+                    .occlude()
+                    .children(history_buttons(
+                        state,
+                        snap,
+                        room.viewport >= LAYOUT_BUTTONS_VIEWPORT,
+                        palette,
+                        cx,
+                    )),
+            )
+        })
         .when(is_agent, |this| {
             this.child(
                 h_flex()
@@ -199,8 +173,12 @@ fn render_right(
     palette: SagePalette,
     notch: &Entity<Notch>,
     buttons: &BoundsCell,
+    viewport: f32,
+    cx: &App,
 ) -> impl IntoElement {
     let mode = snap.window_mode;
+    let shows_layout_buttons =
+        mode == WorkbenchWindowMode::Editor && viewport >= LAYOUT_BUTTONS_VIEWPORT;
     let has_threads = snap.has_threads();
     let is_agent = mode == WorkbenchWindowMode::Agent;
     let ov_open = snap.overview_visible();
@@ -212,11 +190,7 @@ fn render_right(
     let (ov_st, pane_st, term_st, new_st) =
         (state.clone(), state.clone(), state.clone(), state.clone());
 
-    let right_svg = if right_open {
-        "chrome/panel-right-open-filled.svg"
-    } else {
-        "chrome/panel-right-close.svg"
-    };
+    let right_svg = right_side_icon(right_open);
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
@@ -236,7 +210,7 @@ fn render_right(
                         "chrome/chat-resources.svg",
                         16.0,
                         ov_open,
-                        label("Overview (Cmd+Alt+O)", "Overview (Ctrl+Alt+O)"),
+                        with_keys("Overview", &ToggleOverview, cx),
                         palette,
                     )
                     .on_click(move |_, window, cx| {
@@ -288,26 +262,25 @@ fn render_right(
                     }),
             )
         })
-        .when(mode == WorkbenchWindowMode::Editor, |this| {
-            this.child(
-                svg_chrome_btn(
-                    "titlebar-toggle-bottom-panel",
-                    "chrome/panel-bottom.svg",
-                    16.0,
-                    terminal_open,
-                    label(
-                        "Toggle Bottom Panel (Cmd+J)",
-                        "Toggle Bottom Panel (Ctrl+J)",
-                    ),
-                    palette,
+        .when(shows_layout_buttons, |this| {
+            this.child(sidebar_button(state, snap, palette, cx))
+                .child(
+                    svg_chrome_btn(
+                        "titlebar-toggle-bottom-panel",
+                        "chrome/panel-bottom.svg",
+                        16.0,
+                        terminal_open,
+                        with_keys("Toggle Bottom Panel", &ToggleTerminal, cx),
+                        palette,
+                    )
+                    .on_click(move |_, _, cx| {
+                        term_st.update(cx, |s, cx| {
+                            s.terminal_open = !s.terminal_open;
+                            cx.notify();
+                        });
+                    }),
                 )
-                .on_click(move |_, _, cx| {
-                    term_st.update(cx, |s, cx| {
-                        s.terminal_open = !s.terminal_open;
-                        cx.notify();
-                    });
-                }),
-            )
+                .children(chat_button(state, snap, palette, cx))
         })
         .when(shows_new_thread, |this| {
             this.child(
@@ -320,7 +293,7 @@ fn render_right(
                     .rounded(px(7.0))
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .labeled(label("New thread (Cmd+N)", "New thread (Ctrl+N)"))
+                    .labeled(with_keys("New thread", &NewChat, cx))
                     .child(
                         Icon::new(AssetIcon::SquarePen)
                             .size(px(15.0))
@@ -332,7 +305,7 @@ fn render_right(
                     }),
             )
         })
-        .child(render_mode_toggle(state, mode, has_threads, palette))
+        .child(render_mode_toggle(state, mode, has_threads, palette, cx))
         .child(track_buttons(notch, buttons));
 
     // Keep the outer spacer non-occluding so the empty right half of the
@@ -364,14 +337,15 @@ fn track_buttons(notch: &Entity<Notch>, buttons: &BoundsCell) -> impl IntoElemen
 pub(crate) fn render_titlebar(
     state: &Entity<WorkbenchState>,
     notch: &Entity<Notch>,
+    menus: &Entity<EditorMenus>,
     buttons: &BoundsCell,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let snap = state.read(cx);
     let palette = snap.palette();
-    let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
-    let title_right = notch_room(buttons, window).title_right(notch.read(cx).count());
+    let room = notch_room(buttons, window);
+    let title_right = room.title_right(notch.read(cx).count());
     let chrome = titlebar_chrome(TargetPlatform::CURRENT);
     h_flex()
         .id("sage-title-bar")
@@ -381,9 +355,6 @@ pub(crate) fn render_titlebar(
         .items_center()
         .bg(palette.window)
         .pl(px(chrome.left_inset_px))
-        .when(is_editor, |bar| {
-            bar.border_b_1().border_color(palette.hairline)
-        })
         .child(
             h_flex()
                 .id("sage-title-drag-area")
@@ -409,9 +380,20 @@ pub(crate) fn render_titlebar(
                     state,
                     snap,
                     palette,
+                    menus,
+                    room,
                     title_right - chrome.left_inset_px,
+                    cx,
                 ))
-                .child(render_right(state, snap, palette, notch, buttons)),
+                .child(render_right(
+                    state,
+                    snap,
+                    palette,
+                    notch,
+                    buttons,
+                    room.viewport,
+                    cx,
+                )),
         )
         .when(chrome.show_custom_window_controls, |bar| {
             bar.child(render_window_controls(state, window, palette))

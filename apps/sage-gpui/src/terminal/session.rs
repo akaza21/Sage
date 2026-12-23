@@ -7,6 +7,7 @@ use alacritty_terminal::Term;
 use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
 use gpui::{Context, Task};
+use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
 
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
@@ -14,6 +15,7 @@ use super::events::{
     Osc7Scanner, TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write,
     friendly_shell_name,
 };
+use super::header_menu::HeaderMenu;
 use super::is_terminal_visible_in_ui;
 use super::pty::{
     PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty, terminate_spawned_session,
@@ -78,6 +80,24 @@ impl TerminalDock {
         focus_after: bool,
         cx: &mut Context<Self>,
     ) {
+        self.spawn_shell(None, queued_command, None, focus_after, cx);
+    }
+
+    pub(crate) fn open_in_folder(&mut self, folder: ResourceRef, cx: &mut Context<Self>) {
+        self.output_feed = None;
+        self.spawn_shell(None, None, Some(folder), true, cx);
+        self.state
+            .update(cx, |state, cx| state.open_terminal_surface(cx));
+    }
+
+    pub(super) fn spawn_shell(
+        &mut self,
+        chosen_shell: Option<String>,
+        queued_command: Option<String>,
+        folder: Option<ResourceRef>,
+        focus_after: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(scope) = self.project_authority.current_scope() else {
             self.status = Some(TerminalStatus::Error(
                 "Invalid active project identifier.".into(),
@@ -96,7 +116,7 @@ impl TerminalDock {
                 if cap == TerminalCapacityError::GlobalLimit
                     && !self.registry.other_project_tabs(&active_key).is_empty()
                 {
-                    self.other_projects_menu_open = true;
+                    self.header_menu = Some(HeaderMenu::OtherProjects);
                 }
                 let msg = cap.message().to_owned();
                 self.status = Some(TerminalStatus::Error(msg.clone()));
@@ -115,6 +135,7 @@ impl TerminalDock {
                     EditorValue::Text(s) => Some((*s).to_owned()),
                     _ => None,
                 });
+            let shell = chosen_shell.or(shell);
             (snap.runtime.clone(), shell, snap.window_mode)
         };
         if idle && mode == sage_domain::chat::WorkbenchWindowMode::Editor {
@@ -132,6 +153,7 @@ impl TerminalDock {
             self.viewport_cols,
             self.viewport_rows,
             shell_override,
+            folder,
         );
         cx.spawn(async move |weak, cx| {
             let result = rx.recv().await;

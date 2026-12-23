@@ -251,8 +251,11 @@ impl WorkbenchState {
                 );
                 self.last_send_errors.remove(chat_key);
                 // Replace the error flag on the cancellation toast so it reads calmly.
-                if let Some(last) = self.toasts.last_mut()
-                    && last.message.ends_with("Cancelled starting session.")
+                let listed = &mut self.message_list.messages;
+                for last in [self.toasts.last_mut(), listed.last_mut()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|last| last.message.ends_with("Cancelled starting session."))
                 {
                     last.is_error = false;
                 }
@@ -339,8 +342,13 @@ impl WorkbenchState {
                             }
                             if shows_draft {
                                 state.active_project = snap.project;
+                                state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());
                             }
+                            state
+                                .async_refresh
+                                .chat_of_draft
+                                .get_or_insert_with(|| chat_id.clone());
                         } else {
                             state.insert_chat_selection(chat_id.clone(), req.selection.clone());
                             if req.plan_mode {

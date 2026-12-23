@@ -293,6 +293,7 @@ fn combine_warnings(left: Option<String>, right: Option<String>) -> Option<Strin
 
 pub(super) mod platform;
 
+mod file_move;
 mod folder;
 
 #[cfg(test)]

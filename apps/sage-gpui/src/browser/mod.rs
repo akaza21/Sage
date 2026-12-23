@@ -54,6 +54,7 @@ mod warm_start;
 mod worker;
 mod worker_dispatch;
 
+pub(crate) use self::profile::remove_legacy_profile;
 pub use cdp_wire::extract_top_level_cdp_id;
 pub use chromium_launch::build_chromium_launch_args_for_mode;
 pub use clear_data::{
@@ -81,9 +82,8 @@ pub use fetch::{
 };
 pub use find_in_page::format_find_badge;
 pub use keys::{
-    BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
-    BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, BrowserToggleCommentMode,
-    BrowserToggleConsole, reserved_browser_chord,
+    BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFindInPage,
+    BrowserFocusAddressBar, BrowserNewTab, BrowserToggleCommentMode, BrowserToggleConsole,
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
@@ -102,8 +102,7 @@ pub use pin_actions::{match_pinned_app, normalize_pin_url};
 pub use popup_target::{PopupTargetAction, classify_popup_target};
 pub use preview_fallback::{BrowserNavError, sanitize_browser_toast_error};
 pub use profile::{
-    LEGACY_PROFILE_RESET_TOAST, PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile,
-    cleanup_legacy_sibling_browser_profile, cleanup_legacy_sibling_browser_profile_checked,
+    PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, cleanup_legacy_sibling_browser_profile_checked,
     prepare_browser_profile,
 };
 pub use sandbox_selection::{
