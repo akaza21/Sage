@@ -195,7 +195,11 @@ pub(super) fn render_branch_drawer(
     let dismiss_ent = cx.entity();
     render_anchored_popover(
         format!("scm-branch-{rid}"),
-        div().absolute().top_full().left(px(8.0)).mt(px(4.0)),
+        div().absolute().top_full().mt(px(4.0)).when_else(
+            git.bar_is_right,
+            |menu| menu.right(px(8.0)),
+            |menu| menu.left(px(8.0)),
+        ),
         box_el.into_any_element(),
         move |cx| {
             dismiss_ent.update(cx, |this, cx| {

@@ -129,6 +129,7 @@ impl GitRailState {
         };
         self.branch_picker_root = None;
         self.branch_confirm_switch = None;
+        self.question = None;
         let meta = GitWorkMeta {
             success_toast: Some(format!("Switched to branch {branch}")),
             err_prefix: "Checkout failed",
@@ -216,9 +217,7 @@ impl GitRailState {
     ) {
         if transport == Transport::Sync && state.read(cx).is_editor_option_on("git.confirmSync") {
             self.more_menu_root = None;
-            self.question = Some((root_id, Question::Sync { remote }));
-            cx.notify();
-            return;
+            return self.ask(root_id, Question::Sync { remote }, cx);
         }
         self.run_transport(state, root_id, remote, transport, cx);
     }

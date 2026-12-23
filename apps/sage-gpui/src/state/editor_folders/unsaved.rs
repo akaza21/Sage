@@ -31,6 +31,18 @@ impl WorkbenchState {
         })
     }
 
+    pub(crate) fn unsaved_file_in_root(
+        &self,
+        project_id: &str,
+        root_id: &str,
+    ) -> Option<ResourceRef> {
+        self.every_editor_tab()
+            .filter(|tab| tab.is_unsaved())
+            .filter_map(|tab| tab.kind.project_resource())
+            .find(|(id, resource)| *id == project_id && resource.root_id == root_id)
+            .map(|(_, resource)| resource.clone())
+    }
+
     pub fn unsaved_files(&self) -> UnsavedFiles {
         self.summarize_unsaved(self.every_editor_tab())
     }

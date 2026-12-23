@@ -150,7 +150,9 @@ pub fn fixture_git() -> std::process::Command {
 }
 
 const MAX_HOST_CONFIG_BYTES: usize = 1024 * 1024;
-const PATHNAME_COMMANDS: &[&str] = &["check-ignore"];
+/// `stash` removes the untracked files it saved through a `:/` pathspec of its
+/// own, which would match nothing.
+const WITHOUT_LITERAL_PATHSPECS: &[&str] = &["check-ignore", "stash"];
 
 fn configured_command(
     root: &Path,
@@ -165,11 +167,11 @@ fn configured_command(
     }
     if !args
         .first()
-        .is_some_and(|name| PATHNAME_COMMANDS.contains(name))
+        .is_some_and(|name| WITHOUT_LITERAL_PATHSPECS.contains(name))
     {
         command.arg("--literal-pathspecs");
     }
-    const BASE_CFG: &str = "core.hooksPath=/dev/null core.fsmonitor=false core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
+    const BASE_CFG: &str = "core.hooksPath=/dev/null core.longpaths=true core.fsmonitor=false core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
     const BASE_ENV: &str = "GIT_ALLOW_PROTOCOL=file:git:http:https:ssh GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 LC_ALL=C";
     for s in BASE_CFG.split(' ').chain(submodule_isolation::CONFIG) {
         command.args(["-c", s]);

@@ -65,7 +65,7 @@ use sage_workbench_store::{
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
-pub(crate) use self::editor_resource_ops::editor_tab_id;
+pub(crate) use self::editor_resource_ops::{commit_tab_id, editor_tab_id, short_oid};
 pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,

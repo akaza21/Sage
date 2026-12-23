@@ -7,7 +7,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
-use crate::ui::{confirm_buttons, ghost_icon_button};
+use crate::ui::{confirm_buttons, first_click, ghost_icon_button};
 
 use super::git_rules::{is_safe_discard, is_untracked};
 use super::rail::EditorRail;
@@ -45,12 +45,12 @@ impl ChangeRows<'_> {
             let (root_id, resources) = (self.root_id.to_owned(), resources.clone());
             button
                 .disabled(self.git.busy)
-                .on_click(cx.listener(move |rail, _, _, cx| {
+                .on_click(first_click(cx.listener(move |rail, _, _, cx| {
                     cx.stop_propagation();
                     let (root_id, resources) = (root_id.clone(), resources.clone());
                     rail.git
                         .change_files(&rail.state, root_id, resources, action, cx);
-                }))
+                })))
         };
         match self.group {
             ChangeGroup::Conflicts if is_file => {

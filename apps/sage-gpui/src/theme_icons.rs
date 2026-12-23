@@ -17,6 +17,7 @@ gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
         Archive,
+        ArchiveRestore,
         ArrowLeftRight,
         ArrowUpRight,
         Bell,
@@ -32,6 +33,7 @@ gpui_kit_assets::icon_assets!(
         CircleQuestionMark,
         Clock3,
         CodeXml,
+        CloudDownload,
         CloudUpload,
         Columns2,
         CornerDownLeft,
@@ -92,6 +94,7 @@ gpui_kit_assets::icon_assets!(
         Sparkles,
         SquarePen,
         SquareSplitHorizontal,
+        Tag,
         Terminal,
         Trash,
         Undo2,

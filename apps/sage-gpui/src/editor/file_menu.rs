@@ -9,6 +9,8 @@ use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
 
 use super::EditorView;
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_activity::activity_bar_menu;
+use super::rail_git_worktree_rows::worktree_menu;
 
 const MENU_ID: &str = "editor-file-ctx";
 const MENU_WIDTH: f32 = 260.0;
@@ -59,6 +61,8 @@ impl EditorView {
                 self.tree_entry_rows(resource, *is_dir, cx)
             }
             MenuTarget::Tab { at, tab_id } => self.tab_rows(*at, tab_id, cx),
+            MenuTarget::ActivityBar => Some(activity_bar_menu(&self.state, cx)),
+            MenuTarget::Worktree { root_id, path } => worktree_menu(&self.rail, root_id, path, cx),
         }?;
         let view = cx.entity();
         let palette = self.state.read(cx).palette();

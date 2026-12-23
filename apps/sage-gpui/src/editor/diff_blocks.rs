@@ -10,7 +10,7 @@ use sage_git::diff::GitDiffScope;
 
 use crate::agent::render_calm_banner_strip;
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, toast};
+use crate::ui::{first_click, ghost_icon_button, toast};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::diff_surface::DiffHost;
@@ -110,6 +110,7 @@ impl DiffTabView {
         match self.scope {
             _ if !self.changes_can_be_used_alone => &[],
             Some(GitDiffScope::Staged) => &[BlockAction::Unstage],
+            Some(GitDiffScope::Commit(_)) => &[],
             Some(GitDiffScope::Unstaged) | None => &[BlockAction::Undo, BlockAction::Stage],
         }
     }
@@ -161,16 +162,13 @@ impl DiffTabView {
                     .size(px(18.0))
                     .tab_stop(is_current)
                     .disabled(self.busy)
-                    .on_click(move |click, window, cx| {
+                    .on_click(first_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        if click.click_count() > 1 {
-                            return;
-                        }
                         ent.update(cx, |view, cx| {
                             view.focus.focus(window, cx);
                             view.request_change(change, action, window, cx);
                         });
-                    })
+                    }))
                 }))
                 .into_any_element(),
         )
@@ -239,7 +237,7 @@ impl DiffTabView {
 
     pub(super) fn ask_to_discard_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Ok(shown)) = &self.diff {
-            self.ask_to_undo(Undo::File(shown.clone(), self.scope), window, cx);
+            self.ask_to_undo(Undo::File(shown.clone(), self.scope.clone()), window, cx);
         }
     }
 
@@ -284,7 +282,7 @@ impl DiffTabView {
                     .xsmall()
                     .danger()
                     .label(answer)
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_click(first_click(cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         let undo = this.confirm_undo.take();
                         if !this.refuse_unsaved_edits(cx) {
@@ -299,7 +297,7 @@ impl DiffTabView {
                             }
                         }
                         cx.notify();
-                    })),
+                    }))),
             )
             .child(
                 Button::new(("diff-undo-cancel", eid))

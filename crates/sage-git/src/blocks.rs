@@ -146,12 +146,13 @@ async fn raw_diff(
         ));
     }
     let path = resource.relative_path.as_str();
-    let output = run_diff(workspace, scope, &[path]).await?;
-    if scope == GitDiffScope::Staged
+    let staged = scope == GitDiffScope::Staged;
+    let output = run_diff(workspace, staged, &[path]).await?;
+    if staged
         && parse(&output.stdout).is_ok_and(|patch| patch.is_some_and(|patch| patch.status == b'A'))
         && let Some(source) = rename_source(workspace, path).await?
     {
-        return run_diff(workspace, scope, &[&source, path]).await;
+        return run_diff(workspace, staged, &[&source, path]).await;
     }
     Ok(output)
 }
@@ -159,7 +160,7 @@ async fn raw_diff(
 /// The full object ids in the output name the exact content of both sides.
 async fn run_diff(
     workspace: &Workspace,
-    scope: GitDiffScope,
+    staged: bool,
     paths: &[&str],
 ) -> AppResult<crate::GitOutput> {
     let mut args = vec![
@@ -177,7 +178,7 @@ async fn run_diff(
         "--no-textconv",
         "--no-color",
     ];
-    if scope == GitDiffScope::Staged {
+    if staged {
         args.push("--cached");
     }
     args.push("--");
