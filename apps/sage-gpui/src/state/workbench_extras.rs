@@ -15,6 +15,8 @@ use super::{
     ActiveOverlay, EditorRailTab, PendingTerminalCommand, SettingsSection, WorkbenchState,
 };
 
+const SIDE_BAR_LOCATION: &str = "workbench.sideBar.location";
+
 pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
     !matches!(
         settings.get("editor.statusBar"),
@@ -323,6 +325,27 @@ impl WorkbenchState {
             Err(err) => self.push_toast(format!("Editor setting failed: {err}"), true),
         }
         cx.notify();
+    }
+
+    pub fn is_editor_option_on(&self, key: &str) -> bool {
+        self.editor_settings.get(key) == Some(&EditorValue::Bool(true))
+    }
+
+    pub fn toggle_editor_option(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.save_editor_setting(key, (!self.is_editor_option_on(key)).into(), cx);
+    }
+
+    pub fn is_editor_side_bar_right(&self) -> bool {
+        self.editor_settings.get(SIDE_BAR_LOCATION) == Some(&EditorValue::Text("right"))
+    }
+
+    pub fn move_editor_side_bar(&mut self, cx: &mut Context<Self>) {
+        let to = if self.is_editor_side_bar_right() {
+            "left"
+        } else {
+            "right"
+        };
+        self.save_editor_setting(SIDE_BAR_LOCATION, to.into(), cx);
     }
 
     pub fn show_editor_side_bar(&mut self, tab: EditorRailTab, cx: &mut Context<Self>) {

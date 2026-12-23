@@ -509,6 +509,16 @@ fn the_editor_settings_tab_finds_changes_and_resets_an_option(cx: &mut TestAppCo
     assert!(!tab_size(&mut bench), "reset from the gear menu");
     assert!(!bench.shows("option-editor.tabSize-true"));
 
+    let bar = "editor-activity-bar";
+    let place = |bench: &mut Bench| bench.vcx.debug_bounds(bar).unwrap();
+    let left = place(&mut bench);
+    bench.right_click(bar);
+    bench.press("down enter");
+    assert!(place(&mut bench).size.width < left.size.width);
+    bench.right_click(bar);
+    bench.press("down down enter");
+    assert!(place(&mut bench).left() > left.right() * 4.0);
+
     bench.press(settings);
     bench.press(label("cmd-a", "ctrl-a"));
     bench.vcx.simulate_input("files: file");

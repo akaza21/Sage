@@ -9,6 +9,7 @@ use sage_workbench_store::{EditorValue, UiTheme};
 use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
     EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand, SaveFile,
+    move_side_bar_label,
 };
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
@@ -150,12 +151,9 @@ impl Contents<'_> {
     }
 
     fn setting(&self, label: &'static str, key: &'static str) -> MenuItem {
-        let settings = &self.state.read(self.cx).editor_settings;
-        let on = settings.get(key) == Some(&EditorValue::Bool(true));
-        self.change_state(label, move |state, cx| {
-            state.save_editor_setting(key, serde_json::Value::Bool(!on), cx);
-        })
-        .check(on)
+        let on = self.state.read(self.cx).is_editor_option_on(key);
+        self.change_state(label, move |state, cx| state.toggle_editor_option(key, cx))
+            .check(on)
     }
 
     fn file(&self) -> Rc<[MenuItem]> {
@@ -228,6 +226,8 @@ impl Contents<'_> {
     fn view(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
         let shows_status = state.show_editor_status_bar;
+        let shows_numbers =
+            state.editor_settings.get("editor.lineNumbers") != Some(&EditorValue::Text("off"));
         let theme = match state.theme {
             UiTheme::Light => "Dark Theme",
             UiTheme::Dark | UiTheme::System => "Light Theme",
@@ -244,6 +244,11 @@ impl Contents<'_> {
                 state.set_show_editor_status_bar(!shows_status, cx);
             })
             .check(shows_status),
+            self.setting("Compact Activity Bar", "workbench.activityBar.compact"),
+            MenuItem::Separator,
+            self.change_state(move_side_bar_label(state), |state, cx| {
+                state.move_editor_side_bar(cx);
+            }),
             MenuItem::Separator,
             self.action(theme, ToggleTheme),
         ]);
@@ -262,7 +267,10 @@ impl Contents<'_> {
             self.show_side_bar("Source Control", EditorRailTab::Git),
             MenuItem::Separator,
             self.setting("Word Wrap", "editor.wordWrap"),
-            self.setting("Line Numbers", "editor.lineNumbers"),
+            self.change_state("Line Numbers", move |state, cx| {
+                state.save_editor_setting("editor.lineNumbers", (!shows_numbers).into(), cx);
+            })
+            .check(shows_numbers),
         ])
     }
 

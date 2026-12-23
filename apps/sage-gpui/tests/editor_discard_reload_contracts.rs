@@ -916,6 +916,26 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     wait_until(&mut vcx, "its message was back and it is pushed", |vcx| {
         last_is(vcx, "Reworded") && pushed()
     });
+
+    state.update(&mut vcx, |s, cx| {
+        s.save_editor_setting("git.enableSmartCommit", true.into(), cx);
+        s.save_editor_setting("git.confirmSync", true.into(), cx);
+    });
+    fs::write(repo.join("keep.txt"), "three\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("Smart");
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("end enter");
+    wait_until(&mut vcx, "all is committed and Sync asks first", |vcx| {
+        last_is(vcx, "Smart") && vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    let is_ahead = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| s.repositories.roots[0].ahead > 0)
+    };
+    assert!(is_ahead(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the commit is pushed", |vcx| !is_ahead(vcx));
     let _ = fs::remove_dir_all(&base);
 }
 
