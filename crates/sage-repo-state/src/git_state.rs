@@ -75,8 +75,26 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct GitStates {
     entries: Mutex<HashMap<String, Entry>>,
+    held: watch::Sender<HashMap<String, usize>>,
     generation: AtomicU64,
     clock: AtomicU64,
+}
+
+/// While it lives, no refresh of the project starts; one runs afterwards if any was asked for.
+pub struct RefreshHold {
+    inner: Arc<Inner>,
+    project_id: String,
+}
+
+impl Drop for RefreshHold {
+    fn drop(&mut self) {
+        self.inner.git.held.send_modify(|held| {
+            if let Some(count) = held.get_mut(&self.project_id) {
+                *count -= 1;
+            }
+            held.retain(|_, count| *count > 0);
+        });
+    }
 }
 
 impl GitStates {
@@ -112,6 +130,16 @@ impl RepoStateService {
     /// [`RepoStateEvent::GitChanged`].
     pub fn refresh(&self, project_id: &str, reason: RefreshReason) {
         request(self.inner(), project_id, reason);
+    }
+
+    pub fn hold_refresh(&self, project_id: &str) -> RefreshHold {
+        self.inner().git.held.send_modify(|held| {
+            *held.entry(project_id.to_owned()).or_default() += 1;
+        });
+        RefreshHold {
+            inner: Arc::clone(self.inner()),
+            project_id: project_id.to_owned(),
+        }
     }
 
     /// [`Self::refresh`], then waits for a run that started after this call.
@@ -219,7 +247,9 @@ async fn run(inner: Arc<Inner>, project_id: String, delay: Duration) {
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
     }
+    let mut held = inner.git.held.subscribe();
     loop {
+        let _ = held.wait_for(|held| !held.contains_key(&project_id)).await;
         if let Some(entry) = inner.git.lock().get_mut(&project_id) {
             entry.phase = Phase::Running { rerun: false };
         }

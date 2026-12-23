@@ -2,31 +2,15 @@ use sage_core::error::{AppError, AppResult};
 
 use crate::{
     branches::{has_local_branch, valid_branch_name},
-    budget,
+    checkout::switch,
 };
 use sage_workspace::Workspace;
 
-const MAX_GIT_CREATE_BRANCH_OUTPUT_BYTES: usize = 64 * 1024;
-
-pub async fn create_unlisted_local_branch(
+/// One command, so that no branch is left behind when the changes don't fit on it.
+pub async fn switch_to_new_branch(
     workspace: &Workspace,
     requested: &str,
     from: Option<&str>,
-) -> AppResult<()> {
-    create_unlisted_local_branch_with_policy(
-        workspace,
-        requested,
-        from,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
-    )
-    .await
-}
-
-pub(crate) async fn create_unlisted_local_branch_with_policy(
-    workspace: &Workspace,
-    requested: &str,
-    from: Option<&str>,
-    process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
     if !matches!(
         crate::workspace::repository_boundary(workspace).await?,
@@ -60,11 +44,11 @@ pub(crate) async fn create_unlisted_local_branch_with_policy(
         ));
     }
     if has_local_branch(workspace, requested).await? {
-        return Err(AppError::InvalidRequest(
-            "Git create branch requires an unlisted local name".into(),
-        ));
+        return Err(AppError::InvalidRequest(format!(
+            "There is already a branch “{requested}”"
+        )));
     }
-    let mut args = vec!["branch", "--no-track", "--", requested];
+    let mut args = vec!["switch", "-q", "--no-track", "-c", requested];
     if let Some(from) = from {
         if !has_local_branch(workspace, from).await? {
             return Err(AppError::InvalidRequest(format!(
@@ -73,13 +57,5 @@ pub(crate) async fn create_unlisted_local_branch_with_policy(
         }
         args.push(from);
     }
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &args,
-        MAX_GIT_CREATE_BRANCH_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)?;
-    Ok(())
+    switch(workspace, &args, from.unwrap_or(requested)).await
 }

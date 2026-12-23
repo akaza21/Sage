@@ -28,6 +28,7 @@ mod root_authority;
 mod submodule_isolation;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
+mod turns;
 use execution::run_admitted;
 use readers::{ReaderTasks, read_bounded};
 use sage_process::process_tree::{GitChild, ProcessTree};

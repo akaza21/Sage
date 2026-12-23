@@ -18,7 +18,7 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         | AppError::UnsafeRepositoryConfig(message) => message.as_str(),
         AppError::RepositoryOutsideRoot(layout) => layout.public_message(),
         AppError::GitCredentialHelper(failure) => failure.public_message(),
-        AppError::Git(_) => messages.git,
+        AppError::Git(words) => return bounded(&with_reason(messages.git, words)),
         AppError::Io(_) => "Git could not access the selected repository.",
         AppError::Database(_) => messages.database,
         AppError::Unsupported(_) => messages.unsupported,
@@ -33,6 +33,17 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         | AppError::HarnessUnavailable(_) => messages.fallback,
     };
     bounded(message)
+}
+
+fn with_reason(what_failed: &str, words: &str) -> String {
+    let reason = words.lines().find_map(|line| {
+        line.strip_prefix("error: ")
+            .or_else(|| line.strip_prefix("fatal: "))
+    });
+    match reason {
+        Some(reason) => format!("{what_failed} Git says: {reason}"),
+        None => what_failed.into(),
+    }
 }
 
 pub fn commit(error: &AppError) -> String {
@@ -72,7 +83,7 @@ pub fn revert(error: &AppError) -> String {
 }
 
 const COMMIT: OperationMessages = OperationMessages {
-    git: "Git could not complete the commit. Refresh Source Control, resolve the repository error, and retry.",
+    git: "Git could not complete the commit.",
     database: "Sage could not load the active Project for this Git commit.",
     unsupported: "Git commits are unavailable on this platform.",
     effect_unknown: "The Git commit outcome is uncertain. Refresh Source Control before continuing.",
@@ -80,7 +91,7 @@ const COMMIT: OperationMessages = OperationMessages {
 };
 
 const CREATE_BRANCH: OperationMessages = OperationMessages {
-    git: "Git could not create that local branch. Refresh Source Control, resolve the repository error, and retry.",
+    git: "Git could not create that local branch.",
     database: "Sage could not load the active Project for this Git create branch.",
     unsupported: "Git create branch is unavailable on this platform.",
     effect_unknown: "The Git create branch outcome is uncertain. Refresh Source Control before continuing.",
@@ -88,7 +99,7 @@ const CREATE_BRANCH: OperationMessages = OperationMessages {
 };
 
 const SEQUENCE_ABORT: OperationMessages = OperationMessages {
-    git: "Git could not abort that in-progress merge, rebase, cherry-pick, or revert. Refresh Source Control, resolve the repository error, and retry.",
+    git: "Git could not abort that in-progress merge, rebase, cherry-pick, or revert.",
     database: "Sage could not load the active Project for this Git abort.",
     unsupported: "Git abort is unavailable on this platform.",
     effect_unknown: "The Git abort outcome is uncertain. Refresh Source Control before continuing.",
@@ -96,7 +107,7 @@ const SEQUENCE_ABORT: OperationMessages = OperationMessages {
 };
 
 const CHECKOUT: OperationMessages = OperationMessages {
-    git: "Git could not switch to that local branch. Refresh Source Control, resolve the repository error, and retry.",
+    git: "Git could not switch to that local branch.",
     database: "Sage could not load the active Project for this Git checkout.",
     unsupported: "Git checkout is unavailable on this platform.",
     effect_unknown: "The Git checkout outcome is uncertain. Refresh Source Control before continuing.",
@@ -104,7 +115,7 @@ const CHECKOUT: OperationMessages = OperationMessages {
 };
 
 const REBASE: OperationMessages = OperationMessages {
-    git: "Git could not continue the rebase. Refresh Source Control, resolve remaining conflicts, and retry.",
+    git: "Git could not continue the rebase.",
     database: "Sage could not load the active Project for this rebase continue.",
     unsupported: "Continue rebase is unavailable on this platform.",
     effect_unknown: "The Git rebase outcome is uncertain. Refresh Source Control before continuing.",
@@ -112,7 +123,7 @@ const REBASE: OperationMessages = OperationMessages {
 };
 
 const CHERRY_PICK: OperationMessages = OperationMessages {
-    git: "Git could not continue the cherry-pick. Refresh Source Control, resolve remaining conflicts, and retry.",
+    git: "Git could not continue the cherry-pick.",
     database: "Sage could not load the active Project for this cherry-pick continue.",
     unsupported: "Continue cherry-pick is unavailable on this platform.",
     effect_unknown: "The Git cherry-pick outcome is uncertain. Refresh Source Control before continuing.",
@@ -120,7 +131,7 @@ const CHERRY_PICK: OperationMessages = OperationMessages {
 };
 
 const REMOTE_TRANSPORT: OperationMessages = OperationMessages {
-    git: "Git could not complete fetch or push for that remote. Refresh Source Control, resolve the repository error, and retry.",
+    git: "Git could not complete fetch or push for that remote.",
     database: "Sage could not load the active Project for this Git fetch or push.",
     unsupported: "Git fetch and push are unavailable on this platform.",
     effect_unknown: "The Git fetch or push outcome is uncertain. Refresh Source Control before continuing.",
@@ -128,7 +139,7 @@ const REMOTE_TRANSPORT: OperationMessages = OperationMessages {
 };
 
 const PULL: OperationMessages = OperationMessages {
-    git: "Git could not fast-forward the incoming history. Refresh Source Control, resolve authentication, network, or conflict errors, and retry.",
+    git: "Git could not fast-forward the incoming history.",
     database: "Sage could not load the active Project for this Git pull.",
     unsupported: "Git pull is unavailable on this platform.",
     effect_unknown: "The Git pull outcome is uncertain. Refresh Source Control before continuing.",
@@ -136,7 +147,7 @@ const PULL: OperationMessages = OperationMessages {
 };
 
 const REVERT: OperationMessages = OperationMessages {
-    git: "Git could not continue the revert. Refresh Source Control, resolve remaining conflicts, and retry.",
+    git: "Git could not continue the revert.",
     database: "Sage could not load the active Project for this revert continue.",
     unsupported: "Continue revert is unavailable on this platform.",
     effect_unknown: "The Git revert outcome is uncertain. Refresh Source Control before continuing.",
