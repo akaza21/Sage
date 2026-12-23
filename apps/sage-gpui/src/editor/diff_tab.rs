@@ -229,7 +229,7 @@ impl DiffTabView {
         self.surface.follow_comment(old, diff.as_ref().ok());
         self.diff = Some(diff);
         self.surface.syntax = syntax;
-        let is_of_commit = self.commit().is_some();
+        let shows_git_changes = self.shows_git_changes();
         let change = self
             .state
             .read(cx)
@@ -237,7 +237,7 @@ impl DiffTabView {
             .roots
             .iter()
             .flat_map(|root| &root.changes)
-            .find(|change| !is_of_commit && change.resource == self.resource);
+            .find(|change| shows_git_changes && change.resource == self.resource);
         self.file_can_be_discarded = change.is_some_and(is_safe_discard);
         self.changes_can_be_used_alone = change.is_some_and(|change| match self.scope {
             Some(GitDiffScope::Staged) => change.index_status == "modified",
@@ -394,6 +394,7 @@ impl Render for DiffTabView {
             Some(GitDiffScope::Staged) => "No staged diff hunks for this file.",
             Some(GitDiffScope::Unstaged) => "No unstaged diff hunks for this file.",
             Some(GitDiffScope::Commit(_)) => "The text of this file did not change in this commit.",
+            Some(GitDiffScope::File(_)) => "Both files have the same text.",
             None => "No working-tree diff hunks for this file.",
         };
         let chrome = DiffListChrome {
