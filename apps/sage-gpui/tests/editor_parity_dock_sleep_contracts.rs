@@ -10,7 +10,7 @@ use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::state::{PendingTerminalCommand, RightPaneLens, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, PendingTerminalCommand, RightPaneLens, WorkbenchState};
 use sage_gpui::{shell::WorkbenchView, terminal::TerminalDock};
 
 fn settle(vcx: &mut VisualTestContext) {
@@ -189,6 +189,21 @@ fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut Te
     state.update(vcx, |s, cx| s.open_file_tab(file, cx));
     settle(vcx);
     assert_eq!(height(vcx), 324.0, "an opened file shows above the panel");
+
+    let fill = vcx.debug_bounds("term-fill-center").unwrap().center();
+    vcx.simulate_click(fill, Modifiers::default());
+    settle(vcx);
+    assert!(height(vcx) > 700.0);
+    state.update(vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        cx.notify();
+    });
+    settle(vcx);
+    vcx.simulate_input(":1");
+    settle(vcx);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0, "a line of the open file shows too");
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
