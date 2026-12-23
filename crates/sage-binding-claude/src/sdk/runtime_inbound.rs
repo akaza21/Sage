@@ -337,12 +337,14 @@ impl ClaudeSdkRuntime {
                         name,
                         input,
                         display_title,
+                        asked_again,
                     } => self.translator.translate_tool_start(
                         super::super::runtime_translate::turn::ToolStartInput {
                             id,
                             name,
                             input,
                             display_title,
+                            asked_again,
                         },
                         &ids,
                         resources,
