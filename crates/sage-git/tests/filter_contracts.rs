@@ -47,47 +47,53 @@ fn message(result: Result<(), AppError>) -> String {
 }
 
 #[tokio::test]
-async fn a_file_that_needs_a_filter_is_not_staged() {
-    for filter in ["lfs", "git-crypt"] {
-        let (dir, workspace) = repository(&format!("*.bin filter={filter}\n"));
-        let root = dir.path();
-        fs::write(root.join("a b.bin"), "whole content").unwrap();
-        fs::write(root.join("plain.txt"), "two\n").unwrap();
-        fs::write(root.join("new.bin"), "whole content").unwrap();
+async fn a_whole_lfs_file_is_not_staged() {
+    let (dir, workspace) = repository("*.bin filter=lfs\n");
+    let root = dir.path();
+    fs::write(root.join("a b.bin"), "whole content").unwrap();
+    fs::write(root.join("plain.txt"), "two\n").unwrap();
+    fs::write(root.join("new.bin"), "whole content").unwrap();
 
-        let stage = GitFileMutationAction::Stage;
-        for path in ["a b.bin", "new.bin"] {
-            let refused = message(mutate_file(&workspace, &resource(path), stage).await);
-            assert!(refused.contains(path) && refused.contains(filter));
-        }
-        let both = [resource("plain.txt"), resource("a b.bin")];
-        let refused = message(mutate_paths(&workspace, &both, stage).await);
-        assert!(refused.contains("a b.bin") && refused.contains("Git itself"));
-        assert!(!staged(root));
+    let stage = GitFileMutationAction::Stage;
+    for path in ["a b.bin", "new.bin"] {
+        let refused = message(mutate_file(&workspace, &resource(path), stage).await);
+        assert!(refused.contains(path) && refused.contains("lfs"));
+    }
+    let both = [resource("plain.txt"), resource("a b.bin")];
+    let refused = message(mutate_paths(&workspace, &both, stage).await);
+    assert!(refused.contains("a b.bin") && refused.contains("Git itself"));
+    assert!(!staged(root));
 
-        mutate_file(&workspace, &resource("plain.txt"), stage)
-            .await
-            .unwrap();
-        fs::remove_file(root.join("a b.bin")).unwrap();
-        mutate_file(&workspace, &resource("a b.bin"), stage)
-            .await
-            .unwrap();
-        commit_staged(&workspace, "plain and deleted")
+    fs::write(root.join("new.bin"), POINTER).unwrap();
+    fs::remove_file(root.join("a b.bin")).unwrap();
+    for path in ["plain.txt", "new.bin", "a b.bin"] {
+        mutate_file(&workspace, &resource(path), stage)
             .await
             .unwrap();
     }
+    commit_staged(&workspace, "plain, pointer and deleted")
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
-async fn an_unset_filter_does_not_stop_staging() {
-    let (dir, workspace) = repository("*.bin filter=lfs\n*.bin -filter\n*.txt filter\n");
-    for path in ["a b.bin", "plain.txt"] {
-        fs::write(dir.path().join(path), "changed\n").unwrap();
-        mutate_file(&workspace, &resource(path), GitFileMutationAction::Stage)
-            .await
-            .unwrap();
+async fn a_filter_nobody_set_up_does_not_stop_staging() {
+    for attributes in [
+        "*.bin filter=sage-test-undefined\n",
+        "*.bin filter=lfs\n*.bin -filter\n",
+        "*.bin filter\n",
+    ] {
+        let (dir, workspace) = repository(attributes);
+        fs::write(dir.path().join("a b.bin"), "changed\n").unwrap();
+        mutate_file(
+            &workspace,
+            &resource("a b.bin"),
+            GitFileMutationAction::Stage,
+        )
+        .await
+        .unwrap();
+        commit_staged(&workspace, "changed").await.unwrap();
     }
-    commit_staged(&workspace, "changed").await.unwrap();
 }
 
 #[tokio::test]

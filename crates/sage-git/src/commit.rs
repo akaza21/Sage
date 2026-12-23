@@ -73,7 +73,7 @@ pub async fn commit_staged_with_policy(
     if merge_parent.is_none() {
         crate::filters::refuse_staged_without_lfs(workspace).await?;
     }
-    let [name_config, email_config] = crate::identity::required(workspace).await?;
+    let identity = crate::identity::required(workspace.root()).await?;
     let prepared = prepare_index(
         workspace,
         head_ref,
@@ -82,18 +82,13 @@ pub async fn commit_staged_with_policy(
     )
     .await?;
 
-    let mut commit_arguments = vec![
-        "-c",
-        name_config.as_str(),
-        "-c",
-        email_config.as_str(),
-        "-c",
-        "user.useConfigOnly=true",
-        "-c",
-        "commit.gpgSign=false",
-        "commit-tree",
-        prepared.tree_oid.as_str(),
-    ];
+    let mut commit_arguments = identity
+        .iter()
+        .map(String::as_str)
+        .chain(["user.useConfigOnly=true", "commit.gpgSign=false"])
+        .flat_map(|setting| ["-c", setting])
+        .collect::<Vec<_>>();
+    commit_arguments.extend(["commit-tree", prepared.tree_oid.as_str()]);
     if let Some(parent_oid) = prepared.parent_oid.as_deref() {
         commit_arguments.extend(["-p", parent_oid]);
     }

@@ -94,17 +94,41 @@ fn accepts_exact_utf8_message_bound_and_rejects_plus_one_blank_and_nul() {
 }
 
 #[test]
-fn commits_and_reverts_with_the_persons_own_name_and_email() {
-    use crate::process::credential_helpers::HOST_CONFIG_OVERRIDE;
-    let global = "user.name\nGlobal Person\0user.email\nglobal@example.invalid\0";
-    let system = "user.name\nSystem\0user.email\nsystem@example.invalid\0";
+fn commits_and_reverts_as_the_person_git_would_use() {
+    use crate::process::credential_helpers::HOST_CONFIG_FILES;
+    let global = "[user]\nname = Global Person\nemail = global@example.invalid\n";
+    let system = "[user]\nname = System\nemail = system@example.invalid\n";
+    let work = format!("{global}[includeIf \"gitdir:**/repo/.git\"]\npath = work\n");
+    let author = format!("{global}[author]\nemail = author@example.invalid\n");
+    let settings = sage_test_support::temp_dir::TestTempDir::new("sage-git-persons-settings");
+    let as_person = |system: &str, global: &str| {
+        [("GIT_CONFIG_SYSTEM", system), ("GIT_CONFIG_GLOBAL", global)].map(|(name, text)| {
+            let file = settings.join(name);
+            fs::write(&file, text).unwrap();
+            (name, file)
+        })
+    };
+    fs::write(
+        settings.join("work"),
+        "[user]\nemail = work@example.invalid",
+    )
+    .unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let as_person = |system: &str, global: &str| (system.into(), global.into());
+    let own = ["config", "user.name", "Own"];
+    let in_worktree = ["config", "--worktree", "user.email", "tree@example.invalid"];
 
-    for (own_name, system, global, expected) in [
+    for (repository, system, global, expected) in [
         (None, system, global, "Global Person global@example.invalid"),
         (None, system, "", "System system@example.invalid"),
-        (Some("Own"), "", global, "Own global@example.invalid"),
+        (None, system, &*work, "Global Person work@example.invalid"),
+        (None, "", &*author, "Global Person author@example.invalid"),
+        (Some(&own[..]), "", global, "Own global@example.invalid"),
+        (
+            Some(&in_worktree[..]),
+            "",
+            &*work,
+            "Global Person tree@example.invalid",
+        ),
     ] {
         let repo = TestRepository::new();
         let workspace = repo.workspace();
@@ -115,17 +139,17 @@ fn commits_and_reverts_with_the_persons_own_name_and_email() {
         }
         git(&repo.root, &["config", "--unset", "user.name"]);
         git(&repo.root, &["config", "--unset", "user.email"]);
-        if let Some(name) = own_name {
-            git(&repo.root, &["config", "user.name", name]);
+        git(&repo.root, &["config", "extensions.worktreeConfig", "true"]);
+        if let Some(setting) = repository {
+            git(&repo.root, setting);
         }
         let config = fs::read(repo.root.join(".git/config")).unwrap();
 
         fs::write(repo.root.join("b.txt"), "new\n").unwrap();
         git(&repo.root, &["add", "."]);
-        rt.block_on(
-            HOST_CONFIG_OVERRIDE.scope(as_person(system, global), commit_staged(&workspace, "b")),
-        )
-        .unwrap();
+        let person = as_person(system, global);
+        rt.block_on(HOST_CONFIG_FILES.scope(person.clone(), commit_staged(&workspace, "b")))
+            .unwrap();
         let author = ["log", "-1", "--format=%an %ae"];
         assert_eq!(git_stdout(&repo.root, &author).trim(), expected);
 
@@ -138,19 +162,49 @@ fn commits_and_reverts_with_the_persons_own_name_and_email() {
         assert!(!conflict.status.success());
         fs::write(repo.root.join("a.txt"), "resolved\n").unwrap();
         git(&repo.root, &["add", "."]);
-        rt.block_on(HOST_CONFIG_OVERRIDE.scope(
-            as_person(system, global),
-            crate::revert::continue_revert(&workspace),
-        ))
-        .unwrap();
+        let revert = crate::revert::continue_revert(&workspace);
+        rt.block_on(HOST_CONFIG_FILES.scope(person, revert))
+            .unwrap();
         assert_eq!(git_stdout(&repo.root, &author).trim(), expected);
         assert_eq!(fs::read(repo.root.join(".git/config")).unwrap(), config);
 
         fs::write(repo.root.join("b.txt"), "newer\n").unwrap();
         git(&repo.root, &["add", "."]);
-        let nobody = rt.block_on(
-            HOST_CONFIG_OVERRIDE.scope(as_person("", ""), commit_staged(&workspace, "c")),
+        for (unusable, hint) in [("", "--global user."), ("[user", "git config --list")] {
+            let commit = commit_staged(&workspace, "c");
+            let refused = rt.block_on(HOST_CONFIG_FILES.scope(as_person("", unusable), commit));
+            assert!(
+                matches!(&refused, Err(AppError::InvalidRequest(m)) if m.contains(hint)),
+                "{refused:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_filter_of_the_person_stops_staging() {
+    use crate::process::credential_helpers::HOST_CONFIG_FILES;
+    let repo = TestRepository::new();
+    fs::write(repo.root.join(".gitattributes"), "*.key filter=Secret\n").unwrap();
+    fs::write(repo.root.join("a.key"), "secret").unwrap();
+    let settings = repo.root.with_file_name("settings");
+    let resource = sage_domain::resource::ResourceRef {
+        root_id: "root-a".into(),
+        relative_path: "a.key".into(),
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for (step, refused) in [("smudge", false), ("clean", true), ("process", true)] {
+        fs::write(&settings, format!("[filter \"Secret\"]\n{step} = cat")).unwrap();
+        let person =
+            ["GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL"].map(|name| (name, settings.clone()));
+        let workspace = repo.workspace();
+        let stage = crate::mutation::mutate_file(
+            &workspace,
+            &resource,
+            sage_domain::file_operations::GitFileMutationAction::Stage,
         );
-        assert!(matches!(nobody, Err(AppError::InvalidRequest(m)) if m.contains("--global user.")));
+        let result = rt.block_on(HOST_CONFIG_FILES.scope(person, stage));
+        assert_eq!(result.is_err(), refused, "{step}: {result:?}");
+        let _ = fs::remove_file(repo.root.join(".git/index"));
     }
 }

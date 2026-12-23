@@ -5,12 +5,18 @@
 //! `-c`, unless the repository sets them itself. They are read again when the
 //! repository's own config changes.
 
-use super::credential_helpers::{host_config, last_value};
+use std::path::Path;
+
+use super::{persons_config::PersonsConfig, repository_config::AdmittedRepository};
 
 const KEYS: [&str; 2] = ["core.autocrlf", "core.eol"];
 
 /// `repository_keys` holds the NUL-separated names the repository sets.
-pub(super) async fn overrides(repository_keys: &[u8]) -> Vec<String> {
+pub(super) async fn overrides(
+    root: &Path,
+    repository: &AdmittedRepository,
+    repository_keys: &[u8],
+) -> Vec<String> {
     let missing = KEYS.into_iter().filter(|key| {
         !repository_keys
             .split(|byte| *byte == 0)
@@ -20,19 +26,14 @@ pub(super) async fn overrides(repository_keys: &[u8]) -> Vec<String> {
     if missing.is_empty() {
         return Vec::new();
     }
-    let Ok((system, global)) = host_config().await else {
+    let Some(config) = PersonsConfig::read_admitted(root, repository).await else {
         return Vec::new();
     };
     missing
         .into_iter()
         .filter_map(|key| {
-            let value = [&global, &system]
-                .into_iter()
-                .find_map(|listing| last_value(listing, key))?;
-            Some(format!(
-                "{key}={}",
-                accepted(key, &value.to_ascii_lowercase())?
-            ))
+            let value = accepted(key, &config.value(key)?.to_ascii_lowercase())?;
+            Some(format!("{key}={value}"))
         })
         .collect()
 }

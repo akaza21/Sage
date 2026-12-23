@@ -1,7 +1,7 @@
 use sage_core::error::GitCredentialHelperFailure as Fail;
 
 const ALLOWED: &str = "manager manager-core wincred osxkeychain libsecret gnome-keyring cache";
-pub(super) const HOST_ENV: &str = "HOME USERPROFILE HOMEDRIVE HOMEPATH XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM PATH SystemRoot";
+pub(super) const HOST_ENV: &str = "HOME USERPROFILE HOMEDRIVE HOMEPATH XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM PATH SystemRoot";
 #[cfg(windows)]
 pub(super) const REMOTE_ENV: &str =
     "LOCALAPPDATA APPDATA USERPROFILE HOMEDRIVE HOMEPATH PATH TEMP TMP";
@@ -53,18 +53,13 @@ pub(crate) fn parse_host_helpers(sys: &[u8], glob: &[u8]) -> Result<Vec<&'static
 #[cfg(test)]
 tokio::task_local! {
     pub(crate) static HOST_CONFIG_OVERRIDE: (Vec<u8>, Vec<u8>);
+    pub(crate) static HOST_CONFIG_FILES: [(&'static str, std::path::PathBuf); 2];
 }
 
 pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, Fail> {
-    let (system, global) = host_config().await?;
-    parse_host_helpers(&system, &global)
-}
-
-/// The system and the global Git config of the person, without includes.
-pub(crate) async fn host_config() -> Result<(Vec<u8>, Vec<u8>), Fail> {
     #[cfg(test)]
-    if let Ok(config) = HOST_CONFIG_OVERRIDE.try_with(Clone::clone) {
-        return Ok(config);
+    if let Ok(r) = HOST_CONFIG_OVERRIDE.try_with(|(s, g)| parse_host_helpers(s, g)) {
+        return r;
     }
     let v = std::env::var("GIT_CONFIG_NOSYSTEM").unwrap_or_default();
     let nosys = ["1", "true", "yes", "on"]
@@ -73,18 +68,10 @@ pub(crate) async fn host_config() -> Result<(Vec<u8>, Vec<u8>), Fail> {
     let sys = if nosys {
         vec![]
     } else {
-        super::read_host_config_scope("--system").await?
+        super::read_host_config(&["--system", "--no-includes"], None).await?
     };
-    Ok((sys, super::read_host_config_scope("--global").await?))
-}
-
-/// A key listed without a value means `true`.
-pub(crate) fn last_value(listing: &[u8], key: &str) -> Option<String> {
-    let text = String::from_utf8_lossy(listing);
-    text.rsplit('\0')
-        .map(|record| record.split_once('\n').unwrap_or((record, "true")))
-        .find(|(listed, _)| listed.eq_ignore_ascii_case(key))
-        .map(|(_, value)| value.to_owned())
+    let glob = super::read_host_config(&["--global", "--no-includes"], None).await?;
+    parse_host_helpers(&sys, &glob)
 }
 
 pub(crate) fn is_http_url(url: &str) -> bool {

@@ -1,10 +1,15 @@
 //! Sage runs no filter program. Storing a file that needs one, such as Git
 //! LFS, would put its whole content where Git expects the filtered form.
 
+use std::{io::Read as _, path::Path};
+
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
 
-use crate::{GitProcessPolicy, budget, workspace::run_git_with_policy};
+use crate::{
+    GitProcessPolicy, budget, process::persons_config::PersonsConfig,
+    workspace::run_git_with_policy,
+};
 
 const MAX_LISTING_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LFS_POINTER_BYTES: usize = 1024;
@@ -21,12 +26,42 @@ pub(crate) async fn refuse_filtered_files<'a>(
                 .is_ok_and(|metadata| metadata.is_file())
         })
         .map(String::as_str);
-    match filtered(workspace, present).await?.first() {
+    let files = filtered(workspace, present).await?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let config = PersonsConfig::read(workspace.root()).await?;
+    let defined = |filter: &str| {
+        ["clean", "process"]
+            .iter()
+            .any(|step| config.value(&format!("filter.{filter}.{step}")).is_some())
+    };
+    let skipped = files.iter().find(|(path, filter)| match filter.as_str() {
+        "lfs" => !is_lfs_pointer_file(&workspace.root().join(path)),
+        filter => defined(filter),
+    });
+    match skipped {
         Some((path, filter)) => Err(AppError::InvalidRequest(format!(
             "“{path}” needs the Git filter “{filter}”, which Sage does not run. Stage it with Git itself."
         ))),
         None => Ok(()),
     }
+}
+
+fn is_lfs_pointer_file(path: &Path) -> bool {
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(MAX_LFS_POINTER_BYTES as u64 + 1)
+                .read_to_end(&mut start)
+        })
+        .is_ok()
+        && is_lfs_pointer(&start)
+}
+
+fn is_lfs_pointer(content: &[u8]) -> bool {
+    content.is_empty()
+        || (content.len() <= MAX_LFS_POINTER_BYTES && content.starts_with(LFS_POINTER_START))
 }
 
 /// Finds whole files that were staged where a Git LFS pointer belongs.
@@ -88,7 +123,7 @@ pub(crate) async fn refuse_staged_without_lfs(workspace: &Workspace) -> AppResul
     for ((path, _), size) in lfs.iter().zip(sizes) {
         let start = rest.iter().position(|byte| *byte == b'\n').map(|at| at + 1);
         let content = start.and_then(|start| rest.get(start..start + size));
-        if !content.is_some_and(|c| c.is_empty() || c.starts_with(LFS_POINTER_START)) {
+        if !content.is_some_and(is_lfs_pointer) {
             return Err(whole_file(path));
         }
         rest = start
