@@ -54,6 +54,7 @@ impl<R: BlockingStdout> BlockingStdoutReader<R> {
 
     pub fn run(mut self, mailbox: &DriverMailbox) {
         let mut target = [0_u8; READ_CHUNK_BYTES];
+        let mut wanted = true;
         loop {
             match self.stdout.read_chunk(&mut target) {
                 Ok(0) => {
@@ -66,12 +67,7 @@ impl<R: BlockingStdout> BlockingStdoutReader<R> {
                         let _ = mailbox.signal_reader_terminal(ReaderTerminal::Io);
                         return;
                     }
-                    if mailbox
-                        .push_chunk_blocking(target[..read].to_vec())
-                        .is_err()
-                    {
-                        return;
-                    }
+                    wanted = wanted && mailbox.push_chunk_blocking(target[..read].to_vec()).is_ok();
                 }
                 Err(_) => {
                     let _ = mailbox.signal_reader_terminal(ReaderTerminal::Io);

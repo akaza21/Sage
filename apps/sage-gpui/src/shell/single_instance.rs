@@ -114,10 +114,12 @@ impl Drop for SingleInstanceGuard {
 pub enum SingleInstanceStatus {
     Acquired(SingleInstanceGuard),
     ActivatedExisting,
+    StillClosing,
 }
 
 /// Acquires the per-profile single-instance lock, or signals the running instance to
-/// restore & focus its window if one is already active for `profile_dir`.
+/// restore & focus its window if one is already active for `profile_dir`. On Windows it waits
+/// for an instance that is closing, until `shutdown_limit`.
 pub fn try_acquire_or_activate(profile_dir: &Path) -> SingleInstanceStatus {
     let env_val = std::env::var(ALLOW_MULTI_INSTANCE_ENV).ok();
     if should_bypass_single_instance(std::env::args_os().skip(1), env_val.as_deref()) {
@@ -214,7 +216,7 @@ fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
 
 #[cfg(windows)]
 fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM,
@@ -226,45 +228,39 @@ fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
     use windows::core::PCWSTR;
 
     let mutex_wide = to_wide_null(&instance_mutex_name(profile_dir));
-    // SAFETY: `mutex_wide` is NUL-terminated UTF-16 and lives across the Win32 call.
-    let created = unsafe { CreateMutexW(None, false, PCWSTR(mutex_wide.as_ptr())) };
-    let Ok(handle) = created else {
-        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
-    };
-    // SAFETY: `GetLastError` reads the calling thread's error slot set by `CreateMutexW`.
-    let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    if !already_exists {
-        return SingleInstanceStatus::Acquired(SingleInstanceGuard {
-            handle: Some(handle.0 as isize),
-        });
-    }
-
-    // SAFETY: `handle` is an open handle from `CreateMutexW`; we are exiting as the duplicate process.
-    unsafe {
-        let _ = CloseHandle(handle);
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-    }
-
     let class_wide = to_wide_null(TRAY_WINDOW_CLASS);
     let title_wide = to_wide_null(&tray_window_title(profile_dir));
-    for attempt in 0..10 {
-        // SAFETY: Both class and title buffers are valid NUL-terminated UTF-16 strings.
-        let found =
-            unsafe { FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr())) };
+    let deadline = Instant::now() + crate::runtime::shutdown_limit();
+    while Instant::now() < deadline {
+        // SAFETY: `mutex_wide` is NUL-terminated UTF-16 and lives across the Win32 call.
+        let created = unsafe { CreateMutexW(None, false, PCWSTR(mutex_wide.as_ptr())) };
+        let Ok(handle) = created else {
+            return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
+        };
+        // SAFETY: `GetLastError` reads the calling thread's error slot set by `CreateMutexW`.
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+                handle: Some(handle.0 as isize),
+            });
+        }
+        // SAFETY: `handle` is open and closed once; both buffers are NUL-terminated UTF-16.
+        let found = unsafe {
+            let _ = CloseHandle(handle);
+            FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr()))
+        };
         if let Ok(hwnd) = found
             && !hwnd.is_invalid()
         {
             // SAFETY: `hwnd` is the existing instance's hidden tray/control window.
             unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let _ = PostMessageW(Some(hwnd), WM_SAGE_ACTIVATE, WPARAM(0), LPARAM(0));
             }
-            break;
+            return SingleInstanceStatus::ActivatedExisting;
         }
-        if attempt + 1 < 10 {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    SingleInstanceStatus::ActivatedExisting
+    SingleInstanceStatus::StillClosing
 }
 
 #[cfg(windows)]

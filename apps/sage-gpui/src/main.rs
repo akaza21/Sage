@@ -31,6 +31,12 @@ fn main() {
     let _instance_guard = match try_acquire_or_activate(&profile_dir) {
         SingleInstanceStatus::Acquired(guard) => guard,
         SingleInstanceStatus::ActivatedExisting => return,
+        SingleInstanceStatus::StillClosing => {
+            logging::show_startup_error(
+                "Sage was closed but has not ended yet, so it cannot start again.\n\nWait a moment and open Sage again. If this message comes back, end Sage in Task Manager first.",
+            );
+            return;
+        }
     };
 
     let logs_dir = profile_dir.join("logs");
