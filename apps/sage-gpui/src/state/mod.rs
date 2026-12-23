@@ -74,7 +74,7 @@ pub use changes::{
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
-pub use citation_format::{compose_prompt, format_citation_payload};
+pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
     DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,

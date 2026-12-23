@@ -15,7 +15,7 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use sage_domain::editor::FileDiff;
 
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{DRAFT_CHAT_KEY, LINE_COMMENT_LABEL, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
@@ -89,7 +89,7 @@ pub fn attach_line_comment_with_label(
     if body.is_empty() {
         return false;
     }
-    let label = format!("Comment · {chip_name}:{line_no}");
+    let label = format!("{LINE_COMMENT_LABEL}{chip_name}:{line_no}");
     let payload = format!("{payload_path}:{line_no}\n{body}");
     state.update(cx, |st, cx| {
         let chat_key = dest.chat_key(st);

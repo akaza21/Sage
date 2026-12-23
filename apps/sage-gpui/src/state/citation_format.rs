@@ -5,6 +5,7 @@ use super::{CitationSource, ComposerAttachment, ComposerCitationMeta, ComposerCo
 pub(super) const MAX_CITATION_QUOTE_BYTES: usize = 1024;
 pub(super) const MAX_CITATION_COMMENT_BYTES: usize = 2048;
 pub(super) const MAX_CITATION_LABEL_BYTES: usize = 160;
+pub const LINE_COMMENT_LABEL: &str = "Comment · ";
 const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
 
 fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
@@ -121,6 +122,10 @@ pub fn compose_prompt(
             (!formatted.is_empty()).then_some(formatted)
         } else if c.payload.trim().is_empty() {
             None
+        } else if c.label.starts_with(LINE_COMMENT_LABEL)
+            && let Some((place, comment)) = c.payload.split_once('\n')
+        {
+            Some(format!("{comment}\n(Comment on `{place}`)"))
         } else {
             Some(format!("[Context: {}]\n{}", c.label, c.payload))
         }
