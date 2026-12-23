@@ -1656,11 +1656,20 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
         vcx.debug_bounds("outline-sym-L5").is_some()
     });
 
-    state.update(&mut vcx, |s, cx| s.open_diff_tab(file, cx));
+    state.update(&mut vcx, |s, cx| s.open_diff_tab(file.clone(), cx));
     settle(&mut vcx);
     vcx.executor().advance_clock(Duration::from_millis(300));
     settle(&mut vcx);
     assert!(vcx.debug_bounds("outline-sym-L5").is_some());
+
+    let gone = ResourceRef {
+        relative_path: "gone.rs".into(),
+        ..file
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(gone, cx));
+    wait_until(&mut vcx, "a file that can't be read has none", |vcx| {
+        vcx.debug_bounds("outline-without-symbols").is_some()
+    });
     let _ = fs::remove_dir_all(&base);
 }
 

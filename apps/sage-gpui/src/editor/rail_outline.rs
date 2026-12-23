@@ -194,7 +194,10 @@ impl Outline {
             || self
                 .document
                 .as_ref()
-                .is_some_and(|document| document.read(cx).symbols.is_none());
+                .map(|document| document.read(cx))
+                .is_some_and(|document| {
+                    document.symbols.is_none() && document.load_error.is_none()
+                });
         match &self.file {
             _ if !self.symbols.is_empty() => {
                 let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
@@ -222,10 +225,13 @@ impl Outline {
                 render_list_skeleton("outline-loading-skeleton", 5, palette, true)
                     .into_any_element()
             }
-            Some((_, file)) => notice_text(
-                format!("No symbols found in document ‘{}’", file_name(file)),
-                palette.text_muted,
-            ),
+            Some((_, file)) => div()
+                .debug_selector(|| "outline-without-symbols".into())
+                .child(notice_text(
+                    format!("No symbols found in document ‘{}’", file_name(file)),
+                    palette.text_muted,
+                ))
+                .into_any_element(),
         }
     }
 }
