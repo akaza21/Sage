@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::rc::Rc;
 
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
@@ -14,10 +13,10 @@ use crate::editor::{
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme, keys_of,
+    OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane, ToggleSidebar,
+    ToggleTerminal, ToggleTheme, keys_of,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, SettingsSection, WorkbenchState};
+use crate::state::{EditorRailTab, SettingsSection, WorkbenchState};
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
@@ -29,8 +28,6 @@ pub(super) const TITLES: [&str; 7] = [
     "Terminal",
     "Help",
 ];
-
-const MAX_RECENT: usize = 10;
 
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -160,14 +157,9 @@ impl Contents<'_> {
         let state = self.state.read(self.cx);
         let editor = self.editor.read(self.cx);
         let open_id = state.active_project.as_ref().map(|project| &project.id);
-        let others = state.projects.iter();
-        let mut others: Vec<_> = others
-            .filter(|project| Some(&project.id) != open_id)
-            .collect();
-        others.sort_by_key(|project| Reverse(project.last_opened_at));
-        let recent = others
+        let recent = state
+            .recent_folders()
             .into_iter()
-            .take(MAX_RECENT)
             .map(|project| {
                 let id = project.id.clone();
                 self.change_state(project.name.clone(), move |state, cx| {
@@ -307,10 +299,8 @@ impl Contents<'_> {
 
     fn help(&self) -> Rc<[MenuItem]> {
         Rc::new([
-            self.change_state("Welcome", |state, cx| {
-                state.overlay = Some(ActiveOverlay::Onboarding);
-                cx.notify();
-            }),
+            self.action("Welcome", ShowWelcome),
+            self.change_state("Set Up Sage…", |state, cx| state.open_onboarding(cx)),
             self.action("Command Palette…", OpenCommandPalette),
         ])
     }

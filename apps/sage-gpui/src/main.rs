@@ -98,6 +98,7 @@ fn main() {
 
             let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
             state.update(cx, |s, _| {
+                s.show_startup_editor();
                 if !s.onboarding_completed
                     && s.projects.is_empty()
                     && s.unscoped_chats.is_empty()

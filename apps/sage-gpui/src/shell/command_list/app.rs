@@ -150,6 +150,13 @@ pub(super) const COMMANDS: &[Command] = &[
         EVERYWHERE,
         &[],
     ),
+    command(
+        "help-welcome",
+        "Help: Welcome",
+        &ShowWelcome,
+        &[Editor],
+        &[],
+    ),
     command("paste", "Paste", &Paste, EVERYWHERE, &[]),
     command(
         "preferences-open-settings",

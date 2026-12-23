@@ -10,8 +10,8 @@ use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
 use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::confirm_quit_text;
+use sage_gpui::shell::{ShowWelcome, WorkbenchView};
 use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
@@ -70,6 +70,7 @@ fn open_window(
         let mut state = WorkbenchState::new(rt.clone());
         state.window_mode = Editor;
         state.overlay = None;
+        state.show_startup_editor();
         state
     });
     let shown = state.clone();
@@ -1118,4 +1119,28 @@ fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
     settle(&mut vcx);
     let untouched = fs::read_to_string(web.path.join("one.txt")).unwrap();
     assert_eq!(untouched, "one\n");
+}
+
+#[gpui::test]
+fn welcome_opens_at_the_start_only_when_asked_and_no_file_was_left_open(cx: &mut TestAppContext) {
+    let (_base, rt, _, web, _, mut vcx) = two_folders(cx);
+    vcx.dispatch_action(ShowWelcome);
+    vcx.dispatch_action(ShowWelcome);
+    settle(&mut vcx);
+    let click = |selector: String, vcx: &mut VisualTestContext| {
+        let at = vcx.debug_bounds(selector.leak()).unwrap().center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    click("welcome-at-start".into(), &mut vcx);
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    assert_eq!(shown(&state, &vcx), tabs(&["Welcome"], "Welcome"));
+    click(format!("welcome-recent-{}", web.project_id), &mut vcx);
+    assert_eq!(shown(&state, &vcx), tabs(&[], ""));
+    open(&state, web.file("one.txt"), &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+
+    let (state, vcx) = open_window(&rt, cx);
+    assert_eq!(shown(&state, &vcx), tabs(&["one.txt"], "one.txt"));
 }
