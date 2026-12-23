@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::ProjectRegistryStore;
+use sage_workbench_store::{EditorValue, ProjectRegistryStore};
 use sage_workspace::Workspace;
 use sage_workspace::ignore_rules::global_excludes_path;
 use sage_workspace::path_glob::default_files_exclude;
@@ -15,7 +15,9 @@ use sage_workspace::path_index::{
     self, IndexInputs,
     query::{Outcome, QuickOpenQuery},
 };
-use sage_workspace::search::{SearchControl, WorkspaceSearchOptions, search_workspaces};
+use sage_workspace::search::{
+    SearchControl, SearchRules, WorkspaceSearchOptions, search_workspaces,
+};
 
 use super::{BackendRuntime, SearchHit};
 
@@ -47,7 +49,23 @@ impl BackendRuntime {
         control: &SearchControl,
     ) -> AppResult<(Vec<SearchHit>, bool)> {
         let workspaces = self.project_workspaces(project_id)?;
-        search_workspaces(project_id, workspaces, query, options, control)
+        let options = WorkspaceSearchOptions {
+            rules: self.search_rules(project_id)?,
+            ..options.clone()
+        };
+        search_workspaces(project_id, workspaces, query, &options, control)
+    }
+
+    pub(super) fn search_rules(&self, project_id: &str) -> AppResult<SearchRules> {
+        let settings = self.settings().editor_settings_in(project_id)?;
+        Ok(SearchRules {
+            use_ignore_files: settings.get("search.useIgnoreFiles")
+                != Some(&EditorValue::Bool(false)),
+            files_exclude: match settings.get("files.exclude") {
+                Some(EditorValue::Globs(patterns)) => patterns.clone(),
+                _ => default_files_exclude(),
+            },
+        })
     }
 
     /// Lists project files via `sage_workspace::path_index` respecting `.gitignore` and caps.
@@ -88,14 +106,15 @@ impl BackendRuntime {
 
     pub fn find_files(&self, project_id: &str, query: &FileQuery) -> AppResult<Outcome> {
         let workspaces = self.project_workspaces(project_id)?;
+        let rules = self.search_rules(project_id)?;
         let inputs = IndexInputs {
             project_id: project_id.to_owned(),
             roots: workspaces
                 .iter()
                 .map(|ws| (ws.root_id().to_owned(), ws.root().to_path_buf()))
                 .collect(),
-            use_ignore_files: true,
-            files_exclude: default_files_exclude(),
+            use_ignore_files: rules.use_ignore_files,
+            files_exclude: rules.files_exclude,
             global_excludes: global_excludes_path(),
         };
         let query = QuickOpenQuery {

@@ -1,16 +1,22 @@
-//! `44px` left bar of the Editor: one button per side bar view, Settings at the bottom.
+//! The narrow bar of the Editor: one button per side bar view, Settings at the bottom.
 
-use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
+    div, prelude::*, px,
+};
 use gpui_component::{Icon, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::state::EditorRailTab;
+use crate::file_actions::{FileMenu, MenuTarget};
+use crate::shell::{OpenSettings, with_keys};
+use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::icon_button;
+use crate::ui::{ContextMenuItem, icon_button};
 
-use super::rail::EditorRail;
+use super::rail::{EditorRail, EditorRailEvent};
 
-pub(super) const ACTIVITY_BAR_WIDTH_PX: f32 = 44.0;
+const WIDTH_PX: f32 = 44.0;
+const COMPACT_WIDTH_PX: f32 = 36.0;
 
 const VIEWS: [(EditorRailTab, &str, AssetIcon, &str); 3] = [
     (
@@ -33,19 +39,48 @@ const VIEWS: [(EditorRailTab, &str, AssetIcon, &str); 3] = [
     ),
 ];
 
+pub(super) fn activity_bar_width(state: &WorkbenchState) -> f32 {
+    if state.is_editor_option_on("workbench.activityBar.compact") {
+        COMPACT_WIDTH_PX
+    } else {
+        WIDTH_PX
+    }
+}
+
+pub(crate) fn move_side_bar_label(state: &WorkbenchState) -> &'static str {
+    if state.is_editor_side_bar_right() {
+        "Move Primary Side Bar Left"
+    } else {
+        "Move Primary Side Bar Right"
+    }
+}
+
 pub(super) fn render_activity_bar(
     open_view: Option<EditorRailTab>,
     change_count: usize,
+    width: f32,
     palette: SagePalette,
     cx: &mut Context<EditorRail>,
-) -> Div {
+) -> Stateful<Div> {
+    let is_compact = width < WIDTH_PX;
     v_flex()
-        .w(px(ACTIVITY_BAR_WIDTH_PX))
+        .id("editor-activity-bar")
+        .debug_selector(|| "editor-activity-bar".to_owned())
+        .w(px(width))
         .h_full()
         .flex_shrink_0()
         .items_center()
-        .gap(px(12.0))
-        .py(px(5.0))
+        .gap(px(if is_compact { 8.0 } else { 12.0 }))
+        .py(px(if is_compact { 3.0 } else { 5.0 }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|_, event: &MouseDownEvent, _, cx| {
+                cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+                    target: MenuTarget::ActivityBar,
+                    position: event.position,
+                }));
+            }),
+        )
         .children(VIEWS.map(|(view, id, icon, label)| {
             bar_button(id, icon, label, open_view == Some(view), palette)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_view(view, cx)))
@@ -58,7 +93,7 @@ pub(super) fn render_activity_bar(
             bar_button(
                 "editor-rail-settings",
                 AssetIcon::Settings,
-                crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)"),
+                with_keys("Settings", &OpenSettings, cx),
                 false,
                 palette,
             )
@@ -71,10 +106,10 @@ pub(super) fn render_activity_bar(
 fn bar_button(
     id: &'static str,
     icon: AssetIcon,
-    label: &'static str,
+    label: impl Into<SharedString>,
     open: bool,
     palette: SagePalette,
-) -> gpui::Stateful<Div> {
+) -> Stateful<Div> {
     icon_button(id, Icon::new(icon).size(px(20.0)), label)
         .debug_selector(move || id.to_owned())
         .relative()
@@ -111,4 +146,33 @@ fn change_badge(count: usize, palette: SagePalette) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text_inverse)
         .child(label)
+}
+
+pub(super) fn activity_bar_menu(
+    state: &Entity<WorkbenchState>,
+    cx: &App,
+) -> Vec<Vec<ContextMenuItem>> {
+    let shown = state.read(cx);
+    let is_compact = shown.is_editor_option_on("workbench.activityBar.compact");
+    let item = |id, label, change: fn(&mut WorkbenchState, &mut Context<WorkbenchState>)| {
+        let state = state.clone();
+        ContextMenuItem::new(id, label, move |_, cx| state.update(cx, change))
+    };
+    let compact = item("bar-compact", "Compact Size", |state, cx| {
+        state.toggle_editor_option("workbench.activityBar.compact", cx);
+    });
+    let side = if shown.sidebar_collapsed {
+        "Show Primary Side Bar"
+    } else {
+        "Hide Primary Side Bar"
+    };
+    vec![
+        vec![compact.keys(if is_compact { "✓" } else { "" })],
+        vec![
+            item("bar-move", move_side_bar_label(shown), |state, cx| {
+                state.move_editor_side_bar(cx);
+            }),
+            item("bar-side", side, |state, cx| state.toggle_sidebar(cx)),
+        ],
+    ]
 }

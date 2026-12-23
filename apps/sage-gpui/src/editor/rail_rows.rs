@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role,
     SharedString, Stateful, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
@@ -13,11 +13,12 @@ use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, EditorRailEvent};
-use super::rail_explorer::ExplorerState;
+use super::rail_explorer::{CHANGE_INSIDE, ExplorerState};
 use super::rail_explorer_move::folder_of;
+use super::rail_git_rows::INDENT_PER_FOLDER;
 use super::tab_drag::{DraggedTitle, EditorDrag};
 use crate::file_actions::{FileMenu, MenuTarget};
-use crate::ui::ghost_icon_button;
+use crate::ui::panel_icon_button;
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
@@ -168,12 +169,14 @@ impl ExplorerState {
         let dragged = row.entry.resource.clone();
         let title = SharedString::from(row.entry.name.clone());
         let name_for_ren = row.entry.name.clone();
+        let change = self.change_of(&row.entry.resource);
+        let change_color = change.map(|(_, tone)| tone.color(&palette));
         let color = if row.entry.ignored || is_cut {
             palette.text_dim
-        } else if is_active || is_selected {
-            palette.text_primary
+        } else if let Some(color) = change_color {
+            color
         } else {
-            palette.text_secondary
+            palette.text_primary
         };
         let chevron = if row.expanded {
             IconName::ChevronDown
@@ -182,17 +185,18 @@ impl ExplorerState {
         };
         let leading_icon: AnyElement = if is_dir {
             Icon::new(dir_icon)
-                .xsmall()
-                .text_color(palette.accent_text)
+                .size(px(14.0))
+                .text_color(palette.text_secondary)
                 .into_any_element()
         } else {
-            render_file_icon(&row.entry.resource.relative_path, 13.0, &palette)
+            render_file_icon(&row.entry.resource.relative_path, 14.0, &palette)
         };
         let rel_for_dbg = row.entry.resource.relative_path.clone();
         h_flex()
             .id(("explorer-row", idx))
             .debug_selector(move || format!("explorer-entry-{rel_for_dbg}"))
-            .h(px(26.0))
+            .relative()
+            .h(px(22.0))
             .flex_shrink_0()
             .border_1()
             .border_color(if is_selected && has_focus {
@@ -201,10 +205,11 @@ impl ExplorerState {
                 gpui::transparent_black()
             })
             .mx(px(4.0))
-            .pl(px(6.0 + (row.depth as f32) * 14.0))
+            .pl(px(6.0 + row.depth as f32 * INDENT_PER_FOLDER))
             .pr_1()
-            .gap_1()
-            .rounded(px(6.0))
+            .gap(px(5.0))
+            .rounded(px(4.0))
+            .text_size(px(13.0))
             .cursor_pointer()
             .when(is_active || is_selected, |this| {
                 this.bg(palette.row_selected)
@@ -249,22 +254,46 @@ impl ExplorerState {
                     cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
                 })
             })
-            .when(is_dir, |this| {
-                this.child(Icon::new(chevron).xsmall().text_color(palette.text_muted))
-            })
+            .children((0..row.depth).map(|level| {
+                div()
+                    .absolute()
+                    .top(px(-1.0))
+                    .bottom(px(-1.0))
+                    .left(px(13.0 + level as f32 * INDENT_PER_FOLDER))
+                    .w(px(1.0))
+                    .bg(palette.hairline)
+            }))
+            .child(div().size(px(16.0)).flex_shrink_0().when(is_dir, |slot| {
+                slot.child(
+                    Icon::new(chevron)
+                        .size(px(16.0))
+                        .text_color(palette.text_secondary),
+                )
+            }))
             .child(leading_icon)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_xs()
                     .text_color(color)
                     .truncate()
                     .child(row.entry.name),
             )
+            .when_some(change, |this, (badge, tone)| {
+                let color = tone.color(&palette);
+                let mark = div().flex_shrink_0().mx(px(6.0));
+                this.child(if badge == CHANGE_INSIDE {
+                    mark.size(px(6.0)).rounded_full().bg(color)
+                } else {
+                    mark.text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color)
+                        .child(badge)
+                })
+            })
             .when(is_selected && !is_dir, |this| {
                 this.child(
-                    ghost_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file")
+                    panel_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
@@ -273,7 +302,7 @@ impl ExplorerState {
             })
             .when(is_selected, |this| {
                 this.child(
-                    ghost_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash")
+                    panel_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .request_trash(&this.state, res_trash.clone(), is_dir, cx);

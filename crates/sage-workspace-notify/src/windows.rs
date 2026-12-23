@@ -12,14 +12,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{
     OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError,
-    apply_unwatch_if_generation,
-    batch::NoticeSink,
     overlapped::{
         open_notify_directory, overflow_watch_completion, parse_notify_records,
         watch_directory_changes,
     },
     reject,
-    watch::root_delivery,
+    watch::WatchedFolder,
 };
 
 const NOTIFY_BUFFER_BYTES: usize = 64 * 1024;
@@ -27,30 +25,21 @@ const NOTIFY_BUFFER_BYTES: usize = 64 * 1024;
 #[repr(C, align(8))]
 struct NotifyBuffer([u8; NOTIFY_BUFFER_BYTES]);
 
-pub(super) fn spawn_workspace_root_watch(
-    sink: Arc<NoticeSink>,
-    project_id: String,
-    generation: u32,
-    root_id: String,
+pub(super) fn spawn_folder_watch(
+    _folder: WatchedFolder,
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
+    deliver: impl FnMut(String, u32) + Send + 'static,
+    failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
     let directory_handle =
         open_notify_directory(&path).map_err(|_| reject("notify-substituted"))?;
-    let deliver = root_delivery(
-        project_id.clone(),
-        generation,
-        root_id,
-        &path,
-        Arc::clone(&cancelled),
-        sink,
-    );
     std::thread::Builder::new()
         .name("sage-workspace-notify".into())
         .spawn(move || {
             let result = watch_opened_directory(&cancelled, directory_handle, deliver);
             if result.is_err() && !cancelled.load(Ordering::Acquire) {
-                let _ = apply_unwatch_if_generation(&project_id, generation);
+                failed();
             }
         })
         .map(|_| ())

@@ -1,13 +1,13 @@
-use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*, px};
+use gpui::{Action, AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::platform::{TargetPlatform, format_shortcut_for};
+use crate::editor::{FindInFile, GoToLine, RunSideCommand, SaveFile};
 use crate::popover::{
     PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds, bounds_tracker,
     clamp_popover_rect, render_anchored_popover,
 };
-use crate::shell::{side_command_keys, side_commands};
+use crate::shell::{keys_of, side_commands, with_keys};
 use crate::state::{ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
@@ -23,14 +23,6 @@ const MENU_WIDTH: f32 = 330.0;
 const MENU_HEIGHT: f32 = 330.0;
 
 type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
-
-pub(super) fn with_keys(label: &str, keys: &str) -> SharedString {
-    if keys.is_empty() {
-        label.to_owned().into()
-    } else {
-        format!("{label} ({keys})").into()
-    }
-}
 
 impl EditorView {
     pub(super) fn render_side_actions(
@@ -59,15 +51,14 @@ impl EditorView {
         let can_split = state.can_run_side_command(SideCommand::SplitRight);
         let button = |id, icon, label: SharedString| {
             ghost_icon_button(id, icon, label)
-                .small()
+                .with_size(px(21.0))
                 .size(px(26.0))
                 .text_color(palette.text_secondary)
         };
         let side_button = |id, icon, command| {
             let label = side_commands().find(|(it, _)| *it == command);
             let label = label.map_or("", |(_, label)| label);
-            let keys = side_command_keys(command, cx);
-            button(id, icon, with_keys(label, &keys)).on_click(cx.listener(
+            button(id, icon, with_keys(label, &RunSideCommand(command), cx)).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.state
                         .update(cx, |st, cx| st.run_side_command(command, cx));
@@ -201,16 +192,21 @@ impl EditorView {
         let can_save = code
             .as_ref()
             .is_some_and(|view| view.read(cx).document.read(cx).can_save());
-        let file_commands: [(&str, &str, bool, FileCommand); 4] = [
-            ("Find & Replace", "Ctrl+F", true, CodeTabView::toggle_find),
-            ("Go to Line", "Ctrl+G", true, |view, _, cx| {
+        let file_commands: [(&str, Option<&dyn Action>, bool, FileCommand); 4] = [
+            (
+                "Find & Replace",
+                Some(&FindInFile),
+                true,
+                CodeTabView::toggle_find,
+            ),
+            ("Go to Line", Some(&GoToLine), true, |view, _, cx| {
                 view.open_in_notch(ActiveOverlay::GoToLine, cx);
             }),
-            ("Save", "Ctrl+S", can_save, |view, _, cx| {
+            ("Save", Some(&SaveFile), can_save, |view, _, cx| {
                 view.document
                     .update(cx, |document, cx| document.save_now(cx));
             }),
-            ("Revert", "", can_save, |view, _, cx| {
+            ("Revert", None, can_save, |view, _, cx| {
                 view.document
                     .update(cx, |document, cx| document.ask_to_revert(true, cx));
             }),
@@ -218,12 +214,13 @@ impl EditorView {
         let file_rows: Vec<AnyElement> = code
             .into_iter()
             .flat_map(|view| {
-                file_commands
-                    .map(|(label, keys, enabled, run)| (view.clone(), label, keys, enabled, run))
+                file_commands.map(|(label, action, enabled, run)| {
+                    (view.clone(), label, action, enabled, run)
+                })
             })
-            .map(|(view, label, keys, enabled, run)| {
+            .map(|(view, label, action, enabled, run)| {
                 MenuRow::new(format!("side-menu-{label}"), label)
-                    .shortcut(format_shortcut_for(TargetPlatform::CURRENT, keys))
+                    .shortcut(action.map_or_else(String::new, |it| keys_of(it, cx)))
                     .disabled(!enabled)
                     .build_compact(&palette)
                     .when(enabled, |row| {
@@ -246,7 +243,7 @@ impl EditorView {
             .into_iter()
             .map(|(view, command)| {
                 MenuRow::new(format!("side-menu-{}", command.label), command.label)
-                    .shortcut(format_shortcut_for(TargetPlatform::CURRENT, command.keys))
+                    .shortcut(command.keys(cx))
                     .disabled(!command.is_enabled)
                     .build_compact(&palette)
                     .when(command.is_enabled, |row| {
@@ -265,7 +262,7 @@ impl EditorView {
             .filter(|(command, _)| state.can_run_side_command(*command))
             .map(|(command, label)| {
                 MenuRow::new(format!("side-menu-{command:?}"), label)
-                    .shortcut(side_command_keys(command, cx))
+                    .shortcut(keys_of(&RunSideCommand(command), cx))
                     .build_compact(&palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.close_side_menu(cx);

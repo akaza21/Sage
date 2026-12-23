@@ -82,9 +82,8 @@ pub use fetch::{
 };
 pub use find_in_page::format_find_badge;
 pub use keys::{
-    BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab,
-    BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, BrowserToggleCommentMode,
-    BrowserToggleConsole, reserved_browser_chord,
+    BROWSER_PAGE_KEY_CONTEXT, BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFindInPage,
+    BrowserFocusAddressBar, BrowserNewTab, BrowserToggleCommentMode, BrowserToggleConsole,
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,

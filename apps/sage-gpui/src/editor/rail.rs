@@ -1,6 +1,8 @@
 //! Editor left card: the activity bar and the side bar view it opens.
 
-use gpui::{App, Context, Entity, EventEmitter, Pixels, Subscription, Window, prelude::*, px};
+use gpui::{
+    App, Context, Entity, EventEmitter, Hsla, Pixels, Subscription, Window, prelude::*, px,
+};
 use gpui_component::input::InputEvent;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -11,10 +13,11 @@ use sage_ui_model::EditorChatPopoverMode;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
+use crate::theme::SagePalette;
 
 use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
-use super::rail_activity::{ACTIVITY_BAR_WIDTH_PX, render_activity_bar};
+use super::rail_activity::{activity_bar_width, render_activity_bar};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
 use super::rail_outline::{JumpToLine, Outline};
@@ -22,6 +25,8 @@ use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_timeline::Timeline;
 use crate::file_actions::FileMenu;
+
+const VIEW_MODE: &str = "scm.defaultViewMode";
 
 pub(super) enum EditorRailEvent {
     OpenFileMenu(FileMenu),
@@ -48,6 +53,7 @@ pub(super) struct EditorRail {
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     last_git_rev: u64,
+    last_settings_rev: u64,
     /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
     revealed_resource: Option<ResourceRef>,
     was_search_visible: bool,
@@ -57,6 +63,15 @@ pub(super) struct EditorRail {
 impl EventEmitter<EditorRailEvent> for EditorRail {}
 
 impl EditorRail {
+    pub(super) fn change_color(
+        &self,
+        resource: &ResourceRef,
+        palette: &SagePalette,
+    ) -> Option<Hsla> {
+        let (_, tone) = self.explorer.change_of(resource)?;
+        Some(tone.color(palette))
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         terminals: Entity<TerminalDock>,
@@ -65,7 +80,8 @@ impl EditorRail {
     ) -> Self {
         let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
-        let git = GitRailState::new(window, cx);
+        let mut git = GitRailState::new(&state, window, cx);
+        git.default_view_mode = state.read(cx).editor_settings.get(VIEW_MODE).cloned();
         let explorer_crud_sub = cx.subscribe_in(
             &explorer.crud_input,
             window,
@@ -88,9 +104,9 @@ impl EditorRail {
         let outline_sub = cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
             cx.emit(EditorRailEvent::JumpToLine(*line));
         });
-        let (initial_mode, initial_git_rev) = {
+        let (initial_mode, initial_git_rev, initial_settings_rev) = {
             let st = state.read(cx);
-            (st.window_mode, st.git_revision)
+            (st.window_mode, st.git_revision, st.editor_settings_revision)
         };
         let mut this = Self {
             state,
@@ -103,10 +119,12 @@ impl EditorRail {
             live_width: None,
             last_mode: initial_mode,
             last_git_rev: initial_git_rev,
+            last_settings_rev: initial_settings_rev,
             revealed_resource: None,
             was_search_visible: false,
             _subs: vec![explorer_crud_sub, state_sub, outline_sub],
         };
+        this.explorer.read_changes(this.state.read(cx));
         this.sync_project(cx);
         this
     }
@@ -119,13 +137,13 @@ impl EditorRail {
     }
 
     pub(super) fn full_width(&self, window: &Window, cx: &App) -> Pixels {
-        let is_collapsed = self.state.read(cx).sidebar_collapsed;
-        let view = if is_collapsed {
+        let state = self.state.read(cx);
+        let view = if state.sidebar_collapsed {
             0.0
         } else {
             self.view_width(window, cx)
         };
-        px(ACTIVITY_BAR_WIDTH_PX + 2.0 + view)
+        px(activity_bar_width(state) + 2.0 + view)
     }
 
     fn view_width(&self, window: &Window, cx: &App) -> f32 {
@@ -135,7 +153,7 @@ impl EditorRail {
             EditorChatPopoverMode::Docked => 360.0,
             _ => 0.0,
         };
-        let widest = (viewport - ACTIVITY_BAR_WIDTH_PX - chat - 240.0).max(200.0);
+        let widest = (viewport - activity_bar_width(state) - chat - 240.0).max(200.0);
         let widest = if viewport <= 1040.0 {
             widest.min((viewport * 0.28).max(200.0))
         } else {
@@ -181,12 +199,13 @@ impl EditorRail {
     }
 
     fn sync_project(&mut self, cx: &mut Context<Self>) {
-        let (pid, mode, git_rev, active) = {
+        let (pid, mode, git_rev, settings_rev, active) = {
             let st = self.state.read(cx);
             (
                 st.active_project.as_ref().map(|p| p.id.clone()),
                 st.window_mode,
                 st.git_revision,
+                st.editor_settings_revision,
                 active_tab_resource(st),
             )
         };
@@ -195,6 +214,20 @@ impl EditorRail {
         let repo_changed = git_rev != self.last_git_rev;
         self.last_mode = mode;
         self.last_git_rev = git_rev;
+        let settings_changed =
+            std::mem::replace(&mut self.last_settings_rev, settings_rev) != settings_rev;
+        if repo_changed || settings_changed {
+            self.explorer.read_changes(self.state.read(cx));
+        }
+        if settings_changed {
+            self.state
+                .update(cx, |state, cx| state.show_active_line_highlight(cx));
+            let view_mode = self.state.read(cx).editor_settings.get(VIEW_MODE).cloned();
+            if self.git.default_view_mode != view_mode {
+                self.git.default_view_mode = view_mode;
+                self.git.view_mode_override = None;
+            }
+        }
         let reveal = in_editor && active.is_some() && active != self.revealed_resource;
         if in_editor {
             self.revealed_resource = active;
@@ -204,7 +237,7 @@ impl EditorRail {
             self.search.clear();
             self.git.reset_ephemeral();
             self.explorer.reset_for_project(&self.state, pid, cx);
-        } else if in_editor && (entered_editor || repo_changed) && !reveal {
+        } else if in_editor && (entered_editor || repo_changed || settings_changed) && !reveal {
             self.explorer.refresh(&self.state, cx);
         }
         if in_editor && (entered_editor || repo_changed) {
@@ -232,7 +265,7 @@ impl Render for EditorRail {
             .sync_inputs_and_clears(&self.state, &roots, window, cx);
         self.explorer.sync_crud_input(window, cx);
         let project_id = self.explorer.tree.project_id().map(str::to_owned);
-        let (palette, active_tab, collapsed, dirty_count) = {
+        let (palette, active_tab, collapsed, dirty_count, bar_width, is_right) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
             (
@@ -240,6 +273,8 @@ impl Render for EditorRail {
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
                 dirty.min(MAX_GIT_CHANGES),
+                activity_bar_width(st),
+                st.is_editor_side_bar_right(),
             )
         };
         let search_visible = !collapsed && active_tab == EditorRailTab::Search;
@@ -248,8 +283,8 @@ impl Render for EditorRail {
         }
         self.was_search_visible = search_visible;
 
-        let activity_bar =
-            render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
+        let open_view = (!collapsed).then_some(active_tab);
+        let activity_bar = render_activity_bar(open_view, dirty_count, bar_width, palette, cx);
         let view = (!collapsed).then(|| match active_tab {
             EditorRailTab::Explorer => {
                 let has_focus = self.explorer.focus.is_focused(window);
@@ -265,6 +300,7 @@ impl Render for EditorRail {
         let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()
             .size_full()
+            .when(is_right, |rail| rail.flex_row_reverse())
             .overflow_hidden()
             .rounded(px(8.0))
             .border_1()
@@ -278,7 +314,13 @@ impl Render for EditorRail {
                     .min_w_0()
                     .h_full()
                     .overflow_hidden()
-                    .border_l_1()
+                    .map(|view| {
+                        if is_right {
+                            view.border_r_1()
+                        } else {
+                            view.border_l_1()
+                        }
+                    })
                     .border_color(palette.hairline)
                     .child(view)
             }))

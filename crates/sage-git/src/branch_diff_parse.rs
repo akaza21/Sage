@@ -9,7 +9,7 @@ use crate::parse::{MAX_CHANGES, merge_numstat};
 use crate::run_git;
 
 const MAX_REF_BYTES: usize = 255;
-const MAX_NAME_STATUS_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_NAME_STATUS_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NUMSTAT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_UNTRACKED_BYTES: usize = 2 * 1024 * 1024;
 
@@ -51,10 +51,18 @@ pub(crate) async fn collect_diff_entries(
         run_git(workspace.root(), &unt_args, MAX_UNTRACKED_BYTES),
     );
 
+    let resource_of = |path: &str| {
+        workspace
+            .git_resource_identity(&ResourceRef {
+                root_id: workspace.root_id().to_owned(),
+                relative_path: path.to_owned(),
+            })
+            .ok()
+    };
     let ns_out = ns_res?;
     crate::ensure_success(&ns_out)?;
     let (mut changes, mut truncated) =
-        parse_name_status(workspace, &ns_out.stdout, ns_out.stdout_truncated)?;
+        parse_name_status(resource_of, &ns_out.stdout, ns_out.stdout_truncated)?;
 
     let mut stats: HashMap<String, (Option<u64>, Option<u64>)> = HashMap::new();
     let mut numstat_incomplete = false;
@@ -94,10 +102,7 @@ pub(crate) async fn collect_diff_entries(
             if path.ends_with('/') {
                 continue;
             }
-            let Ok(res) = workspace.git_resource_identity(&ResourceRef {
-                root_id: workspace.root_id().to_owned(),
-                relative_path: path.to_owned(),
-            }) else {
+            let Some(res) = resource_of(path) else {
                 continue;
             };
             if !seen.insert(res.relative_path.clone()) {
@@ -126,8 +131,8 @@ pub(crate) async fn collect_diff_entries(
     })
 }
 
-fn parse_name_status(
-    workspace: &Workspace,
+pub(crate) fn parse_name_status(
+    resource_of: impl Fn(&str) -> Option<ResourceRef>,
     bytes: &[u8],
     output_truncated: bool,
 ) -> AppResult<(Vec<FileChange>, bool)> {
@@ -164,22 +169,12 @@ fn parse_name_status(
         let Ok(path) = std::str::from_utf8(path_raw) else {
             continue;
         };
-        let Ok(resource) = workspace.git_resource_identity(&ResourceRef {
-            root_id: workspace.root_id().to_owned(),
-            relative_path: path.to_owned(),
-        }) else {
+        let Some(resource) = resource_of(path) else {
             continue;
         };
         let original_resource = orig_opt
             .and_then(|o| std::str::from_utf8(o).ok())
-            .and_then(|p| {
-                workspace
-                    .git_resource_identity(&ResourceRef {
-                        root_id: workspace.root_id().to_owned(),
-                        relative_path: p.to_owned(),
-                    })
-                    .ok()
-            });
+            .and_then(&resource_of);
         if changes.len() >= MAX_CHANGES {
             truncated = true;
             break;

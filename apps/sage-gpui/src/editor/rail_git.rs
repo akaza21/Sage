@@ -12,6 +12,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::EditorValue;
 
 use crate::state::WorkbenchState;
 use crate::ui::toast;
@@ -19,6 +20,7 @@ use crate::ui::toast;
 use super::git_rules::{Transport, current_local_branch, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
+use super::rail_git_graph::CommitGraph;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
@@ -38,6 +40,7 @@ pub(super) struct GitWorkMeta {
 }
 
 pub(super) struct GitRailState {
+    pub(super) graph: Entity<CommitGraph>,
     pub(super) commit_boxes: HashMap<String, CommitBox>,
     pub(super) repositories_open: bool,
     pub(super) changes_open: bool,
@@ -51,6 +54,7 @@ pub(super) struct GitRailState {
     pub(super) filter_open: bool,
     pub(super) filter_input: Entity<InputState>,
     _filter_sub: Subscription,
+    pub(super) default_view_mode: Option<EditorValue>,
     pub(super) view_mode_override: Option<ScmViewMode>,
     pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
     pub(super) more_menu_root: Option<String>,
@@ -69,7 +73,12 @@ pub(super) struct GitRailState {
 }
 
 impl GitRailState {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
+    pub(super) fn new(
+        state: &Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) -> Self {
+        let rail = cx.weak_entity();
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         let _filter_sub = cx.subscribe_in(&filter_input, window, |_, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -86,6 +95,7 @@ impl GitRailState {
             }
         });
         Self {
+            graph: cx.new(|cx| CommitGraph::new(rail, state.clone(), cx)),
             commit_boxes: HashMap::new(),
             repositories_open: true,
             changes_open: true,
@@ -99,6 +109,7 @@ impl GitRailState {
             filter_open: false,
             filter_input,
             _filter_sub,
+            default_view_mode: None,
             view_mode_override: None,
             folder_collapse_overrides: HashMap::new(),
             more_menu_root: None,
@@ -288,8 +299,9 @@ impl GitRailState {
         if message.is_empty() {
             return;
         }
-        let (has_staged, merge_active, stageable_resources, remote) = {
+        let (has_staged, merge_active, stageable_resources, remote, is_smart) = {
             let st = state.read(cx);
+            let is_smart = st.is_editor_option_on("git.enableSmartCommit");
             let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
                 return;
             };
@@ -301,9 +313,12 @@ impl GitRailState {
                 .filter(|change| super::git_rules::is_unstaged(change))
                 .map(|c| c.resource.clone())
                 .collect();
-            (staged, merge, stageable, push_remote(root))
+            (staged, merge, stageable, push_remote(root), is_smart)
         };
-        if !has_staged && !merge_active && !stage_all_first {
+        let nothing_picked = !has_staged && !merge_active;
+        let stage_all_first =
+            stage_all_first || (nothing_picked && is_smart && !stageable_resources.is_empty());
+        if nothing_picked && !stage_all_first {
             if !stageable_resources.is_empty() {
                 self.ask(root_id, Question::StageAll(then), cx);
             }

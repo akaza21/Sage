@@ -18,7 +18,7 @@ use super::symbols::{DocumentSymbol, document_symbols};
 use crate::loading::render_list_skeleton;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::panel_icon_button;
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
@@ -261,7 +261,7 @@ impl Render for Outline {
                     )
                     .when(open, |header| {
                         header.child(
-                            ghost_icon_button(
+                            panel_icon_button(
                                 "rail-outline-refresh",
                                 AssetIcon::RefreshCw,
                                 "Refresh outline",

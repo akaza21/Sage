@@ -2,24 +2,25 @@
 //! `sage-git`. Status is never read here: every mutation ends with one coalesced
 //! `sage-repo-state` refresh, whatever its outcome.
 
-use std::collections::HashSet;
 use std::future::Future;
 
-use sage_acp_store::{FileEdit, last_edit_of_each_file};
+use sage_acp_store::FileEdit;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
+use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::BranchDetail;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
+use sage_git::commit_graph::{
+    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
+};
 use sage_git::diff::GitDiffScope;
-use sage_git::file_history::{FileCommit, file_history, last_committed_at};
+use sage_git::file_history::{FileCommit, file_history};
 use sage_git::stash::{self, StashApplied, StashList};
 use sage_workspace::Workspace;
 
 use super::BackendRuntime;
-
-const MAX_EDITED_FILES: usize = 2000;
 
 fn log_interrupted(error: &AppError) {
     if matches!(
@@ -63,6 +64,33 @@ impl BackendRuntime {
         self.inner.tokio.block_on(history)
     }
 
+    pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner.tokio.block_on(graph_refs(&workspace))
+    }
+
+    pub fn commit_graph(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        from: Option<GraphCursor>,
+    ) -> AppResult<GraphPage> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let page = commit_graph(&workspace, from, MAX_GRAPH_PAGE);
+        self.inner.tokio.block_on(page)
+    }
+
+    pub fn commit_files(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        oid: &str,
+    ) -> AppResult<(Vec<FileChange>, bool)> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let files = commit_files(&workspace, oid);
+        self.inner.tokio.block_on(files)
+    }
+
     pub fn file_edits(
         &self,
         project_id: &str,
@@ -75,32 +103,6 @@ impl BackendRuntime {
         } = resource;
         sage_acp_store::file_edits(self.database(), project_id, root_id, relative_path, count)
             .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))
-    }
-
-    pub fn uncommitted_agent_edits(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        changed: &HashSet<String>,
-    ) -> AppResult<Vec<(String, FileEdit)>> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let committed_at = |path: Option<&str>| {
-            let time = last_committed_at(&workspace, path);
-            let seconds = self.inner.tokio.block_on(time)?;
-            Ok::<_, AppError>(seconds.map_or(0, |seconds| seconds * 1000))
-        };
-        let last_commit = committed_at(None)?;
-        let edits = last_edit_of_each_file(self.database(), project_id, root_id, MAX_EDITED_FILES)
-            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))?;
-        let mut uncommitted = Vec::new();
-        for (path, edit) in edits {
-            if changed.contains(&path)
-                && (edit.edited_at > last_commit || edit.edited_at > committed_at(Some(&path))?)
-            {
-                uncommitted.push((path, edit));
-            }
-        }
-        Ok(uncommitted)
     }
 
     pub fn git_whole_file_diff(

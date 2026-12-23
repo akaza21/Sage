@@ -9,6 +9,7 @@ use super::git_rules::{ExclusiveSequence, Transport};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
+use super::rail_git_questions::Question;
 use super::rail_git_tree::ScmViewMode;
 
 impl GitRailState {
@@ -126,6 +127,21 @@ impl GitRailState {
         transport: Transport,
         cx: &mut Context<EditorRail>,
     ) {
+        if transport == Transport::Sync && state.read(cx).is_editor_option_on("git.confirmSync") {
+            self.more_menu_root = None;
+            return self.ask(root_id, Question::Sync { remote }, cx);
+        }
+        self.run_transport(state, root_id, remote, transport, cx);
+    }
+
+    pub(super) fn run_transport(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        remote: String,
+        transport: Transport,
+        cx: &mut Context<EditorRail>,
+    ) {
         if self.busy {
             return;
         }
@@ -133,6 +149,7 @@ impl GitRailState {
             return;
         };
         self.more_menu_root = None;
+        self.question = None;
         let (done, err_prefix) = match transport {
             Transport::Fetch => ("Fetched", "Fetch failed"),
             Transport::Push => ("Pushed to", "Push failed"),

@@ -7,7 +7,7 @@ use sage_domain::editor::BufferRebaseRequest;
 use sage_editor::{
     DiskReplace, EditorPersistence, SaveFormatOptions, discard_document, open_document,
     read_for_replace, rebase_buffer, recover_pending_saves, recovered_buffers, replace_on_disk,
-    replaced_file_text, revert_document, save_document_with_options, snapshot_buffer,
+    replaced_file_text, revert_document, snapshot_buffer,
 };
 use sage_workspace::MAX_EDITABLE_BYTES;
 
@@ -55,18 +55,14 @@ fn formatted_save_round_trips_unicode_and_crlf_then_settles_recovery() {
     let fixture = Fixture::new();
     let path = fixture.root.join("text");
     fs::write(&path, "\u{feff}start\r\n").unwrap();
-    let snapshot = fixture.snapshot_request("text", "\u{feff}caf\u{e9} \r\n\u{7d42}\t");
+    let format = SaveFormatOptions {
+        trim_trailing_whitespace: true,
+        insert_final_newline: true,
+    };
+    let mut snapshot = fixture.snapshot_request("text", "\u{feff}caf\u{e9} \n\u{7d42}\t");
+    snapshot.content = format.format(&snapshot.content);
     snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
-    let saved = save_document_with_options(
-        &fixture.store,
-        &fixture.workspace,
-        &fixture.resource("text"),
-        SaveFormatOptions {
-            trim_trailing_whitespace: true,
-            insert_final_newline: true,
-        },
-    )
-    .unwrap();
+    let saved = fixture.save("text").unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
         "\u{feff}caf\u{e9}\r\n\u{7d42}\r\n"

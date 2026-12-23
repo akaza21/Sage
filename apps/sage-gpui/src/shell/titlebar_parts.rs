@@ -13,7 +13,10 @@ use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::UiTheme;
 
 use super::close_guard;
-use crate::platform::label;
+use crate::shell::{
+    NavigateBack, NavigateForward, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
+    ToggleRightPane, ToggleSidebar, with_keys,
+};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
@@ -107,6 +110,7 @@ pub(super) fn sidebar_button(
     state: &Entity<WorkbenchState>,
     snap: &WorkbenchState,
     palette: SagePalette,
+    cx: &App,
 ) -> Button {
     let state = state.clone();
     let open = snap.sidebar_open();
@@ -120,7 +124,7 @@ pub(super) fn sidebar_button(
         icon,
         16.0,
         open,
-        label("Toggle sidebar (Cmd+B)", "Toggle sidebar (Ctrl+B)"),
+        with_keys("Toggle sidebar", &ToggleSidebar, cx),
         palette,
     )
     .on_click(move |_, _, cx| state.update(cx, |s, cx| s.toggle_sidebar(cx)))
@@ -138,6 +142,7 @@ pub(super) fn chat_button(
     state: &Entity<WorkbenchState>,
     snap: &WorkbenchState,
     palette: SagePalette,
+    cx: &App,
 ) -> Option<Button> {
     let (_, mode) = snap.editor_chat()?;
     let state = state.clone();
@@ -148,7 +153,7 @@ pub(super) fn chat_button(
             right_side_icon(open),
             16.0,
             open,
-            label("Toggle chat (Cmd+Alt+B)", "Toggle chat (Ctrl+Alt+B)"),
+            with_keys("Toggle chat", &ToggleRightPane, cx),
             palette,
         )
         .on_click(move |_, _, cx| state.update(cx, |s, cx| s.toggle_right_side(cx))),
@@ -160,6 +165,7 @@ pub(super) fn history_buttons(
     snap: &WorkbenchState,
     shows_forward: bool,
     palette: SagePalette,
+    cx: &App,
 ) -> impl Iterator<Item = Button> + use<> {
     let button = |id, icon, tip, possible, go: fn(&mut WorkbenchState, &mut Context<_>)| {
         let state = state.clone();
@@ -176,7 +182,7 @@ pub(super) fn history_buttons(
     let back = button(
         "titlebar-nav-back",
         IconName::ArrowLeft,
-        label("Back (Cmd+[)", "Back (Alt+Left)"),
+        with_keys("Back", &NavigateBack, cx),
         snap.can_navigate_back(),
         WorkbenchState::navigate_back,
     );
@@ -184,7 +190,7 @@ pub(super) fn history_buttons(
         button(
             "titlebar-nav-forward",
             IconName::ArrowRight,
-            label("Forward (Cmd+])", "Forward (Alt+Right)"),
+            with_keys("Forward", &NavigateForward, cx),
             snap.can_navigate_forward(),
             WorkbenchState::navigate_forward,
         )
@@ -232,9 +238,10 @@ pub(super) fn render_mode_toggle(
     active_mode: WorkbenchWindowMode,
     has_threads: bool,
     palette: SagePalette,
+    cx: &App,
 ) -> impl IntoElement {
     let segment =
-        |id: &'static str, name: &'static str, tip: &'static str, target: WorkbenchWindowMode| {
+        |id: &'static str, name: &'static str, tip: SharedString, target: WorkbenchWindowMode| {
             let active = active_mode == target;
             let dimmed = !active && target != WorkbenchWindowMode::Surface && !has_threads;
             let st = state.clone();
@@ -277,19 +284,19 @@ pub(super) fn render_mode_toggle(
         .child(segment(
             "mode-toggle-surface",
             "Surface",
-            label("Surface (Cmd+1)", "Surface (Ctrl+1)"),
+            with_keys("Surface", &SwitchToSurface, cx),
             WorkbenchWindowMode::Surface,
         ))
         .child(segment(
             "mode-toggle-agent",
             "Agent",
-            label("Agent (Cmd+2)", "Agent (Ctrl+2)"),
+            with_keys("Agent", &SwitchToAgentMode, cx),
             WorkbenchWindowMode::Agent,
         ))
         .child(segment(
             "mode-toggle-editor",
             "Editor",
-            label("Editor (Cmd+3)", "Editor (Ctrl+3)"),
+            with_keys("Editor", &SwitchToEditorMode, cx),
             WorkbenchWindowMode::Editor,
         ))
 }

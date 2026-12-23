@@ -108,7 +108,12 @@ impl CodeTabView {
             None => Default::default(),
         };
         self.changes = changes;
-        self.gutter_decorations.set(bars, cx);
+        let hidden = (!self.options.change_bars).then(gpui::transparent_black);
+        let bars = bars.into_iter().map(|bar| match hidden {
+            Some(hidden) => bar.with_color(hidden),
+            None => bar,
+        });
+        self.gutter_decorations.set(bars.collect(), cx);
         self.keep_peek_on_its_change(cx);
         cx.notify();
     }
@@ -151,6 +156,9 @@ impl CodeTabView {
     }
 
     pub(super) fn render_change_marks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.options.change_bars {
+            return Vec::new();
+        }
         let bars = self.gutter_decorations.get_ranges(cx);
         let input = self.editor.read(cx).input_bounds();
         let left = input.origin.x - self.body_bounds.get().origin.x - px(3.0);

@@ -184,6 +184,7 @@ pub(crate) fn render_overview_panel(
                     model.total_add,
                     model.total_del,
                     palette,
+                    cx,
                 ))
                 .when(!model.subagents.is_empty(), |el| {
                     el.child(render_subagents_section(

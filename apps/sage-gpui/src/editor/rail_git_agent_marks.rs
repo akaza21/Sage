@@ -18,6 +18,7 @@ use super::rail_git::GitRailState;
 pub(super) struct AgentMarks {
     files: HashMap<ResourceRef, (HarnessMark, String)>,
     read: Option<Task<()>>,
+    is_outdated: bool,
 }
 
 impl AgentMarks {
@@ -47,6 +48,10 @@ impl GitRailState {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<EditorRail>,
     ) {
+        if self.agent_marks.read.is_some() {
+            self.agent_marks.is_outdated = true;
+            return;
+        }
         let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
@@ -84,7 +89,12 @@ impl GitRailState {
                     let chat = state.shown_chat_title(&edit.chat_id);
                     (file, (mark, format!("Changed by {agent} in “{chat}”")))
                 });
-                rail.git.agent_marks.files = marks.collect();
+                let marks = marks.collect();
+                let last = std::mem::take(&mut rail.git.agent_marks);
+                rail.git.agent_marks.files = marks;
+                if last.is_outdated {
+                    rail.git.load_agent_marks(&rail.state, cx);
+                }
                 cx.notify();
             });
         }));

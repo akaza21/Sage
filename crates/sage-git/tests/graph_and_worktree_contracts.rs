@@ -2,8 +2,10 @@
 
 use std::{fs, process::Command};
 
+use sage_domain::resource::ResourceRef;
 use sage_git::{
-    commit_graph::commit_graph,
+    commit_graph::{commit_files, commit_graph},
+    diff::{GitDiffScope, whole_file_diff},
     worktrees::{add_worktree, list_worktrees, remove_worktree},
 };
 use sage_test_support::{
@@ -306,4 +308,46 @@ fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
     add("deep").unwrap();
     remove(1).unwrap();
     assert_eq!(listed().len(), 1);
+}
+
+#[test]
+fn a_commit_shows_its_own_changes_and_a_merge_what_it_brought() {
+    let repository = committed_repository("sage-git-graph-files");
+    let root = repository.path().to_path_buf();
+    git(&root, &["switch", "-q", "-c", "side"]);
+    fs::write(root.join("side.txt"), "side\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "side"]);
+    git(&root, &["switch", "-q", "main"]);
+    git(&root, &["mv", "readme.txt", "guide.txt"]);
+    git(&root, &["commit", "-q", "-m", "renamed"]);
+    git(&root, &["merge", "-q", "--no-ff", "-m", "joined", "side"]);
+    fs::create_dir(root.join("readme.txt")).unwrap();
+
+    let workspace = Workspace::open("project", "root", &root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (commit, path, status, lines) in [
+        ("HEAD", "side.txt", "added", 1),
+        ("HEAD~1", "guide.txt", "renamed", 0),
+        ("HEAD~2", "readme.txt", "added", 1),
+    ] {
+        let oid = git_stdout(&root, &["rev-parse", commit]).trim().to_owned();
+        let (files, cut) = runtime.block_on(commit_files(&workspace, &oid)).unwrap();
+        let listed = files.iter().map(|file| {
+            let path = file.resource.relative_path.as_str();
+            (path, file.worktree_status.as_str())
+        });
+        assert_eq!(listed.collect::<Vec<_>>(), [(path, status)], "{commit}");
+        assert!(!cut);
+        let resource = ResourceRef {
+            root_id: "root".into(),
+            relative_path: path.into(),
+        };
+        let scope = Some(GitDiffScope::Commit(oid));
+        let diff = whole_file_diff(&workspace, &resource, scope);
+        let hunks = runtime.block_on(diff).unwrap().hunks;
+        assert_eq!(hunks.iter().map(|h| h.lines.len()).sum::<usize>(), lines);
+    }
+    let option = runtime.block_on(commit_files(&workspace, "--output=x"));
+    assert!(option.is_err());
 }

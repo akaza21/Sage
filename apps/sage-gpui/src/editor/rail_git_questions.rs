@@ -30,6 +30,7 @@ pub(super) enum Question {
     DropStash(Stash),
     CreateWorktree,
     DeleteWorktree(ProjectWorktree),
+    Sync { remote: String },
 }
 
 impl Question {
@@ -45,7 +46,7 @@ impl Question {
         )
     }
 
-    fn text(&self, staged: bool, new_message: bool) -> String {
+    fn text(&self, root: &RootRepositoryStatus, new_message: bool) -> String {
         match self {
             Self::StageAll(_) => "No staged changes. Stage all and commit?".into(),
             Self::DiscardAll => {
@@ -54,7 +55,7 @@ impl Question {
             }
             Self::Amend(last) => {
                 let last = &last.subject;
-                let change = match (staged, new_message) {
+                let change = match (has_staged_changes(root), new_message) {
                     (true, true) => {
                         format!("Add the staged files to “{last}” and give it the new message?")
                     }
@@ -93,6 +94,37 @@ impl Question {
                 "Delete the folder of “{}”? Files that Git ignores in it, such as builds or .env, are deleted too. The branch stays.",
                 shown.name()
             ),
+            Self::Sync { remote } => {
+                let branch = root.branch.as_deref().unwrap_or_default();
+                format!("This pulls and pushes commits from and to “{remote}/{branch}”.")
+            }
+        }
+    }
+
+    fn lasting_answer(&self) -> Option<(&'static str, &'static str, bool)> {
+        match self {
+            Self::StageAll(_) => Some(("Always", "git.enableSmartCommit", true)),
+            Self::Sync { .. } => Some(("Sync, Don't Ask Again", "git.confirmSync", false)),
+            _ => None,
+        }
+    }
+
+    fn answer(self, rail: &mut EditorRail, root_id: String, cx: &mut Context<EditorRail>) {
+        let (git, state) = (&mut rail.git, &rail.state);
+        match self {
+            Self::StageAll(then) => git.commit_root(state, root_id, then, true, cx),
+            Self::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
+            Self::Amend(last) => git.amend(state, root_id, last.sha, cx),
+            Self::Abort(sequence) => git.abort_sequence(state, root_id, sequence, cx),
+            Self::Switch(branch) => git.checkout_branch(state, root_id, branch, cx),
+            Self::OpenWorktree(shown) => rail.open_worktree(&shown, cx),
+            Self::Stash => git.save_stash(state, root_id, cx),
+            Self::DropStash(stash) => git.drop_stash(state, root_id, stash.oid, cx),
+            Self::CreateWorktree => git.create_worktree(state, root_id, cx),
+            Self::DeleteWorktree(shown) => rail.delete_worktree(root_id, shown, true, cx),
+            Self::Sync { remote } => {
+                git.run_transport(state, root_id, remote, Transport::Sync, cx);
+            }
         }
     }
 
@@ -108,6 +140,7 @@ impl Question {
             Self::DropStash(_) => "Drop".into(),
             Self::CreateWorktree => "Create Worktree".into(),
             Self::DeleteWorktree(_) => "Delete Worktree".into(),
+            Self::Sync { .. } => "Sync".into(),
         }
     }
 }
@@ -167,6 +200,7 @@ pub(super) fn render_question(
             | Question::OpenWorktree(_)
             | Question::Stash
             | Question::CreateWorktree
+            | Question::Sync { .. }
     );
     let inputs = match question {
         Question::Stash => vec![&git.stash_message],
@@ -181,10 +215,23 @@ pub(super) fn render_question(
     } else {
         (p.subcard, p.hairline_strong)
     };
-    let text = question.text(
-        has_staged_changes(root),
-        !git.message(&root_id, cx).is_empty(),
-    );
+    let text = question.text(root, !git.message(&root_id, cx).is_empty());
+    let label = question.label();
+    let always = question.lasting_answer().map(|(label, key, value)| {
+        let (question, root_id) = (question.clone(), root_id.clone());
+        Button::new("scm-question-always")
+            .xsmall()
+            .ghost()
+            .disabled(git.busy)
+            .label(label)
+            .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+                rail.git.return_focus(window, cx);
+                rail.state.update(cx, |state, cx| {
+                    state.save_editor_setting(key, value.into(), cx);
+                });
+                question.clone().answer(rail, root_id.clone(), cx);
+            })))
+    });
     let safe_button = |button: Button| button.track_focus(&git.question_focus);
     let ok = Button::new("scm-question-ok")
         .debug_selector(|| "scm-question-ok".to_owned())
@@ -197,26 +244,10 @@ pub(super) fn render_question(
             }
         })
         .disabled(git.busy)
-        .label(question.label())
+        .label(label)
         .on_click(first_click(cx.listener(move |rail, _, window, cx| {
             rail.git.return_focus(window, cx);
-            let (git, state, root_id) = (&mut rail.git, &rail.state, root_id.clone());
-            match &question {
-                Question::StageAll(then) => git.commit_root(state, root_id, *then, true, cx),
-                Question::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
-                Question::Amend(last) => git.amend(state, root_id, last.sha.clone(), cx),
-                Question::Abort(sequence) => git.abort_sequence(state, root_id, *sequence, cx),
-                Question::Switch(branch) => {
-                    git.checkout_branch(state, root_id, branch.clone(), cx);
-                }
-                Question::OpenWorktree(shown) => rail.open_worktree(shown, cx),
-                Question::Stash => git.save_stash(state, root_id, cx),
-                Question::DropStash(stash) => git.drop_stash(state, root_id, stash.oid.clone(), cx),
-                Question::CreateWorktree => git.create_worktree(state, root_id, cx),
-                Question::DeleteWorktree(shown) => {
-                    rail.delete_worktree(root_id, shown.clone(), true, cx);
-                }
-            }
+            question.clone().answer(rail, root_id.clone(), cx);
         })));
     let cancel = Button::new("scm-question-cancel")
         .xsmall()
@@ -239,7 +270,14 @@ pub(super) fn render_question(
             .border_color(border)
             .child(div().text_xs().text_color(p.text_primary).child(text))
             .children(inputs)
-            .child(h_flex().gap_1().child(ok).child(cancel))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(ok)
+                    .children(always)
+                    .child(cancel),
+            )
             .into_any_element(),
     )
 }

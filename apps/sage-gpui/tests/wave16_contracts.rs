@@ -6,6 +6,7 @@
 //!    segment-safe `..` path links, and right-pane expand with a visible split.
 
 use std::path::Path;
+use std::time::Duration;
 
 use gpui::{
     AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement, Modifiers,
@@ -20,6 +21,14 @@ use sage_gpui::state::{AgentRightPaneMode, resolve_agent_layout};
 use sage_gpui::terminal::events::Osc7Scanner;
 use sage_gpui::terminal::links::resolve_relative_path_with_cwd;
 use sage_gpui::theme::SagePalette;
+
+struct TestTooltip;
+
+impl Render for TestTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().debug_selector(|| "test-tooltip".to_owned()).size_4()
+    }
+}
 
 struct PopoverTestHarness {
     focus_handle: FocusHandle,
@@ -57,6 +66,8 @@ impl Render for PopoverTestHarness {
         });
 
         div()
+            .id("test-below-pop")
+            .tooltip(|_, cx| cx.new(|_| TestTooltip).into())
             .w(px(640.0))
             .h(px(480.0))
             .relative()
@@ -150,6 +161,19 @@ fn b6_shared_popover_closes_on_outside_click_escape_and_trigger_toggle(cx: &mut 
 
     // 5. Dismissing when already closed returns false (never swallows Escape).
     assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
+
+    for (opens, y) in [(false, 300.0), (true, 301.0)] {
+        vcx.simulate_mouse_move(point(px(700.0), px(500.0)), None, Modifiers::none());
+        draw(vcx);
+        vcx.simulate_mouse_move(point(px(60.0), px(y)), None, Modifiers::none());
+        harness.update(vcx, |this, cx| {
+            this.open = opens;
+            cx.notify();
+        });
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        draw(vcx);
+        assert_eq!(vcx.debug_bounds("test-tooltip").is_some(), !opens);
+    }
 }
 
 #[test]
