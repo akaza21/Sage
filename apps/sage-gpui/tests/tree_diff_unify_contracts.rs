@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    AppContext as _, Entity, IntoElement, Modifiers, ParentElement as _, Styled as _,
-    TestAppContext, VisualTestContext, div, px,
+    AppContext as _, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
@@ -29,7 +29,7 @@ use sage_gpui::editor::diff_surface::{CommentDestination, attach_line_comment};
 use sage_gpui::editor::dir_tree::{DirTreeCache, RootErrorPolicy};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{RightPaneLens, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, RightPaneLens, WorkbenchState};
 use uuid::Uuid;
 
 struct Fixture {
@@ -222,6 +222,22 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     draw_settle(vcx);
 }
 
+fn refresh_repo(fx: &Fixture, vcx: &mut VisualTestContext) {
+    let runtime = fx.state.read_with(vcx, |s, _| s.runtime.clone());
+    let pid = fx.proj_a.id.clone();
+    let reason = sage_repo_state::RefreshReason::UserRefresh;
+    runtime
+        .tokio_handle()
+        .block_on(runtime.repo_state().refresh_and_wait(&pid, reason));
+    fx.state.update(vcx, |s, cx| {
+        let event = sage_gpui::runtime::BackendEvent::RepoStateChanged {
+            project_id: Some(pid),
+        };
+        s.handle_backend_event(event, cx);
+    });
+    draw_settle(vcx);
+}
+
 fn mount<'a>(fx: &Fixture, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
     mount_sized(fx, cx, (1280.0, 800.0))
 }
@@ -408,19 +424,7 @@ fn narrow_agent_right_pane_inline_comment_box_stays_inside_viewport(cx: &mut Tes
     let root = fx.proj_a.roots[0].id.clone();
     let vcx = mount_sized(&fx, cx, (946.0, 1040.0));
     fx.state.update(vcx, |s, cx| s.set_overview_open(false, cx));
-    let runtime = fx.state.read_with(vcx, |s, _| s.runtime.clone());
-    let pid = fx.proj_a.id.clone();
-    let reason = sage_repo_state::RefreshReason::UserRefresh;
-    runtime
-        .tokio_handle()
-        .block_on(runtime.repo_state().refresh_and_wait(&pid, reason));
-    fx.state.update(vcx, |s, cx| {
-        let event = sage_gpui::runtime::BackendEvent::RepoStateChanged {
-            project_id: Some(pid),
-        };
-        s.handle_backend_event(event, cx);
-    });
-    draw_settle(vcx);
+    refresh_repo(&fx, vcx);
     fx.state.update(vcx, |s, cx| {
         s.open_diff_in_right_pane(
             ResourceRef {
@@ -442,5 +446,140 @@ fn narrow_agent_right_pane_inline_comment_box_stays_inside_viewport(cx: &mut Tes
         f32::from(submit.right()) < 946.0 && submit.left() > gutter.right(),
         "`Comment` must stay inside the right pane at 946px, got {submit:?} (gutter {gutter:?})"
     );
+    let _ = fs::remove_dir_all(&fx.base);
+}
+
+#[gpui::test]
+fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let file = fx.repo_a.join("src/lib.rs");
+    let text = |changed: &[usize]| -> String {
+        (1..=40)
+            .map(|n| match changed.contains(&n) {
+                true => format!("new {n}\r\n"),
+                false => format!("line {n}\r\n"),
+            })
+            .collect()
+    };
+    fs::write(&file, text(&[])).unwrap();
+    git(&fx.repo_a, &["commit", "-am", "forty lines"]);
+    fs::write(&file, text(&[1, 20, 40])).unwrap();
+    let staged = || {
+        let show = Command::new("git")
+            .current_dir(&fx.repo_a)
+            .args(["show", ":src/lib.rs"])
+            .output()
+            .unwrap();
+        String::from_utf8(show.stdout).unwrap()
+    };
+    let resource = ResourceRef {
+        root_id: fx.proj_a.roots[0].id.clone(),
+        relative_path: "src/lib.rs".into(),
+    };
+    let vcx = mount(&fx, cx);
+    refresh_repo(&fx, vcx);
+    fx.state
+        .update(vcx, |s, cx| s.open_diff_tab(resource.clone(), cx));
+    draw_settle(vcx);
+
+    click(vcx, "diff-sc-uns");
+    vcx.simulate_keystrokes("alt-f5 alt-f5");
+    draw_settle(vcx);
+    let stage = vcx.debug_bounds("Stage Block-1").unwrap().center();
+    for click_count in [1, 2] {
+        vcx.simulate_event(MouseDownEvent {
+            position: stage,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position: stage,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        draw_settle(vcx);
+        refresh_repo(&fx, vcx);
+    }
+    assert_eq!(staged(), text(&[20]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[1, 20, 40]));
+
+    click(vcx, "diff-sc-all");
+    assert!(vcx.debug_bounds("diff-fold-24").is_some());
+    click(vcx, "diff-fold-5");
+    assert!(vcx.debug_bounds("diff-fold-5").is_none());
+    vcx.simulate_keystrokes("alt-f5");
+    click(vcx, "Revert Block-0");
+    fx.state.update(vcx, |s, cx| {
+        s.open_file_tab(resource.clone(), cx);
+        for tab in &mut s.editor_tabs {
+            if let EditorTabKind::File { dirty, .. } = &mut tab.kind {
+                *dirty = true;
+            }
+        }
+        s.open_diff_tab(resource.clone(), cx);
+    });
+    draw_settle(vcx);
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[1, 20, 40]));
+    click(vcx, "Revert Block-0");
+    assert!(vcx.debug_bounds("diff-undo-confirm").is_none());
+    let told = |vcx: &mut VisualTestContext, words: &str| {
+        fx.state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains(words))
+        })
+    };
+    assert!(told(vcx, "unsaved edits"));
+
+    fx.state.update(vcx, |s, cx| {
+        let file_tab = s.editor_tabs[1].id.clone();
+        s.close_editor_tab(&file_tab, cx);
+    });
+    draw_settle(vcx);
+    click(vcx, "Revert Block-0");
+    vcx.simulate_keystrokes("escape");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("diff-undo-confirm").is_none());
+    click(vcx, "Revert Block-0");
+    fs::write(&file, text(&[1, 2, 20, 40])).unwrap();
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[1, 2, 20, 40]));
+    assert!(told(vcx, "moved or is partly staged"));
+
+    fs::write(&file, text(&[1, 20, 40])).unwrap();
+    refresh_repo(&fx, vcx);
+    click(vcx, "Revert Block-0");
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20, 40]));
+    assert_eq!(staged(), text(&[20]));
+
+    refresh_repo(&fx, vcx);
+    click(vcx, "diff-side-by-side");
+    click(vcx, "diff-next-change");
+    click(vcx, "diff-discard");
+    vcx.simulate_keystrokes("escape");
+    draw_settle(vcx);
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20, 40]));
+    click(vcx, "diff-discard");
+    fs::write(&file, text(&[2, 20, 40])).unwrap();
+    refresh_repo(&fx, vcx);
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[2, 20, 40]));
+    assert!(told(vcx, "Look again first"));
+    click(vcx, "diff-discard");
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20]));
+    assert_eq!(staged(), text(&[20]));
+
+    let long: String = (0..2_800).map(|n| format!("old {n}\n")).collect();
+    fs::write(&file, &long).unwrap();
+    git(&fx.repo_a, &["commit", "-am", "long file"]);
+    fs::write(&file, long.replace("old", "new")).unwrap();
+    refresh_repo(&fx, vcx);
+    assert!(vcx.debug_bounds("diff-cmt-1").is_some());
+    assert!(vcx.debug_bounds("Revert Block-0").is_none());
     let _ = fs::remove_dir_all(&fx.base);
 }
