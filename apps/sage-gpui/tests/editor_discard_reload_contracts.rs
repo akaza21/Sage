@@ -1901,8 +1901,11 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
 
 #[gpui::test]
 fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppContext) {
-    let (base, repo, _, _, root_id, state, mut vcx) =
-        setup_repo_workbench(cx, "file-options", &[("notes", "one\ntwo\n")]);
+    let (base, repo, _, _, root_id, state, mut vcx) = setup_repo_workbench(
+        cx,
+        "file-options",
+        &[("notes", "one\ntwo\n"), ("single", "a")],
+    );
     let pick = |vcx: &mut VisualTestContext, option: &'static str, typed: &str| {
         click(vcx, option);
         vcx.simulate_input(typed);
@@ -1910,11 +1913,11 @@ fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppC
         settle(vcx);
     };
     let on_disk = || fs::read_to_string(repo.join("notes")).unwrap();
-    let file = ResourceRef {
-        root_id,
-        relative_path: "notes".into(),
+    let file = |name: &str| ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: name.into(),
     };
-    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("notes"), cx));
     focus_code_editor(&mut vcx);
 
     for (ending, is_dirty) in [("crlf", true), ("lf", false), ("crlf", true)] {
@@ -1931,8 +1934,8 @@ fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppC
     });
     assert!(!tab_is_dirty(&state, &mut vcx, "notes"));
 
-    fs::write(repo.join("notes"), "written elsewhere\n").unwrap();
     pick(&mut vcx, "editor-status-eol", "lf");
+    fs::write(repo.join("notes"), "written elsewhere\n").unwrap();
     vcx.simulate_keystrokes(CHORDS.2);
     wait_until(&mut vcx, "told about the conflict", |vcx| {
         state.read_with(vcx, |s, _| {
@@ -1940,6 +1943,23 @@ fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppC
         })
     });
     assert_eq!(on_disk(), "written elsewhere\n");
+
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("single"), cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    pick(&mut vcx, "editor-status-eol", "crlf");
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    vcx.simulate_input("b");
+    vcx.simulate_keystrokes(&format!("enter {}", CHORDS.2));
+    wait_until(&mut vcx, "saved with the line ending chosen before", |_| {
+        fs::read_to_string(repo.join("single"))
+            .unwrap()
+            .contains("\r\n")
+    });
     let _ = fs::remove_dir_all(&base);
 }
 
