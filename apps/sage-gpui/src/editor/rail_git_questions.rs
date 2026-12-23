@@ -7,7 +7,7 @@ use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
 
 use crate::theme::SagePalette;
 
-use super::git_rules::{ExclusiveSequence, Transport};
+use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 
@@ -20,7 +20,7 @@ pub(super) enum Question {
 }
 
 impl Question {
-    fn text(&self, new_message: bool) -> String {
+    fn text(&self, staged: bool, new_message: bool) -> String {
         match self {
             Self::StageAll(_) => "No staged changes. Stage all and commit?".into(),
             Self::DiscardAll => {
@@ -28,11 +28,15 @@ impl Question {
                     .into()
             }
             Self::Amend(last) => {
-                let message = if new_message { "new" } else { "same" };
-                format!(
-                    "Replace the last commit “{}” with one that adds the staged files and has the {message} message? The old version is lost.",
-                    last.subject
-                )
+                let last = &last.subject;
+                let change = match (staged, new_message) {
+                    (true, true) => {
+                        format!("Add the staged files to “{last}” and give it the new message?")
+                    }
+                    (true, false) => format!("Add the staged files to “{last}”?"),
+                    (false, _) => format!("Give “{last}” the new message?"),
+                };
+                format!("{change} The commit as it is now is lost.")
             }
             Self::Abort(sequence) => format!(
                 "Abort the {}? Conflicts you resolved in it are lost.",
@@ -67,7 +71,10 @@ pub(super) fn render_question(
     } else {
         (p.subcard, p.hairline_strong)
     };
-    let text = question.text(!git.message(&root_id, cx).is_empty());
+    let text = question.text(
+        has_staged_changes(root),
+        !git.message(&root_id, cx).is_empty(),
+    );
     let ok = Button::new("scm-question-ok")
         .debug_selector(|| "scm-question-ok".to_owned())
         .xsmall()
