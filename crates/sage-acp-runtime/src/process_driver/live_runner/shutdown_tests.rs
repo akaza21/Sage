@@ -5,6 +5,10 @@ use sage_acp_protocol::lifecycle::TurnTerminalReason;
 use super::*;
 use sage_acp_core::{TreeControl, launch_exiting_for_test, launch_fixture_for_test};
 
+#[cfg(unix)]
+#[path = "shutdown_tests/running_turn.rs"]
+mod running_turn;
+
 const WAIT: Duration = Duration::from_secs(10);
 
 fn exited_root(runtime_epoch: u64, code: u8) -> TreeControl {

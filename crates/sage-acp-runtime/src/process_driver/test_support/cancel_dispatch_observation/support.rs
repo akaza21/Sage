@@ -238,13 +238,14 @@ pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> 
 }
 
 pub(crate) struct SeededActivatedSession {
-    #[cfg(feature = "fixture")]
     pub(crate) database: Database,
     pub(crate) now_millis: i64,
     pub(crate) publisher: Arc<ProjectionMailbox>,
     pub(crate) journal: JournalHandle,
     pub(crate) journal_task: JournalCleanup,
     pub(crate) scheduler: Scheduler,
+    #[cfg(test)]
+    pub(crate) sessions: SessionCoordinator,
     pub(crate) activation_journal: CoordinatorActivationJournal,
     pub(crate) capabilities: CapabilitySnapshotV1,
     pub(crate) external_session: ExternalId,
@@ -349,13 +350,14 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
         runtime_epoch: epoch,
     };
     SeededActivatedSession {
-        #[cfg(feature = "fixture")]
         database,
         now_millis,
         publisher,
         journal,
         journal_task,
         scheduler,
+        #[cfg(test)]
+        sessions,
         activation_journal,
         capabilities,
         external_session,

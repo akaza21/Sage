@@ -71,6 +71,11 @@ pub(crate) fn hide_window_to_tray(window: &Window, active_turns: usize, cx: &App
     hide_native_window(extract_window_hwnd(window));
 }
 
+fn quit(window: &Window, cx: &App) {
+    hide_native_window(extract_window_hwnd(window));
+    cx.quit();
+}
+
 /// Pure startup window presentation policy: a fresh launch must never remain
 /// minimized (`IsIconic`) or hidden, while preserving a visible normal/maximized window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +132,7 @@ pub fn handle_window_should_close(
             false
         }
         CloseAction::QuitNow => {
-            cx.quit();
+            quit(window, cx);
             true
         }
         CloseAction::ConfirmQuit { active_turns } => {
@@ -154,7 +159,7 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
         true,
         TargetPlatform::CURRENT.has_system_tray(),
     ) {
-        CloseAction::QuitNow => cx.quit(),
+        CloseAction::QuitNow => quit(window, cx),
         CloseAction::ConfirmQuit { active_turns } => {
             restore_window_from_tray(window);
             state.update(cx, |s, cx| {
@@ -219,9 +224,9 @@ pub(crate) fn render_confirm_quit_modal(
         "confirm-quit-stop",
         "Stop & quit",
         ButtonTone::Danger,
-        move |_, cx| {
+        move |window, cx| {
             quit_state.update(cx, |s, _| s.overlay = None);
-            cx.quit();
+            quit(window, cx);
         },
     )
     .button(
