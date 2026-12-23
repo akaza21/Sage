@@ -489,6 +489,7 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
     state.update(vcx, |s, cx| {
         s.harnesses = vec![stub_available_harness()];
         s.selected_harness_id = Some("test-harness".into());
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
         s.select_chat(chat.clone(), cx);
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
