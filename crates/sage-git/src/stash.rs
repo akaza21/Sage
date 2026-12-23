@@ -149,8 +149,13 @@ pub async fn pop_stash(workspace: &Workspace, oid: &str) -> AppResult<StashAppli
         Err(AppError::GitEffectUnknown(problem)) => Err(AppError::GitEffectUnknown(format!(
             "the changes came back, but {problem}"
         ))),
-        Err(_) if position(workspace, oid).await.is_ok() => Ok(StashApplied::StillListed),
-        _ => Ok(StashApplied::Complete),
+        Ok(()) => Ok(StashApplied::Complete),
+        Err(_) => match list_stashes(workspace).await {
+            Ok(list) if list.stashes.iter().all(|stash| stash.oid != oid) && !list.truncated => {
+                Ok(StashApplied::Complete)
+            }
+            _ => Ok(StashApplied::StillListed),
+        },
     }
 }
 
@@ -260,8 +265,13 @@ async fn refuse_what_git_would_leave_half_done(workspace: &Workspace, oid: &str)
         oid,
     ];
     let added = paths(workspace, &added).await?;
+    let folders = stashed
+        .iter()
+        .flat_map(|path| parents_of(path))
+        .collect::<HashSet<_>>();
     for path in added.intersection(&stashed) {
-        let becomes_file = is_folder_the_stash_replaces(workspace, path, &stashed).await?;
+        let becomes_file =
+            folders.contains(path.as_str()) && has_no_new_files(workspace, path).await?;
         if !becomes_file && let Some(taken) = in_the_way(workspace, path, &stashed)? {
             return Err(already_exists(&taken));
         }
@@ -309,6 +319,10 @@ async fn paths(workspace: &Workspace, args: &[&str]) -> AppResult<HashSet<String
         .collect()
 }
 
+fn parents_of(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/').map(|(end, _)| &path[..end])
+}
+
 /// The file at `path`, or the file where `path` needs a folder. A parent in
 /// `replaced` is a file that the stash itself turns into a folder.
 fn in_the_way(
@@ -316,9 +330,8 @@ fn in_the_way(
     path: &str,
     replaced: &HashSet<String>,
 ) -> AppResult<Option<String>> {
-    let places = path
-        .match_indices('/')
-        .map(|(end, _)| (&path[..end], true))
+    let places = parents_of(path)
+        .map(|parent| (parent, true))
         .chain([(path, false)]);
     for (place, is_parent) in places {
         match workspace.root().join(place).symlink_metadata() {
@@ -332,15 +345,8 @@ fn in_the_way(
     Ok(None)
 }
 
-async fn is_folder_the_stash_replaces(
-    workspace: &Workspace,
-    path: &str,
-    stashed: &HashSet<String>,
-) -> AppResult<bool> {
-    let folder = format!("{path}/");
-    if !stashed.iter().any(|path| path.starts_with(&folder)) {
-        return Ok(false);
-    }
+async fn has_no_new_files(workspace: &Workspace, folder: &str) -> AppResult<bool> {
+    let folder = format!("{folder}/");
     let others = ["ls-files", "--others", "-z", "--", &folder];
     Ok(paths(workspace, &others).await?.is_empty())
 }

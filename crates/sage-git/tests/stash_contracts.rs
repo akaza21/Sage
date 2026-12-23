@@ -1,6 +1,10 @@
 //! Stashes come back whole, and none is ever lost.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use sage_core::error::{AppError, AppResult};
 use sage_git::stash::{
@@ -308,6 +312,28 @@ fn the_same_changes_can_be_saved_again_at_once() {
     }
     let message = refusal(repository.save(None, false));
     assert!(message.contains("nothing to stash"), "{message}");
+}
+
+#[test]
+fn a_stash_with_very_many_new_files_comes_back_quickly() {
+    let repository = Repository::new();
+    let root = repository.root();
+    for folder in 0..200 {
+        let folder = root.join(format!("d{folder}"));
+        fs::create_dir(&folder).unwrap();
+        for file in 0..100 {
+            fs::write(folder.join(file.to_string()), "new\n").unwrap();
+        }
+    }
+    git(root, &["add", "."]);
+    repository.save(None, false).unwrap();
+    let oid = repository.list().remove(0).oid;
+    let started = Instant::now();
+    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Complete);
+    let took = started.elapsed();
+    println!("pop took {took:?}");
+    assert!(took < Duration::from_secs(6), "{took:?}");
+    assert_eq!(repository.read("d199/99"), "new\n");
 }
 
 #[test]
