@@ -25,10 +25,11 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+# Names the temporary file of a checked write.
+uuid.workspace = true
 
 [dev-dependencies]
 sage-test-support.workspace = true
-uuid.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc.workspace = true
@@ -38,8 +39,6 @@ objc2.workspace = true
 objc2-foundation.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# Names the temporary file of an atomic write.
-uuid.workspace = true
 # The Recycle Bin's progress sink is a COM object (`#[implement]`).
 windows.workspace = true
 windows-core.workspace = true

@@ -93,7 +93,7 @@ impl CodeTabView {
         self.editor.update(cx, |ed, cx| {
             ed.set_cursor_position(pos, window, cx);
         });
-        if !self.find_open {
+        if !self.find.read(cx).is_open() {
             let palette = self.state.read(cx).palette();
             let decs = highlight_range
                 .map(|range| {

@@ -27,7 +27,6 @@ mod overview_goal;
 mod overview_model;
 mod overview_sections;
 mod overview_tasks;
-mod quick_open;
 mod shell_sig;
 pub mod single_instance;
 pub(crate) mod splitter;
@@ -226,7 +225,15 @@ impl WorkbenchView {
             )
         });
         let titlebar_buttons = BoundsCell::default();
-        let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
+        let notch = cx.new(|cx| {
+            Notch::new(
+                state.clone(),
+                editor_view.clone(),
+                titlebar_buttons.clone(),
+                window,
+                cx,
+            )
+        });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();

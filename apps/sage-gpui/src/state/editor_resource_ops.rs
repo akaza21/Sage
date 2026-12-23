@@ -33,6 +33,12 @@ pub(crate) fn editor_tab_id(kind: &str, project_id: &str, res: &ResourceRef) -> 
 }
 
 impl WorkbenchState {
+    pub fn active_editor_file(&self) -> Option<(&str, &ResourceRef)> {
+        let active = self.active_editor_tab_id.as_ref()?;
+        let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;
+        tab.kind.project_resource()
+    }
+
     pub fn has_multiple_roots(&self) -> bool {
         self.active_project
             .as_ref()

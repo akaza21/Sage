@@ -42,7 +42,7 @@ pub(crate) async fn refuse_filtered_files<'a>(
     });
     match skipped {
         Some((path, filter)) => Err(AppError::InvalidRequest(format!(
-            "“{path}” needs the Git filter “{filter}”, which Sage does not run. Stage it with Git itself."
+            "“{path}” needs the Git filter “{filter}”, which Sage does not run. Use Git itself for this file."
         ))),
         None => Ok(()),
     }

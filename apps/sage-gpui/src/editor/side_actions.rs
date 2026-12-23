@@ -8,7 +8,7 @@ use crate::popover::{
     clamp_popover_rect, render_anchored_popover,
 };
 use crate::shell::{COMMANDS, CommandId};
-use crate::state::{EditorTabKind, ShownEditorSide, SideCommand};
+use crate::state::{ActiveOverlay, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
 
@@ -20,7 +20,7 @@ const MENU_ID: &str = "editor-side-menu";
 const MENU_WIDTH: f32 = 300.0;
 const MENU_HEIGHT: f32 = 330.0;
 
-type FileCommand = fn(&mut CodeTabView, &mut Context<CodeTabView>);
+type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
 
 fn command_text(command: SideCommand) -> (&'static str, &'static str) {
     COMMANDS
@@ -176,12 +176,14 @@ impl EditorView {
             .is_some_and(|view| view.read(cx).document.read(cx).can_save());
         let file_commands: [(&str, &str, bool, FileCommand); 4] = [
             ("Find & Replace", "Ctrl+F", true, CodeTabView::toggle_find),
-            ("Go to Line", "Ctrl+G", true, CodeTabView::toggle_goto),
-            ("Save", "Ctrl+S", can_save, |view, cx| {
+            ("Go to Line", "Ctrl+G", true, |view, _, cx| {
+                view.open_in_notch(ActiveOverlay::GoToLine, cx);
+            }),
+            ("Save", "Ctrl+S", can_save, |view, _, cx| {
                 view.document
                     .update(cx, |document, cx| document.save_now(cx));
             }),
-            ("Revert", "", can_save, |view, cx| {
+            ("Revert", "", can_save, |view, _, cx| {
                 view.document
                     .update(cx, |document, cx| document.ask_to_revert(true, cx));
             }),
@@ -198,9 +200,9 @@ impl EditorView {
                     .disabled(!enabled)
                     .build_compact(&palette)
                     .when(enabled, |row| {
-                        row.on_click(cx.listener(move |this, _, _, cx| {
+                        row.on_click(cx.listener(move |this, _, window, cx| {
                             this.close_side_menu(cx);
-                            view.update(cx, run);
+                            view.update(cx, |view, cx| run(view, window, cx));
                         }))
                     })
                     .into_any_element()

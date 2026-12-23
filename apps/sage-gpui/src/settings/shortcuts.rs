@@ -40,7 +40,11 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+PageDown", "Move the tab forward"),
     ("Ctrl+Shift+PageUp", "Move the tab back"),
     ("Ctrl+F", "Find in active file"),
+    ("Ctrl+H", "Replace in active file"),
+    ("F3 / Shift+F3", "Next / previous match"),
+    ("Ctrl+Alt+Enter", "Replace all matches"),
     ("Ctrl+G", "Go to line"),
+    ("Ctrl+Shift+O", "Go to symbol"),
     ("Ctrl+S", "Save active file"),
     ("Escape", "Close Find bar"),
 ];

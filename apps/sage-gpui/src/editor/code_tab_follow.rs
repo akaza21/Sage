@@ -25,9 +25,7 @@ impl CodeTabView {
             .update(cx, |editor, cx| editor.set_value(text, window, cx));
         self.apply_gutter_decorations(cx);
         self.restore_place(cx);
-        if self.find_open {
-            self.recompute_matches(cx);
-        }
+        self.find.update(cx, |find, cx| find.text_changed(cx));
     }
 
     pub(super) fn follow_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {

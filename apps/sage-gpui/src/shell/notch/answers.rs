@@ -47,7 +47,7 @@ impl Notch {
         match self.layer.mode {
             Mode::Open => self.close(window, cx),
             Mode::Arrived => self.show_details(window, cx),
-            Mode::Search => {}
+            Mode::Search | Mode::QuickOpen => {}
             Mode::Rest | Mode::Answered => {
                 let first = self.waiting.first().map(|(request, _)| request.clone());
                 self.open(first, window, cx);

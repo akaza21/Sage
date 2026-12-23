@@ -2,6 +2,8 @@
 
 mod search;
 
+pub use self::search::{FileQuery, next_file_search};
+
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 

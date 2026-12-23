@@ -12,6 +12,7 @@ use std::{
     ptr,
 };
 
+use crate::checked_write::Existing;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
@@ -130,13 +131,6 @@ fn already_contains(path: &Path, bytes: &[u8]) -> io::Result<bool> {
         .take(u64::try_from(bytes.len().saturating_add(1)).map_err(|_| refused())?)
         .read_to_end(&mut existing)?;
     Ok(existing == bytes)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Existing {
-    Replace,
-    /// Create only: a file that appeared after the last check is never replaced.
-    Refuse,
 }
 
 fn rename_information(target: &Path, existing: Existing) -> io::Result<(Vec<usize>, u32)> {

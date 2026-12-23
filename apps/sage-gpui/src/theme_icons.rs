@@ -19,6 +19,8 @@ gpui_kit_assets::icon_assets!(
         Archive,
         ArrowUpRight,
         Bot,
+        Box,
+        Braces,
         Brain,
         ChevronsDownUp,
         CircleAlert,
@@ -66,6 +68,8 @@ gpui_kit_assets::icon_assets!(
         PinOff,
         Plug,
         RefreshCw,
+        Regex,
+        ReplaceAll,
         RotateCcw,
         RotateCw,
         Search,
@@ -78,7 +82,9 @@ gpui_kit_assets::icon_assets!(
         SquarePen,
         SquareSplitHorizontal,
         Terminal,
-        Wrench
+        WholeWord,
+        Wrench,
+        X
     ]
 );
 

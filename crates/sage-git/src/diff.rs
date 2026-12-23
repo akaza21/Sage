@@ -12,7 +12,7 @@ use crate::{
 use sage_domain::{editor::FileDiff, resource::ResourceRef};
 use sage_workspace::{Workspace, open_workspace_text_file};
 
-const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
