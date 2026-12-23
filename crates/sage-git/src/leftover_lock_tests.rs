@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
+    time::Duration,
 };
 
 use sage_core::error::AppResult;
@@ -10,6 +11,8 @@ use sage_test_support::{temp_dir::TestTempDir, test_wait};
 use sage_workspace::Workspace;
 
 use crate::{
+    GitProcessPolicy,
+    cli::run_git_with_policy,
     process::{run_cancellable, trust_repository_config_for_test},
     test_fixture::{git, git_stdout},
 };
@@ -75,6 +78,27 @@ fn a_git_that_sage_stopped_does_not_block_the_next_change() {
         assert!(!index_lock(&root).exists());
         stage(&root).unwrap();
     }
+}
+
+#[test]
+fn a_git_that_took_too_long_says_so_in_plain_words() {
+    let (_base, main, _) = repository_with_a_slow_filter();
+    trust_repository_config_for_test(&main);
+    let limit = Duration::from_secs(2);
+    let stopped = |args: &[&str], policy| {
+        let slow = run_git_with_policy(&main, args, 1024, policy);
+        test_wait::guarded("a slow Git", slow).err().unwrap()
+    };
+    let error = stopped(&["add", "a.slow"], GitProcessPolicy::mutation(limit));
+    assert!(error.to_string().contains("terminated"), "{error}");
+    let words = "Git took longer than 2 seconds, so Sage stopped it. Part of it may already be done. Check before you try again.";
+    assert_eq!(error.public_message(), words);
+    assert_eq!(crate::public_error::commit(&error), words);
+
+    let reading = ["hash-object", "--path=a.slow", "a.slow"];
+    let error = stopped(&reading, GitProcessPolicy::read(limit));
+    let words = "Git took longer than 2 seconds, so Sage stopped it. Try again.";
+    assert_eq!(error.public_message(), words);
 }
 
 #[test]
