@@ -236,6 +236,7 @@ pub enum EditorRailTab {
     Explorer,
     Search,
     Git,
+    PullRequest,
 }
 
 /// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.

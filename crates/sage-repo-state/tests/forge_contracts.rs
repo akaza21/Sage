@@ -36,7 +36,7 @@ use sage_repo_state::{
     RootSpec, parse_pr_url, parse_remote_url,
 };
 use sage_test_support::TestTempDir;
-use sage_workbench_store::{PullRequestState, SettingsStore};
+use sage_workbench_store::{PullRequestReview, PullRequestState, SettingsStore};
 use serde_json::{Value, json};
 
 const SCRIPT: &str = "fake-gh.json";
@@ -223,7 +223,15 @@ fn node(owner: &str, repo: &str, number: u64, state: &Value) -> Value {
         "number": number, "title": format!("PR {number}"), "state": state, "isDraft": false,
         "url": format!("https://github.com/{owner}/{repo}/pull/{number}"),
         "headRefName": "feature", "baseRefName": "main", "author": { "login": "octo" },
-        "bodyText": "body", "mergedAt": null, "closedAt": null, "updatedAt": "2026-12-01T10:00:00Z"
+        "bodyText": "body", "mergedAt": null, "closedAt": null, "updatedAt": "2026-12-01T10:00:00Z",
+        "reviewDecision": "CHANGES_REQUESTED",
+        "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
+            "checkRunCountsByState": [
+                { "state": "SUCCESS", "count": 14 }, { "state": "SKIPPED", "count": 2 },
+                { "state": "TIMED_OUT", "count": 1 }, { "state": "IN_PROGRESS", "count": 3 }
+            ],
+            "statusContextCountsByState": [{ "state": "ERROR", "count": 1 }]
+        } } } }] }
     })
 }
 
@@ -549,7 +557,16 @@ fn branch_switch_mid_flight_never_leaks_stale_prs() {
         h.calls().iter().any(|c| c.iter().any(|a| a == "r=one"))
     });
     h.service.subscribe_branch_pull_requests(Some("p2"));
+    wait_until("p2 is the branch asked for", || {
+        h.service.branch_forge("p2").is_some()
+    });
+    assert!(h.service.is_finding_branch_pull_requests("p2"));
     wait_until("p2's own branch PR", || numbers("p2") == [22]);
+    assert!(!h.service.is_finding_branch_pull_requests("p2"));
+    let found = h.service.branch_pull_requests("p2").remove(0);
+    let checks = found.checks.unwrap();
+    assert_eq!([checks.passed, checks.failed, checks.running], [16, 2, 3]);
+    assert_eq!(found.review, Some(PullRequestReview::ChangesRequested));
     assert!(numbers("p1").is_empty());
     h.service.subscribe_branch_pull_requests(None);
     assert!(numbers("p2").is_empty() && h.service.branch_forge("p2").is_none());

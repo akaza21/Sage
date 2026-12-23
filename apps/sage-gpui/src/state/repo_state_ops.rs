@@ -2,11 +2,12 @@
 //! project's Git snapshot (adopted under a monotone generation guard) and the
 //! in-memory pull-request links. No Git process and no SQLite read runs here.
 
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::{RefreshReason, parse_pr_url};
 use sage_workbench_store::PullRequestRecord;
 
-use super::WorkbenchState;
+use super::{EditorRailTab, WorkbenchState};
 
 /// At most this many pull-request URLs are collected from one chat page scan
 /// (matching `sage-repo-state`'s per-chat link cap so existing links never starve new ones).
@@ -82,9 +83,16 @@ impl WorkbenchState {
         self.sync_branch_pull_requests();
     }
 
-    /// Current-branch pull requests are queried only while Overview can show them.
+    pub(crate) fn shows_pull_request_view(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Editor
+            && self.editor_rail_tab == EditorRailTab::PullRequest
+            && !self.sidebar_collapsed
+    }
+
+    /// Current-branch pull requests are queried only while Overview or the Editor can show them.
     pub(crate) fn sync_branch_pull_requests(&self) {
-        let shown = self.overview_open || self.overview_dock.popover_open;
+        let shown =
+            self.overview_open || self.overview_dock.popover_open || self.shows_pull_request_view();
         let project = self.active_repo_project().filter(|_| shown);
         self.runtime
             .repo_state()

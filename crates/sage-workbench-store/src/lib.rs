@@ -153,7 +153,9 @@ pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
-pub use settings_store::pull_requests::{PullRequestRecord, PullRequestState};
+pub use settings_store::pull_requests::{
+    PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
+};
 pub use settings_store::review_snapshots::{
     ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MAX_REVIEW_CHECKPOINTS,
     MAX_REVIEW_SNAPSHOT_FILE_BYTES, MAX_REVIEW_SNAPSHOT_FILES, MAX_REVIEW_SNAPSHOT_TOTAL_BYTES,

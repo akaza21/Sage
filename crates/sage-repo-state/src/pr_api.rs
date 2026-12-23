@@ -8,6 +8,7 @@ use std::{
     time::Instant,
 };
 
+use sage_core::time::now_millis;
 use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 use crate::{
@@ -193,6 +194,7 @@ impl RepoStateService {
 
     /// Re-asks for the current branch's pull requests at once (after a push), plus due links.
     pub fn refresh_branch_pull_requests(&self) {
+        self.inner().forge.expire_unready(now_millis());
         self.inner().prs.lock().branch_due = None;
         pr_refresh::refresh_due(self.inner(), usize::MAX, false);
     }
@@ -214,6 +216,12 @@ impl RepoStateService {
             Some(target) if target.project_id == project_id => state.records(&state.branch_keys),
             _ => Vec::new(),
         }
+    }
+
+    pub fn is_finding_branch_pull_requests(&self, project_id: &str) -> bool {
+        let state = self.inner().prs.lock();
+        let target = state.branch.as_ref();
+        target.is_some_and(|target| target.project_id == project_id) && state.branch_due.is_none()
     }
 
     /// The forge host behind `project_id`'s current branch and what Sage knows of it.
