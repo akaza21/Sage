@@ -13,6 +13,13 @@ use super::WorkbenchState;
 
 const SIDE_BAR_LOCATION: &str = "workbench.sideBar.location";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOption {
+    Indentation,
+    LineEnding,
+    Language,
+}
+
 #[derive(Default, PartialEq)]
 pub(crate) struct EditorSettingLayers {
     pub user: EditorSettings,

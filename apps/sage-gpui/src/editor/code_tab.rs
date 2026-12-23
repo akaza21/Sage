@@ -33,6 +33,7 @@ use super::code_tab_find::FindWidget;
 use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile};
 use super::code_tab_place::PlaceMemory;
 use super::diff_tab::{NextChange, PreviousChange};
+use super::file_options::PickFileOption;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
 
@@ -68,7 +69,7 @@ pub(super) struct CodeTabView {
     pub(super) peek_task: Option<Task<()>>,
     pub(super) change_action: Option<Task<()>>,
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
-    pub(super) applied_settings_rev: u64,
+    pub(super) applied_revisions: (u64, u64),
     pub(super) options: CodeOptions,
     pub(super) shown_load: u64,
     pub(super) pending_jump: Option<SearchJumpTarget>,
@@ -169,7 +170,7 @@ impl CodeTabView {
             peek_task: None,
             change_action: None,
             body_bounds: Rc::default(),
-            applied_settings_rev: settings_rev,
+            applied_revisions: (settings_rev, 0),
             options,
             shown_load: 0,
             pending_jump: None,
@@ -192,7 +193,7 @@ impl CodeTabView {
         to: &ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        self.language = infer_language(&to.relative_path);
+        self.language = self.document.read(cx).language();
         self.editor
             .update(cx, |editor, cx| editor.set_highlighter(self.language, cx));
         let state = self.state.clone();
@@ -306,6 +307,9 @@ impl Render for CodeTabView {
             })
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_go_to_symbol))
+            .on_action(cx.listener(|this, pick: &PickFileOption, _, cx| {
+                this.open_in_notch(ActiveOverlay::FileOption(pick.0), cx);
+            }))
             .on_action(cx.listener(Self::on_save_file))
             .on_action(cx.listener(Self::on_close_find_bar))
             .on_action(cx.listener(|this, _: &NextChange, window, cx| {
