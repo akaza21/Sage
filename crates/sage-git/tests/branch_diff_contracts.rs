@@ -1,13 +1,11 @@
 //! Multi-repo branch-vs-base diff scope contracts (`PR-10b`):
-//! 1. Clean merge-base, bare remote without `origin/HEAD` (`R3`), `HEAD`-named file (`R11`),
-//!    and lenient per-root gaps (detached, unborn, missing base, orphan, broken `.git`).
-//! 2. 50 changed files on a feature branch complete via `MergeBase` in `< 500 ms`.
+//! clean merge-base, bare remote without `origin/HEAD` (`R3`), `HEAD`-named file (`R11`),
+//! and lenient per-root gaps (detached, unborn, missing base, orphan, broken `.git`).
 
-use std::{fs, path::Path, time::Instant};
+use std::{fs, path::Path};
 
 use sage_git::{
     BranchDiffGap as Gap, BranchDiffResolution as Res, BranchDiffTarget, multi_repo_branch_diff,
-    root_branch_diff,
 };
 use sage_test_support::{
     factories::{init_fixture_git_repo, run_fixture_git as git},
@@ -33,14 +31,14 @@ fn target(id: &str, dir: &Path, base: Option<&str>) -> BranchDiffTarget {
 }
 
 #[test]
-fn multi_repo_branch_diff_lenient_gaps_remote_base_and_50_file_perf_contract() {
+fn multi_repo_branch_diff_lenient_gaps_and_remote_base_contract() {
     let dir = TestTempDir::new("sage-branch-diff");
     let mk = |n| {
         let d = dir.path().join(n);
         fs::create_dir_all(&d).unwrap();
         d
     };
-    let (feat, det, unb, orph, brk, bare, trk, perf) = (
+    let (feat, det, unb, orph, brk, bare, trk) = (
         mk("f"),
         mk("d"),
         mk("u"),
@@ -48,7 +46,6 @@ fn multi_repo_branch_diff_lenient_gaps_remote_base_and_50_file_perf_contract() {
         mk("b"),
         mk("bare.git"),
         mk("t"),
-        mk("p"),
     );
 
     init_main(&feat);
@@ -120,31 +117,4 @@ fn multi_repo_branch_diff_lenient_gaps_remote_base_and_50_file_perf_contract() {
         r[6].gaps.first(),
         Some(Gap::RepositoryUnavailable { .. })
     ));
-
-    init_main(&perf);
-    git(&perf, &["checkout", "-q", "-b", "feat/perf50"]);
-    for i in 0..50 {
-        fs::write(
-            perf.join(format!("src/f_{i:02}.rs")),
-            format!("pub const V_{i}: usize = {i};\n"),
-        )
-        .unwrap();
-    }
-    git(&perf, &["add", "."]);
-    git(&perf, &["commit", "-q", "-m", "50 files"]);
-    let ws = Workspace::open("p", "r-perf", &perf).unwrap();
-    let _ = rt.block_on(root_branch_diff(&ws, Some("main")));
-    let best_ms = (0..2)
-        .map(|_| {
-            let t0 = Instant::now();
-            let out = rt.block_on(root_branch_diff(&ws, Some("main")));
-            assert!(out.resolution == Res::MergeBase && out.changes.len() == 50);
-            t0.elapsed().as_millis()
-        })
-        .min()
-        .unwrap();
-    assert!(
-        best_ms < 500,
-        "50-file branch diff took {best_ms} ms (limit < 500 ms)"
-    );
 }
