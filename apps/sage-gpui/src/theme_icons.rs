@@ -17,6 +17,7 @@ gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
         Archive,
+        ArchiveRestore,
         ArrowLeftRight,
         ArrowUpRight,
         Bell,
@@ -92,6 +93,7 @@ gpui_kit_assets::icon_assets!(
         SquarePen,
         SquareSplitHorizontal,
         Terminal,
+        Trash,
         Undo2,
         UnfoldVertical,
         WholeWord,

@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, SharedString, Stateful, div,
+    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, div,
     prelude::*, px, transparent_black, uniform_list,
 };
 use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
@@ -188,7 +188,8 @@ impl GitRailState {
         });
         row_shell(group.clone(), 16.0, p)
             .debug_selector(move || format!("scm-part-{title}"))
-            .labeled(title)
+            .role(Role::Button)
+            .aria_label(title)
             .aria_expanded(open)
             .on_click(cx.listener(move |rail, _, _, cx| {
                 let key = (root_id.clone(), part);
@@ -277,7 +278,7 @@ impl GitRailState {
             reveal(button, &id, p)
         };
         let apply = button("apply", AssetIcon::ArchiveRestore.into(), "Apply and Keep");
-        let drop = button("drop", AssetIcon::Trash.into(), "Drop Stash…");
+        let drop = button("drop", IconName::Delete.into(), "Drop Stash…");
         row_shell(id.clone(), 40.0, p)
             .debug_selector(|| "scm-stash-row".to_owned())
             .labeled(format!("Pop “{}”", stash.message))

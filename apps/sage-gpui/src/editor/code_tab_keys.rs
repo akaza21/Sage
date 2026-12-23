@@ -4,6 +4,7 @@ use gpui::{App, Global, KeyBinding, actions};
 
 use super::diff_tab::{NextChange, PreviousChange};
 use super::rail_search::SEARCH_KEY_CONTEXT;
+use crate::shell::WORKBENCH_NON_TERMINAL_CONTEXT;
 
 pub(super) const CODE_EDITOR_KEY_CONTEXT: &str = "CodeEditor";
 
@@ -59,7 +60,7 @@ pub(super) fn ensure_code_editor_keybindings(cx: &mut App) {
         KeyBinding::new(
             crate::shell::platform_chord("cmd-s", "ctrl-s"),
             SaveFile,
-            ctx,
+            Some(WORKBENCH_NON_TERMINAL_CONTEXT),
         ),
         KeyBinding::new("escape", CloseFindBar, ctx),
         KeyBinding::new("alt-f5", NextChange, ctx),

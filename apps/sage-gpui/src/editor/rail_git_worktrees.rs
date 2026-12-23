@@ -94,9 +94,6 @@ impl GitRailState {
         let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
-        if !self.repositories_open {
-            return;
-        }
         let state = state.read(cx);
         let roots = state.repositories.roots.iter();
         let roots = roots.filter(|root| root.state == "repository");
@@ -135,6 +132,7 @@ impl GitRailState {
             input.focus(window, cx);
         });
         self.suggest_worktree_folder(&root_id, window, cx);
+        self.repositories_open = true;
         self.question = Some((root_id, Question::CreateWorktree));
         cx.notify();
     }

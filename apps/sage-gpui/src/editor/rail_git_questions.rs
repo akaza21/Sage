@@ -9,6 +9,7 @@ use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
 use sage_git::stash::Stash;
 
 use crate::runtime::ProjectWorktree;
+use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
 
 use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
@@ -172,6 +173,10 @@ pub(super) fn render_question(
         }));
     Some(
         v_flex()
+            .on_action(cx.listener(|rail, _: &DismissOverlay, _, cx| {
+                rail.git.question = None;
+                cx.notify();
+            }))
             .p_1p5()
             .gap_1()
             .rounded(px(6.0))

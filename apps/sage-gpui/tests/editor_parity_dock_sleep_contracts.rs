@@ -6,12 +6,16 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext,
+};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, PendingTerminalCommand, RightPaneLens, WorkbenchState};
-use sage_gpui::{shell::WorkbenchView, terminal::TerminalDock};
+use sage_gpui::terminal::{TerminalCommand, TerminalDock};
 
 fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -38,7 +42,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     let projects = rt.bootstrap().unwrap().projects;
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
-        (s.projects, s.active_project, s.window_mode) = (projects, Some(a), Editor);
+        (s.projects, s.active_project, s.window_mode) = (projects, Some(a.clone()), Editor);
         s.terminal_open = true;
         s
     });
@@ -83,6 +87,24 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
         2,
         "agent shell outlives an editor round trip",
     );
+    state.update(vcx, |s, cx| s.set_window_mode(Editor, cx));
+    settle(vcx);
+    let new = vcx.debug_bounds("term-new-session").unwrap();
+    vcx.simulate_click(new.center(), Modifiers::default());
+    step(vcx, None, 3, "a second shell in the project");
+    state.update(vcx, |s, cx| {
+        s.active_project = Some(a);
+        cx.notify();
+    });
+    settle(vcx);
+    let menu = vcx.debug_bounds("term-other-projects-btn").unwrap();
+    vcx.simulate_click(menu.center(), Modifiers::default());
+    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    settle(vcx);
+    step(vcx, None, 2, "the menu's first key press closes one shell");
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
@@ -283,6 +305,97 @@ fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mu
         settle(vcx);
         std::thread::sleep(Duration::from_millis(25));
     }
+    let _ = rt.terminals().shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "terminals");
+    cx.update(sage_gpui::shell::register_keybindings);
+    fs::create_dir_all(base.join("repo")).unwrap();
+    let project = rt.create_project(&base.join("repo")).unwrap().project;
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (project, Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
+    let wait_for = |vcx: &mut VisualTestContext, shells: usize, active: &'static str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.terminals().active_session_count().unwrap() != shells
+            || vcx.debug_bounds(active).is_none()
+        {
+            assert!(Instant::now() < deadline, "{shells} shells with {active}");
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(vcx.debug_bounds("term-tab-list").is_some(), shells > 1);
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    wait_for(vcx, 1, "term-tab-close-1");
+
+    vcx.update(|window, cx| window.focus(&terminal, cx));
+    vcx.simulate_keystrokes("secondary-shift-`");
+    wait_for(vcx, 2, "term-tab-close-2");
+    click(vcx, "term-shells");
+    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    wait_for(vcx, 3, "term-tab-close-3");
+    click(vcx, "term-shells");
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
+
+    click(vcx, "term-row-1");
+    wait_for(vcx, 3, "term-tab-close-1");
+    let top = |vcx: &mut VisualTestContext, row| vcx.debug_bounds(row).unwrap().top();
+    vcx.dispatch_action(TerminalCommand::MoveDown);
+    settle(vcx);
+    assert!(top(vcx, "term-row-2") < top(vcx, "term-row-1"));
+    vcx.dispatch_action(TerminalCommand::Rename);
+    settle(vcx);
+    click(vcx, "term-row-1");
+    assert!(vcx.update(|window, _| !terminal.is_focused(window)));
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
+    let row = vcx.debug_bounds("term-row-2").unwrap().center();
+    vcx.simulate_mouse_move(row, None, Modifiers::default());
+    settle(vcx);
+    let bin = vcx.debug_bounds("term-row-kill-2").unwrap().center();
+    for click_count in 1..=2 {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        vcx.simulate_event(MouseDownEvent {
+            position: bin,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position: bin,
+            modifiers,
+            button,
+            click_count,
+        });
+        settle(vcx);
+    }
+    wait_for(vcx, 2, "term-tab-close-1");
+    assert!(vcx.debug_bounds("term-row-2").is_none());
+    click(vcx, "term-tab-close-1");
+    wait_for(vcx, 1, "term-tab-close-3");
+    click(vcx, "term-tab-close-3");
+    assert!(!state.read_with(vcx, |s, _| s.terminal_open));
+
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }

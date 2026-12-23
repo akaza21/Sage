@@ -68,6 +68,7 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
 ];
 
 pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
+    ("Ctrl+Shift+`", "New terminal in the Editor"),
     ("Ctrl+Shift+C", "Copy visible output"),
     ("Ctrl+Shift+V", "Paste clipboard into terminal"),
 ];

@@ -201,6 +201,39 @@ pub(super) fn render_more_drawer(
                     })),
             );
         }
+        let can_stash = !git.busy && !root.changes.is_empty() && !has_conflicts(root);
+        let stash_root = rid.clone();
+        let latest = git.stashes(&rid).first().map(|stash| stash.oid.clone());
+        let pop_root = rid.clone();
+        panel = panel
+            .child(
+                Button::new("scm-m-stash")
+                    .debug_selector(|| "scm-menu-stash".to_owned())
+                    .xsmall()
+                    .ghost()
+                    .w_full()
+                    .disabled(!can_stash)
+                    .label("Stash Changes…")
+                    .on_click(cx.listener(move |rail, _, window, cx| {
+                        rail.git.more_menu_root = None;
+                        rail.git.ask_to_stash(stash_root.clone(), window, cx);
+                    })),
+            )
+            .child(
+                Button::new("scm-m-pop")
+                    .xsmall()
+                    .ghost()
+                    .w_full()
+                    .disabled(git.busy || latest.is_none())
+                    .label("Pop Latest Stash")
+                    .on_click(cx.listener(move |rail, _, _, cx| {
+                        rail.git.more_menu_root = None;
+                        if let Some(oid) = latest.clone() {
+                            let root_id = pop_root.clone();
+                            rail.git.restore_stash(&rail.state, root_id, oid, false, cx);
+                        }
+                    })),
+            );
         let sync = push_remote(root).filter(|_| can_remote);
         let sync_root = rid.clone();
         panel = panel.child(

@@ -267,14 +267,14 @@ impl EditorRail {
                 .await;
             let _ = this.update(cx, |rail, cx| {
                 let restored = total - skipped.len();
-                let unsaved = unsaved.into_iter();
-                skipped.extend(unsaved.map(|file| (file.resource, UNSAVED_REASON.to_owned())));
+                let kept = unsaved.iter().map(|file| file.resource.clone());
+                skipped.extend(kept.map(|file| (file, UNSAVED_REASON.to_owned())));
                 rail.search.replace.task = None;
                 rail.search.replace.last = Some(LastReplace {
                     project_id,
                     message: format!("Put back {}.", counted(restored, "file", "files")),
                     skipped,
-                    undo: Vec::new(),
+                    undo: unsaved,
                 });
                 rail.search.rerun_if_ran(&rail.state, cx);
             });

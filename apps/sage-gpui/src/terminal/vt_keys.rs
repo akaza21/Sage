@@ -34,16 +34,20 @@ pub fn encode_keystroke_with_mode(keystroke: &Keystroke, app_cursor: bool) -> Op
     encode_printable(keystroke)
 }
 
-/// Returns `true` when the keystroke should toggle the terminal dock
-/// (`Ctrl+\`` / `Cmd+\`` or `Ctrl+J` / `Cmd+J`) or its Output tab (`Ctrl+Shift+U` / `Cmd+Shift+U`).
+/// Returns `true` when the keystroke belongs to the panel instead of the shell: show or hide it
+/// (`Ctrl/Cmd+\`` or `Ctrl/Cmd+J`), its Output tab (`Ctrl/Cmd+Shift+U`), or a new terminal
+/// (`Ctrl/Cmd+Shift+\``, which some keyboards report as `~`).
 pub fn is_toggle_dock_shortcut(keystroke: &Keystroke) -> bool {
     let mods = keystroke.modifiers;
-    let is_key = if mods.shift {
-        keystroke.key.eq_ignore_ascii_case("u")
+    let panel_keys = if mods.shift {
+        ["u", "`", "~"]
     } else {
-        keystroke.key == "`" || keystroke.key.eq_ignore_ascii_case("j")
+        ["j", "`", "~"]
     };
-    is_key && !mods.alt && (mods.control || mods.platform)
+    let is_panel_key = panel_keys
+        .iter()
+        .any(|key| keystroke.key.eq_ignore_ascii_case(key));
+    is_panel_key && !mods.alt && (mods.control || mods.platform)
 }
 
 /// Returns `true` when the keystroke triggers terminal copy (`Ctrl+Shift+C` or `Cmd+C`).
