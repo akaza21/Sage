@@ -17,6 +17,7 @@ use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
+use super::finished_work::render_finished_work;
 use super::image_cache::resolve_chronological_turn_media;
 use super::pending_turn::{
     chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
@@ -264,6 +265,14 @@ pub(super) fn render_loaded_chat_body(
                 palette,
             ));
         }
+    }
+    if let Some(chat) = chat.filter(|_| !chat_running)
+        && !pane_ref.earlier_turns.has_newer_unloaded()
+        && let Some(finished) =
+            render_finished_work(state_snap, &pane_ref.state, chat, slot_tag, palette)
+    {
+        scroll_child_count += 1;
+        scroll = scroll.child(centered_turn_slot(finished));
     }
     if let Some(pending) = pending_send {
         scroll_child_count += 1;

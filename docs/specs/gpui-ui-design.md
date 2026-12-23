@@ -106,6 +106,8 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 
 ### C. Chat & Composer (`C01–C18`, `ChatPane.dc.html` + `App.dc.html`)
 - **44px Card Header:** When sidebar collapsed, shows `New chat` compose button; the chat's name inside its thread (`Main chat` or the side thread's title); in a split, thread status + title + computer; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).
+- **Pinned request:** the pin button beside Find shows the chat's first message in a `34px` strip under the header: pin icon, one line of `12px` text, close. The tooltip shows up to 1 KB of it. After a rewind of that message the pin waits for the next one. The pin lasts until Sage closes.
+- **Finished work:** the edited files card lists its files at once when there are three or fewer. Below the newest turn, completed changes add a card with the Review status, "The change is ready for code review." and "Review in Editor". When the thread is done, "Reopen" and "Continue in Surface" stand there instead.
 - **`Overview` Dialog (`360px`, `C13`):** `Progress` checklist, `Workspace tools` (`Changes`, `Files`, `Terminal`, `Plugins / MCP`), `Session` metadata + tool count pills (`Read`, `Edit`, `Shell`), `Changed files`, `Subagents`, and `Background tasks` with live `Stop`.
 - **Find in Chat (`C12`, `Ctrl+F`):** Floating top-right `#262624` pill (`query | 2 of 5 | ↑ ↓ ×`) with `#4C9DF3` active match highlight.
 - **New Chat Draft (`C01`):** Centered time-aware greeting (`Good evening.`), centered composer pill, `Work in [This computer] [Project] [branch]` chips below, and 3 rounded starter prompt pills.

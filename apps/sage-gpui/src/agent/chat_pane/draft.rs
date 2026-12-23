@@ -11,6 +11,7 @@ use super::super::{ChatSlot, resolve_slot_chat_id};
 use super::ChatPane;
 use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
 use super::pane_ops;
+use super::pinned_request::render_pinned_request;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use crate::platform::MOD_KEY;
@@ -53,7 +54,7 @@ pub(super) struct ChatPaneRenderSnapshot<'a> {
 
 pub(super) struct SnapshotCaptureArgs<'a> {
     pub slot: ChatSlot,
-    pub slot_tag: &'a str,
+    pub slot_tag: &'static str,
     pub chat_id: Option<&'a str>,
     pub is_split: bool,
     pub narrow: bool,
@@ -112,7 +113,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
         let active_sub = sub_stack.last().cloned();
         let mut hdr_palette = palette;
         hdr_palette.card = gpui::transparent_black();
-        let hdr = render_header(
+        let header = render_header(
             state_entity,
             HeaderRenderProps {
                 slot: args.slot,
@@ -126,8 +127,16 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             },
             &hdr_palette,
             cx,
-        )
-        .into_any_element();
+        );
+        let state = state_entity.read(cx);
+        let pinned = chat_id.filter(|_| sub_stack_len == 0).and_then(|chat_id| {
+            render_pinned_request(state, state_entity, chat_id, args.slot_tag, &palette)
+        });
+        let hdr = v_flex()
+            .flex_shrink_0()
+            .child(header)
+            .children(pinned)
+            .into_any_element();
         let draft = DraftViewProps {
             slot_tag: args.slot_tag,
             project_label,
