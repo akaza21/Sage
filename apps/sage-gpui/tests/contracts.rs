@@ -602,12 +602,13 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     vcx.run_until_parked();
 
     let (root_focus, term_focus, external_focus) = window
-        .update(&mut vcx, |view, _, cx| {
-            (
-                view.focus_handle(),
-                view.terminal_focus_handle(cx),
-                cx.focus_handle(),
-            )
+        .update(&mut vcx, |view, window, cx| {
+            let root = view.focus_handle();
+            window.focus(&root, cx);
+            window.focus_next(cx);
+            let first_control = window.focused(cx).expect("a control to focus");
+            assert_ne!(first_control, root);
+            (root, view.terminal_focus_handle(cx), first_control)
         })
         .expect("handles");
 
@@ -631,8 +632,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
 
     // 2. 7a: Terminal focused -> Settings opens -> real Escape goes back & restores terminal.
     state.update(&mut vcx, |s, cx| {
-        s.terminal_open = true;
-        cx.notify();
+        s.open_terminal_surface(cx);
     });
     vcx.run_until_parked();
     window
@@ -661,8 +661,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     });
     vcx.run_until_parked();
     state.update(&mut vcx, |s, cx| {
-        s.terminal_open = false;
-        cx.notify();
+        s.toggle_terminal(cx);
     });
     vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");

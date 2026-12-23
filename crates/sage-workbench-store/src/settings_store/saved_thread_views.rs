@@ -2,7 +2,7 @@ use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use super::SettingsStore;
+use super::{SettingsStore, table_has_column};
 
 const MAX_SAVED_VIEWS: i64 = 50;
 const MAX_NAME_CHARS: usize = 80;
@@ -14,6 +14,7 @@ pub struct SavedThreadView {
     pub status: String,
     pub project: Option<String>,
     pub query: String,
+    pub layout: String,
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -23,10 +24,18 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            name TEXT PRIMARY KEY,
            status TEXT NOT NULL,
            project TEXT,
-           query TEXT NOT NULL
+           query TEXT NOT NULL,
+           layout TEXT NOT NULL DEFAULT 'List'
          ) STRICT;",
         )
         .db()?;
+    if !table_has_column(connection, "saved_thread_views", "layout")? {
+        connection
+            .execute_batch(
+                "ALTER TABLE saved_thread_views ADD COLUMN layout TEXT NOT NULL DEFAULT 'List';",
+            )
+            .db()?;
+    }
     Ok(())
 }
 
@@ -38,7 +47,7 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut statement = connection
             .prepare(
-                "SELECT name, status, project, query FROM saved_thread_views
+                "SELECT name, status, project, query, layout FROM saved_thread_views
                  ORDER BY rowid LIMIT ?1",
             )
             .db()?;
@@ -49,6 +58,7 @@ impl SettingsStore {
                     status: row.get(1)?,
                     project: row.get(2)?,
                     query: row.get(3)?,
+                    layout: row.get(4)?,
                 })
             })
             .db()?;
@@ -73,12 +83,20 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = connection
             .execute(
-                "INSERT INTO saved_thread_views(name, status, project, query)
-                 SELECT ?1, ?2, ?3, ?4
+                "INSERT INTO saved_thread_views(name, status, project, query, layout)
+                 SELECT ?1, ?2, ?3, ?4, ?6
                  WHERE (SELECT COUNT(*) FROM saved_thread_views WHERE name <> ?1) < ?5
                  ON CONFLICT(name) DO UPDATE SET
-                   status = excluded.status, project = excluded.project, query = excluded.query",
-                params![name, view.status, view.project, view.query, MAX_SAVED_VIEWS],
+                   status = excluded.status, project = excluded.project, query = excluded.query,
+                   layout = excluded.layout",
+                params![
+                    name,
+                    view.status,
+                    view.project,
+                    view.query,
+                    MAX_SAVED_VIEWS,
+                    view.layout
+                ],
             )
             .db()?;
         if saved == 0 {

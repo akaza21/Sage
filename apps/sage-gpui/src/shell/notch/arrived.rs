@@ -26,9 +26,10 @@ impl Notch {
         cx: &mut Context<Self>,
     ) -> Div {
         let is_open = layer.mode == Mode::Open;
+        let device = self.state.read(cx).local_device_name();
         let place = match &card.project {
-            Some(project) => format!("{project} · This PC"),
-            None => "This PC".to_owned(),
+            Some(project) => format!("{project} · {device}"),
+            None => device.to_owned(),
         };
         let accent = palette.accent_text;
         h_flex()

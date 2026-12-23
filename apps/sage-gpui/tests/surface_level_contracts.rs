@@ -950,8 +950,12 @@ fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.press(label("cmd-1", "ctrl-1"));
     bench.press(label("cmd-b", "ctrl-b"));
+    bench.click("surface-rail-recents");
     bench.click("surface-rail-apps");
     assert!(bench.shows("surface-open-browser"));
+    bench.press(label("cmd-2", "ctrl-2"));
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    bench.press(label("cmd-1", "ctrl-1"));
 
     let project_id = bench.project_id.clone();
     let url = "http://localhost:5173/";
@@ -1187,8 +1191,10 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.press("/");
     bench.vcx.simulate_input("pear");
     bench.settle();
+    bench.click("threads-as-board");
+    bench.click("threads-grouping");
+    bench.click("threads-grouping-By project");
     bench.click("threads-saved-views");
-    bench.click("saved-views-name");
     bench.press("p / [ 1 space s enter");
     let saved = bench.rt.settings().saved_thread_views().unwrap();
     assert_eq!(
@@ -1198,10 +1204,12 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
             status: "All".into(),
             project: None,
             query: "pear".into(),
+            layout: "By project".into(),
         }]
     );
     bench.press("escape");
     assert!(bench.vcx.debug_bounds("saved-views-name").is_none());
+    bench.click("threads-as-list");
 
     bench.press("/");
     bench.press(label("cmd-a", "ctrl-a"));
@@ -1209,8 +1217,8 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     assert!(bench.row_top("apple-1").is_some());
     bench.click("threads-saved-views");
     bench.click("saved-view-p/[1 s");
-    assert_eq!(bench.row_top("apple-1"), None);
-    assert!(bench.row_top("pear-1").is_some());
+    assert!(!bench.shows("thread-card-apple-1"));
+    assert!(bench.shows("thread-card-pear-1"));
 
     bench.click("threads-saved-views");
     bench.click("saved-view-delete-p/[1 s");
@@ -1222,6 +1230,7 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
         status: "Open".into(),
         project: Some("quiet".into()),
         query: String::new(),
+        layout: "List".into(),
     };
     let settings = bench.rt.settings();
     settings.save_thread_view(&without_threads).unwrap();

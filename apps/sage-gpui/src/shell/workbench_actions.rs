@@ -284,6 +284,12 @@ impl WorkbenchView {
         }
     }
 
+    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
     fn defer_fallback_focus(
         &self,
         allow_composer_when_terminal_open: bool,

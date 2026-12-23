@@ -328,6 +328,7 @@ impl Render for InboxCard {
             .id(SharedString::from(format!("now-card-{}", self.item.key())))
             .debug_selector(|| "now-card".to_owned())
             .track_focus(&self.focus)
+            .on_hover(cx.listener(|this, hovered, _, _| this.hovered = *hovered))
             .w_full()
             .pt(px(16.0))
             .px(px(22.0))
