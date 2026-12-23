@@ -693,6 +693,39 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_digit_typed_for_a_summary_answers_no_request(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    install_every_agent(&mut now);
+    now.state.update(now.cx, |s, cx| {
+        let old = now.chats[0].clone();
+        s.continue_in_surface(&old, cx);
+    });
+    now.settle(350);
+    now.click("carried-by-hand");
+    let search = label("cmd-k", "ctrl-k");
+    let commands = label("cmd-shift-p", "ctrl-shift-p");
+    let settings = label("cmd-,", "ctrl-,");
+    for open in [search, commands, settings, search] {
+        now.settle(0);
+        now.cx.simulate_input("line ");
+        now.cx.simulate_keystrokes(open);
+        now.settle(350);
+        now.cx.simulate_keystrokes("escape");
+        now.settle(350);
+        now.cx.simulate_keystrokes("1");
+        now.settle(350);
+        assert!(now.held().is_empty(), "after {open}");
+        now.state.read_with(now.cx, |s, _| {
+            assert_eq!(s.surface_page, SurfacePage::Now);
+            let draft = s.composer_drafts.get(NEW_THREAD_KEY);
+            assert_eq!(draft.map(String::as_str), Some("1"), "after {open}");
+        });
+        now.cx.simulate_keystrokes("backspace");
+        now.click("carried-summary");
+    }
+}
+
+#[gpui::test]
 fn a_summary_changed_after_a_failed_send_is_the_one_sent(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     install_every_agent(&mut now);
