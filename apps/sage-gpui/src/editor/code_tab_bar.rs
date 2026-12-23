@@ -5,14 +5,15 @@ use std::path::Path;
 
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Editor, TabSize};
+use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
-use sage_workbench_store::{EditorSettings, EditorValue};
 
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
+use super::code_options::CodeOptions;
 use super::code_tab::CodeTabView;
+use super::relative_numbers::{hidden_numbers, relative_numbers};
 
 pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &App) -> AnyElement {
     let document = view.document.read(cx);
@@ -42,19 +43,33 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &Ap
             .bg(palette.card)
             .into_any_element()
     } else {
+        let options = &view.options;
         div()
             .debug_selector(|| "code-tab-editor-body".into())
+            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
+            .overflow_hidden()
             .bg(palette.card)
+            .font_family(options.font_family.clone())
+            .text_size(px(options.font_size))
+            .line_height(options.line_height)
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
-                    .text_size(px(view.editor_font_size))
+                    .font_family(options.font_family.clone())
+                    .text_size(px(options.font_size))
+                    .line_height(options.line_height)
+                    .when(options.relative_numbers, |editor| {
+                        editor.gutter_style(hidden_numbers())
+                    })
                     .h(relative(1.0))
                     .w_full(),
             )
+            .when(options.relative_numbers, |body| {
+                body.child(relative_numbers(&view.editor, options.folding))
+            })
             .into_any_element()
     }
 }
@@ -172,6 +187,26 @@ pub(super) fn infer_language(relative_path: &str) -> &'static str {
     }
 }
 
+pub(super) fn language_name(language: &str) -> &'static str {
+    match language {
+        "rust" => "Rust",
+        "typescript" => "TypeScript",
+        "tsx" => "TypeScript JSX",
+        "javascript" => "JavaScript",
+        "json" => "JSON",
+        "toml" => "TOML",
+        "markdown" => "Markdown",
+        "css" => "CSS",
+        "html" => "HTML",
+        "python" => "Python",
+        "bash" => "Shell Script",
+        "yaml" => "YAML",
+        "go" => "Go",
+        "sql" => "SQL",
+        _ => "Plain Text",
+    }
+}
+
 pub(super) fn file_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -204,42 +239,13 @@ pub(super) fn sync_editor_settings_and_line(
     if view.applied_settings_rev == settings_rev {
         return;
     }
-    let (font, tab_size, spaces, wrap, nums, guides) =
-        read_editor_prefs(&view.state.read(cx).editor_settings);
-    (view.applied_settings_rev, view.editor_font_size) = (settings_rev, font);
-    view.editor.update(cx, |ed, cx| {
-        ed.set_line_number(nums, window, cx);
-        ed.set_soft_wrap(wrap, window, cx);
-        ed.set_indent_guides(guides, window, cx);
-        ed.set_tab_size(
-            TabSize {
-                tab_size,
-                hard_tabs: !spaces,
-            },
-            cx,
-        );
+    view.applied_settings_rev = settings_rev;
+    view.options = CodeOptions::read(&view.state.read(cx).editor_settings, cx);
+    let (options, language) = (view.options.clone(), view.language);
+    view.editor.update(cx, |editor, cx| {
+        options.apply(editor, window, cx);
+        editor.set_highlighter(language, cx);
     });
-}
-
-pub(super) fn read_editor_prefs(settings: &EditorSettings) -> (f32, usize, bool, bool, bool, bool) {
-    let font_size = match settings.get("editor.fontSize") {
-        Some(EditorValue::Int(v)) => (*v as f32).clamp(11.0, 24.0),
-        _ => 13.0,
-    };
-    let tab_size = match settings.get("editor.tabSize") {
-        Some(EditorValue::Int(v)) => (*v).clamp(2, 8) as usize,
-        _ => 2,
-    };
-    let bool_val = |key: &str, def: bool| match settings.get(key) {
-        Some(EditorValue::Bool(v)) => *v,
-        _ => def,
-    };
-    (
-        font_size,
-        tab_size,
-        bool_val("editor.insertSpaces", true),
-        bool_val("editor.wordWrap", false),
-        bool_val("editor.lineNumbers", true),
-        bool_val("editor.indentGuides", true),
-    )
+    view.apply_gutter_decorations(cx);
+    view.mark_around_cursor_soon(cx);
 }

@@ -12,7 +12,7 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
-use sage_editor::{EditorPersistence, open_document, save_document_with_options};
+use sage_editor::{EditorPersistence, open_document, save_document};
 use sage_test_support::temp_dir::TestTempDir;
 use sage_workbench_store::{
     EditorBufferStore, ProjectCreateStore, READER_BUSY_TIMEOUT, ReplaceRecordStore,
@@ -66,12 +66,7 @@ impl Fixture {
     }
 
     pub(super) fn save(&self, path: &str) -> AppResult<EditorSaveResult> {
-        save_document_with_options(
-            &self.store,
-            &self.workspace,
-            &self.resource(path),
-            Default::default(),
-        )
+        save_document(&self.store, &self.workspace, &self.resource(path))
     }
 
     pub(super) fn snapshot_request(&self, path: &str, content: &str) -> BufferSnapshotRequest {

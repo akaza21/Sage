@@ -9,6 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
 - Surface level beside Agent and Editor in the title bar, with a rail for Now, Threads, Projects, Recents, and Apps. `Ctrl/Cmd+1`, `2`, `3` now open Surface, Agent, and Editor.
 - Threads page in Surface: every thread across projects with its subagents, latest update, and status, plus search, filters, Done and Reopen, and a row menu. Mark all as done empties the Inbox of finished threads, with Undo.
 - Peek on the Threads page: `Space` opens a thread beside the list to answer its question, read its latest result and changed files, and reply without opening the chat.
@@ -27,8 +28,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Source Control marks each changed file with the agent that edited it, and the Editor's status bar says which agent is working in the open project; a click opens its thread.
 - The branch in the Editor's status bar opens a branch picker: find and switch, create a branch from any other one, delete a merged one, or open the worktree that uses it.
 - Branches and stashes under each repository in Source Control: switch the branch, stash all changes with a message, and apply, pop or drop a stash. Dropping one asks first.
+- Graph in the Editor's Source Control: the commits of all branches with their lines, branches, and tags, also in long histories. A click on a commit lists its files, and a click on a file shows what the commit changed in it. A right-click copies the commit's ID or title. Fetch, Pull, Push, and Refresh are in its heading.
 - The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first.
 - Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it.
+- Settings in the Editor as one searchable list with a sign on changed options and a reset. New options: Auto Save, side by side diffs, a side bar on the left or right, a compact activity bar, relative line numbers, commit all changes when nothing is staged, and ask before a sync. A project can have its own values.
 - One search place at every level: `Ctrl/Cmd+P` opens in the notch with recent files and threads. Add `:12` to a name to go to a line, or start with `>` for every command that works at this place with its shortcut (`Ctrl/Cmd+Shift+P` or `F1`, the last used first), `:` for a line of the open file (`Ctrl/Cmd+G`), `@` for its symbols (`Ctrl/Cmd+Shift+O`), `%` for the text of all files, and `?` for the list. File search now matches parts of a name and puts recent files first.
 - "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
@@ -51,6 +54,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Editor is closer to its design: denser Explorer rows with guide lines, larger icons in the side bar, tabs, and panel, code on the same background as its card, and tab titles in the color of the file's Git status. The page without an open file lists the most used commands with their keys, `Ln, Col` in the status bar opens Go to Line, and Keyboard Shortcuts and Output are in the menus.
+- Settings > Keyboard Shortcuts lists every command with its keys and can be searched. Menus, tooltips and that page read the keys from the same list, so they always agree.
 - Settings is a page in Surface instead of a pop-up, with a new Surface page for the sidebar, what Now shows, where a new thread opens, and request notices. In Editor, `Ctrl/Cmd+,` opens a tab with the editing options and a link to all settings.
 - The Agent sidebar starts with the open thread: its name, status, computer, main chat, side threads, and a menu for each. The old list with its icon rail is gone: every thread is in Threads, Recents, and Projects in Surface. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
@@ -65,6 +70,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
+- Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 
 ## [0.1.0] - Initial Architecture Milestone
 

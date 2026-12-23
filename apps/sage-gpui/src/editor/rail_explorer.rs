@@ -1,18 +1,24 @@
 //! Async workspace file explorer panel for Pure Editor Mode with multi-root headers & CRUD.
 
+use std::collections::HashMap;
+
 use gpui::{Context, Entity, FocusHandle, ScrollHandle, Task, Window, actions, prelude::*};
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::EditorValue;
 
-use crate::state::WorkbenchState;
+use crate::state::{GitStatusTone, WorkbenchState, git_status_badge};
 
 use super::dir_tree::{DirTreeCache, RootErrorPolicy};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_explorer_move::folder_of;
 
 actions!(
     sage_editor,
     [OpenToTheSide, CutFile, PasteFile, RenameFile, DeleteEntry]
 );
+
+pub(super) const CHANGE_INSIDE: &str = "•";
 
 #[derive(Clone)]
 pub(super) enum ExplorerCrudMode {
@@ -42,6 +48,7 @@ pub(super) struct ExplorerState {
     pub(super) focus_crud_pending: bool,
     pub(super) crud_busy: bool,
     pub(super) crud_task: Option<Task<()>>,
+    changes: HashMap<ResourceRef, (&'static str, GitStatusTone)>,
 }
 
 fn explorer_tree(rail: &mut EditorRail) -> &mut DirTreeCache {
@@ -67,7 +74,32 @@ impl ExplorerState {
             focus_crud_pending: false,
             crud_busy: false,
             crud_task: None,
+            changes: HashMap::new(),
         }
+    }
+
+    /// A folder with changes in it takes a dot in the color of a changed file.
+    pub(super) fn read_changes(&mut self, state: &WorkbenchState) {
+        self.changes.clear();
+        if state.editor_settings.get("git.decorations") != Some(&EditorValue::Bool(true)) {
+            return;
+        }
+        let roots = state.repositories.roots.iter();
+        for change in roots.flat_map(|root| &root.changes) {
+            let badge = git_status_badge(&change.worktree_status, &change.index_status);
+            let mut folder = folder_of(&change.resource);
+            while !folder.relative_path.is_empty() && !self.changes.contains_key(&folder) {
+                let parent = folder_of(&folder);
+                self.changes
+                    .insert(folder, (CHANGE_INSIDE, GitStatusTone::Warning));
+                folder = parent;
+            }
+            self.changes.insert(change.resource.clone(), badge);
+        }
+    }
+
+    pub(super) fn change_of(&self, entry: &ResourceRef) -> Option<(&'static str, GitStatusTone)> {
+        self.changes.get(entry).copied()
     }
 
     pub(super) fn resolve_create_parent(

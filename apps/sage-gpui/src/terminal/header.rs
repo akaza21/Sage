@@ -89,13 +89,15 @@ impl TerminalDock {
 }
 
 use crate::popover::bounds_tracker;
+use crate::shell::{ToggleTerminal, with_keys};
+use crate::terminal::TerminalCommand;
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
 use super::header_menu::HeaderMenu;
 use super::output::{render_output_actions, render_panel_tabs};
 use super::registry::TerminalCapacityError;
-use crate::ui::ghost_icon_button;
+use crate::ui::panel_icon_button;
 
 pub(super) const HEADER_HEIGHT: f32 = 32.0;
 
@@ -124,7 +126,7 @@ pub(super) fn render_header(
             render_terminal_actions(dock, palette, cx).into_any_element()
         })
         .child(
-            ghost_icon_button(
+            panel_icon_button(
                 "term-fill-center",
                 if fills_center {
                     IconName::ChevronDown
@@ -147,10 +149,10 @@ pub(super) fn render_header(
             }),
         )
         .child(
-            ghost_icon_button(
+            panel_icon_button(
                 "term-close-dock",
                 IconName::Close,
-                crate::platform::label("Hide Panel (Cmd+J)", "Hide Panel (Ctrl+J)"),
+                with_keys("Hide Panel", &ToggleTerminal, cx),
             )
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {
@@ -171,10 +173,8 @@ fn render_terminal_actions(
     let other_count = dock.registry.other_project_tabs(&active_project).len();
     let global_full = matches!(capacity, Err(TerminalCapacityError::GlobalLimit));
     let new_label = match capacity {
-        Ok(()) => {
-            crate::platform::label("New Terminal (Cmd+Shift+`)", "New Terminal (Ctrl+Shift+`)")
-        }
-        Err(cap) => cap.message(),
+        Ok(()) => with_keys("New Terminal", &TerminalCommand::New, cx),
+        Err(cap) => cap.message().into(),
     };
     let others_open = dock.header_menu == Some(HeaderMenu::OtherProjects);
 
@@ -211,7 +211,7 @@ fn render_terminal_actions(
             )
         })
         .child(
-            ghost_icon_button("term-new-session", IconName::Plus, new_label)
+            panel_icon_button("term-new-session", IconName::Plus, new_label)
                 .debug_selector(|| "term-new-session".to_owned())
                 .disabled(capacity.is_err() && !(global_full && other_count > 0))
                 .on_click(cx.listener(|dock, _, window, cx| {
@@ -224,7 +224,7 @@ fn render_terminal_actions(
                 .relative()
                 .child(bounds_tracker(dock.shell_menu_button.clone()))
                 .child(
-                    ghost_icon_button("term-shells", IconName::ChevronDown, "Launch Profile…")
+                    panel_icon_button("term-shells", IconName::ChevronDown, "Launch Profile…")
                         .debug_selector(|| "term-shells".to_owned())
                         .on_click(cx.listener(|dock, _, window, cx| {
                             dock.toggle_header_menu(HeaderMenu::Shells, window, cx);
@@ -233,7 +233,7 @@ fn render_terminal_actions(
         )
         .when_some(dock.active_tab_id(), |row, tab_id| {
             row.child(
-                ghost_icon_button("term-kill", AssetIcon::Trash, "Kill Terminal")
+                panel_icon_button("term-kill", AssetIcon::Trash, "Kill Terminal")
                     .debug_selector(move || format!("term-tab-close-{tab_id}"))
                     .on_click(cx.listener(move |dock, event, _, cx| {
                         dock.kill_clicked_tab(tab_id, event, cx);

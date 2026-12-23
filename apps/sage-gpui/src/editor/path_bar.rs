@@ -3,6 +3,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::EditorValue;
 
 use crate::file_icons::render_file_icon;
 use crate::popover::{
@@ -215,6 +216,9 @@ impl Render for PathBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let palette = state.palette();
+        if state.editor_settings.get("breadcrumbs.enabled") == Some(&EditorValue::Bool(false)) {
+            return div().w_full().into_any_element();
+        }
         let root = state
             .has_multiple_roots()
             .then(|| state.root_display_name(&self.resource.root_id))
@@ -282,5 +286,6 @@ impl Render for PathBar {
             )
             .children(parts)
             .children(self.render_menu(window, cx))
+            .into_any_element()
     }
 }

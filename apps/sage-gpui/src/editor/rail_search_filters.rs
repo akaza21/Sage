@@ -3,12 +3,12 @@
 
 use gpui::{Context, Div, Entity, Window, accesskit::Toggled, div, prelude::*, px};
 use gpui_component::input::InputState;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_workspace::search::{WorkspaceSearchOptions, search_globs};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, check_mark};
 
 use super::code_tab_find_view::field;
 use super::rail::EditorRail;
@@ -53,6 +53,7 @@ impl SearchFilters {
             include_patterns,
             exclude_patterns,
             include_ignored: !self.use_exclude_settings,
+            ..Default::default()
         }
     }
 
@@ -69,26 +70,7 @@ impl SearchFilters {
                 .child(text)
         };
         let on = self.use_exclude_settings;
-        let tone = if on {
-            palette.accent
-        } else {
-            palette.hairline_strong
-        };
         let field = |input| h_flex().child(field(input, false, palette, window, cx));
-        let check = div()
-            .mt(px(1.0))
-            .size(px(14.0))
-            .flex_shrink_0()
-            .rounded(px(3.0))
-            .border_1()
-            .border_color(tone)
-            .when(on, |el| {
-                el.bg(palette.accent).child(
-                    Icon::new(IconName::Check)
-                        .size(px(12.0))
-                        .text_color(palette.text_inverse),
-                )
-            });
         v_flex()
             .flex_shrink_0()
             .pl(px(24.0))
@@ -110,7 +92,7 @@ impl SearchFilters {
                     .cursor_pointer()
                     .text_size(px(12.0))
                     .text_color(palette.text_secondary)
-                    .child(check)
+                    .child(check_mark(on, palette).mt(px(1.0)))
                     .child(div().flex_1().min_w_0().child(USE_EXCLUDES_LABEL))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let filters = &mut this.search.filters;

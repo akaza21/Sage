@@ -14,7 +14,7 @@ use super::rail_git::GitRailState;
 use super::rail_git_menus::render_more_drawer;
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
-use crate::ui::{first_click, ghost_icon_button};
+use crate::ui::{first_click, panel_icon_button};
 
 pub(super) fn render_changes_header(
     git: &GitRailState,
@@ -30,7 +30,7 @@ pub(super) fn render_changes_header(
     };
     let open = git.changes_open;
     let button = |id: &'static str, icon: AssetIcon, label| {
-        ghost_icon_button(id, icon, label).debug_selector(move || id.to_owned())
+        panel_icon_button(id, icon, label).debug_selector(move || id.to_owned())
     };
     let only_root = match roots {
         [root] if root.state == "repository" => Some(root),
@@ -54,7 +54,7 @@ pub(super) fn render_changes_header(
         )
         .children(only_root.map(|root| {
             let root_id = root.root_id.clone();
-            ghost_icon_button("scm-commit-header", IconName::Check, "Commit")
+            panel_icon_button("scm-commit-header", IconName::Check, "Commit")
                 .disabled(git.busy || !can_start_commit(root))
                 .on_click(first_click(cx.listener(move |rail, _, window, cx| {
                     rail.git
@@ -94,7 +94,7 @@ pub(super) fn render_more_button(
     div()
         .relative()
         .child(
-            ghost_icon_button(id, IconName::Ellipsis, "More Actions…")
+            panel_icon_button(id, IconName::Ellipsis, "More Actions…")
                 .debug_selector(move || selector)
                 .on_click(cx.listener(move |rail, _, window, cx| {
                     cx.stop_propagation();

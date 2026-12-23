@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
 
@@ -5,7 +7,7 @@ use crate::{ensure_success, history::admit_subject, workspace::run_git};
 
 const MAX_FILE_COMMITS: usize = 200;
 const MAX_FILE_HISTORY_BYTES: usize = 512 * 1024;
-const MAX_TIME_BYTES: usize = 64;
+const MAX_COMMITTED_BYTES: usize = 4 * 1024 * 1024;
 const FIELDS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,17 +18,36 @@ pub struct FileCommit {
     pub subject: String,
 }
 
-pub async fn last_committed_at(
+pub async fn files_committed_since(
     workspace: &Workspace,
-    relative_path: Option<&str>,
-) -> AppResult<Option<i64>> {
-    let mut args = vec!["log", "--max-count=1", "--format=%ct", "--"];
-    args.extend(relative_path);
-    let output = run_git(workspace, &args, MAX_TIME_BYTES).await?;
-    if !output.succeeded() {
-        return Ok(None);
+    seconds: i64,
+) -> AppResult<HashMap<String, i64>> {
+    let since = format!("--since=@{seconds}");
+    let args = [
+        "log",
+        "--first-parent",
+        "-m",
+        "--name-only",
+        "--relative",
+        "-z",
+        "--format=%x01%ct",
+        &since,
+    ];
+    let output = run_git(workspace, &args, MAX_COMMITTED_BYTES).await?;
+    let mut committed = HashMap::new();
+    if !output.succeeded() && !output.stdout_truncated {
+        return Ok(committed);
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().parse().ok())
+    let mut time = 0;
+    for field in String::from_utf8_lossy(&output.stdout).split('\0') {
+        if let Some(seconds) = field.strip_prefix('\u{1}') {
+            time = seconds.parse().unwrap_or(0);
+        } else {
+            let path = field.strip_prefix('\n').unwrap_or(field);
+            committed.entry(path.to_owned()).or_insert(time);
+        }
+    }
+    Ok(committed)
 }
 
 pub async fn file_history(

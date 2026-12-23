@@ -19,7 +19,7 @@ use super::rail_explorer::{
 };
 use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
 use crate::file_actions::{FileMenu, MenuTarget};
-use crate::ui::ghost_icon_button;
+use crate::ui::panel_icon_button;
 
 pub(super) struct TreeSection {
     pub title: Option<String>,
@@ -77,13 +77,13 @@ impl ExplorerState {
                     .gap_0p5()
                     .when(has_user_project, |bar| {
                         bar.child(
-                            ghost_icon_button("exp-new-file", AssetIcon::FilePlus, "New File")
+                            panel_icon_button("exp-new-file", AssetIcon::FilePlus, "New File")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.explorer.start_new_file(&this.state, cx);
                                 })),
                         )
                         .child(
-                            ghost_icon_button(
+                            panel_icon_button(
                                 "exp-new-folder",
                                 AssetIcon::FolderPlus,
                                 "New Folder",
@@ -93,7 +93,7 @@ impl ExplorerState {
                             })),
                         )
                         .child(
-                            ghost_icon_button(
+                            panel_icon_button(
                                 "exp-collapse-all",
                                 AssetIcon::ChevronsDownUp,
                                 "Collapse All Folders",
@@ -104,7 +104,7 @@ impl ExplorerState {
                         )
                     })
                     .child(
-                        ghost_icon_button(
+                        panel_icon_button(
                             "rail-explorer-refresh",
                             IconName::RefreshCw,
                             "Refresh files",
@@ -138,8 +138,7 @@ impl ExplorerState {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .py_1()
-                .gap(px(1.0));
+                .py_1();
             let mut idx = 0usize;
             for section in sections {
                 list = list.children(section.title.map(|title| {

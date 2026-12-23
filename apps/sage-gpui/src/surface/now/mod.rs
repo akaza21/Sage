@@ -93,6 +93,10 @@ pub(super) struct NowPage {
 }
 
 impl NowPage {
+    pub(super) fn composer_focus(&self, cx: &App) -> FocusHandle {
+        self.composer.read(cx).textarea_focus_handle(cx)
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         window: &mut Window,

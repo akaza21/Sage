@@ -85,7 +85,7 @@ impl WorkbenchState {
         true
     }
 
-    fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
         self.save_editor_tabs_soon(cx);
         self.show_editor_code();
@@ -113,28 +113,7 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.ensure_project_active(&project_id, cx) {
-            return false;
-        }
-        let (id, _) = editor_tab_id("diff", &project_id, &resource);
-        let title = self.disambiguated_tab_title(&resource, true);
-        if !self.editor_tabs.iter().any(|t| t.id == id) {
-            if !self.ensure_editor_tab_slot() {
-                cx.notify();
-                return false;
-            }
-            self.editor_tabs.push(EditorTab {
-                id: id.clone(),
-                title,
-                kind: EditorTabKind::Diff {
-                    project_id,
-                    resource,
-                },
-                place: EditorPlace::default(),
-            });
-        }
-        self.activate_resource_tab(id, cx);
-        true
+        self.open_changes_tab(project_id, resource, None, cx)
     }
 
     /// Shows a file of the open review in the one Review tab.
@@ -201,16 +180,16 @@ impl WorkbenchState {
     }
 
     pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
-        let id = "settings".to_owned();
-        self.use_side_of_tab(&id);
-        if !self.editor_tabs.iter().any(|t| t.id == id) {
+        self.use_side_of_tab("settings");
+        if !self.editor_tabs.iter().any(|t| t.id == "settings") {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
                 return;
             }
             self.editor_tabs.push(EditorTab::settings());
         }
-        self.active_editor_tab_id = Some(id);
+        self.active_editor_tab_id = Some("settings".to_owned());
+        self.ask_editor_focus();
         self.show_editor_code();
         self.save_editor_tabs_soon(cx);
         cx.notify();

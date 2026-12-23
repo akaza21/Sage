@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, KeystrokeEvent, Pixels, Point, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, KeystrokeEvent, Pixels, Point, SharedString, Subscription, Window,
+    div, prelude::*, px,
 };
 
 use crate::popover::{
@@ -20,34 +20,34 @@ const EDGE_HEIGHT: f32 = 10.0;
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct ContextMenuItem {
-    id: &'static str,
-    label: &'static str,
-    keys: &'static str,
+    id: SharedString,
+    label: SharedString,
+    keys: SharedString,
     enabled: bool,
     run: Command,
 }
 
 impl ContextMenuItem {
     pub fn new(
-        id: &'static str,
-        label: &'static str,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
         run: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            id,
-            label,
-            keys: "",
+            id: id.into(),
+            label: label.into(),
+            keys: SharedString::default(),
             enabled: true,
             run: Rc::new(run),
         }
     }
 
-    pub const fn keys(mut self, keys: &'static str) -> Self {
-        self.keys = keys;
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = keys.into();
         self
     }
 
-    pub const fn only_if(mut self, possible: bool) -> Self {
+    pub fn only_if(mut self, possible: bool) -> Self {
         self.enabled = possible;
         self
     }
@@ -145,7 +145,7 @@ impl ContextMenu<'_> {
                     if item.enabled {
                         commands.push(command.clone());
                     }
-                    MenuRow::new(item.id, item.label)
+                    MenuRow::new(item.id.clone(), item.label.clone())
                         .disabled(!item.enabled)
                         .when(!item.keys.is_empty(), |row| row.shortcut(item.keys))
                         .build_compact(&palette)

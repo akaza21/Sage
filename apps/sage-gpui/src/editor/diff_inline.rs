@@ -3,23 +3,23 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Entity, HighlightStyle, Hsla, SharedString, StyledText, Window,
-    combine_highlights, div, prelude::*, px,
+    Action, AnyElement, App, Context, Entity, HighlightStyle, Hsla, SharedString, StyledText,
+    Window, combine_highlights, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::diff::GitDiffScope;
 
+use crate::shell::{keys_of, with_keys};
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, ghost_icon_button};
 
 use super::code_tab_bar::file_basename;
 use super::diff_model::DiffLineKind;
 use super::diff_surface::DiffHost;
-use super::diff_tab::DiffTabView;
+use super::diff_tab::{DiffTabView, NextChange, PreviousChange};
 use super::review_bar::{SHRINKS_FIRST, words};
-use super::side_actions::with_keys;
 
 const NAME_CHAR_WIDTH: f32 = 7.0;
 const NAME_EDGES: f32 = 64.0;
@@ -36,13 +36,23 @@ pub(super) struct DiffCommand {
     tag: &'static str,
     icon: Icon,
     pub(super) label: &'static str,
-    pub(super) keys: &'static str,
+    action: Option<&'static dyn Action>,
     pub(super) is_enabled: bool,
     is_for_reading: bool,
     run: fn(&mut DiffTabView, &mut Window, &mut Context<DiffTabView>),
 }
 
 impl DiffCommand {
+    pub(super) fn keys(&self, cx: &App) -> String {
+        self.action.map_or_else(String::new, |it| keys_of(it, cx))
+    }
+
+    fn tooltip(&self, cx: &App) -> SharedString {
+        let label = self.label;
+        self.action
+            .map_or_else(|| label.into(), |action| with_keys(label, action, cx))
+    }
+
     pub(super) fn run(
         &self,
         view: &mut DiffTabView,
@@ -57,14 +67,14 @@ impl DiffCommand {
 /// What the strip and the More menu offer for an open Diff tab.
 pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     let (.., change_count) = change_totals(view);
-    let shows_unstaged = view.scope != Some(GitDiffScope::Staged);
-    let shows_staged = view.scope != Some(GitDiffScope::Unstaged);
+    let shows_unstaged = matches!(view.scope, None | Some(GitDiffScope::Unstaged));
+    let shows_staged = matches!(view.scope, None | Some(GitDiffScope::Staged));
     let previous = DiffCommand {
         tag: "diff-previous-change",
         is_for_reading: true,
         icon: Icon::new(IconName::ArrowUp),
         label: "Previous Change",
-        keys: "Shift+Alt+F5",
+        action: Some(&PreviousChange),
         is_enabled: change_count > 0,
         run: |this, _, cx| this.step_change(false, cx),
     };
@@ -73,7 +83,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_for_reading: true,
         icon: Icon::new(IconName::ArrowDown),
         label: "Next Change",
-        keys: "Alt+F5",
+        action: Some(&NextChange),
         is_enabled: change_count > 0,
         run: |this, _, cx| this.step_change(true, cx),
     };
@@ -82,7 +92,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_for_reading: false,
         icon: Icon::new(IconName::Plus),
         label: "Stage Changes",
-        keys: "",
+        action: None,
         is_enabled: !view.busy,
         run: |this, _, cx| this.mutate_git(true, cx),
     });
@@ -91,7 +101,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_for_reading: false,
         icon: Icon::new(IconName::Minus),
         label: "Unstage Changes",
-        keys: "",
+        action: None,
         is_enabled: !view.busy,
         run: |this, _, cx| this.mutate_git(false, cx),
     });
@@ -100,7 +110,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_for_reading: false,
         icon: Icon::new(AssetIcon::Undo2),
         label: "Discard Changes",
-        keys: "",
+        action: None,
         is_enabled: !view.busy && view.file_can_be_discarded,
         run: |this, window, cx| this.ask_to_discard_file(window, cx),
     });
@@ -113,7 +123,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         } else {
             "Show Changes Side by Side"
         },
-        keys: "",
+        action: None,
         is_enabled: true,
         run: |this, _, cx| this.toggle_side_by_side(cx),
     };
@@ -122,7 +132,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_for_reading: false,
         icon: Icon::new(IconName::FileText),
         label: "Open File",
-        keys: "",
+        action: None,
         is_enabled: true,
         run: |this, _, cx| this.open_file(cx),
     };
@@ -142,17 +152,14 @@ pub(super) fn render_diff_buttons(view: &DiffTabView, cx: &mut Context<DiffTabVi
     let shown = commands.filter(move |command| !is_review || command.is_for_reading);
     let buttons = shown.map(|command| {
         let tag = command.tag;
-        ghost_icon_button(
-            (tag, eid),
-            command.icon.clone(),
-            with_keys(command.label, command.keys),
-        )
-        .small()
-        .debug_selector(move || tag.into())
-        .size(px(22.0))
-        .disabled(!command.is_enabled)
-        .selected(split_mode && tag == "diff-side-by-side")
-        .on_click(cx.listener(move |this, _, window, cx| command.run(this, window, cx)))
+        ghost_icon_button((tag, eid), command.icon.clone(), command.tooltip(cx))
+            .small()
+            .debug_selector(move || tag.into())
+            .with_size(px(20.0))
+            .size(px(22.0))
+            .disabled(!command.is_enabled)
+            .selected(split_mode && tag == "diff-side-by-side")
+            .on_click(cx.listener(move |this, _, window, cx| command.run(this, window, cx)))
     });
     h_flex()
         .h(px(22.0))
@@ -180,7 +187,7 @@ pub(super) fn render_diff_path_line(
             .ghost()
             .selected(view.scope == scope)
             .label(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope.clone(), cx)))
     };
 
     let is_review = view.is_review();
@@ -216,17 +223,19 @@ pub(super) fn render_diff_path_line(
         .child(div().flex_1())
         .child(
             words(1.0)
-                .child(scope_button("diff-sc-all", "All", None))
-                .child(scope_button(
-                    "diff-sc-stg",
-                    "Staged",
-                    Some(GitDiffScope::Staged),
-                ))
-                .child(scope_button(
-                    "diff-sc-uns",
-                    "Unstaged",
-                    Some(GitDiffScope::Unstaged),
-                ))
+                .when(view.commit().is_none(), |line| {
+                    line.child(scope_button("diff-sc-all", "All", None))
+                        .child(scope_button(
+                            "diff-sc-stg",
+                            "Staged",
+                            Some(GitDiffScope::Staged),
+                        ))
+                        .child(scope_button(
+                            "diff-sc-uns",
+                            "Unstaged",
+                            Some(GitDiffScope::Unstaged),
+                        ))
+                })
                 .child(
                     ghost_icon_button(("diff-refresh", eid), IconName::RefreshCw, "Refresh diff")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),

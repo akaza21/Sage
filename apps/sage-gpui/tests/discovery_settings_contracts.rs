@@ -3,8 +3,7 @@
 //! Contracts locked in:
 //! 1. `visible_harnesses_grouped` partitions harnesses into 4-state readiness groups (`Ready`,
 //!    `Needs sign-in or setup`, `Not installed`), hides `BindingMissing` / `development`, and
-//!    sorts alphabetically; `parse_multiline_args` preserves arguments containing spaces;
-//!    `WORKBENCH_SHORTCUTS` lists `Ctrl+J`/`Cmd+J` and `EDITOR_SHORTCUTS` lists Editor bindings.
+//!    sorts alphabetically; `parse_multiline_args` preserves arguments containing spaces.
 //! 2. Data stale-chat cleanup (`StaleChatStore` + `DataCleanupStore`), Archived chat restore/delete,
 //!    Browser pinned-app scope/access editing (`PinnedAppStore::update`), and Chats per-harness
 //!    title model overrides (`TitlePreferences.model_overrides`) round-trip through real SQLite.
@@ -20,8 +19,8 @@ use sage_domain::harness::{
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{
-    EDITOR_SHORTCUTS, HarnessCardState, WORKBENCH_SHORTCUTS, classify_harness_readiness,
-    join_multiline_args, parse_multiline_args, visible_harnesses_grouped,
+    HarnessCardState, classify_harness_readiness, join_multiline_args, parse_multiline_args,
+    visible_harnesses_grouped,
 };
 use sage_workbench_store::{
     DataCleanupStore, PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppScope,
@@ -164,18 +163,6 @@ fn harnesses_four_state_grouping_multiline_args_and_shortcuts_contracts() {
     ];
     let joined = join_multiline_args(&args);
     assert_eq!(parse_multiline_args(&format!("\n  {joined} \n\n")), args);
-
-    // Shortcuts expose Ctrl+J / Cmd+J terminal toggle and Editor bindings.
-    assert!(
-        WORKBENCH_SHORTCUTS
-            .iter()
-            .any(|(keys, _)| keys.contains("Ctrl+J") || keys.contains("Cmd+J"))
-    );
-    assert!(
-        EDITOR_SHORTCUTS
-            .iter()
-            .any(|(_, desc)| desc.contains("Save"))
-    );
 }
 
 #[test]

@@ -18,9 +18,12 @@ use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
     EditorPersistence, SaveFormatOptions, discard_document, open_document, rebase_buffer,
-    revert_document, save_document_with_options, snapshot_buffer,
+    revert_document, save_document, snapshot_buffer,
 };
-use sage_workbench_store::{EditorBufferStore, ProjectRegistryStore, ReplaceRecordStore};
+use sage_workbench_store::{
+    EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
+};
+use sage_workspace::path_glob::PathGlobs;
 
 use super::BackendRuntime;
 
@@ -145,8 +148,14 @@ impl BackendRuntime {
             root_id: root_id.to_owned(),
             relative_path: relative_path.to_owned(),
         })?;
+        let settings = self.settings().editor_settings_in(project_id)?;
+        let hides_ignored =
+            settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
+        let excluded = PathGlobs::new(&self.search_rules(project_id)?.files_exclude);
         listing.entries.retain(|entry| {
-            !matches!(entry.name.as_str(), ".git" | "node_modules")
+            !(hides_ignored && entry.ignored)
+                && !excluded.matches(&entry.resource.relative_path)
+                && !matches!(entry.name.as_str(), ".git" | "node_modules")
                 && !(is_root && entry.name == "target")
         });
         if listing.entries.len() > MAX_EXPLORER_ENTRIES {
@@ -236,19 +245,30 @@ impl BackendRuntime {
         revision: u64,
         content: String,
     ) -> AppResult<EditorSaveResult> {
-        let _turn = self.one_save_or_move();
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let store = DbEditorStore(&self.inner.database);
         let request = BufferSnapshotRequest {
             resource: resource.clone(),
-            base: base.clone(),
+            base,
             line_ending,
-            content,
+            content: self.save_format(project_id)?.format(&content),
             revision,
         };
+        self.save_editor_text_as_typed(project_id, request)
+    }
+
+    /// Saves the text as it is: cutting spaces while someone types would move their cursor.
+    pub fn save_editor_text_as_typed(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+    ) -> AppResult<EditorSaveResult> {
+        let _turn = self.one_save_or_move();
+        let resource = &request.resource.clone();
+        let base_fingerprint = request.base.fingerprint.clone();
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        let store = DbEditorStore(&self.inner.database);
         if let Err(err) = snapshot_buffer(&store, &workspace, request) {
             if let Ok(fresh) = open_document(&store, &workspace, resource)
-                && fresh.base.fingerprint != base.fingerprint
+                && fresh.base.fingerprint != base_fingerprint
             {
                 return Ok(EditorSaveResult {
                     outcome: "conflict".into(),
@@ -257,9 +277,17 @@ impl BackendRuntime {
             }
             return Err(err);
         }
-        let saved =
-            save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default());
+        let saved = save_document(&store, &workspace, resource);
         self.after_workspace_edit(project_id, saved)
+    }
+
+    fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
+        let settings = self.settings().editor_settings_in(project_id)?;
+        let is_on = |key| settings.get(key) == Some(&EditorValue::Bool(true));
+        Ok(SaveFormatOptions {
+            trim_trailing_whitespace: is_on("files.trimTrailingWhitespace"),
+            insert_final_newline: is_on("files.insertFinalNewline"),
+        })
     }
 
     /// Rebases an unsaved editor buffer onto `expected_disk` and atomically overwrites disk.
@@ -282,15 +310,14 @@ impl BackendRuntime {
                 resource: resource.clone(),
                 expected_disk,
                 line_ending,
-                content,
+                content: self.save_format(project_id)?.format(&content),
                 revision,
             },
         )?;
         if rebased.outcome != "rebased" {
             return Ok(rebased);
         }
-        let saved =
-            save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default());
+        let saved = save_document(&store, &workspace, resource);
         self.after_workspace_edit(project_id, saved)
     }
 

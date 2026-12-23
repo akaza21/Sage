@@ -6,11 +6,23 @@ use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
 };
 
+use sage_workbench_store::EditorPlace;
+
 use super::{ChatTurnFilter, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState};
 
 impl EditorTabKind {
     pub(crate) const fn exists_once(&self) -> bool {
         matches!(self, Self::Settings | Self::Review { .. })
+    }
+
+    const fn is_of_commit(&self) -> bool {
+        matches!(
+            self,
+            Self::Diff {
+                commit: Some(_),
+                ..
+            }
+        )
     }
 
     /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings.
@@ -24,6 +36,7 @@ impl EditorTabKind {
             | Self::Diff {
                 project_id,
                 resource,
+                ..
             }
             | Self::Review {
                 project_id,
@@ -39,6 +52,14 @@ pub(crate) fn editor_tab_id(kind: &str, project_id: &str, res: &ResourceRef) -> 
     let id = format!("{kind}:{project_id}:{}:{}", res.root_id, res.relative_path);
     let name = res.relative_path.rsplit('/').next().unwrap_or_default();
     (id, name.to_owned())
+}
+
+pub(crate) fn commit_tab_id(oid: &str, project_id: &str, res: &ResourceRef) -> String {
+    editor_tab_id(&format!("commit-{oid}"), project_id, res).0
+}
+
+pub(crate) fn short_oid(oid: &str) -> &str {
+    oid.get(..7).unwrap_or(oid)
 }
 
 impl WorkbenchState {
@@ -110,9 +131,63 @@ impl WorkbenchState {
             name.to_owned()
         };
         if is_diff {
-            format!("{base} (Diff)")
+            format!("{base} (Working Tree)")
         } else {
             base
+        }
+    }
+
+    pub(crate) fn open_changes_tab(
+        &mut self,
+        project_id: String,
+        resource: ResourceRef,
+        commit: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
+        let tab = self.changes_tab(project_id, resource, commit);
+        let id = tab.id.clone();
+        if !self.editor_tabs.iter().any(|t| t.id == id) {
+            if !self.ensure_editor_tab_slot() {
+                cx.notify();
+                return false;
+            }
+            self.editor_tabs.push(tab);
+        }
+        self.activate_resource_tab(id, cx);
+        true
+    }
+
+    pub(super) fn changes_tab(
+        &self,
+        project_id: String,
+        resource: ResourceRef,
+        commit: Option<String>,
+    ) -> EditorTab {
+        let (id, title) = match commit.as_deref() {
+            None => (
+                editor_tab_id("diff", &project_id, &resource).0,
+                self.disambiguated_tab_title(&resource, true),
+            ),
+            Some(oid) => {
+                let file = self.disambiguated_tab_title(&resource, false);
+                (
+                    commit_tab_id(oid, &project_id, &resource),
+                    format!("{file} ({})", short_oid(oid)),
+                )
+            }
+        };
+        EditorTab {
+            id,
+            title,
+            kind: EditorTabKind::Diff {
+                project_id,
+                resource,
+                commit,
+            },
+            place: EditorPlace::default(),
         }
     }
 
@@ -238,6 +313,7 @@ impl WorkbenchState {
         let gone_tabs = tabs.filter(|t| {
             t.id != EditorTab::REVIEW_ID
                 && !t.is_unsaved()
+                && !t.kind.is_of_commit()
                 && t.kind.project_resource() == Some((pid, gone))
         });
         let ids: Vec<String> = gone_tabs.map(|t| t.id.clone()).collect();

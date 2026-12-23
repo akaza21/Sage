@@ -21,7 +21,7 @@ use super::rail_git_tree::{
     ScmFolderNode, ScmViewMode, build_nested_folder_tree, effective_folder_collapsed,
 };
 
-const INDENT_PER_FOLDER: f32 = 8.0;
+pub(super) const INDENT_PER_FOLDER: f32 = 8.0;
 const CHEVRON_WIDTH: f32 = 14.0;
 
 type Cx<'a> = Context<'a, EditorRail>;
@@ -179,7 +179,7 @@ impl ChangeRows<'_> {
             .on_click(cx.listener(move |rail, _, _, cx| {
                 let resource = resource.clone();
                 if scope.is_some() {
-                    cx.emit(EditorRailEvent::OpenScopedDiff(resource, scope));
+                    cx.emit(EditorRailEvent::OpenScopedDiff(resource, scope.clone()));
                 } else {
                     rail.state
                         .update(cx, |state, cx| state.open_file_tab(resource, cx));

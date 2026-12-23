@@ -65,6 +65,7 @@ impl EditorView {
         if !asked && !left_behind {
             return;
         }
+        let shows_settings = tab_id.as_deref() == Some("settings");
         let tab = tab_id.map(|id| (at, id));
         let code = tab.as_ref().and_then(|tab| self.code_tabs.get(tab));
         let diff = tab.as_ref().and_then(|tab| self.diff_tabs.get(tab));
@@ -76,6 +77,8 @@ impl EditorView {
             if !focus.contains_focused(window, cx) {
                 focus.focus(window, cx);
             }
+        } else if let Some(settings) = self.settings_tab.clone().filter(|_| shows_settings) {
+            settings.update(cx, |settings, cx| settings.focus_search(window, cx));
         } else {
             window.focus(&self.side_focus[at as usize], cx);
         }

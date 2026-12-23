@@ -7,7 +7,6 @@ use sage_workspace::search::SearchControl;
 use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
 use crate::state::WorkbenchState;
 
-use super::code_tab_keys::ensure_code_editor_keybindings;
 use super::rail::EditorRail;
 use super::rail_search_filters::SearchFilters;
 use super::rail_search_model::SearchQueryOptions;
@@ -19,7 +18,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 /// How often the live match count repaints while a search runs.
 const PROGRESS_TICK: Duration = Duration::from_millis(100);
 
-pub(super) const SEARCH_KEY_CONTEXT: &str = "EditorSearch";
+pub(crate) const SEARCH_KEY_CONTEXT: &str = "EditorSearch";
 
 type Cx<'a> = Context<'a, EditorRail>;
 type State = Entity<WorkbenchState>;
@@ -49,7 +48,6 @@ pub(super) struct SearchState {
 
 impl SearchState {
     pub(super) fn new(window: &mut Window, cx: &mut Cx) -> Self {
-        ensure_code_editor_keybindings(cx);
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let filters = SearchFilters::new(window, cx);
         let inputs = [

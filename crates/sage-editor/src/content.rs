@@ -80,20 +80,22 @@ pub struct SaveFormatOptions {
     pub insert_final_newline: bool,
 }
 
-pub(crate) fn format_content_for_save(content: &str, options: SaveFormatOptions) -> String {
-    let mut result = if options.trim_trailing_whitespace {
-        content
-            .split('\n')
-            .map(|line| line.trim_end_matches([' ', '\t']))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        content.to_owned()
-    };
-    if options.insert_final_newline && !result.is_empty() && !result.ends_with('\n') {
-        result.push('\n');
+impl SaveFormatOptions {
+    pub fn format(self, content: &str) -> String {
+        let mut result = if self.trim_trailing_whitespace {
+            content
+                .split('\n')
+                .map(|line| line.trim_end_matches([' ', '\t']))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            content.to_owned()
+        };
+        if self.insert_final_newline && !result.is_empty() && !result.ends_with('\n') {
+            result.push('\n');
+        }
+        result
     }
-    result
 }
 
 pub(crate) fn prepare_snapshot(

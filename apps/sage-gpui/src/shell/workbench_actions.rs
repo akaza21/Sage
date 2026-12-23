@@ -226,22 +226,27 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (agent, editor) = (self.agent_view.clone(), self.editor_view.clone());
-        let state = self.state.clone();
-        window.defer(cx, move |window, cx| {
-            let s = state.read(cx);
+        cx.defer_in(window, |this, window, cx| {
+            let s = this.state.read(cx);
             if s.overlay.is_some() || s.lightbox.is_some() {
                 return;
             }
-            let composer = if s.shows_editor_chat() {
-                editor.read(cx).chat_composer_focus(cx)
-            } else if s.window_mode == WorkbenchWindowMode::Agent {
-                agent.read(cx).active_composer_textarea(cx).focus_handle(cx)
-            } else {
-                return;
-            };
-            window.focus(&composer, cx);
+            if let Some(composer) = this.shown_composer(cx) {
+                window.focus(&composer, cx);
+            }
         });
+    }
+
+    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+        let s = self.state.read(cx);
+        if s.shows_editor_chat() {
+            Some(self.editor_view.read(cx).chat_composer_focus(cx))
+        } else if s.window_mode == WorkbenchWindowMode::Agent {
+            let composer = self.agent_view.read(cx).active_composer_textarea(cx);
+            Some(composer.focus_handle(cx))
+        } else {
+            None
+        }
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {

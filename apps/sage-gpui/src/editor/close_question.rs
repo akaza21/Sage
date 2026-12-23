@@ -23,6 +23,7 @@ impl EditorView {
     ) {
         self.use_side(at, cx);
         self.show_center(cx);
+        self.end_close_question(cx);
         let state = self.state.read(cx);
         let loses_text = |tab_id: &String| {
             let mut tabs = state.editor_tabs.iter();
@@ -34,6 +35,9 @@ impl EditorView {
             let asked = tab_ids.remove(index);
             let loses_comment = self.loses_comment(at, &asked, cx);
             self.select_tab(at, asked.clone(), cx);
+            if let Some(document) = self.document_of(&asked, cx) {
+                document.update(cx, |document, _| document.asked_to_close = true);
+            }
             self.closing_tabs = Some(ClosingTabs {
                 asked,
                 loses_comment,
@@ -41,7 +45,6 @@ impl EditorView {
                 rest: tab_ids,
             });
         } else {
-            self.closing_tabs = None;
             self.state.update(cx, |state, cx| {
                 for tab_id in &tab_ids {
                     state.close_tab_on_active_side(tab_id, cx);
@@ -49,6 +52,17 @@ impl EditorView {
             });
         }
         cx.notify();
+    }
+
+    pub(super) fn end_close_question(&mut self, cx: &mut Context<Self>) -> Option<ClosingTabs> {
+        let closing = self.closing_tabs.take()?;
+        if let Some(document) = self.document_of(&closing.asked, cx) {
+            document.update(cx, |document, cx| {
+                document.asked_to_close = false;
+                document.auto_save_soon(cx);
+            });
+        }
+        Some(closing)
     }
 
     fn loses_comment(&self, at: EditorSideAt, tab_id: &str, cx: &App) -> bool {
@@ -63,7 +77,7 @@ impl EditorView {
     }
 
     fn answer_close_question(&mut self, saves: bool, cx: &mut Context<Self>) {
-        let Some(closing) = self.closing_tabs.take() else {
+        let Some(closing) = self.end_close_question(cx) else {
             return;
         };
         if closing.loses_comment {
@@ -103,7 +117,7 @@ impl EditorView {
             let view = cx.weak_entity();
             move |_: &mut Window, cx: &mut gpui::App| {
                 let _ = view.update(cx, |view, cx| {
-                    if let Some(closing) = view.closing_tabs.take() {
+                    if let Some(closing) = view.end_close_question(cx) {
                         view.select_tab(closing.at, closing.asked, cx);
                     }
                     cx.notify();

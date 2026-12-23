@@ -91,8 +91,11 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                 resource: resource.clone(),
                 place: tab.place,
             },
-            EditorTabKind::Diff { resource, .. } => SavedEditorTab::Diff {
+            EditorTabKind::Diff {
+                resource, commit, ..
+            } => SavedEditorTab::Diff {
                 resource: resource.clone(),
+                commit: commit.clone(),
             },
             EditorTabKind::Settings | EditorTabKind::Review { .. } => continue,
         };
@@ -204,19 +207,11 @@ impl WorkbenchState {
                         place,
                     }
                 }
-                SavedEditorTab::Diff { resource } => {
+                SavedEditorTab::Diff { resource, commit } => {
                     if !self.is_root_of_active_project(&resource) {
                         continue;
                     }
-                    EditorTab {
-                        id: editor_tab_id("diff", project_id, &resource).0,
-                        title: self.disambiguated_tab_title(&resource, true),
-                        kind: EditorTabKind::Diff {
-                            project_id: project_id.to_owned(),
-                            resource,
-                        },
-                        place: EditorPlace::default(),
-                    }
+                    self.changes_tab(project_id.to_owned(), resource, commit)
                 }
             };
             if active == Some(index) {
@@ -389,8 +384,12 @@ impl WorkbenchState {
             self.editor_tabs.clear();
             self.active_editor_tab_id = None;
         }
-        if let Err(err) = self.runtime.settings().clear_editor_open_tabs(project_id) {
-            tracing::warn!(%err, "failed to forget the open editor tabs");
+        let settings = self.runtime.settings();
+        let forgotten = settings
+            .clear_editor_open_tabs(project_id)
+            .and_then(|()| settings.clear_project_editor_settings(project_id));
+        if let Err(err) = forgotten {
+            tracing::warn!(%err, "failed to forget the Editor of a removed project");
         }
     }
 }

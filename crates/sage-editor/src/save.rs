@@ -6,10 +6,7 @@ use sage_domain::{
 use sage_workspace::{Workspace, file_create::admit_created_path};
 
 use crate::{
-    content::{
-        SaveFormatOptions, fingerprint, format_content_for_save, materialize_content,
-        reject_oversized_materialized,
-    },
+    content::{materialize_content, reject_oversized_materialized},
     filesystem::{
         HeldParent, cleanup_failed_save, cleanup_recorded_temp, ensure_path_names, is_not_found,
         read_disk_document, read_disk_document_if_present, split_contract_path,
@@ -20,22 +17,22 @@ use crate::{
     resource::{normalized_resource, opened_document},
 };
 
-pub fn save_document_with_options(
+pub fn save_document(
     store: &dyn EditorPersistence,
     workspace: &Workspace,
     resource: &ResourceRef,
-    options: SaveFormatOptions,
 ) -> AppResult<EditorSaveResult> {
     let resource = normalized_resource(workspace, resource)?;
     let path = resource.relative_path.clone();
-    let Some(mut buffer) = store.editor_buffer(workspace.project_id(), &resource)? else {
+    let Some(buffer) = store.editor_buffer(workspace.project_id(), &resource)? else {
         return Ok(EditorSaveResult {
             outcome: "unchanged".into(),
             document: opened_document(workspace, resource, read_disk_document(workspace, &path)?),
         });
     };
     validate_stored_buffer(&buffer)?;
-    let materialized = apply_save_formatting(&mut buffer, options)?;
+    let materialized = materialize_content(&buffer.content, &buffer.line_ending);
+    reject_oversized_materialized(&materialized)?;
 
     let disk = read_disk_document_if_present(workspace, &path)?;
     if buffer.base_fingerprint == ABSENT_FINGERPRINT {
@@ -282,18 +279,4 @@ pub fn recovered_buffers(
             })
             .collect()
     })
-}
-
-fn apply_save_formatting(
-    buffer: &mut PersistedEditorBuffer,
-    options: SaveFormatOptions,
-) -> AppResult<String> {
-    let formatted = format_content_for_save(&buffer.content, options);
-    let materialized = materialize_content(&formatted, &buffer.line_ending);
-    reject_oversized_materialized(&materialized)?;
-    if formatted != buffer.content {
-        buffer.buffer_fingerprint = fingerprint(materialized.as_bytes());
-        buffer.content = formatted;
-    }
-    Ok(materialized)
 }

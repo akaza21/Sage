@@ -27,10 +27,12 @@ pub(crate) mod editor_settings;
 mod harness_model_listings;
 pub(crate) mod harness_overrides;
 mod harness_update_check;
+mod keyboard_shortcuts;
 mod last_seen;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
+mod project_editor_settings;
 pub(crate) mod pull_requests;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
@@ -108,6 +110,7 @@ impl SettingsStore {
             ui_appearance::migrate(&migration, table_has_column)?;
             editor_settings::migrate(&migration)?;
             editor_open_tabs::migrate(&migration)?;
+            project_editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_tabs::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;
@@ -135,6 +138,7 @@ impl SettingsStore {
             sidebar_enrichment::migrate(&migration)?;
             surface_preferences::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
+            keyboard_shortcuts::migrate(&migration)?;
             last_seen::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the

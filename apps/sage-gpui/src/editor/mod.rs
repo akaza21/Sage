@@ -4,11 +4,13 @@
 //! cursor moves do not fan out through `WorkbenchState::notify()`.
 
 mod active_code;
+mod auto_save;
 mod change_marks;
 mod change_peek;
 mod change_peek_view;
 mod close_question;
 mod code_document;
+mod code_options;
 mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
@@ -18,6 +20,7 @@ mod code_tab_io;
 mod code_tab_keys;
 mod code_tab_place;
 mod code_tab_sync;
+pub mod cursor_highlights;
 mod diff_blocks;
 pub(crate) mod diff_inline;
 pub mod diff_model;
@@ -47,6 +50,10 @@ mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;
 mod rail_git_discard;
+mod rail_git_graph;
+mod rail_git_graph_lanes;
+mod rail_git_graph_rows;
+mod rail_git_graph_view;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
@@ -70,6 +77,7 @@ pub mod rail_search_results;
 mod rail_search_rows;
 mod rail_search_view;
 mod rail_timeline;
+mod relative_numbers;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
@@ -91,7 +99,7 @@ use gpui::{Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Win
 use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
-use crate::settings::EditorSettingsTab;
+use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -101,16 +109,18 @@ use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
 pub use self::code_tab_io::resolve_post_save_dirty;
 pub(crate) use self::code_tab_keys::{
-    FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
-    SaveFile,
+    CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine,
+    GoToSymbol, ReplaceAllInFile, ReplaceInFile, SaveFile,
 };
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
+pub(crate) use self::rail_activity::move_side_bar_label;
 pub(crate) use self::rail_explorer::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
 pub(crate) use self::rail_git_branches::BranchAction;
+pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
@@ -131,7 +141,7 @@ pub struct EditorView {
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
     review_chat: Option<String>,
-    settings_tab: Option<Entity<EditorSettingsTab>>,
+    settings_tab: Option<Entity<EditorOptions>>,
     closing_tabs: Option<ClosingTabs>,
     question_focus: FocusHandle,
     pub(super) hovered_tab: Option<SideTab>,
@@ -181,7 +191,7 @@ impl EditorView {
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
                 let res = resource.clone();
-                let sc = *scope;
+                let sc = scope.clone();
                 let state = this.state.read(cx);
                 let at = state.active_editor_side();
                 let pid = state.active_project.as_ref().map(|p| p.id.clone());
@@ -250,6 +260,11 @@ impl EditorView {
     }
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
+        let tabs = &self.state.read(cx).editor_tabs;
+        let is_asked = |closing: &ClosingTabs| tabs.iter().any(|tab| tab.id == closing.asked);
+        if !self.closing_tabs.as_ref().is_none_or(is_asked) {
+            self.end_close_question(cx);
+        }
         let state = self.state.read(cx);
         let review = state.editor_review.session.as_ref();
         let review_chat = review.map(|review| &review.chat_id);
@@ -277,8 +292,6 @@ impl EditorView {
         let open = state.editor_tabs_with_live_views(&unfinished);
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);
-        self.closing_tabs
-            .take_if(|closing| !state.editor_tabs.iter().any(|tab| tab.id == closing.asked));
         self.side_menu_open &= !state.editor_tabs.is_empty() && at == self.keyboard_side;
         self.hovered_tab.take_if(|tab| !is_open(tab));
         keep_views_of_moved_tabs(&mut self.code_tabs, is_open, |(view, _), at| {

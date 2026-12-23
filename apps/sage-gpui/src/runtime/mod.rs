@@ -5,6 +5,7 @@
 //! & bounded walks), and `git.rs` (Git CLI facade).
 
 mod acp;
+mod agent_edits;
 mod artifacts;
 mod attachment_names;
 mod chats;

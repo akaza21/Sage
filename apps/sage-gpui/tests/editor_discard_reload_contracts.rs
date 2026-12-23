@@ -23,6 +23,7 @@ use gpui::{
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -81,6 +82,7 @@ fn setup_repo_workbench(
 ) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
+    cx.update(sage_gpui::shell::register_keybindings);
     let base = std::env::temp_dir().join(format!("sage-pr08-o2-{tag}-{}", Uuid::new_v4()));
     let repo = base.join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
@@ -181,6 +183,10 @@ fn focus_code_editor(vcx: &mut VisualTestContext) {
 const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
 #[cfg(not(target_os = "macos"))]
 const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
+#[cfg(target_os = "macos")]
+const CLOSE_TAB: &str = "cmd-w";
+#[cfg(not(target_os = "macos"))]
+const CLOSE_TAB: &str = "ctrl-w";
 #[cfg(target_os = "macos")]
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
@@ -664,7 +670,6 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut TestAppContext) {
-    cx.update(sage_gpui::shell::register_keybindings);
     let (base, _repo, rt, pid, _root_id, state, mut vcx) =
         setup_repo_workbench(cx, "recent", &[("a.txt", "one\n")]);
     let vcx = &mut vcx;
@@ -701,7 +706,6 @@ fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut T
 
 #[gpui::test]
 fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
-    cx.update(sage_gpui::shell::register_keybindings);
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
     let vcx = &mut vcx;
@@ -912,6 +916,26 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     wait_until(&mut vcx, "its message was back and it is pushed", |vcx| {
         last_is(vcx, "Reworded") && pushed()
     });
+
+    state.update(&mut vcx, |s, cx| {
+        s.save_editor_setting("git.enableSmartCommit", true.into(), cx);
+        s.save_editor_setting("git.confirmSync", true.into(), cx);
+    });
+    fs::write(repo.join("keep.txt"), "three\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("Smart");
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("end enter");
+    wait_until(&mut vcx, "all is committed and Sync asks first", |vcx| {
+        last_is(vcx, "Smart") && vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    let is_ahead = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| s.repositories.roots[0].ahead > 0)
+    };
+    assert!(is_ahead(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the commit is pushed", |vcx| !is_ahead(vcx));
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -977,8 +1001,10 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
     let (base, repo, _rt, _, _, state, mut vcx) = setup_repo_workbench(cx, "branch", &files);
     vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let branch_is = |vcx: &mut VisualTestContext, name: &str| {
-        let shown = state.read_with(vcx, |s, _| s.repositories.roots[0].branch.clone());
-        shown.as_deref() == Some(name)
+        state.read_with(vcx, |s, _| {
+            let root = s.repositories.roots.first();
+            root.and_then(|root| root.branch.as_deref()) == Some(name)
+        })
     };
     let pick = |vcx: &mut VisualTestContext, typed: &[&str]| {
         click(vcx, "editor-status-branch");
@@ -992,6 +1018,7 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
             settle(vcx);
         }
     };
+    wait_until(&mut vcx, "Git has answered", |vcx| branch_is(vcx, "main"));
     pick(&mut vcx, &["from", "main", "bad name"]);
     assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
     vcx.simulate_keystrokes("escape");
@@ -1039,7 +1066,6 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
     let long_line = format!("foo foo {}\n", "wide ".repeat(40));
     let files = [("a.txt", long_line.as_str())];
     let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -1068,7 +1094,6 @@ fn search_results_as_a_tree_can_be_folded_and_left_out_by_folder(cx: &mut TestAp
         ("app-old.txt", "foo\n"),
     ];
     let (base, _, _rt, _, root_id, _, mut vcx) = setup_repo_workbench(cx, "tree", &files);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -1129,7 +1154,6 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
         tab_is_dirty(&state, vcx, "unsaved.txt")
     });
 
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -1219,7 +1243,6 @@ fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &m
     ];
     let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "notch-files", &files);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let file = ResourceRef {
         root_id,
         relative_path: "notes.txt".into(),
@@ -1314,7 +1337,6 @@ fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &m
 fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppContext) {
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "commands", &[("notes.txt", "one\n")]);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let run = |vcx: &mut VisualTestContext, typed: &str| {
         vcx.simulate_keystrokes("f1");
         settle(vcx);
@@ -1659,7 +1681,6 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     let text = "fn first() {}\n\nfn second() {}\n";
     let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "outline", &[("notes.rs", text)]);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let file = ResourceRef {
         root_id,
         relative_path: "notes.rs".into(),
@@ -1713,7 +1734,6 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     let text = "one\ntwo\nthree\nfour\n";
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "cursors", &[("notes.txt", text)]);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let file = ResourceRef {
         root_id,
         relative_path: "notes.txt".into(),
@@ -1770,6 +1790,147 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
     let searched = vcx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(searched.as_deref(), Some("zero"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut TestAppContext) {
+    let (base, repo, _, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "autosave", &[("notes.txt", "one  \ntwo  \nthree")]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let set = |vcx: &mut VisualTestContext, key: &str, value: serde_json::Value| {
+        state.update(vcx, |s, cx| s.save_editor_setting(key, value, cx));
+    };
+    let on_disk = || fs::read_to_string(repo.join("notes.txt")).unwrap();
+    let typed = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.simulate_input(text);
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+    };
+    set(&mut vcx, "files.trimTrailingWhitespace", true.into());
+    set(&mut vcx, "files.insertFinalNewline", true.into());
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} pageup down end", CHORDS.0));
+    typed(&mut vcx, "! ");
+    assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    set(&mut vcx, "files.autoSave", "afterDelay".into());
+    typed(&mut vcx, "");
+    wait_until(&mut vcx, "saved as typed", |_| {
+        on_disk() == "one  \ntwo  ! \nthree"
+    });
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "cleaned up", |_| {
+        on_disk() == "one\ntwo  !\nthree\n"
+    });
+    wait_until(&mut vcx, "the cursor on its line", |vcx| {
+        vcx.debug_bounds("code-tab-cursor-2-7").is_some()
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    vcx.simulate_input("a");
+    let ask_to_quit = |vcx: &mut VisualTestContext, asks: bool| {
+        state.update(vcx, |s, cx| {
+            s.overlay = asks.then_some(ActiveOverlay::ConfirmQuit);
+            cx.notify();
+        });
+        typed(vcx, "");
+    };
+    ask_to_quit(&mut vcx, true);
+    assert_eq!(on_disk(), "one\ntwo  !\nthree\n", "the question waits");
+    ask_to_quit(&mut vcx, false);
+    wait_until(&mut vcx, "saved after Cancel", |_| {
+        on_disk().contains("two  !a\n")
+    });
+
+    vcx.simulate_input("b");
+    vcx.simulate_keystrokes(CLOSE_TAB);
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("editor-close-question").is_some());
+    state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
+    typed(&mut vcx, "");
+    wait_until(&mut vcx, "saved after leaving the question", |_| {
+        on_disk().contains("two  !ab\n")
+    });
+    state.update(&mut vcx, |s, cx| {
+        s.open_project_folder(&pid, cx);
+        s.set_window_mode(Editor, cx);
+    });
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} pageup down end", CHORDS.0));
+
+    fs::write(repo.join("notes.txt"), "written elsewhere").unwrap();
+    typed(&mut vcx, "?");
+    wait_until(&mut vcx, "told about the conflict", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains("conflict"))
+        })
+    });
+    typed(&mut vcx, "?");
+    assert_eq!(on_disk(), "written elsewhere");
+    assert!(read_active_editor_text(&mut vcx).contains("two  !ab??"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_bracket_finds_its_partner_and_a_word_its_other_uses() {
+    let text = "f(a[1], (b)) é a ab a";
+    assert_eq!(matching_brackets(text, 1), Some([1, 11]));
+    assert_eq!(matching_brackets(text, 12), Some([1, 11]));
+    assert_eq!(matching_brackets(text, 0), None);
+    assert_eq!(matching_brackets("(", 0), None);
+    let places = [2..3, 16..17, 21..22];
+    assert_eq!(uses_of_word(text, &(3..3)), places);
+    assert_eq!(uses_of_word(text, &(16..17)), places);
+    assert!(uses_of_word(text, &(2..5)).is_empty());
+    assert!(uses_of_word(text, &(13..13)).is_empty());
+}
+
+#[gpui::test]
+fn files_left_out_by_the_settings_leave_the_explorer_and_the_search(cx: &mut TestAppContext) {
+    let files = [
+        (".gitignore", "*.log\n"),
+        ("keep.txt", "needle"),
+        ("secret.txt", "needle"),
+    ];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "rules", &files);
+    fs::write(repo.join("run.log"), "needle").unwrap();
+    let shown = |vcx: &mut VisualTestContext| {
+        ["explorer-entry-secret.txt", "explorer-entry-run.log"]
+            .map(|row| vcx.debug_bounds(row).is_some())
+    };
+    let found = || {
+        let control = Default::default();
+        let found = rt.search_workspace(&pid, "needle", &Default::default(), &control);
+        let mut found: Vec<_> = found.unwrap().0.into_iter().collect();
+        found.sort_by(|a, b| a.resource.relative_path.cmp(&b.resource.relative_path));
+        found
+            .into_iter()
+            .map(|hit| hit.resource.relative_path)
+            .collect::<Vec<_>>()
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.show_editor_side_bar(EditorRailTab::Explorer, cx);
+    });
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "both listed", |vcx| shown(vcx) == [true, true]);
+    assert_eq!(found(), ["keep.txt", "secret.txt"]);
+
+    state.update(&mut vcx, |s, cx| {
+        s.save_editor_setting("files.exclude", serde_json::json!(["**/secret.txt"]), cx);
+        s.save_editor_setting("explorer.showIgnored", "hidden".into(), cx);
+        s.save_editor_setting("search.useIgnoreFiles", false.into(), cx);
+    });
+    wait_until(&mut vcx, "both hidden", |vcx| shown(vcx) == [false, false]);
+    assert_eq!(found(), ["keep.txt", "run.log"]);
+    let listed = rt.list_directory(&pid, &root_id, "").unwrap().entries;
+    assert!(listed.iter().any(|entry| entry.name == "keep.txt"));
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1875,5 +2036,117 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
     });
     git(&repo, &["rev-parse", "--verify", "agent/work"]);
     drop(rt);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_commit_of_the_graph_shows_its_changes_and_stays_open_when_a_new_one_arrives(
+    cx: &mut TestAppContext,
+) {
+    let files = [("keep.txt", "one\n")];
+    let (base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "graph", &files);
+    let row = |repo: &Path| -> &'static str {
+        let out = Command::new("git")
+            .current_dir(repo)
+            .args(["rev-parse", "HEAD"])
+            .output();
+        let oid = String::from_utf8(out.unwrap().stdout).unwrap();
+        format!("graph-commit-{}", oid.trim()).leak()
+    };
+    fs::write(repo.join("keep.txt"), "two\n").unwrap();
+    git(&repo, &["commit", "-am", "second"]);
+    let second = row(&repo);
+    fs::write(repo.join("keep.txt"), "unsaved work\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the commit is listed", |vcx| {
+        vcx.debug_bounds(second).is_some()
+    });
+    click(&mut vcx, second);
+    let file = "graph-file-keep.txt";
+    wait_until(&mut vcx, "its file is listed", |vcx| {
+        vcx.debug_bounds(file).is_some()
+    });
+    click(&mut vcx, file);
+    let title = format!("keep.txt ({})", &second["graph-commit-".len()..][..7]);
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.editor_tabs[0].title.clone()),
+        title
+    );
+    assert!(vcx.debug_bounds("diff-next-change").is_some());
+    assert!(vcx.debug_bounds("diff-stage").is_none());
+    assert!(vcx.debug_bounds("diff-discard").is_none());
+
+    git(&repo, &["commit", "-am", "third"]);
+    let third = row(&repo);
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the new commit is listed", |vcx| {
+        vcx.debug_bounds(third).is_some()
+    });
+    let [third, second, file] = [third, second, file].map(|it| vcx.debug_bounds(it).unwrap().top());
+    assert!(third < second && second < file);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_graph_keeps_a_clicked_commit_in_place_and_shows_a_branch_far_down(cx: &mut TestAppContext) {
+    let names: Vec<_> = (0..40).map(|index| format!("{index}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "one\n")).collect();
+    let (base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "graph-far", &files);
+    let run = |args: &[&str], input: &str| -> String {
+        let input_file = base.join("input");
+        fs::write(&input_file, input).unwrap();
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .stdin(fs::File::open(input_file).unwrap())
+            .output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    let commit = |branch: &str, day: usize| {
+        format!(
+            "commit refs/heads/{branch}\ncommitter A <a@example.com> {day}00000 +0000\ndata 0\n"
+        )
+    };
+    let row = |name: &str| -> &'static str {
+        format!("graph-commit-{}", run(&["rev-parse", name], "").trim()).leak()
+    };
+    let old: String = (1..=230).map(|day| commit("old", day)).collect();
+    run(&["fast-import", "--quiet"], &old);
+    let (top, next, last) = (row("main"), row("old"), row("old~229"));
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the commits are listed", |vcx| {
+        vcx.debug_bounds(next).is_some()
+    });
+    click(&mut vcx, top);
+    wait_until(&mut vcx, "the files are listed", |vcx| {
+        vcx.debug_bounds("graph-file-0.txt").is_some()
+    });
+    let at = vcx.debug_bounds(top).unwrap().center();
+    let scroll = |vcx: &mut VisualTestContext, rows: f32| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-22.0 * rows))),
+            ..Default::default()
+        });
+        settle(vcx);
+    };
+    scroll(&mut vcx, 40.0);
+    let clicked = vcx.debug_bounds(next).unwrap();
+    click(&mut vcx, next);
+    assert_eq!(vcx.debug_bounds(next).unwrap(), clicked);
+
+    wait_until(&mut vcx, "the last commit is listed", |vcx| {
+        scroll(vcx, 400.0);
+        vcx.debug_bounds(last).is_some()
+    });
+    let late = commit("late", 2) + "from refs/heads/old~229\n";
+    run(&["fast-import", "--quiet"], &late);
+    let late = row("late");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(
+        &mut vcx,
+        "a branch among the last commits is listed",
+        |vcx| vcx.debug_bounds(late).is_some(),
+    );
     let _ = fs::remove_dir_all(&base);
 }

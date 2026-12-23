@@ -149,7 +149,7 @@ pub use settings_store::device_preferences::{
 pub use settings_store::editor_open_tabs::{
     EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
-pub use settings_store::editor_settings::{EditorSettings, EditorValue};
+pub use settings_store::editor_settings::{EditorSettings, EditorValue, default_editor_settings};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;

@@ -183,10 +183,22 @@ pub fn dialog_over_window(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    if !dialog.focus.contains_focused(window, cx) {
-        dialog.focus.focus(window, cx);
+    let (focus, palette) = (dialog.focus.clone(), dialog.palette);
+    over_window(dialog, &focus, palette, on_cancel, window, cx)
+}
+
+pub fn over_window(
+    card: impl IntoElement,
+    focus: &FocusHandle,
+    palette: SagePalette,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if !focus.contains_focused(window, cx) {
+        focus.focus(window, cx);
     }
-    let shade = if dialog.palette.is_dark { 0.80 } else { 0.50 };
+    let shade = if palette.is_dark { 0.80 } else { 0.50 };
     let size = window.viewport_size();
     let cancel: DialogAction = Rc::new(on_cancel);
     let on_escape = cancel.clone();
@@ -199,9 +211,13 @@ pub fn dialog_over_window(
         .items_center()
         .justify_center()
         .bg(hsla(0.0, 0.0, 0.0, shade))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| cancel(window, cx))
+        .on_mouse_down(MouseButton::Left, move |press, window, cx| {
+            if press.click_count < 2 {
+                cancel(window, cx);
+            }
+        })
         .on_action(move |_: &DismissOverlay, window, cx| on_escape(window, cx))
-        .child(dialog);
+        .child(card);
     deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop))
         .with_priority(4)
         .into_any_element()

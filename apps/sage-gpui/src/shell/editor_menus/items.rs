@@ -4,21 +4,21 @@ use std::rc::Rc;
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
 use gpui_base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_component::kbd::Kbd;
 use sage_workbench_store::{EditorValue, UiTheme};
 
 use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
     EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand, SaveFile,
+    move_side_bar_label,
 };
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme,
+    ToggleTheme, keys_of,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
-use crate::terminal::{TerminalCommand, TerminalDock};
+use crate::state::{ActiveOverlay, EditorRailTab, SettingsSection, WorkbenchState};
+use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
     "File",
@@ -120,13 +120,7 @@ impl Contents<'_> {
         let target = targets
             .find(|target| self.window.is_action_available_in(&action, target))
             .cloned();
-        let keymap = self.cx.key_bindings();
-        let keys = keymap
-            .borrow()
-            .bindings_for_action(&action)
-            .next_back()
-            .and_then(|binding| binding.keystrokes().first())
-            .map(|key| Kbd::format(key.inner()));
+        let keys = Some(keys_of(&action, self.cx)).filter(|keys| !keys.is_empty());
         let enabled = target.is_some();
         let run = move |window: &mut Window, cx: &mut App| {
             if let Some(target) = &target {
@@ -157,12 +151,9 @@ impl Contents<'_> {
     }
 
     fn setting(&self, label: &'static str, key: &'static str) -> MenuItem {
-        let settings = &self.state.read(self.cx).editor_settings;
-        let on = settings.get(key) == Some(&EditorValue::Bool(true));
-        self.change_state(label, move |state, cx| {
-            state.save_editor_setting(key, serde_json::Value::Bool(!on), cx);
-        })
-        .check(on)
+        let on = self.state.read(self.cx).is_editor_option_on(key);
+        self.change_state(label, move |state, cx| state.toggle_editor_option(key, cx))
+            .check(on)
     }
 
     fn file(&self) -> Rc<[MenuItem]> {
@@ -198,6 +189,9 @@ impl Contents<'_> {
             self.action("Save", SaveFile).only_if(unsaved),
             MenuItem::Separator,
             self.action("Settings", OpenSettings),
+            self.change_state("Keyboard Shortcuts", |state, cx| {
+                state.open_settings_section(SettingsSection::Shortcuts, cx);
+            }),
             MenuItem::Separator,
             MenuItem::command("Revert File", move |_, cx| {
                 revert.update(cx, |editor, cx| editor.revert_active_file(cx));
@@ -234,7 +228,8 @@ impl Contents<'_> {
 
     fn view(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
-        let shows_status = state.show_editor_status_bar;
+        let shows_numbers =
+            state.editor_settings.get("editor.lineNumbers") != Some(&EditorValue::Text("off"));
         let theme = match state.theme {
             UiTheme::Light => "Dark Theme",
             UiTheme::Dark | UiTheme::System => "Light Theme",
@@ -247,10 +242,12 @@ impl Contents<'_> {
             self.action("Chat", ToggleRightPane)
                 .check(state.shows_editor_chat())
                 .only_if(state.editor_chat().is_some()),
-            self.change_state("Status Bar", move |state, cx| {
-                state.set_show_editor_status_bar(!shows_status, cx);
-            })
-            .check(shows_status),
+            self.setting("Status Bar", "editor.statusBar"),
+            self.setting("Compact Activity Bar", "workbench.activityBar.compact"),
+            MenuItem::Separator,
+            self.change_state(move_side_bar_label(state), |state, cx| {
+                state.move_editor_side_bar(cx);
+            }),
             MenuItem::Separator,
             self.action(theme, ToggleTheme),
         ]);
@@ -268,9 +265,13 @@ impl Contents<'_> {
             self.show_side_bar("Search", EditorRailTab::Search),
             self.show_side_bar("Source Control", EditorRailTab::Git),
             self.show_side_bar("Pull Request", EditorRailTab::PullRequest),
+            self.action("Output", OutputCommand::Toggle),
             MenuItem::Separator,
             self.setting("Word Wrap", "editor.wordWrap"),
-            self.setting("Line Numbers", "editor.lineNumbers"),
+            self.change_state("Line Numbers", move |state, cx| {
+                state.save_editor_setting("editor.lineNumbers", (!shows_numbers).into(), cx);
+            })
+            .check(shows_numbers),
         ])
     }
 

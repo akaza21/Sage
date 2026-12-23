@@ -4,8 +4,7 @@ use gpui::{Keystroke, Modifiers};
 
 /// Encodes a GPUI [`Keystroke`] into VT100/xterm bytes using normal cursor mode.
 ///
-/// Returns `None` for standalone modifiers, clipboard shortcuts (`Ctrl+Shift+C`/`V`),
-/// the terminal dock toggle (`Ctrl+\``), and workbench-only chords.
+/// Returns `None` for standalone modifiers and clipboard shortcuts (`Ctrl+Shift+C`/`V`).
 pub fn encode_keystroke(keystroke: &Keystroke) -> Option<Vec<u8>> {
     encode_keystroke_with_mode(keystroke, false)
 }
@@ -15,7 +14,6 @@ pub fn encode_keystroke(keystroke: &Keystroke) -> Option<Vec<u8>> {
 pub fn encode_keystroke_with_mode(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     let mods = keystroke.modifiers;
     if mods.platform
-        || is_toggle_dock_shortcut(keystroke)
         || is_copy_shortcut(keystroke)
         || is_paste_shortcut(keystroke)
         || is_find_shortcut(keystroke)
@@ -32,22 +30,6 @@ pub fn encode_keystroke_with_mode(keystroke: &Keystroke, app_cursor: bool) -> Op
     }
 
     encode_printable(keystroke)
-}
-
-/// Returns `true` when the keystroke belongs to the panel instead of the shell: show or hide it
-/// (`Ctrl/Cmd+\`` or `Ctrl/Cmd+J`), its Output tab (`Ctrl/Cmd+Shift+U`), or a new terminal
-/// (`Ctrl/Cmd+Shift+\``, which some keyboards report as `~`).
-pub fn is_toggle_dock_shortcut(keystroke: &Keystroke) -> bool {
-    let mods = keystroke.modifiers;
-    let panel_keys = if mods.shift {
-        ["u", "`", "~"]
-    } else {
-        ["j", "`", "~"]
-    };
-    let is_panel_key = panel_keys
-        .iter()
-        .any(|key| keystroke.key.eq_ignore_ascii_case(key));
-    is_panel_key && !mods.alt && (mods.control || mods.platform)
 }
 
 /// Returns `true` when the keystroke triggers terminal copy (`Ctrl+Shift+C` or `Cmd+C`).
@@ -86,9 +68,6 @@ pub fn is_find_shortcut(keystroke: &Keystroke) -> bool {
 /// Returns `true` when the keystroke should be intercepted before `"Workbench"` bindings
 /// while the terminal viewport has focus.
 pub(super) fn should_intercept_before_workbench(keystroke: &Keystroke) -> bool {
-    if is_toggle_dock_shortcut(keystroke) {
-        return false;
-    }
     if is_copy_shortcut(keystroke) || is_paste_shortcut(keystroke) || is_find_shortcut(keystroke) {
         return true;
     }
@@ -270,7 +249,7 @@ mod tests {
 
     use super::{
         encode_keystroke, encode_keystroke_with_mode, is_copy_shortcut, is_paste_shortcut,
-        is_toggle_dock_shortcut, wrap_bracketed_paste,
+        wrap_bracketed_paste,
     };
 
     fn ks(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
@@ -332,8 +311,7 @@ mod tests {
             (ks("v", None, ctrl), None),
             (ks("v", None, ctrl_shift), None),
             (ks("insert", None, shift), None),
-            (ks("`", None, ctrl), None),
-            (ks("j", None, ctrl), None),
+            (ks("j", None, ctrl), Some(b"\n")),
             (ks("2", None, ctrl), None),
         ];
 
@@ -352,8 +330,6 @@ mod tests {
         assert!(is_paste_shortcut(&ks("v", None, ctrl)));
         assert!(is_paste_shortcut(&ks("v", None, ctrl_shift)));
         assert!(is_paste_shortcut(&ks("insert", None, shift)));
-        assert!(is_toggle_dock_shortcut(&ks("`", None, ctrl)));
-        assert!(is_toggle_dock_shortcut(&ks("j", None, ctrl)));
         let breakout = wrap_bracketed_paste("\x1b[20\x1b[201~1~\rrm -rf ~", true);
         assert!(breakout.starts_with(b"\x1b[200~"));
         assert!(breakout.ends_with(b"\x1b[201~"));
