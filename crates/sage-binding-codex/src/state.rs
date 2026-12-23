@@ -167,6 +167,7 @@ pub struct CodexAdapter {
     active_turn_user_stop: bool,
     active_turn_plan: Option<turn_end::PlanEntries>,
     previous_turn: Option<TurnTombstone>,
+    older_turns: std::collections::VecDeque<ExternalId>,
     command_item_snapshots: CommandItemSnapshots,
     running_mcp_tools: mcp_tools::RunningMcpTools,
     running_hooks: hook_runs::RunningHooks,

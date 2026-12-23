@@ -78,6 +78,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 - **Sending Right After Stop:** A message waits until the stop of the turn before it is done and the agent has settled (`wait_until_sendable`), then goes once. Stopping a message that is still reading Codex's models ends that reading, and a message that had joined it starts its own.
 - **Stop As An Answer Starts Or Ends:** What the agent still reports after Stop never fails the turn. An answer that finishes anyway counts as stopped.
 - **Agents That Ignore Stop:** An agent that has not stopped 5 seconds after Stop is ended for that chat only (`STOP_OBEY_LIMIT`). The chat says so, and the next message resumes the same conversation. If an agent dies while a message waits for its settings, the message fails at once.
+- **Codex Background Commands:** A command that Codex leaves running can report under its old turn after later answers. The adapter remembers ended turns (`older_turns`, at most 1024) and ignores such reports. Output Sage cannot place still ends the agent, and if no answer was running, the chat says so.
 - **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
 
 ## 5. Git & Workspace Bounds
