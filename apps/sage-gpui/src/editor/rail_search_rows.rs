@@ -19,56 +19,110 @@ use super::rail_search_results::{FoundMatch, ResultScope, SearchFileGroup, Searc
 
 const MIN_TEXT_BEFORE_MATCH: usize = 8;
 const MAX_TEXT_BEFORE_MATCH: usize = 26;
+const INDENT_PER_FOLDER: f32 = 8.0;
 
 type Cx<'a> = Context<'a, EditorRail>;
+
+struct ParentRow<'a> {
+    scope: ResultScope,
+    key: &'a str,
+    path: &'a str,
+    name: &'a str,
+    dir_path: &'a str,
+    match_count: usize,
+    replace_label: &'static str,
+}
 
 impl SearchState {
     pub(super) fn render_row(
         &self,
         row: SearchRow,
+        depth: usize,
         before_match: usize,
         palette: SagePalette,
         cx: &mut Cx,
     ) -> Option<AnyElement> {
-        match row {
+        let indent = depth as f32 * INDENT_PER_FOLDER;
+        let row = match row {
+            SearchRow::Folder(folder) => {
+                let folder = self.results.folders.get(folder)?;
+                let parent = ParentRow {
+                    scope: ResultScope::Folder(folder.key.clone()),
+                    key: &folder.key,
+                    path: &folder.path,
+                    name: &folder.name,
+                    dir_path: "",
+                    match_count: folder.match_count,
+                    replace_label: "Replace all in this folder",
+                };
+                self.render_parent_row(parent, palette, cx)
+                    .pl(px(6.0 + indent))
+            }
             SearchRow::File(file) => {
                 let group = self.results.groups.get(file)?;
-                Some(self.render_file_row(group, palette, cx))
+                let parent = ParentRow {
+                    scope: ResultScope::File(group.key.clone()),
+                    key: &group.key,
+                    path: &group.resource.relative_path,
+                    name: &group.file_name,
+                    dir_path: if self.results.as_tree {
+                        ""
+                    } else {
+                        &group.dir_path
+                    },
+                    match_count: group.matches.len(),
+                    replace_label: "Replace all in this file",
+                };
+                self.render_parent_row(parent, palette, cx)
+                    .pl(px(6.0 + indent))
             }
             SearchRow::Match(file, found) => {
                 let group = self.results.groups.get(file)?;
-                Some(self.render_match_row(
-                    group,
-                    group.matches.get(found)?,
-                    before_match,
-                    palette,
-                    cx,
-                ))
+                let found = group.matches.get(found)?;
+                self.render_match_row(group, found, before_match, palette, cx)
+                    .pl(px(38.0 + indent))
             }
-        }
+        };
+        Some(row.into_any_element())
     }
 
-    fn render_file_row(
+    fn render_parent_row(
         &self,
-        group: &SearchFileGroup,
+        parent: ParentRow,
         palette: SagePalette,
         cx: &mut Cx,
-    ) -> AnyElement {
-        let key = group.key.clone();
-        let collapsed = self.results.is_collapsed(&key);
-        let scope = ResultScope::File(key.clone());
+    ) -> Stateful<Div> {
+        let collapsed = self.results.is_collapsed(parent.key);
         let chevron = if collapsed {
             IconName::ChevronRight
         } else {
             IconName::ChevronDown
         };
-        self.row_shell(&scope, palette, cx)
-            .labeled(group.resource.relative_path.clone())
+        let icon = if matches!(parent.scope, ResultScope::Folder(_)) {
+            let folder = if collapsed {
+                IconName::Folder
+            } else {
+                IconName::FolderOpen
+            };
+            Icon::new(folder)
+                .size(px(14.0))
+                .flex_shrink_0()
+                .text_color(palette.text_secondary)
+                .into_any_element()
+        } else {
+            render_file_icon(parent.path, 14.0, &palette).into_any_element()
+        };
+        let (key, selected) = (parent.key.to_owned(), parent.scope.clone());
+        let name = div()
+            .truncate()
+            .font_weight(FontWeight::MEDIUM)
+            .child(parent.name.to_owned());
+        self.row_shell(&parent.scope, palette, cx)
+            .labeled(parent.path.to_owned())
             .aria_expanded(!collapsed)
-            .pl(px(6.0))
             .on_click(cx.listener(move |rail, _, _, cx| {
-                rail.search.selected = Some(ResultScope::File(key.clone()));
-                rail.search.results.toggle_file(key.clone());
+                rail.search.selected = Some(selected.clone());
+                rail.search.results.toggle_collapsed(key.clone());
                 cx.notify();
             }))
             .child(
@@ -77,29 +131,22 @@ impl SearchState {
                     .flex_shrink_0()
                     .text_color(palette.text_secondary),
             )
-            .child(render_file_icon(
-                &group.resource.relative_path,
-                14.0,
-                &palette,
-            ))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(180.0))
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(group.file_name.clone()),
-            )
-            .child(
-                div()
+            .child(icon)
+            .map(|row| {
+                if parent.dir_path.is_empty() {
+                    return row.child(name.flex_1().min_w_0());
+                }
+                let dir_path = div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.0))
                     .text_color(palette.text_muted)
-                    .child(group.dir_path.clone()),
-            )
-            .children(self.row_actions(&scope, "Replace all in this file", cx))
+                    .child(parent.dir_path.to_owned());
+                row.child(name.flex_shrink_0().max_w(px(180.0)))
+                    .child(dir_path)
+            })
+            .children(self.row_actions(&parent.scope, parent.replace_label, cx))
             .child(
                 div()
                     .flex_shrink_0()
@@ -111,9 +158,8 @@ impl SearchState {
                     .text_center()
                     .text_size(px(10.0))
                     .line_height(px(18.0))
-                    .child(group.matches.len().to_string()),
+                    .child(parent.match_count.to_string()),
             )
-            .into_any_element()
     }
 
     fn render_match_row(
@@ -123,7 +169,7 @@ impl SearchState {
         before_match: usize,
         palette: SagePalette,
         cx: &mut Cx,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let hit = &found.hit;
         let scope = ResultScope::Match(group.key.clone(), position(hit));
         let selected = scope.clone();
@@ -137,7 +183,6 @@ impl SearchState {
         };
         self.row_shell(&scope, palette, cx)
             .labeled(format!("Line {}: {}", hit.line_number, hit.preview.trim()))
-            .pl(px(38.0))
             .text_color(palette.text_secondary)
             .on_click(cx.listener(move |rail, _, _, cx| {
                 rail.search.selected = Some(selected.clone());
@@ -156,7 +201,6 @@ impl SearchState {
                 palette,
             )))
             .children(self.row_actions(&scope, "Replace", cx))
-            .into_any_element()
     }
 
     fn row_shell(&self, scope: &ResultScope, palette: SagePalette, cx: &mut Cx) -> Stateful<Div> {

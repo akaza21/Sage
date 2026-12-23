@@ -6,7 +6,7 @@ use sage_workbench_store::{EditorSettings, EditorValue};
 
 use super::editor_choices::{
     AUTO_SAVE_MODES, DISPLAY_BOOLS, EDITING_BOOLS, FILE_BOOLS, FONT_FAMILIES, FONT_SIZES,
-    LINE_HEIGHTS, TAB_SIZES, TERMINAL_FONT_SIZES,
+    LINE_HEIGHTS, TAB_SIZES, TERMINAL_FONT_SIZES, TERMINAL_SHELLS,
 };
 use super::ui::{
     SegmentSize, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
@@ -207,12 +207,7 @@ fn render_options(
                 desc: "Default shell launched for new terminal tabs.",
                 key: "terminal.shell",
                 id_prefix: "term-shell",
-                choices: &[
-                    ("auto", "Auto"),
-                    ("powershell", "PowerShell"),
-                    ("pwsh", "PowerShell 7"),
-                    ("cmd", "Command Prompt"),
-                ],
+                choices: TERMINAL_SHELLS,
             },
             text_val("terminal.shell", "auto"),
             palette,

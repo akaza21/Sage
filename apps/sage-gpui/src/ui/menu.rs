@@ -1,7 +1,7 @@
 use gpui::{
-    Div, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Toggled, div, prelude::FluentBuilder as _, px,
-    transparent_black,
+    App, Div, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
@@ -246,4 +246,22 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div
         .text_size(px(11.0))
         .text_color(palette.text_muted)
         .child(text.into())
+}
+
+pub(crate) fn step_menu_focus(
+    menu: &FocusHandle,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let before = window.focused(cx);
+    match event.keystroke.key.as_str() {
+        "down" => window.focus_next(cx),
+        "up" => window.focus_prev(cx),
+        _ => return,
+    }
+    cx.stop_propagation();
+    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
+        window.focus(&before, cx);
+    }
 }

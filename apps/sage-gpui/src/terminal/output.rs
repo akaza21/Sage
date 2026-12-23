@@ -31,7 +31,7 @@ pub enum OutputCommand {
 impl TerminalDock {
     pub(crate) fn run_output_command(
         &mut self,
-        command: OutputCommand,
+        command: &OutputCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

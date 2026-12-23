@@ -263,7 +263,12 @@ impl EditorView {
             }
             self.review_chat = next_chat;
         }
-        let open = state.editor_tabs_with_live_views();
+        let diffs = self.diff_tabs.iter();
+        let unfinished = diffs
+            .filter(|(_, view)| view.read(cx).is_unfinished(cx))
+            .map(|((_, tab_id), _)| tab_id.clone())
+            .collect();
+        let open = state.editor_tabs_with_live_views(&unfinished);
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);
         self.closing_tabs
