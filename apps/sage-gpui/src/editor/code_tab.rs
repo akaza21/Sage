@@ -150,7 +150,7 @@ impl CodeTabView {
         let state_sub = cx.observe(&state, |_, _, cx| cx.notify());
 
         let place = PlaceMemory::of_tab(side, &tab_id, state.read(cx));
-        Self {
+        let view = Self {
             state,
             side,
             document,
@@ -183,7 +183,9 @@ impl CodeTabView {
                 cursor_sub,
                 state_sub,
             ],
-        }
+        };
+        view.show_symbol(cx);
+        view
     }
 
     pub(super) fn follow_moved_file(
