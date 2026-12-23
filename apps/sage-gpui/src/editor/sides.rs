@@ -4,7 +4,7 @@ use gpui::{Action, AnyElement, Context, DragMoveEvent, Window, div, prelude::*, 
 use gpui_component::{h_flex, v_flex};
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind, render_vertical_splitter_with_click};
-use crate::state::{EditorSideAt, SideCommand};
+use crate::state::{EditorSideAt, EditorTab, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -52,6 +52,18 @@ pub(super) fn keep_views_of_moved_tabs<V>(
 impl EditorView {
     pub(super) fn use_side(&self, at: EditorSideAt, cx: &mut Context<Self>) {
         self.state.update(cx, |st, cx| st.use_editor_side(at, cx));
+    }
+
+    fn keep_active_tab_in_view(&mut self, side: &ShownEditorSide, share: f32, window: &Window) {
+        let width = window.viewport_size().width * share;
+        let shown = (side.active_tab_id.clone(), side.is_active, width);
+        if self.tab_in_view[side.at as usize] != shown {
+            let active = |tab: &EditorTab| Some(&tab.id) == shown.0.as_ref();
+            if let Some(index) = side.tabs.iter().position(active) {
+                self.tab_scroll[side.at as usize].scroll_to_item(index);
+            }
+            self.tab_in_view[side.at as usize] = shown;
+        }
     }
 
     fn send_keyboard_to_active_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -108,6 +120,7 @@ impl EditorView {
                 is_last: index == last,
                 hides_other_side: has_two && !draws_both,
             };
+            self.keep_active_tab_in_view(side, left_share, window);
             let strip = self.render_tab_strip(side, place, palette, window, cx);
             let question = self.confirm_close_tab.as_ref().and_then(|pending| {
                 let tab = side.tabs.iter().find(|tab| &tab.id == pending)?;

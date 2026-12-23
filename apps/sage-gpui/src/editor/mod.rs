@@ -62,7 +62,8 @@ mod w8_editor_tests;
 use std::collections::HashMap;
 
 use gpui::{
-    App, Context, DragMoveEvent, Entity, FocusHandle, Subscription, Window, div, prelude::*,
+    App, Context, DragMoveEvent, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window,
+    div, prelude::*,
 };
 use gpui_component::{Rope, h_flex, v_flex};
 use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
@@ -123,6 +124,8 @@ pub struct EditorView {
     is_side_width_dragged: bool,
     is_tab_dragged: bool,
     tab_landing: Option<TabLanding>,
+    tab_scroll: [ScrollHandle; 2],
+    tab_in_view: [(Option<String>, bool, Pixels); 2],
     focus_requests: u64,
     pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
@@ -186,6 +189,8 @@ impl EditorView {
             is_side_width_dragged: false,
             is_tab_dragged: false,
             tab_landing: None,
+            tab_scroll: Default::default(),
+            tab_in_view: Default::default(),
             focus_requests: 0,
             tab_context_menu: None,
             root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),

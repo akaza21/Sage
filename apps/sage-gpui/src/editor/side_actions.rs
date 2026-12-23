@@ -18,7 +18,7 @@ use super::diff_inline::{diff_commands, render_diff_buttons};
 use super::image_tab::image_format_for_path;
 
 const MENU_ID: &str = "editor-side-menu";
-const MENU_WIDTH: f32 = 300.0;
+const MENU_WIDTH: f32 = 330.0;
 const MENU_HEIGHT: f32 = 330.0;
 
 type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
@@ -115,7 +115,7 @@ impl EditorView {
                 this.child(
                     side_button(
                         "editor-other-side",
-                        AssetIcon::Columns2,
+                        AssetIcon::ArrowLeftRight,
                         SideCommand::FocusOther,
                     )
                     .debug_selector(|| "editor-other-side".into()),
