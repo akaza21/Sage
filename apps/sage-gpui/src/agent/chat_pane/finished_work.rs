@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gpui::{
     App, Div, Entity, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -8,6 +10,7 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::FileChangeProjection;
 use sage_domain::resource::ResourceRef;
+use sage_ui_model::transcript_subagents;
 
 use super::format::collect_turn_file_changes;
 use super::items::subcard_box;
@@ -86,6 +89,10 @@ pub(super) fn render_finished_work(
         return (thread_id == chat_id).then(|| render_done(chat_id, slot_tag, state, palette));
     }
     if latest.state != TurnState::Completed || s.chat_status(chat_id) != Some(Status::Review) {
+        return None;
+    }
+    let subagents = transcript_subagents([latest.items.as_slice()], HashSet::new());
+    if subagents.iter().any(|subagent| subagent.state.is_active()) {
         return None;
     }
     let (changes, _) = collect_turn_file_changes(latest.items.as_slice());

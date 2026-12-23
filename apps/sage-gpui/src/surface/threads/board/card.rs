@@ -12,12 +12,12 @@ use super::super::layout::Layout;
 use super::super::rows::{
     RowLook, render_more_button, render_peek_button, row_group, thread_menu_at_pointer,
 };
-use super::super::table::{TableThread, unread_dot};
+use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::DraggedCard;
 use crate::agent::format_relative_age;
 use crate::theme::harness_mark;
-use crate::ui::{Status, inline_pill, status_label};
+use crate::ui::{Status, inline_pill, status_label, unread_dot};
 
 impl ThreadsPage {
     pub(super) fn render_card(
@@ -166,7 +166,11 @@ impl ThreadsPage {
                     .as_ref()
                     .map(|mark| harness_mark(mark, 12.0, &palette)),
             )
-            .children(unread_dot(thread, &palette))
+            .children(unread_dot(
+                &thread.row.thread.thread_id,
+                thread.row.unread,
+                &palette,
+            ))
             .child(div().flex_shrink_0().text_size(px(11.5)).child(age))
             .child(render_more_button(id, look, cx).size(px(24.0)))
             .into_any_element()

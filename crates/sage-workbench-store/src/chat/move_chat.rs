@@ -44,6 +44,35 @@ pub(crate) fn move_chat_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &MoveChatRequest,
 ) -> AppResult<()> {
+    let side_threads = transaction
+        .prepare(
+            "SELECT id FROM workbench_tabs
+             WHERE project_id=?1 AND kind='chat'
+               AND json_extract(metadata_json,'$.parentChatId')=?2
+               AND json_extract(metadata_json,'$.ephemeral') IS NOT 1
+             ORDER BY position",
+        )
+        .db()?
+        .query_map(params![request.project_id, request.chat_id], |row| {
+            row.get::<_, String>(0)
+        })
+        .db()?
+        .collect::<Result<Vec<_>, _>>()
+        .db()?;
+    for chat_id in side_threads {
+        let side_thread = MoveChatRequest {
+            chat_id,
+            ..request.clone()
+        };
+        move_one_chat_in(transaction, &side_thread)?;
+    }
+    move_one_chat_in(transaction, request)
+}
+
+fn move_one_chat_in(
+    transaction: &rusqlite::Transaction<'_>,
+    request: &MoveChatRequest,
+) -> AppResult<()> {
     crate::side_chat_storage::refuse_parent_removal(
         transaction,
         &request.project_id,
@@ -139,7 +168,7 @@ pub(crate) fn move_chat_in(
     let move_private_sessions = sessions > 0 && source_is_private && welcome.is_none();
     if sessions > 0 && !move_private_sessions && (sessions != 1 || welcome.is_none()) {
         return Err(AppError::InvalidRequest(
-            "Chat with an agent session cannot move yet".into(),
+            "This thread has already run in this project, so it can't be moved yet.".into(),
         ));
     }
     let target_chats: i64 = transaction

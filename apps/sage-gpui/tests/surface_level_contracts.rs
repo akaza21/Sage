@@ -884,10 +884,20 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
     bench.click(format!("threads-move-{project_id}").leak());
     bench.click("threads-menu-back");
     assert!(bench.shows("threads-menu-rename"));
+    let side_thread = bench.rt.create_side_thread(&project_id, "t-2").unwrap();
+    bench.chat_changed(&project_id, "t-2");
     bench.click("threads-menu-move");
     bench.click(format!("threads-move-{other}").leak());
     assert!(!bench.shows("threads-pop-t-2"));
     assert_eq!(bench.listed("t-2").1, other);
+    let thread_of_side = |s: &WorkbenchState| {
+        let thread = &s.thread_of_chat(&side_thread)?.thread;
+        Some((thread.thread_id.clone(), thread.project_id.clone()))
+    };
+    assert_eq!(
+        bench.read(thread_of_side),
+        Some(("t-2".into(), other.clone()))
+    );
 
     bench.click("surface-rail-recents");
     bench.click("surface-more-t-2");

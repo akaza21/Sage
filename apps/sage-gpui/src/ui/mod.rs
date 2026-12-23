@@ -24,5 +24,7 @@ pub use menu::{
 };
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};
 pub use section_heading::section_heading;
-pub use status::{Status, status_label, status_mark, subagent_status_label, subagent_status_text};
+pub use status::{
+    Status, status_label, status_mark, subagent_status_label, subagent_status_text, unread_dot,
+};
 pub use toast::{copy_and_toast, toast};

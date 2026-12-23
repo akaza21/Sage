@@ -16,7 +16,7 @@ use super::binding_brand;
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
 use crate::theme::{DarkThemePreset, SagePalette, harness_mark};
-use crate::ui::{Labeled as _, Status, quiet_button, status_label};
+use crate::ui::{Labeled as _, Status, quiet_button, status_label, unread_dot};
 
 pub(super) struct ThreadSidebar {
     state: Entity<WorkbenchState>,
@@ -44,6 +44,7 @@ struct ChatRow {
     project_id: Option<String>,
     chat_id: Option<String>,
     title: SharedString,
+    unread: bool,
 }
 
 pub(crate) fn thread_mark(state: &WorkbenchState, thread: &ListedThread) -> Option<HarnessMark> {
@@ -56,13 +57,14 @@ impl Shown {
     fn new(state: &WorkbenchState) -> Self {
         let active = state.active_chat_id.as_deref();
         let row = active.and_then(|chat_id| state.thread_of_chat(chat_id));
-        let chat = |chat_id: Option<&str>, title: SharedString| ChatRow {
+        let chat = |chat_id: Option<&str>, title: SharedString, unread| ChatRow {
             project_id: match row {
                 Some(row) => Some(row.thread.project_id.clone()),
                 None => chat_id.and_then(|chat_id| state.project_id_for_chat(chat_id)),
             },
             chat_id: chat_id.map(str::to_owned),
             title,
+            unread,
         };
         let main_chat_id = row.map(|row| row.thread.thread_id.as_str()).or(active);
         Self {
@@ -71,14 +73,18 @@ impl Shown {
             status: row.and_then(|row| state.listed_thread_status(row)),
             computer: state.local_device_name().to_owned().into(),
             mark: row.and_then(|row| thread_mark(state, &row.thread)),
-            main_chat: chat(main_chat_id, "Main chat".into()),
+            main_chat: chat(
+                main_chat_id,
+                "Main chat".into(),
+                row.is_some_and(|row| row.main_chat.unread),
+            ),
             listed: row.is_some(),
             side_chats: row
                 .iter()
                 .flat_map(|row| &row.side_chats)
                 .map(|side| {
                     let title = state.shown_chat_title(&side.chat_id);
-                    chat(Some(&side.chat_id), title.into())
+                    chat(Some(&side.chat_id), title.into(), side.work.unread)
                 })
                 .collect(),
             active_chat_id: state.active_chat_id.clone(),
@@ -173,7 +179,9 @@ impl ThreadSidebar {
             project_id,
             chat_id,
             title,
+            unread,
         } = chat.clone();
+        let dot = unread_dot(chat_id.as_deref().unwrap_or_default(), unread, palette);
         focusable_row(SharedString::from(selector.clone()), palette)
             .debug_selector(move || selector)
             .h(px(36.0))
@@ -199,6 +207,7 @@ impl ThreadSidebar {
             }))
             .child(Icon::new(icon).size(px(15.0)).flex_shrink_0())
             .child(div().min_w_0().truncate().child(title))
+            .children(dot)
             .into_any_element()
     }
 

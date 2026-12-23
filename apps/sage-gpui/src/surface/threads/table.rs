@@ -4,8 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Div, FontWeight, InteractiveElement as _, ParentElement as _, Pixels, Role, SharedString, Size,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, px, size,
+    Div, FontWeight, ParentElement as _, Pixels, SharedString, Size, Styled as _, div, px, size,
 };
 use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
@@ -18,6 +17,7 @@ use crate::agent::thread_mark;
 use crate::shell::display_chat_title;
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
+use crate::ui::unread_dot;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
 pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
@@ -93,22 +93,11 @@ pub(in crate::surface) fn thread_title(thread: &TableThread, palette: &SagePalet
         .font_weight(weight)
         .text_color(color)
         .child(div().min_w_0().truncate().child(thread.title.clone()))
-        .children(unread_dot(thread, palette))
-}
-
-pub(super) fn unread_dot(thread: &TableThread, palette: &SagePalette) -> Option<Stateful<Div>> {
-    let id = SharedString::from(format!("thread-unread-{}", thread.row.thread.thread_id));
-    thread.row.unread.then(|| {
-        div()
-            .id(id.clone())
-            .debug_selector(move || id.to_string())
-            .role(Role::Image)
-            .aria_label("Unread")
-            .size(px(6.0))
-            .flex_shrink_0()
-            .rounded_full()
-            .bg(palette.accent)
-    })
+        .children(unread_dot(
+            &thread.row.thread.thread_id,
+            thread.row.unread,
+            palette,
+        ))
 }
 
 pub(super) struct Listing<'a> {

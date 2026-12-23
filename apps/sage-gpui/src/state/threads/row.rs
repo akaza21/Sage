@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use sage_acp_store::{ListedThread, ThreadMember};
 use sage_ui_model::{
     ChatRailStatusViewModel, RailAttention, RailSessionStatus, SubagentUiState,
@@ -27,10 +29,11 @@ pub struct SideChat {
 pub struct ChatWork {
     pub chat_ids: Vec<String>,
     pub rail: Option<ChatRailStatusViewModel>,
+    pub unread: bool,
 }
 
 impl ChatWork {
-    fn of(chat_id: &str, members: &[ThreadMember]) -> Self {
+    fn of(chat_id: &str, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
         let works_for_chat = |member: &&ThreadMember| {
             let mut worker = *member;
             for _ in 0..members.len() {
@@ -50,6 +53,7 @@ impl ChatWork {
         Self {
             chat_ids: working.iter().copied().map(member_chat_id).collect(),
             rail: thread_rail(working.iter().copied()),
+            unread: unread.contains(chat_id),
         }
     }
 }
@@ -87,7 +91,7 @@ impl ThreadRow {
         }
     }
 
-    pub(super) fn with_members(&self, members: &[ThreadMember], unread: bool) -> Self {
+    pub(super) fn with_members(&self, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
         let turns = || {
             members
                 .iter()
@@ -113,13 +117,13 @@ impl ThreadRow {
                 .map(|member| SideChat {
                     chat_id: member_chat_id(member),
                     title: member.status.title.as_str().to_owned(),
-                    work: ChatWork::of(member.status.chat_id.as_str(), members),
+                    work: ChatWork::of(member.status.chat_id.as_str(), members, unread),
                 })
                 .collect(),
             rail: thread_rail(members.iter()),
-            main_chat: ChatWork::of(&self.thread.thread_id, members),
+            main_chat: ChatWork::of(&self.thread.thread_id, members, unread),
             loaded: true,
-            unread,
+            unread: (members.iter()).any(|member| unread.contains(member.status.chat_id.as_str())),
             settled_at: settled_at.unwrap_or(self.settled_at),
         }
     }

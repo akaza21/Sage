@@ -46,15 +46,22 @@ impl WorkbenchState {
             move |runtime| runtime.move_chat(&source, &target, &moved_id),
             move |state, moved, cx| match moved {
                 Ok(()) => {
-                    let was_active = state.active_chat_id.as_ref() == Some(&thread_id);
-                    state.clear_project_split_if_contains(&from, &thread_id);
+                    let mut moved = vec![thread_id];
+                    if let Some(row) = state.thread_of_chat(&moved[0]) {
+                        moved.clone_from(&row.chat_ids);
+                    }
+                    for chat_id in &moved {
+                        state.clear_project_split_if_contains(&from, chat_id);
+                    }
+                    let active = state.active_chat_id.clone();
+                    let active = active.filter(|chat_id| moved.contains(chat_id));
                     state.keep_new_thread_project();
-                    if was_active && state.window_mode != WorkbenchWindowMode::Agent {
-                        state.reload_bootstrap_selecting(Some(thread_id));
+                    if active.is_some() && state.window_mode != WorkbenchWindowMode::Agent {
+                        state.reload_bootstrap_selecting(active);
                     } else {
                         state.reload_bootstrap();
-                        if was_active {
-                            state.select_chat_in_project(&to, thread_id, cx);
+                        if let Some(chat_id) = active {
+                            state.select_chat_in_project(&to, chat_id, cx);
                         }
                     }
                     state.push_toast(format!("Moved to {name}"), false);

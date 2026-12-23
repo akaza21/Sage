@@ -922,12 +922,11 @@ fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
 #[gpui::test]
 fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
-    let (chat, _) = finished_chat(&mut now, "Fixed");
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
     assert!(now.shows("review-work-primary"));
     let (rt, project) =
         (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
-    let mut run = |chat_id: String, at| {
-        seed_turn(&rt, &project, &chat_id, "running", at);
+    let offers_review_after_change = |now: &mut NowBench, chat_id: String| {
         let project_id = project.clone();
         let changed = BackendEvent::ProjectionChanged {
             project_id,
@@ -941,10 +940,28 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
         now.shows("review-work-primary")
     };
     let side_thread = rt.create_side_thread(&project, &chat).unwrap();
-    assert!(run(side_thread, 20));
+    seed_turn(&rt, &project, &side_thread, "running", 20);
+    assert!(offers_review_after_change(&mut now, side_thread));
+
+    let own_subagent = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
+    seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    let is_offered = offers_review_after_change(&mut now, chat.clone());
+    assert!(is_offered, "nothing runs it any more");
+    for (state, is_offered) in [("running", false), ("completed", true)] {
+        change_turns(&now.state, &chat, now.cx, |turns| {
+            for item in turns[0].items.as_mut_slice() {
+                if let ItemContent::Collaboration { agent_states, .. } = &mut item.content {
+                    agent_states.as_mut_slice()[0].1 = SafeText::new("state", state).unwrap();
+                }
+            }
+        });
+        assert_eq!(now.shows("review-work-primary"), is_offered);
+    }
+
     let child = rt.create_chat(&project).unwrap();
     seed_subagent(&rt, &project, &chat, &child);
-    assert!(!run(child, 30));
+    seed_turn(&rt, &project, &child, "running", 30);
+    assert!(!offers_review_after_change(&mut now, child));
 }
 
 #[gpui::test]
@@ -2531,6 +2548,17 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     bench.press(label("cmd-1", "ctrl-1"));
     bench.play(SETTLED);
     assert!(!bench.shows(dot), "opening the chat reads it");
+
+    let side_thread = bench.rt.create_side_thread(&bench.project, &chat).unwrap();
+    seed_turn(&bench.rt, &bench.project, &side_thread, "completed", 12);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    assert!(bench.shows(dot), "its side thread finished");
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&bench.project, side_thread, cx));
+    });
+    bench.play(SETTLED);
+    assert!(!bench.shows(dot));
 
     bench.click(format!("thread-more-{chat}").leak());
     bench.play(SETTLED);

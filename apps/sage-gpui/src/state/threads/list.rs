@@ -133,10 +133,7 @@ impl ThreadList {
             .rows
             .iter()
             .map(|row| match by_thread.get(&row.thread.thread_id) {
-                Some(members) => {
-                    let unread = unread.contains(&row.thread.thread_id);
-                    Arc::new(row.with_members(members, unread))
-                }
+                Some(members) => Arc::new(row.with_members(members, unread)),
                 None => row.clone(),
             })
             .collect();
@@ -310,21 +307,23 @@ fn load_page(runtime: &BackendRuntime, threads: &[(String, String)]) -> Result<L
     let reopened = reopened.map_err(|error| error.to_string())?;
     let marks = runtime.settings().chat_read_marks();
     let marks = marks.map_err(|error| error.to_string())?.marks;
-    let read = marks.iter().map(|mark| (&mark.chat_id, mark.read_through));
+    let read = marks
+        .iter()
+        .map(|mark| (mark.chat_id.as_str(), mark.read_through));
     let read: HashMap<_, _> = read.collect();
     let unread = members
         .iter()
-        .filter_map(|member| Some((&member.thread_id, finished_at(member)?)))
+        .filter_map(|member| Some((member.status.chat_id.as_str(), finished_at(member)?)))
         .filter(|(id, at)| read.get(id).is_none_or(|read| read < at))
-        .map(|(id, _)| id.clone())
+        .map(|(id, _)| id.to_owned())
         .collect();
     Ok((members, reopened, unread))
 }
 
 fn finished_at(member: &ThreadMember) -> Option<i64> {
     let turn = member.status.latest_turn.as_ref()?;
-    let finished = matches!(turn.state, TurnState::Completed | TurnState::Failed)
-        && member.status.chat_id.as_str() == member.thread_id;
+    let finished =
+        matches!(turn.state, TurnState::Completed | TurnState::Failed) && !member.subagent;
     finished.then_some(turn.terminal_at)?
 }
 
