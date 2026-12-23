@@ -140,11 +140,15 @@ impl NowPage {
         let before = std::mem::replace(&mut self.sig, sig);
         let Some(sig) = &self.sig else {
             self.picked = None;
+            self.take_selected(cx);
             if let Some(card) = self.front_card().cloned() {
                 card.update(cx, |card, _| card.hovered = false);
             }
             return;
         };
+        if sig.covered {
+            self.take_selected(cx);
+        }
         let uncovered = before.as_ref().is_none_or(|before| before.covered) && !sig.covered;
         let look_changed = before.as_ref().is_none_or(|before| before.look != sig.look);
         let rail_changed = before.is_none_or(|before| before.rail_revision != sig.rail_revision);

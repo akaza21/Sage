@@ -41,7 +41,7 @@ impl ThreadsPage {
         if self.peek.read(cx).is_typing(window, cx) {
             return false;
         }
-        if open && event.is_held && !matches!(key, "up" | "down") {
+        if open && event.is_held && key == "enter" {
             return true;
         }
         let in_list = self.list_focus.is_focused(window);
@@ -63,7 +63,7 @@ impl ThreadsPage {
             }
             ("up" | "down", _) if open => self.step_peek(key == "down", window, cx),
             _ => match key.parse::<usize>() {
-                Ok(number @ 1..=9) if open => {
+                Ok(number @ 1..=9) if open && !event.is_held => {
                     if self.state.read(cx).open_requests.numbers.counts() {
                         self.peek
                             .update(cx, |peek, cx| peek.choose(number - 1, true, cx));

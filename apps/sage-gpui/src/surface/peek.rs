@@ -16,7 +16,7 @@ use self::answers::Reading;
 pub(super) use self::panel::width_beside_page;
 use self::shown::Shown;
 use crate::requests::{RequestChoice, typed_answer};
-use crate::state::{HeldAnswer, WorkbenchState};
+use crate::state::{HeldAnswer, SurfacePage, WorkbenchState};
 
 const QUICK_STEP: Duration = Duration::from_millis(150);
 const FADE_OUT: Duration = Duration::from_millis(70);
@@ -310,7 +310,13 @@ impl Peek {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.read(cx).window_mode != WorkbenchWindowMode::Surface {
+        let state = self.state.read(cx);
+        let in_surface = state.window_mode == WorkbenchWindowMode::Surface;
+        let is_covered = state.overlay.is_some() || state.lightbox.is_some();
+        if !in_surface || state.surface_page != SurfacePage::Threads || is_covered {
+            self.take_selected(cx);
+        }
+        if !in_surface {
             return;
         }
         let Some(thread) = &self.thread else {

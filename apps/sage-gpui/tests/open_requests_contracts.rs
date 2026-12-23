@@ -1577,6 +1577,42 @@ fn a_number_only_selects_a_lasting_answer_on_now(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn typing_or_a_search_takes_a_selected_answer_back_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[LASTING]);
+    now.settle(400);
+    now.press("2");
+    now.settle(400);
+    now.click("now-reply");
+    now.press("a");
+    now.settle(400);
+    assert!(!now.shows("confirm-with-enter"));
+
+    now.click("surface-page-now");
+    now.settle(400);
+    now.press("2");
+    now.settle(400);
+    assert!(now.shows("confirm-with-enter"));
+    now.press(label("cmd-k", "ctrl-k"));
+    now.settle(400);
+    assert!(!now.shows("confirm-with-enter"), "a search covers Now");
+}
+
+#[gpui::test]
+fn a_search_takes_a_selected_answer_back_in_peek(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, LASTING);
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.press("2");
+    bench.play(SETTLED);
+    assert!(bench.shows("confirm-with-enter"));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(SETTLED);
+    assert!(!bench.shows("confirm-with-enter"), "a search covers Peek");
+}
+
+#[gpui::test]
 fn a_number_only_selects_a_lasting_answer_in_the_notch_and_peek(cx: &mut TestAppContext) {
     for open in [label("cmd-i", "ctrl-i"), "home space"] {
         let mut bench = open_notch(cx, SurfacePage::Threads);

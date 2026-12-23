@@ -45,6 +45,12 @@ impl NowPage {
         }
     }
 
+    pub(super) fn take_selected(&self, cx: &mut Context<Self>) -> Option<usize> {
+        self.front_card()?
+            .clone()
+            .update(cx, InboxCard::take_selected)
+    }
+
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -55,14 +61,15 @@ impl NowPage {
         let mut contexts = window.context_stack().into_iter();
         let writing = contexts.any(|context| context.contains("Input"));
         let modified = key.modifiers.modified();
+        let number = number(key).filter(|_| !modified);
+        let held = event.is_held || (number.is_some() && self.number_down == number);
+        let selected = (!held).then(|| self.take_selected(cx)).flatten();
         if writing {
             return;
         }
         if !modified && matches!(key.key.as_str(), "tab" | "escape") {
             self.set_numbers(true, cx);
         }
-        let number = number(key).filter(|_| !modified);
-        let held = event.is_held || (number.is_some() && self.number_down == number);
         self.number_down = number.or(self.number_down);
         if held {
             return;
@@ -70,7 +77,6 @@ impl NowPage {
         let Some(card) = self.front_card().cloned() else {
             return;
         };
-        let selected = card.update(cx, InboxCard::take_selected);
         let composing = self.composer.read(cx).contains_focus(window, cx);
         let covered = self.sig.as_ref().is_none_or(|sig| sig.covered);
         if composing || covered || self.numbers_off || self.model.error.is_some() {
