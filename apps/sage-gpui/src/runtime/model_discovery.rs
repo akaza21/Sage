@@ -87,6 +87,9 @@ pub(super) fn resolve_launch_effort_choice(
         );
         return Ok(None);
     };
+    if model.effort_levels.is_none() {
+        return Ok(None);
+    }
     let choice = admitted
         .launch_effort_choice(&model, effort)
         .ok_or_else(|| {

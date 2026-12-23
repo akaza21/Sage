@@ -3594,6 +3594,13 @@ fn a_chat_started_without_a_model_shows_and_keeps_the_one_the_agent_runs(cx: &mu
         rt.send_prompt_async(request, Box::new(|| ()));
         codex.wait_turn_complete(&rt, &project, &chat, turns);
         show(cx);
+        let side = rt.create_chat(&project).unwrap();
+        let without_levels = SendPromptRequest {
+            model_id: Some("gpt-own".into()),
+            ..codex_prompt(&project, &side, Some("off"), "aside")
+        };
+        rt.send_prompt_async(without_levels, Box::new(|| ()));
+        codex.wait_turn_complete(&rt, &project, &side, 1);
     }
     let own = Some("gpt-own".to_owned());
     assert_eq!(shown, [None, own.clone(), own.clone(), own]);

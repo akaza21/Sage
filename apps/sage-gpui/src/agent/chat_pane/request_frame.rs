@@ -48,6 +48,7 @@ impl RequestFrame<'_> {
             .role(Role::Group)
             .aria_label(question.clone())
             .min_h_0()
+            .overflow_y_scroll()
             .p(px(14.0))
             .gap(px(10.0))
             .rounded(px(12.0))
