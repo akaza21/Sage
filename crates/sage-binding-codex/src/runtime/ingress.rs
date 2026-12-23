@@ -131,11 +131,24 @@ impl CodexRuntime {
                 && value.get("method").is_none()
             {
                 let released = value.get("result").is_some() && value.get("error").is_none();
-                let background = self
+                let release = self
                     .inner
                     .complete_fork_release(pending, released)
                     .map_err(map_adapter)?;
-                if !background {
+                if release.archived {
+                    let id = self.next_id()?;
+                    let request = self
+                        .inner
+                        .unarchive_fork(id, release.background)
+                        .map_err(map_adapter)?;
+                    let unarchive = AdapterEgress::new(
+                        OutboundFrame::new(request.bytes)
+                            .map_err(|_| AdapterRuntimeError::Frame)?,
+                        EgressToken::native_rpc_continuation(id),
+                    );
+                    return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![unarchive]);
+                }
+                if !release.background {
                     self.native_rpc_reply = Some(if released {
                         sage_acp_core::NativeRpcReply::Released
                     } else {

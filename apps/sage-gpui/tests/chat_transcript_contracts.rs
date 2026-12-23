@@ -2541,7 +2541,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         turn_has_target: true,
         next_turn_has_target: true,
         turn_in_current_session: true,
-        turn_is_terminal: true,
+        turn_state: TurnState::Completed,
         turn_is_latest: true,
         turn_has_file_changes: true,
         session_is_hot: true,
@@ -2637,6 +2637,11 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         !missing_parent.can_fork && missing_parent.fork_disabled_reason.is_some(),
         "P2-3: Fork must be disabled with a reason when the parent chat was deleted"
     );
+    let cut_off = resolve_turn_message_actions(TurnActionInput {
+        turn_state: TurnState::Cancelled,
+        ..base_in
+    });
+    assert!(!cut_off.can_fork && cut_off.fork_disabled_reason.unwrap().contains("cut off"));
     let missing_harness = resolve_turn_message_actions(TurnActionInput {
         harness_available: false,
         ..base_in
@@ -3049,6 +3054,13 @@ const logPath = path.join(root, 'rpc.jsonl');
 const modePath = path.join(root, 'mode.txt');
 const seqPath = path.join(root, 'seq.txt');
 const effortPath = path.join(root, 'effort.txt');
+const writerPath = (thread) => path.join(root, `${{thread}}.writer`);
+const heldElsewhere = (thread) => {{
+  if (!fs.existsSync(writerPath(thread))) return false;
+  const writer = fs.readFileSync(writerPath(thread), 'utf8');
+  if (writer === 'archived') return true;
+  try {{ return Number(writer) !== process.pid && process.kill(Number(writer), 0); }} catch {{ return false; }}
+}};
 const nextSeq = () => {{
   const n = Number(fs.readFileSync(seqPath, 'utf8').trim() || '0') + 1;
   fs.writeFileSync(seqPath, String(n));
@@ -3081,10 +3093,19 @@ rl.on('line', (line) => {{
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: 'gpt-5.4' }} }});
   }} else if (msg.method === 'thread/fork') {{
     const n = nextSeq();
+    fs.writeFileSync(writerPath(`thr-fork-${{n}}`), String(process.pid));
     send({{ id: msg.id, result: {{ thread: {{ id: `thr-fork-${{n}}`, forkedFromId: msg.params?.threadId ?? 'thr-parent' }}, model: 'gpt-5.4' }} }});
+  }} else if (msg.method === 'thread/archive') {{
+    fs.writeFileSync(writerPath(msg.params.threadId), 'archived');
+    send({{ id: msg.id, result: {{}} }});
+  }} else if (msg.method === 'thread/unarchive') {{
+    fs.rmSync(writerPath(msg.params.threadId));
+    send({{ id: msg.id, result: {{ thread: {{ id: msg.params.threadId }} }} }});
   }} else if (msg.method === 'thread/resume') {{
     const tid = msg.params?.threadId ?? '';
-    if (mode === 'not_found' && tid === 'thr-fork-2') {{
+    if (heldElsewhere(tid)) {{
+      send({{ id: msg.id, error: {{ code: -32600, message: `thread ${{tid}} already has an active writer` }} }});
+    }} else if (mode === 'not_found' && tid === 'thr-fork-2') {{
       send({{ id: msg.id, error: {{ code: -32600, message: 'no rollout found for thread' }} }});
     }} else if (mode === 'damaged') {{
       send({{ id: msg.id, error: {{ code: -32603, message: 'failed to read the thread history' }} }});
@@ -3096,7 +3117,8 @@ rl.on('line', (line) => {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
       const reasoningEffort = fs.existsSync(effortPath) ? fs.readFileSync(effortPath, 'utf8') : null;
-      send({{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }});
+      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }};
+      setTimeout(() => send(reply), mode === 'slow_resume' ? 700 : 0);
     }}
   }} else if (msg.method === 'turn/start') {{
     if (msg.params?.effort) fs.writeFileSync(effortPath, msg.params.effort);
@@ -3598,7 +3620,7 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
     let repo = codex.base.join("repo");
     let mode_file = codex.mode_file();
     // Phase 1: send turn on parent, fork child1 and child2, then drop runtime (full restart).
-    let (proj_id, child1_id, child2_id) = {
+    let (proj_id, child1_id, child2_id, left_archived) = {
         let rt = codex.open_runtime();
         let _shutdown = ShutdownRuntime(rt.clone());
         let proj = rt.create_project(&repo).unwrap().project.unwrap();
@@ -3612,7 +3634,40 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
         let c2 = rt
             .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
             .expect("fork child2");
-        (proj.id, c1, c2)
+        let left_archived = rt
+            .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
+            .unwrap();
+        let used_at_once = rt
+            .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
+            .unwrap();
+        for (chat, turns) in [(&used_at_once, 2), (&parent_id, 2)] {
+            rt.send_prompt_async(codex_prompt(&proj.id, chat, None, "right after the fork"));
+            codex.wait_turn_complete(&rt, &proj.id, chat, turns);
+        }
+        codex.stop_agent(&rt, &proj.id, &parent_id);
+        std::fs::write(&mode_file, "slow_resume").unwrap();
+        let page = rt.load_chat_page(&proj.id, &parent_id).unwrap();
+        let latest = page
+            .turns
+            .as_slice()
+            .iter()
+            .max_by_key(|turn| turn.ordinal)
+            .unwrap();
+        let latest = latest.id.as_str();
+        let resumes = codex.count_rpc("thread/resume");
+        std::thread::scope(|scope| {
+            let fork = scope.spawn(|| rt.fork_chat_from_turn(&proj.id, &parent_id, latest));
+            while codex.count_rpc("thread/resume") == resumes {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            rt.send_prompt_async(codex_prompt(&proj.id, &parent_id, None, "during the fork"));
+            fork.join()
+                .unwrap()
+                .expect("the fork outlives a new message");
+        });
+        codex.wait_turn_complete(&rt, &proj.id, &parent_id, 3);
+        std::fs::write(&mode_file, "ok").unwrap();
+        (proj.id, c1, c2, left_archived)
     };
 
     // Phase 2: restart runtime with -32600 no-rollout on child1 -> re-forks ONCE and succeeds.
@@ -3621,6 +3676,11 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
     {
         let rt = codex.open_runtime();
         let _shutdown = ShutdownRuntime(rt.clone());
+        let session = current_session(&rt, &proj_id, &child1_id).id;
+        assert_eq!(
+            rt.settings().chat_access(session.as_str()).unwrap(),
+            Some(M::WorkspaceWrite)
+        );
         rt.send_prompt_async(codex_prompt(&proj_id, &child1_id, None, "after restart"));
         let c1_page = codex.wait_turn_complete(&rt, &proj_id, &child1_id, 2);
         assert_eq!(
@@ -3633,6 +3693,9 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
             2,
             "P3-1: in-place v41 rebind adds 0 extra session rows on child1 (parent + 1 child)"
         );
+        std::fs::write(codex.base.join("thr-fork-4.writer"), "archived").unwrap();
+        rt.send_prompt_async(codex_prompt(&proj_id, &left_archived, None, "unarchived"));
+        codex.wait_turn_complete(&rt, &proj_id, &left_archived, 2);
     }
 
     // Phase 3: restart runtime with -32000 sign-in required on child2 -> surfaces sign-in error, ZERO re-fork.

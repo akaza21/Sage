@@ -267,7 +267,7 @@ pub(super) fn render_chronological_turn_rows(
         pane,
     );
     let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| -> TurnRenderCtx<'_> {
-        let (vm, proj, _) = chrono_turns[idx];
+        let (_, proj, _) = chrono_turns[idx];
         let h = turn_harnesses[idx];
         let sess = args
             .chat
@@ -307,7 +307,7 @@ pub(super) fn render_chronological_turn_rows(
                 super::turn_actions::resolve_turn_message_actions(
                     super::turn_actions::TurnActionInput {
                         rewind: s.capabilities.rewind,
-                        turn_is_terminal: vm.terminal,
+                        turn_state: proj.state,
                         turn_is_latest: (is_latest && in_current_session && !has_unloaded_newer)
                             || (!in_current_session
                                 && !next_turn_has_target[idx]
