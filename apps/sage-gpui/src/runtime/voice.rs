@@ -409,8 +409,10 @@ impl super::BackendRuntime {
             .inner
             .tokio
             .block_on(async { tokio::time::timeout(DATABASE_CLOSE_LIMIT, closing).await });
-        if let Ok(Ok(Err(error))) = closed {
-            tracing::warn!(%error, "could not close the database cleanly");
+        match closed {
+            Ok(Ok(Err(error))) => tracing::warn!(%error, "could not close the database cleanly"),
+            Err(_) => tracing::warn!("the database was still busy, the next start cleans it up"),
+            _ => {}
         }
     }
 }

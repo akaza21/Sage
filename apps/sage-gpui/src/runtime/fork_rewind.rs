@@ -220,7 +220,7 @@ impl BackendRuntime {
             .fork_native_session(&source)
             .map_err(bad_req)?;
         let created = {
-            let _layout = self.lock_layout();
+            let _saving = self.lock_layout();
             let database = &self.inner.database;
             database
                 .project_layout(project_id)
