@@ -178,7 +178,7 @@ pub(super) fn retry_turn_button(
             if use_rewind {
                 s.rewind_chat_to_turn(cid, sid, tid, false, Some(text), cx);
             } else {
-                let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
+                s.retry_sent_prompt(cid, text, cx);
             }
         });
     })

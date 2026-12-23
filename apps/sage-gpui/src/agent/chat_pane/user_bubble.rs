@@ -287,6 +287,7 @@ pub(super) fn render_pending_followup_bubble(
     let image_count = queued.images.len();
 
     v_flex()
+        .debug_selector(move || format!("queued-prompt-{qid}"))
         .w_full()
         .items_end()
         .gap(px(4.0))

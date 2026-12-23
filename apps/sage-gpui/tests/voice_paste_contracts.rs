@@ -473,6 +473,56 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_first_turn(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("failed-retry-profile");
+    let repo = temp_dir("failed-retry-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let (_, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+
+    state.update(vcx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.select_chat(chat.clone(), cx);
+        s.chat_pages
+            .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
+        s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        assert_eq!(
+            s.pending_send_turns[&chat].display_text,
+            "Fix this\n\nComment on main.rs"
+        );
+        s.handle_backend_event(
+            BackendEvent::SendFailed {
+                chat_id: chat.clone(),
+                prompt: "Fix this\n\nComment on main.rs".into(),
+                error: "Send failed: offline".into(),
+            },
+            cx,
+        );
+        assert!(!s.restored_drafts.contains_key(&chat));
+        assert!(s.queue_prompt(&chat, "Next".into(), cx));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let queued = state.read_with(vcx, |s, _| s.queued_prompts_for(&chat)[0].id);
+    assert!(
+        vcx.debug_bounds(Box::leak(
+            format!("queued-prompt-{queued}").into_boxed_str()
+        ))
+        .is_some()
+    );
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
 fn a_queued_message_waits_after_an_uncertain_delivery(cx: &mut TestAppContext) {
     let profile = temp_dir("uncertain-queue-profile");
     let repo = temp_dir("uncertain-queue-repo");

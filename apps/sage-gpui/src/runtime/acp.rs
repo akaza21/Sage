@@ -129,11 +129,7 @@ impl BackendRuntime {
             })?;
         let mut admitted = Some(admitted);
 
-        let mut page = self
-            .inner
-            .acp
-            .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
-            .map_err(invalid)?;
+        let mut page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
 
         let current_session = page
             .current_session_id

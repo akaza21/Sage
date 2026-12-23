@@ -76,6 +76,11 @@ impl AcpService {
         Ok(owner)
     }
 
+    pub fn recover_failed_session(&self, owner: &RuntimeOwner) -> bool {
+        self.lane_for(owner)
+            .is_some_and(|lane| lane.recover_failed_session(owner))
+    }
+
     pub fn send_session_turn(
         &self,
         intent: HostPromptIntent,

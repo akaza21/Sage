@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Instant};
 
-use crate::service::{CodexSessionError, live_lanes::Lane};
+use crate::service::{CodexSessionError, live_lanes::Lane, runtime_slot::RuntimeSlotError};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostError, RuntimeHost};
 
@@ -23,7 +23,18 @@ impl Lane<'_> {
         self.recover_failed_runtime();
     }
 
-    pub(super) fn recover_failed_runtime(&self) {
+    pub(crate) fn recover_failed_session(&self, owner: &RuntimeOwner) -> bool {
+        let failed = matches!(
+            self.runtime.for_owner(owner),
+            Err(RuntimeSlotError::Recovery)
+        );
+        if failed {
+            self.recover_failed_runtime();
+        }
+        failed
+    }
+
+    fn recover_failed_runtime(&self) {
         sage_core::blocking::in_place(|| {
             let _ = self.shutdown_codex_recovery(close_deadline());
         });

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use crate::service::{CodexSessionError, live_lanes::Lane, runtime_slot::RuntimeSlotError};
+use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::{
@@ -25,9 +25,7 @@ impl Lane<'_> {
             .runtime
             .for_owner(&owner)
             .inspect_err(|error| {
-                if *error == RuntimeSlotError::Recovery {
-                    self.recover_failed_runtime();
-                }
+                self.recover_failed_session(&owner);
                 sage_acp_runtime::log_prompt_failed(
                     "service.runtime_owner",
                     started,
