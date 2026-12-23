@@ -1119,3 +1119,18 @@ fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui::test]
+fn the_ask_button_keeps_its_text_beside_a_chat(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_shared_host();
+    let (_dir, _rt, _state, mut vcx, _bp) = mount_browser_tab(cx, "sage-ask-text", 61);
+    for (width, shows_text) in [(461.0, true), (400.0, false)] {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
+        pump_frame(&mut vcx);
+        pump_frame(&mut vcx);
+        let ask = vcx.debug_bounds("browser-comment-toggle").unwrap();
+        let menu = vcx.debug_bounds("browser-menu-trigger").unwrap();
+        assert_eq!(ask.size.width > gpui::px(60.0), shows_text, "{ask:?}");
+        assert!(menu.right() <= gpui::px(width), "{menu:?}");
+    }
+}

@@ -209,10 +209,12 @@ impl BackendRuntime {
         &self,
         project_id: &str,
         chat_id: &str,
+        binding: &str,
     ) -> Option<SessionAccessMode> {
         saved_access(&self.inner, project_id, chat_id)
             .ok()
             .flatten()
+            .map(|saved| sage_acp_core::usable_saved_mode(binding, saved))
     }
 
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.

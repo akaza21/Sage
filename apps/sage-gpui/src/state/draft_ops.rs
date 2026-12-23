@@ -192,25 +192,26 @@ impl WorkbenchState {
     }
 
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {
-        let mut best: Option<(i64, String, String)> = None;
+        let mut best: Option<((bool, i64), String, String)> = None;
         for proj in &self.unscoped_chats {
             for chat in &proj.rail_chats {
                 if self.done_chat_ids.contains(&chat.id)
                     || !is_reusable_empty_rail_draft(chat)
                     || self.pending_sends.contains_key(&chat.id)
                     || self.pending_send_turns.contains_key(&chat.id)
-                    || self.chat_pages.get(&chat.id).is_some_and(|l| {
-                        !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
-                    })
-                    || self
-                        .composer_drafts
-                        .get(&chat.id)
-                        .is_some_and(|d| !d.trim().is_empty())
                     || self.belongs_to_a_thread(&proj.id, &chat.id)
                 {
                     continue;
                 }
-                let score = chat.updated_at.unwrap_or(0);
+                if self.chat_pages.get(&chat.id).is_some_and(|l| {
+                    !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
+                }) {
+                    continue;
+                }
+                let score = (
+                    self.holds_unsent_content(&chat.id),
+                    chat.updated_at.unwrap_or(0),
+                );
                 if best.as_ref().is_none_or(|(s, _, _)| score >= *s) {
                     best = Some((score, proj.id.clone(), chat.id.clone()));
                 }
@@ -220,7 +221,7 @@ impl WorkbenchState {
     }
 
     /// Creates a projectless-by-default `New chat` (switching to Agent mode, reusing
-    /// any existing untouched empty private draft, and honoring Settings Default Agent).
+    /// the unstarted private chat, first one with unsent text, and honoring Settings Default Agent).
     pub fn create_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         self.record_one_nav_step(|s| {
             s.open_projectless_new_chat(cx);
@@ -229,32 +230,45 @@ impl WorkbenchState {
     }
 
     fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
-        if self.is_active_project_private()
-            && let Some(pid) = self
-                .active_project
-                .as_ref()
-                .map(|project| project.id.clone())
-            && let Some(cid) = self.active_chat_id.clone()
-            && self.is_unstarted_draft_chat(&cid)
-            && !self.belongs_to_a_thread(&pid, &cid)
-        {
+        let open_blank_chat = self
+            .active_chat_id
+            .clone()
+            .filter(|cid| self.is_unstarted_draft_chat(cid))
+            .filter(|cid| {
+                self.active_project.as_ref().is_some_and(|project| {
+                    self.is_active_project_private() && !self.belongs_to_a_thread(&project.id, cid)
+                })
+            });
+        let reusable = match open_blank_chat {
+            Some(cid) => Some((None, cid)),
+            None => self
+                .find_reusable_empty_private_draft()
+                .map(|(pid, cid)| (Some(pid), cid)),
+        };
+        if let Some((pid_to_open, cid)) = reusable {
             self.subagent_stack.clear();
             self.return_thread = None;
-            self.apply_new_chat_defaults_to_chat(&cid, cx);
+            let has_content = self.holds_unsent_content(&cid);
+            self.seed_chat_selection_from_page(&cid);
+            let own_choice =
+                self.chat_selections.get(&cid).cloned().filter(|sel| {
+                    has_content || (pid_to_open.is_none() && sel.access_mode.is_some())
+                });
+            if let Some(pid) = pid_to_open {
+                self.select_chat_in_project(&pid, cid.clone(), cx);
+            }
+            if !has_content {
+                self.move_unsent_content_to(&cid);
+            }
+            match own_choice {
+                Some(sel) => self.insert_chat_selection(cid, sel),
+                None => self.apply_new_chat_defaults_to_chat(&cid, cx),
+            }
             self.request_composer_focus();
             cx.notify();
             return;
         }
-        if let Some((pid, cid)) = self.find_reusable_empty_private_draft() {
-            self.subagent_stack.clear();
-            self.return_thread = None;
-            self.select_chat_in_project(&pid, cid.clone(), cx);
-            self.apply_new_chat_defaults_to_chat(&cid, cx);
-            self.request_composer_focus();
-            cx.notify();
-            return;
-        }
-        let from_draft = self.active_chat_id.is_none();
+        let from_draft = self.active_chat_id.is_none() || self.holds_unsent_content(DRAFT_CHAT_KEY);
         match self.runtime.create_private_chat() {
             Ok(chat_id) => {
                 self.subagent_stack.clear();
@@ -262,13 +276,10 @@ impl WorkbenchState {
                 let created = self.finish_created_chat(from_draft, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
-                cx.notify();
             }
-            Err(err) => {
-                self.push_toast(format!("New chat failed: {err}"), true);
-                cx.notify();
-            }
+            Err(err) => self.push_toast(format!("New chat failed: {err}"), true),
         }
+        cx.notify();
     }
 
     /// Attaches an unstarted draft chat to `target_project_id`, ALWAYS keeping the draft active
@@ -425,7 +436,6 @@ impl WorkbenchState {
             self.purge_chat_ephemeral_state(old_cid, cx);
             self.reload_bootstrap_selecting(Some(new_cid));
         }
-        self.composer_drafts.remove(DRAFT_CHAT_KEY);
         self.refresh_repo_state(target_project_id, RefreshReason::ProjectActivated);
         cx.notify();
     }

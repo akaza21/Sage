@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, Sizable as _, v_flex};
+use gpui_component::{IconName, Sizable as _, VirtualListScrollHandle, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ListedThread;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -30,6 +31,29 @@ pub(super) const MENU_EDGE: f32 = 12.0;
 pub(crate) const THREAD_MENU_SIZE: (f32, f32) = (MENU_W, 9.0 * MENU_ROW_H + MENU_EDGE);
 const PROJECTS_H: f32 = 7.0 * MENU_ROW_H;
 const MAX_PROJECTS: usize = 64;
+
+pub(super) fn asks_for_menu(event: &KeyDownEvent) -> bool {
+    let pressed = &event.keystroke;
+    pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)
+}
+
+pub(super) fn anchor_under_row(
+    scroll: &VirtualListScrollHandle,
+    bottom: Pixels,
+    height: Pixels,
+) -> PopoverAnchor {
+    let view = scroll.bounds();
+    anchor_in_view(view, view.top() + scroll.offset().y + bottom, height)
+}
+
+pub(super) fn anchor_in_view(
+    view: Bounds<Pixels>,
+    bottom: Pixels,
+    height: Pixels,
+) -> PopoverAnchor {
+    let y = bottom.max(view.top() + height).min(view.bottom());
+    PopoverAnchor::Cursor(f32::from(view.center().x), f32::from(y))
+}
 
 pub(crate) struct PageMenu<'a, V> {
     pub(crate) id: String,
@@ -69,10 +93,12 @@ impl<V: 'static> PageMenu<'_, V> {
             div().absolute().left(px(placed.left)).top(px(placed.top)),
             content
                 .track_focus(self.focus)
+                .tab_group()
                 .on_key_down(move |event, window, cx| {
                     let before = window.focused(cx);
                     match event.keystroke.key.as_str() {
                         "down" => window.focus_next(cx),
+                        "up" if menu.is_focused(window) => focus_last_row(&menu, window, cx),
                         "up" => window.focus_prev(cx),
                         _ => return,
                     }
@@ -85,6 +111,22 @@ impl<V: 'static> PageMenu<'_, V> {
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
             cx,
         ))
+    }
+}
+
+fn focus_last_row(menu: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus_next(cx);
+    let first = window.focused(cx);
+    let mut last = first.clone();
+    while menu.contains_focused(window, cx) {
+        last = window.focused(cx);
+        window.focus_next(cx);
+        if window.focused(cx) == first {
+            break;
+        }
+    }
+    if let Some(last) = last {
+        window.focus(&last, cx);
     }
 }
 
