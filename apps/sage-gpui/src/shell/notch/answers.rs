@@ -30,7 +30,11 @@ impl Notch {
         self.show(Mode::Rest, None, window, cx);
     }
 
-    pub(super) fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn give_focus_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = self.return_focus.take();
         if self.focus.contains_focused(window, cx)
             && let Some(target) = target.or_else(|| self.state.read(cx).root_focus_handle.clone())
@@ -46,6 +50,7 @@ impl Notch {
         match self.layer.mode {
             Mode::Open => self.close(window, cx),
             Mode::Arrived => self.show_details(window, cx),
+            Mode::Search => {}
             Mode::Rest | Mode::Answered => {
                 let first = self.waiting.first().map(|(request, _)| request.clone());
                 self.open(first, window, cx);

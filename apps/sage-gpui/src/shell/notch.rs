@@ -3,6 +3,7 @@ mod arrivals;
 mod arrived;
 mod content;
 mod opened;
+mod search;
 mod shape;
 
 use std::cell::Cell;
@@ -20,6 +21,7 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_acp_store::OpenRequest;
 
 use self::arrivals::Seen;
+use self::search::Search;
 pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
 use crate::popover::BoundsCell;
@@ -36,6 +38,7 @@ enum Mode {
     Rest,
     Arrived,
     Open,
+    Search,
     Answered,
 }
 
@@ -73,6 +76,7 @@ pub(crate) struct Notch {
     hovered: bool,
     overdue: bool,
     shrink_task: Option<Task<()>>,
+    search: Search,
     reply: Entity<InputState>,
     reply_error: Option<String>,
     kept_replies: HashMap<String, KeptReply>,
@@ -84,7 +88,7 @@ pub(crate) struct Notch {
     room: Option<NotchRoom>,
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Notch {
@@ -95,6 +99,7 @@ impl Notch {
         cx: &mut Context<Self>,
     ) -> Self {
         let reply = cx.new(|cx| InputState::new(window, cx));
+        let search = Search::new(window, cx);
         let subscriptions =
             [
                 cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
@@ -105,6 +110,15 @@ impl Notch {
                         _ => {}
                     }
                 }),
+                cx.subscribe_in(
+                    &search.input,
+                    window,
+                    |this, _, event: &InputEvent, _, cx| match event {
+                        InputEvent::PressEnter { .. } => this.jump(this.search.picked, cx),
+                        InputEvent::Change => this.find(cx),
+                        _ => {}
+                    },
+                ),
             ];
         let mut notch = Self {
             seen: Seen::default(),
@@ -127,6 +141,7 @@ impl Notch {
             hovered: false,
             overdue: false,
             shrink_task: None,
+            search,
             reply,
             reply_error: None,
             kept_replies: HashMap::new(),
@@ -162,7 +177,7 @@ impl Notch {
         let widest = if self.seen.is_editor { 600.0 } else { 632.0 };
         let target = match self.layer.mode {
             Mode::Rest => room.rest(self.count()),
-            Mode::Arrived | Mode::Open => room.grown(widest, height),
+            Mode::Arrived | Mode::Open | Mode::Search => room.grown(widest, height),
             Mode::Answered => room.grown(430.0, height),
         };
         if target != self.target {
@@ -207,7 +222,7 @@ impl Render for Notch {
             SpringPlayback::Completed
         };
         let palette: SagePalette = self.state.read(cx).palette();
-        let is_open = self.layer.mode == Mode::Open;
+        let mode = self.layer.mode;
         let mut layers = Vec::with_capacity(2);
         if let Some(leaving) = &self.leaving {
             layers.push(self.render_leaving(leaving, room, target.width, &palette, window, cx));
@@ -223,13 +238,19 @@ impl Render for Notch {
                 this.hovered = *hovered;
                 this.shrink_unless_hovered(window, cx);
             }))
-            .when(!is_open, |frame| {
+            .when(mode != Mode::Open, |frame| {
                 frame.on_mouse_down(MouseButton::Left, |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
             })
-            .when(is_open, |frame| {
+            .when(mode == Mode::Search, |frame| {
+                frame.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.end_search(cx);
+                }))
+            })
+            .when(mode == Mode::Open, |frame| {
                 frame
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::on_key_down))

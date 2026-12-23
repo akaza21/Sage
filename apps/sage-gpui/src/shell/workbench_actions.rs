@@ -327,6 +327,8 @@ impl WorkbenchView {
             window.focus(&self.focus_handle, cx);
         }
         if overlay_opened {
+            self.notch
+                .update(cx, |notch, cx| notch.give_focus_back(window, cx));
             self.saved_focus = window.focused(cx);
         }
         if find_closed && overlay.is_some() {

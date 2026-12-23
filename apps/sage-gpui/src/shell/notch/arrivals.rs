@@ -8,7 +8,7 @@ use sage_workbench_store::UiTheme;
 use super::{FADE_OUT, KeptReply, Layer, Mode, Notch};
 use crate::requests::RequestCard;
 use crate::shell::titlebar_parts::editor_command_center_label;
-use crate::state::{ANSWER_HOLD, SurfacePage, WorkbenchState};
+use crate::state::{ANSWER_HOLD, ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
 const ARRIVAL_STAYS: Duration = Duration::from_secs(8);
@@ -21,6 +21,7 @@ pub(super) struct Seen {
     pub(super) on_now: bool,
     pub(super) is_editor: bool,
     pub(super) covered: bool,
+    pub(super) searching: bool,
     rail_revision: u64,
     palette: Option<(UiTheme, DarkThemePreset)>,
     pub(super) search_label: String,
@@ -48,6 +49,7 @@ impl Seen {
             on_now: mode == WorkbenchWindowMode::Surface && state.surface_page == SurfacePage::Now,
             is_editor: mode == WorkbenchWindowMode::Editor,
             covered: state.overlay.is_some() || state.lightbox.is_some(),
+            searching: state.overlay == Some(ActiveOverlay::ChatSearch),
             rail_revision: state.rail_revision,
             palette: Some((state.theme, state.dark_preset)),
             search_label: if mode == WorkbenchWindowMode::Editor {
@@ -79,6 +81,9 @@ impl Notch {
         });
         let first = self.waiting.first().map(|(request, _)| request.clone());
         match self.layer.mode {
+            Mode::Search if self.seen.searching => {}
+            Mode::Search => self.show(Mode::Rest, None, window, cx),
+            _ if self.seen.searching => self.start_search(window, cx),
             Mode::Open if self.seen.covered => self.close(window, cx),
             Mode::Open if gone => {
                 self.return_typed_reply(window, cx);
@@ -195,7 +200,7 @@ impl Notch {
         (self.picked, self.pick_task, self.reply_error) = (None, None, None);
         self.shrink_after(
             match mode {
-                Mode::Rest | Mode::Open => None,
+                Mode::Rest | Mode::Open | Mode::Search => None,
                 Mode::Arrived => Some(ARRIVAL_STAYS),
                 Mode::Answered => Some(ANSWER_HOLD),
             },

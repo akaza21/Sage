@@ -265,17 +265,16 @@ impl WorkbenchState {
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
-        let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
             runtime,
             window_mode: layout.window_mode,
-            theme,
+            theme: appearance.theme,
             dark_preset,
             provider_usage,
             device_prefs,
             sidebar_enrichment,
             transcript_display,
-            disabled_harnesses,
+            disabled_harnesses: appearance.disabled_harnesses,
             done_tray_height,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,

@@ -20,7 +20,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `card` (inset panel) | `#1B1B1A` | `#FFFFFF` | Floating `10px`-rounded ChatPane, RightPane, Editor, Terminal, Settings cards (`border: 1px solid hairline`) |
 | `subcard` | `#201F1E` | `#F7F7F9` | `Files edited in this turn`, `Shell` output, `Queued messages` drawer, `New tab` tool tiles |
 | `composer` / `input` | `#232321` | `#FFFFFF` | `24px`-rounded Composer pill, inline rename input, Approval card, URL pill, inline diff comment |
-| `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, Search, Sidebar options, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
+| `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, Sidebar options, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
 | `submenu` | `#2D2D2B` | `#F4F4F6` | Nested menus (`Group By`, `Decorations`) |
 | `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), Undo toast |
 | `hairline` | `rgba(255,255,255,0.06)` | `rgba(17,17,20,0.08)` | Inset card border, subtle section dividers |
@@ -65,7 +65,8 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **At rest:** `28px` high, `4px` from the top, `280px` wide from `1200px`, `200px` below, icon and count only below `900px`. It moves left when the buttons on the right need the room. The text opens Search threads (`Ctrl+K`) in Surface and Agent and Quick Open (`Ctrl+P`) in Editor. The count opens the inbox.
   - **New request:** `632px` wide, with the question, the command, and the first and last answer. When the text does not fit, Show all replaces the answer that allows it. It never takes focus and shrinks after 8 seconds unless the pointer is on it. On Now it stays closed, and a chat on screen is not counted.
   - **Opened (`Ctrl+I`, the count, or Show details):** the full text, every answer (`1`–`9`), a reply box, Open in Agent, and up to three more requests. Escape or an outside click shrinks it and keeps the typed text. It stays closed behind a dialog. When its request ends by itself it shrinks, and typed text goes to the chat.
-  - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. A request ignores answers for its first 350 ms.
+  - **Search (`Ctrl+K`):** a `48px` field over recent threads or, once text is typed, threads whose title, project or messages match. Each row has status, title, project, harness mark and age, and a second line with the matching message. About six rows show, the rest scroll. `Up`/`Down` pick, `Enter` or a click opens the thread in Agent. Escape or an outside click closes it. A request that arrives meanwhile only raises the count. Back returns to the page, file or pair of chats it was opened from, and unsent text stays in its chat.
+  - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. If Sage closes first, the answer is sent and a typed instruction waits in the chat's text box. A request ignores answers for its first 350 ms.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
@@ -84,7 +85,6 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
     - On hover (`S02`): 5 quick icons (`Open to the side`, `Pin`, `Mark as done`, `Archive`, `···`) + floating `240px` hover card tooltip.
     - Context / `···` menu (`S03–S04`): `Open to the side`, `Pin chat`, `Mark as done`, `Move to project ›`, `Rename chat` (inline input + green check / ×, `S05`), `Mark unread`, separator, `Archive chat` (bottom Undo toast, `S06`).
     - **Bottom `Done` Footer (`S16–S17`):** Border-top collapsible `Done <count>` bar with green check-circle; expanded rows reveal `Reopen` button on hover.
-  - **Search Chats Modal (`S13`, `Ctrl+K`):** Centered `600px` `#262624` dialog with `Quick actions` (`New chat`, `New project`), highlighted `Chats` matches, and bottom `All | Actions | Chats` + `All folders ▾` scope bar.
 
 ### C. Chat & Composer (`C01–C18`, `ChatPane.dc.html` + `App.dc.html`)
 - **44px Card Header:** When sidebar collapsed, shows `New chat` compose button; folder icon + chat title; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).

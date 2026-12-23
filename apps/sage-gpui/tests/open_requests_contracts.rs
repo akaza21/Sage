@@ -4,6 +4,8 @@ use std::time::Duration;
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -464,7 +466,7 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
 struct NotchBench<'a> {
     rt: BackendRuntime,
     project: String,
-    chats: [String; 2],
+    chats: [String; 3],
     state: Entity<WorkbenchState>,
     vcx: &'a mut VisualTestContext,
     dirs: [PathBuf; 2],
@@ -539,6 +541,18 @@ impl NotchBench<'_> {
             .read_with(self.vcx, |s, _| s.restored_drafts[chat].clone())
     }
 
+    fn search(&mut self, keys: &str) {
+        self.press(label("cmd-k", "ctrl-k"));
+        self.play(SETTLED);
+        self.press(keys);
+        self.play(SETTLED);
+    }
+
+    fn active_chat(&mut self) -> Option<String> {
+        self.state
+            .read_with(self.vcx, |s, _| s.active_chat_id.clone())
+    }
+
     fn held(&mut self) -> usize {
         self.state
             .read_with(self.vcx, |s, _| s.open_requests.held().len())
@@ -554,7 +568,11 @@ fn open_notch<'a>(cx: &'a mut TestAppContext, page: SurfacePage) -> NotchBench<'
     let dirs = [temp_dir("profile"), temp_dir("notch")];
     let rt = BackendRuntime::open_in(dirs[0].clone()).expect("open runtime");
     let project = rt.create_project(&dirs[1]).unwrap().project.unwrap().id;
-    let chats = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    let chats = ["Blue whale", "Red panda", "Red fox"].map(|title| {
+        let chat = rt.create_chat(&project).unwrap();
+        rt.rename_chat(&project, &chat, title).unwrap();
+        chat
+    });
     let state_rt = rt.clone();
     let state = cx.new(|cx| {
         let mut s = WorkbenchState::new(state_rt);
@@ -714,4 +732,97 @@ fn a_reply_put_aside_returns_to_the_chat_when_its_request_ends(cx: &mut TestAppC
     assert_eq!(bench.draft(0), "use");
     let toast = bench.state.read_with(bench.vcx, |s, _| s.toasts[0].clone());
     assert!(!toast.is_error, "nobody tried to send it");
+}
+
+#[gpui::test]
+fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let back = label("cmd-[", "alt-left");
+    let level = |bench: &mut NotchBench| bench.state.read_with(bench.vcx, |s, _| s.window_mode);
+    bench.search("r e d");
+    assert_eq!(bench.size().0, 632);
+    assert!(bench.vcx.debug_bounds("notch-found-1").is_some());
+    assert!(bench.vcx.debug_bounds("notch-found-2").is_none());
+    bench.press("space p down up enter");
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(level(&mut bench), WorkbenchWindowMode::Agent);
+    let [whale, panda, fox] = bench.chats.clone();
+    assert_eq!(bench.active_chat().as_ref(), Some(&panda));
+
+    bench.press("h i");
+    bench.search("w h a l e enter");
+    assert_eq!(bench.active_chat().as_ref(), Some(&whale));
+    bench.press(back);
+    bench.play(SETTLED);
+    assert_eq!(bench.active_chat().as_ref(), Some(&panda));
+    let draft = |s: &WorkbenchState, _: &_| s.composer_drafts[&panda].clone();
+    assert_eq!(bench.state.read_with(bench.vcx, draft), "hi");
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_chat_to_side(whale.clone(), cx);
+    });
+    bench.search("f o x enter");
+    assert_eq!(bench.active_chat(), Some(fox));
+    bench.press(back);
+    bench.play(SETTLED);
+    let split = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.split_chats.clone())
+        .expect("two chats");
+    let both = [split.primary_chat_id, split.secondary_chat_id];
+    assert_eq!(both, [panda, whale], "both chats are back");
+    bench.press(back);
+    bench.play(SETTLED);
+    assert_eq!(level(&mut bench), WorkbenchWindowMode::Surface);
+}
+
+#[gpui::test]
+fn back_from_a_thread_opens_the_file_the_search_started_from(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let tab = bench.state.update(bench.vcx, |s, cx| {
+        let root = s.active_project.as_ref().unwrap().roots[0].id.clone();
+        for path in ["a.rs", "b.rs"] {
+            let resource = ResourceRef {
+                root_id: root.clone(),
+                relative_path: path.into(),
+            };
+            s.open_file_in_editor(resource, cx);
+        }
+        let first = s.editor_tabs[0].id.clone();
+        s.active_editor_tab_id = Some(first.clone());
+        first
+    });
+    bench.search("p a n d a enter");
+    assert_eq!(bench.active_chat().as_ref(), Some(&bench.chats[1].clone()));
+    bench.press(label("cmd-[", "alt-left"));
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert_eq!(s.active_editor_tab_id, Some(tab));
+        assert_eq!(s.editor_tabs.len(), 2);
+    });
+}
+
+#[gpui::test]
+fn closing_the_search_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.search("r e d escape");
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+
+    bench.search("z z z");
+    assert!(bench.vcx.debug_bounds("notch-found-0").is_none());
+    bench.ask(1, QUESTION);
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());
+    let outside = gpui::point(px(700.0), px(800.0));
+    bench.vcx.simulate_click(outside, Modifiers::default());
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
 }

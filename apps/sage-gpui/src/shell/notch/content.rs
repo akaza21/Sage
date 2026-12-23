@@ -130,6 +130,7 @@ impl Notch {
         let request = layer.request.as_ref().map(|(_, card)| card);
         match (layer.mode, request) {
             (Mode::Rest, _) => vec![self.render_rest(room, palette, cx)],
+            (Mode::Search, _) => self.render_search(layer, width, palette, window, cx),
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),
