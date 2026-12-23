@@ -99,6 +99,7 @@ pub struct StandardAcpProfile {
     pub sandbox_arg: Option<&'static str>,
     pub add_dir_arg: Option<&'static str>,
     pub full_access_arg: Option<&'static str>,
+    pub always_allow_warning_key: Option<&'static str>,
     pub mode_governed_access: bool,
     pub accept_session_info_title: bool,
     pub capability_ceiling: StandardAcpCapabilityCeiling,
@@ -154,6 +155,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         sandbox_arg: None,
         add_dir_arg: None,
         full_access_arg: None,
+        always_allow_warning_key: None,
         mode_governed_access: false,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling {
@@ -189,6 +191,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         sandbox_arg: Some("--sandbox"),
         add_dir_arg: Some("--add-dir"),
         full_access_arg: Some("--dangerously-skip-permissions"),
+        always_allow_warning_key: Some("agy.security.warning"),
         mode_governed_access: true,
         accept_session_info_title: false,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,

@@ -12,7 +12,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::profile::StandardAcpProfile;
 use super::{AdapterEvent, TranslationError};
-use sage_acp_core::normalized_text;
+use sage_acp_core::{normalized_label_text, normalized_text};
 
 const PERMISSION_ENVELOPE_BYTES: usize = 512;
 
@@ -58,6 +58,28 @@ fn escaped_bytes(value: &str) -> Option<usize> {
         };
         total.checked_add(width)
     })
+}
+
+pub(super) fn always_allow_warning(
+    profile: &StandardAcpProfile,
+    params: &Map<String, Value>,
+) -> Option<SafeText<2048>> {
+    let key = profile.always_allow_warning_key?;
+    let warning = params
+        .get("options")?
+        .as_array()?
+        .iter()
+        .filter(|option| option["kind"] == "allow_always")
+        .find_map(|option| option.get("_meta")?.get(key))?;
+    let text = ["message", "title"]
+        .into_iter()
+        .filter_map(|field| warning.get(field)?.as_str())
+        .find(|text| !text.trim().is_empty())?;
+    normalized_label_text(
+        "alwaysAllowWarning",
+        &format!("If you allow similar actions: {text}"),
+    )
+    .ok()
 }
 
 pub(super) fn offered_option_kinds(
