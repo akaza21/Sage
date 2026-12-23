@@ -10,7 +10,7 @@ use gpui_component::h_flex;
 use gpui_component::input::InputState;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
-use sage_domain::project::{ProjectListItem, ProjectSummary, WorkspaceEntry};
+use sage_domain::project::{ProjectListItem, ProjectSummary};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_git::LocalBranchList;
 use sage_workbench_store::{DevicePreferences, PullRequestRecord};
@@ -198,7 +198,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub flyout_from_hover: bool,
     pub slash_commands: &'a [SlashCommandEntry],
     pub slash_scroll: &'a ScrollHandle,
-    pub mention_files: &'a [WorkspaceEntry],
+    pub mention_files: &'a [String],
     pub mention_loading: bool,
     pub inline_selected_idx: usize,
     pub usage: &'a ContextUsage,
@@ -254,7 +254,6 @@ pub(super) fn render_active_popover(
             &MentionPopoverProps {
                 query: extract_mention_query(ctx.draft).unwrap_or(""),
                 has_project: !ctx.is_projectless,
-                project: ctx.active_project,
                 files: ctx.mention_files,
                 loading: ctx.mention_loading,
                 selected_idx: ctx.inline_selected_idx,

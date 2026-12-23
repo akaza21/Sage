@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_core::NativeControl;
-use sage_domain::project::{ProjectSummary, WorkspaceEntry};
+use sage_core::error::AppResult;
 
 #[path = "slash_format.rs"]
 mod slash_format;
@@ -97,14 +97,12 @@ pub fn ranked_slash_entries<'a>(
     scored.into_iter().take(40).map(|(_, _, e)| e).collect()
 }
 
-pub(super) fn filtered_mention_files<'a>(
-    query: &str,
-    files: &'a [WorkspaceEntry],
-) -> Vec<&'a WorkspaceEntry> {
+pub(super) fn filtered_mention_files<'a>(query: &str, files: &'a [String]) -> Vec<&'a str> {
     let needle = query.trim().to_lowercase();
     files
         .iter()
-        .filter(|e| needle.is_empty() || e.resource.relative_path.to_lowercase().contains(&needle))
+        .map(String::as_str)
+        .filter(|path| needle.is_empty() || path.to_lowercase().contains(&needle))
         .take(8)
         .collect()
 }
@@ -273,8 +271,7 @@ fn render_slash_row(
 pub(super) struct MentionPopoverProps<'a> {
     pub query: &'a str,
     pub has_project: bool,
-    pub project: Option<&'a ProjectSummary>,
-    pub files: &'a [WorkspaceEntry],
+    pub files: &'a [String],
     pub loading: bool,
     pub selected_idx: usize,
     pub slot_tag: &'a str,
@@ -288,7 +285,6 @@ pub(super) fn render_mention_popover(
     let MentionPopoverProps {
         query,
         has_project,
-        project,
         files,
         loading,
         selected_idx,
@@ -323,16 +319,12 @@ pub(super) fn render_mention_popover(
     }
 
     let matches = filtered_mention_files(query, files);
-    let clamped_sel = if !matches.is_empty() {
-        selected_idx.min(matches.len() - 1)
-    } else {
-        0
-    };
+    let clamped_sel = selected_idx.min(matches.len().saturating_sub(1));
 
-    for (idx, entry) in matches.iter().enumerate() {
-        let path = mention_path(project, &entry.resource);
-        let dir = path.strip_suffix(entry.name.as_str()).unwrap_or_default();
-        let dir = dir.trim_end_matches(['/', ':']).to_owned();
+    for (idx, path) in matches.iter().enumerate() {
+        let path = (*path).to_owned();
+        let (dir, name) = path.rsplit_once(['/', ':']).unwrap_or(("", &path));
+        let (dir, name) = (dir.to_owned(), name.to_owned());
         let comp = composer.clone();
         let active = idx == clamped_sel;
         box_el = box_el.child(
@@ -358,7 +350,7 @@ pub(super) fn render_mention_popover(
                     div()
                         .text_size(px(12.5))
                         .text_color(palette.text_primary)
-                        .child(entry.name.clone()),
+                        .child(name),
                 )
                 .child(
                     div()
@@ -393,7 +385,7 @@ pub(super) fn spawn_mention_walk(
     mention_project_id: &mut Option<String>,
     mention_walked_project_id: &mut Option<String>,
     mention_loading: &mut bool,
-    mention_files: &mut Vec<WorkspaceEntry>,
+    mention_files: &mut Vec<String>,
     cx: &mut Context<ComposerView>,
 ) -> Option<Task<()>> {
     let (pid, rt) = {
@@ -415,12 +407,19 @@ pub(super) fn spawn_mention_walk(
     *mention_loading = true;
     let req_pid = pid.clone();
     Some(cx.spawn(async move |this, cx| {
-        let res = cx
+        let paths: AppResult<_> = cx
             .background_executor()
-            .spawn(async move { rt.list_workspace_files_bounded(&pid) })
+            .spawn(async move {
+                let project = rt.project_summary(&pid)?;
+                let (files, _) = rt.list_workspace_files_bounded(&pid)?;
+                let paths = files
+                    .iter()
+                    .map(|file| mention_path(Some(&project), &file.resource));
+                Ok(paths.collect())
+            })
             .await;
         let _ = this.update(cx, |v, cx| {
-            v.finish_mention_walk(&req_pid, res.ok().map(|(e, _)| e), cx);
+            v.finish_mention_walk(&req_pid, paths.ok(), cx);
         });
     }))
 }

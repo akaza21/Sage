@@ -1362,11 +1362,29 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     install_every_agent(&mut now);
     let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
     let folders = [temp_dir("chosen"), temp_dir("other")];
-    let [chosen, other] =
-        (folders.each_ref()).map(|dir| runtime.create_project(dir).unwrap().project.unwrap().id);
+    let file = "mentioned.rs";
+    for dir in &folders {
+        std::fs::write(dir.join(file), "").unwrap();
+    }
+    let create = |dir: &PathBuf| runtime.create_project(dir).unwrap().project.unwrap().id;
+    let chosen = create(&folders[0]);
+    let shared = runtime.add_project_root(&chosen, &folders[1]).unwrap();
+    let shared = format!("{}:{file}", shared.roots[1].name);
+    let other = create(&folders[1]);
     now.state.update(now.cx, |s, cx| {
+        s.reload_bootstrap();
+        assert_eq!(s.active_project.as_ref().unwrap().id, other);
         s.choose_new_thread_project(Some(&chosen), cx);
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    now.cx.simulate_input(&format!(" @{shared}"));
+    now.settle(0);
+    now.cx.simulate_keystrokes("tab");
+    now.settle(0);
+    now.state.update(now.cx, |s, cx| {
+        let mentioned = format!("an idea @{shared} ");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
     now.settle(1_500);

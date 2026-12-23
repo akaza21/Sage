@@ -3,7 +3,6 @@
 
 use gpui::{Context, Keystroke, Window};
 use sage_acp_core::NativeControl;
-use sage_domain::project::WorkspaceEntry;
 
 use super::dispatch::{
     extract_mention_at_cursor, resolve_composer_slash_commands, slash_scroll_child_index,
@@ -19,7 +18,6 @@ use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
-use crate::state::composer::mention_path;
 use crate::ui::toast;
 
 impl ComposerView {
@@ -238,9 +236,7 @@ impl ComposerView {
                     .unwrap_or("");
                 let picked = filtered_mention_files(q, &self.mention_files)
                     .get(self.inline_selected_idx)
-                    .map(|e| {
-                        mention_path(self.state.read(cx).active_project.as_ref(), &e.resource)
-                    });
+                    .map(ToString::to_string);
                 if let Some(path) = picked {
                     self.insert_mention_at_cursor(&path, win, cx);
                 } else {
@@ -367,11 +363,11 @@ impl ComposerView {
     pub(super) fn finish_mention_walk(
         &mut self,
         req_pid: &str,
-        entries: Option<Vec<WorkspaceEntry>>,
+        paths: Option<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
         if self.mention_project_id.as_deref() == Some(req_pid) {
-            if let Some(files) = entries {
+            if let Some(files) = paths {
                 self.mention_files = files;
             }
             self.mention_walked_project_id = Some(req_pid.to_owned());
