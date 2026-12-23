@@ -9,6 +9,7 @@ use sage_domain::harness::HarnessBrand;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_ui_model::{HarnessMark, SubagentUiState};
 
+use super::super::threads::filter::ThreadFilter;
 use crate::agent::{chat_brands, is_chat_unread, resolve_chat_brand};
 use crate::requests::RequestCard;
 use crate::shell::{clean_search_snippet_markdown, display_chat_title};
@@ -27,6 +28,7 @@ pub(super) struct ThreadRow {
     pub line: String,
     pub brand: Option<HarnessBrand>,
     pub status: Status,
+    pub unread: bool,
     pub at: Option<i64>,
     pub subagents: Vec<(String, String, Status)>,
 }
@@ -63,6 +65,25 @@ impl InboxItem {
         }
     }
 
+    pub(super) fn next_line(&self) -> String {
+        match self {
+            Self::Request { card, .. } if card.takes_reply && !card.context.is_empty() => {
+                let asked = clip_utf8(card.context.trim_start(), MAX_LINE_BYTES);
+                let asked = asked.lines().next().unwrap_or_default();
+                format!("{}: {asked}", card.question)
+            }
+            _ => self.headline(),
+        }
+    }
+
+    pub(super) const fn order(&self) -> InboxOrder {
+        match self {
+            Self::Request { .. } => InboxOrder::Request,
+            Self::Result(thread) if thread.unread => InboxOrder::New,
+            Self::Result(_) => InboxOrder::Seen,
+        }
+    }
+
     pub(super) fn mark(&self) -> Option<HarnessMark> {
         match self {
             Self::Request { card, .. } => Some(card.mark),
@@ -78,6 +99,13 @@ impl InboxItem {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum InboxOrder {
+    Request,
+    New,
+    Seen,
+}
+
 #[derive(Default, PartialEq)]
 pub(super) struct NowModel {
     pub ready: bool,
@@ -85,6 +113,7 @@ pub(super) struct NowModel {
     pub error: Option<String>,
     pub scope: String,
     pub device: String,
+    pub in_inbox: Option<usize>,
     pub inbox: Vec<InboxItem>,
     pub running: Vec<ThreadRow>,
     pub results: Vec<ThreadRow>,
@@ -101,6 +130,7 @@ impl NowModel {
                 _ => "All projects".to_owned(),
             },
             device: s.local_device_name().to_owned(),
+            in_inbox: threads_in_inbox(s),
             ..Self::default()
         };
         let brands = chat_brands(s);
@@ -128,6 +158,16 @@ impl NowModel {
                 continue;
             };
             let started = summary.and_then(|summary| summary.rail).is_some();
+            let unread = send_error.is_some()
+                || read_marks.is_some_and(|marks| {
+                    let read_through = marks.get(&chat.id).copied().unwrap_or_default();
+                    is_chat_unread(
+                        chat,
+                        summary.and_then(|summary| summary.rail),
+                        None,
+                        read_through,
+                    )
+                });
             let row = ThreadRow {
                 id: chat.id.clone(),
                 project_id: Some(project.id.clone()),
@@ -149,6 +189,7 @@ impl NowModel {
                 },
                 brand: resolve_chat_brand(chat, &brands, &s.harnesses),
                 status,
+                unread,
                 at: match status {
                     Status::Running => summary.and_then(|summary| summary.started_at),
                     _ => chat.finished_at.or(chat.updated_at),
@@ -167,30 +208,21 @@ impl NowModel {
                         .collect()
                 }),
             };
-            let unread = read_marks.is_some_and(|marks| {
-                let read_through = marks.get(&chat.id).copied().unwrap_or_default();
-                is_chat_unread(
-                    chat,
-                    summary.and_then(|summary| summary.rail),
-                    None,
-                    read_through,
-                )
-            });
+            let listed = started || error.is_some();
             match status {
                 Status::Running => model.running.push(row),
                 Status::NeedsInput if waits_to_start_subagent(summary) => {
                     model.inbox.push(InboxItem::Result(ThreadRow {
                         line: "Wants to start a subagent. Open it to answer.".to_owned(),
+                        unread: true,
                         ..row
                     }));
                 }
                 Status::NeedsInput => {}
-                Status::Review | Status::Failed if unread || send_error.is_some() => {
+                Status::Review | Status::Failed if listed || send_error.is_some() => {
                     model.inbox.push(InboxItem::Result(row));
                 }
-                _ if started || error.is_some() => {
-                    model.results.push(row);
-                }
+                _ if listed => model.results.push(row),
                 _ => {}
             }
         }
@@ -207,13 +239,16 @@ impl NowModel {
                 line: "Starting…".to_owned(),
                 brand: None,
                 status: Status::Running,
+                unread: false,
                 at: Some(pending.created_at_ms),
                 subagents: Vec::new(),
             });
         }
         model.running.sort_by_key(|row| Reverse(row.at));
         model.results.sort_by_key(|row| Reverse(row.at));
-        model.inbox.sort_by_key(|item| Reverse(item.at()));
+        model
+            .inbox
+            .sort_by_key(|item| (item.order(), Reverse(item.at())));
         let waiting = s.open_requests.waiting().filter_map(|request| {
             let card = RequestCard::new(s, request)?;
             let thread = ThreadRow {
@@ -224,6 +259,7 @@ impl NowModel {
                 line: String::new(),
                 brand: None,
                 status: Status::NeedsInput,
+                unread: true,
                 at: Some(request.item.created_at),
                 subagents: Vec::new(),
             };
@@ -261,6 +297,13 @@ impl NowModel {
             .filter(|thread| thread.at.is_some_and(|at| is_during(at, gone)))
             .count()
     }
+}
+
+fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
+    let threads = s.thread_list();
+    let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
+    let count = threads.rows().iter().filter(waiting).count();
+    threads.loaded().then_some(count)
 }
 
 pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {

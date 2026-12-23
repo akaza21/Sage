@@ -282,7 +282,7 @@ impl ThreadsPage {
             Grouping::Project => "Grouped by project",
         };
         let keys = self.board_move_hint().unwrap_or_default();
-        format!("{grouped} · Enter to open{keys}")
+        format!("{grouped} · Space to peek · Enter to open{keys}")
     }
 
     fn render_page_button(

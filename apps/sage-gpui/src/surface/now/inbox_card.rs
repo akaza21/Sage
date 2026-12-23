@@ -58,6 +58,7 @@ pub(super) struct InboxCard {
     handled: bool,
     pub(super) shows_numbers: bool,
     sending: Option<Task<()>>,
+    hovered: bool,
     _input_subs: Vec<Subscription>,
 }
 
@@ -180,6 +181,7 @@ impl InboxCard {
             handled: false,
             shows_numbers: true,
             sending: None,
+            hovered: false,
             _input_subs: input_subs,
         }
     }
@@ -221,6 +223,10 @@ impl InboxCard {
 
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn is_in_use(&self, window: &Window, cx: &App) -> bool {
+        self.hovered || self.has_focus(window, cx) || self.unsent_reply(cx).is_some()
     }
 
     pub(super) fn unsent_reply(&self, cx: &App) -> Option<(String, String)> {

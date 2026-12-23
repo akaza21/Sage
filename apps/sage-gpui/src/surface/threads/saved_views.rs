@@ -77,6 +77,11 @@ impl SavedViews {
 impl ThreadsPage {
     pub(super) fn toggle_saved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(OpenMenu::SavedViews, window, cx);
+        if self.menu.is_some() {
+            self.saved_views
+                .name
+                .update(cx, |name, cx| name.focus(window, cx));
+        }
         self.load_saved_views(window, cx);
     }
 
@@ -131,6 +136,7 @@ impl ThreadsPage {
             status: self.filter.label().to_owned(),
             project: self.project.to_saved(),
             query: self.search.read(cx).value().trim().to_owned(),
+            layout: self.board.layout().to_owned(),
         };
         self.change_saved_views(Change::Save(view), window, cx);
     }
@@ -147,6 +153,7 @@ impl ThreadsPage {
         self.close_menu(cx);
         self.filter = ThreadFilter::from_label(&view.status).unwrap_or_default();
         self.project = ProjectFilter::from_saved(view.project.as_deref());
+        self.board.show_layout(&view.layout);
         self.search
             .update(cx, |search, cx| search.set_value(view.query, window, cx));
         self.show_from_top(cx);

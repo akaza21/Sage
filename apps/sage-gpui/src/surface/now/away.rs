@@ -102,7 +102,7 @@ impl NowPage {
         let noun = if results == 1 { "result" } else { "results" };
         Some(format!(
             "Since you left · {} in your inbox · {results} new {noun}",
-            self.model.inbox.len()
+            self.model.in_inbox.unwrap_or(self.model.inbox.len())
         ))
     }
 

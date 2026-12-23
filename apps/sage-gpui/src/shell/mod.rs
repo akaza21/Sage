@@ -203,6 +203,7 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
+        let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
@@ -273,6 +274,7 @@ impl WorkbenchView {
                 activation_sub,
                 bounds_sub,
                 appearance_sub,
+                focus_sub,
                 state_sub,
                 quit_persist_sub,
             ],
@@ -301,11 +303,7 @@ impl Render for WorkbenchView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if !this.focus_handle.contains_focused(window, cx) {
-                        window.focus(&this.focus_handle, cx);
-                    }
-                }),
+                cx.listener(|this, _, window, cx| this.keep_keyboard(window, cx)),
             )
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);

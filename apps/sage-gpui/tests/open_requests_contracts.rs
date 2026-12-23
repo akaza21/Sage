@@ -1857,7 +1857,7 @@ fn turning_notices_off_keeps_the_notch_closed_but_counted(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn now_shows_results_and_the_summary_only_when_wanted(cx: &mut TestAppContext) {
+fn now_puts_requests_first_and_shows_results_only_when_wanted(cx: &mut TestAppContext) {
     let finished = now_millis() - 60_000;
     let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, [chat, ..]| {
         let ids = seed_turn(rt, project, chat, "completed", finished);
@@ -1869,6 +1869,23 @@ fn now_shows_results_and_the_summary_only_when_wanted(cx: &mut TestAppContext) {
         };
         rt.settings().mark_chat_read(&read, &[]).unwrap();
     });
+    bench.play(SETTLED);
+    let card = bench.vcx.debug_bounds("now-card").unwrap().origin;
+    for (chat, x, passes) in [(1, 9.0, false), (2, -9.0, true)] {
+        let pointer = card + gpui::point(px(x), px(9.0));
+        bench
+            .vcx
+            .simulate_mouse_move(pointer, None, Modifiers::default());
+        bench.ask(chat, QUESTION);
+        bench.play(SETTLED);
+        assert_eq!(bench.shows("now-dismiss"), passes, "only an unused card");
+        bench.end_first_request();
+        bench.play(SETTLED);
+    }
+    let chat = bench.chats[0].clone();
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.set_done(&chat, true, cx));
     bench.play(SETTLED);
     let shown = |bench: &mut NotchBench| {
         ["now-results-all", "now-since-you-left"].map(|part| bench.vcx.debug_bounds(part).is_some())
