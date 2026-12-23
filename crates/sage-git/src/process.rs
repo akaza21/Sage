@@ -150,7 +150,9 @@ pub fn fixture_git() -> std::process::Command {
 }
 
 const MAX_HOST_CONFIG_BYTES: usize = 1024 * 1024;
-const PATHNAME_COMMANDS: &[&str] = &["check-ignore"];
+/// `stash` removes the untracked files it saved through a `:/` pathspec of its
+/// own, which would match nothing.
+const WITHOUT_LITERAL_PATHSPECS: &[&str] = &["check-ignore", "stash"];
 
 fn configured_command(
     root: &Path,
@@ -165,7 +167,7 @@ fn configured_command(
     }
     if !args
         .first()
-        .is_some_and(|name| PATHNAME_COMMANDS.contains(name))
+        .is_some_and(|name| WITHOUT_LITERAL_PATHSPECS.contains(name))
     {
         command.arg("--literal-pathspecs");
     }
