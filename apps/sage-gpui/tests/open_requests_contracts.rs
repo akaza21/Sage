@@ -830,10 +830,11 @@ fn a_summary_changed_after_a_failed_send_is_the_one_sent(cx: &mut TestAppContext
 fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     install_every_agent(&mut now);
-    now.state.update(now.cx, |s, cx| {
-        let empty = only_chat(&s.runtime);
-        s.continue_in_surface(&empty, cx);
-    });
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let empty = only_chat(&rt);
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&empty, cx));
     now.settle(0);
     now.click("carried-retry");
     now.settle(0);
@@ -873,6 +874,55 @@ fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) 
         1,
         "the agent does not have it, so it is back once"
     );
+
+    let ids = seed_turn(&rt, &project, &empty, "completed", 10);
+    let answer = r#"{"kind":"text","payload":{"text":"All done"}}"#;
+    seed_item(&rt, &empty, &ids, "completed", answer, 11);
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&empty, cx));
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        let [summary] = s.context_chips_for(NEW_THREAD_KEY) else {
+            panic!("an answer without a request is carried");
+        };
+        assert!(summary.payload.ends_with("Last answer:\nAll done"));
+    });
+}
+
+#[gpui::test]
+fn an_access_choice_is_not_lost_when_many_chats_have_one(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let blank = only_chat(&rt);
+    let choose = |now: &mut NowBench, chat: &str, mode| {
+        now.state.update(now.cx, |s, cx| {
+            s.select_access_mode_for_chat(chat, Some(mode), cx);
+        });
+    };
+    choose(&mut now, NEW_THREAD_KEY, SessionAccessMode::Ask);
+    choose(&mut now, &blank, SessionAccessMode::Ask);
+    now.settle(0);
+    let unsent: Vec<_> = (0..20).map(|chat| format!("unsent {chat}")).collect();
+    for chat in &unsent {
+        now.state.update(now.cx, |s, _| {
+            s.composer_drafts.insert(chat.clone(), "Not sent".into());
+        });
+        choose(&mut now, chat, SessionAccessMode::Ask);
+    }
+    for other in 0..1_000 {
+        choose(&mut now, &format!("{other}"), SessionAccessMode::Auto);
+    }
+    now.state.update(now.cx, |s, cx| {
+        s.chat_selections.remove(&blank);
+        s.selected_access_mode = None;
+        s.select_chat(blank.clone(), cx);
+        let others = [NEW_THREAD_KEY.to_owned(), blank];
+        for chat in unsent.iter().chain(&others) {
+            let access = s.selection_for_chat(chat).access_mode;
+            assert_eq!(access, Some(SessionAccessMode::Ask), "{chat}");
+        }
+    });
 }
 
 #[gpui::test]

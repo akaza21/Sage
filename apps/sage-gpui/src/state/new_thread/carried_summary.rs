@@ -255,8 +255,8 @@ fn write_summary(
     if let Some(first) = &first {
         section("First request", first, MAX_PROMPT_BYTES);
     }
-    if latest.first() == first.as_ref() {
-        latest.drain(..1);
+    if first.is_some() && latest.first() == first.as_ref() {
+        latest.remove(0);
     }
     if !latest.is_empty() {
         section("Latest request", &latest.join("\n\n"), MAX_PROMPT_BYTES);
