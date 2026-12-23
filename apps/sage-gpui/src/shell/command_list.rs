@@ -1,5 +1,6 @@
 mod app;
 mod editor;
+mod editor_menu;
 
 use gpui::Action;
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -11,7 +12,10 @@ use crate::editor::CODE_EDITOR_KEY_CONTEXT as CODE;
 use crate::platform::{TargetPlatform, choose};
 
 pub(crate) fn all_commands() -> impl Iterator<Item = &'static Command> {
-    app::COMMANDS.iter().chain(editor::COMMANDS)
+    app::COMMANDS
+        .iter()
+        .chain(editor::COMMANDS)
+        .chain(editor_menu::COMMANDS)
 }
 
 const EVERYWHERE: &[WorkbenchWindowMode] = &[Surface, Agent, Editor];

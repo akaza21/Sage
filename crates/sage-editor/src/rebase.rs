@@ -27,7 +27,7 @@ pub fn rebase_buffer(
     let mut disk = read_disk_document_if_present(workspace, &resource.relative_path)?;
     let base = disk_version(disk.as_ref());
     if base.fingerprint != request.expected_disk.fingerprint {
-        if let Some(disk) = disk.take_if(|disk| disk.version.fingerprint == buffer_fingerprint) {
+        if let Some(disk) = disk.take_if(|disk| disk.holds(&buffer_fingerprint, request.encoding)) {
             if let Some(buffer) = &durable_buffer {
                 cleanup_recorded_temp(workspace, buffer)?;
                 store.delete_editor_buffer(workspace.project_id(), &resource)?;
@@ -68,7 +68,7 @@ pub fn rebase_buffer(
     if let Some(buffer) = &durable_buffer {
         cleanup_recorded_temp(workspace, buffer)?;
     }
-    if let Some(disk) = disk.filter(|disk| disk.version.fingerprint == buffer_fingerprint) {
+    if let Some(disk) = disk.filter(|disk| disk.holds(&buffer_fingerprint, request.encoding)) {
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
         return Ok(EditorSaveResult {
             outcome: "rebased".into(),
@@ -79,6 +79,7 @@ pub fn rebase_buffer(
         resource: resource.clone(),
         base,
         line_ending: request.line_ending,
+        encoding: request.encoding,
         content: request.content,
         revision: request.revision,
     };

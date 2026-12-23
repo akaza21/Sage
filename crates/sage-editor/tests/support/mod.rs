@@ -8,7 +8,7 @@ use sage_db::{
 use sage_domain::{
     editor::{
         BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
-        PersistedEditorBuffer, ReplaceRecord,
+        PersistedEditorBuffer, ReplaceRecord, TextEncoding,
     },
     resource::ResourceRef,
 };
@@ -66,7 +66,17 @@ impl Fixture {
     }
 
     pub(super) fn save(&self, path: &str) -> AppResult<EditorSaveResult> {
-        save_document(&self.store, &self.workspace, &self.resource(path))
+        let encoding = self.open(path)?.encoding;
+        self.save_with(path, encoding)
+    }
+
+    pub(super) fn save_with(
+        &self,
+        path: &str,
+        encoding: TextEncoding,
+    ) -> AppResult<EditorSaveResult> {
+        let resource = self.resource(path);
+        save_document(&self.store, &self.workspace, &resource, encoding)
     }
 
     pub(super) fn snapshot_request(&self, path: &str, content: &str) -> BufferSnapshotRequest {
@@ -75,6 +85,7 @@ impl Fixture {
             resource: doc.resource,
             base: doc.base,
             line_ending: doc.line_ending,
+            encoding: doc.encoding,
             content: content.into(),
             revision: doc.buffer.revision + 1,
         }

@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use std::{fs, io};
 
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
@@ -11,6 +13,8 @@ use crate::{GitProcessPolicy, budget, ensure_success};
 const MAX_WORKTREE_LIST_BYTES: usize = 1024 * 1024;
 const MAX_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_FILE_LIST_BYTES: usize = 16 * 1024 * 1024;
+const FOLDER_WAIT: Duration = Duration::from_secs(3);
+const FOLDER_RETRY: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Worktree {
@@ -86,7 +90,8 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
     if !valid_branch_name(branch) {
         return refuse(format!("“{branch}” can't be the name of a branch."));
     }
-    let path = Path::new(folder);
+    let path = sage_core::win32_path::simplified(Path::new(folder));
+    let folder = path.to_string_lossy();
     if !path.is_absolute() {
         return refuse("Give the whole path of the new folder.");
     }
@@ -107,7 +112,7 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
     if run_git(workspace, &find, 1).await?.status.success() {
         return refuse(format!("Branch “{branch}” already exists."));
     }
-    let add = ["worktree", "add", "--quiet", "-b", branch, "--", folder];
+    let add = ["worktree", "add", "--quiet", "-b", branch, "--", &folder];
     let added = run_mutation(workspace, &add).await;
     if matches!(added, Err(AppError::Git(_))) {
         let commit = String::from_utf8_lossy(&head.stdout);
@@ -117,10 +122,18 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
     added
 }
 
-pub async fn remove_worktree(workspace: &Workspace, path: &Path) -> AppResult<()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovedWorktree {
+    WithFolder,
+    /// Another program still uses the folder.
+    EmptyFolderStays,
+    FilesStay,
+}
+
+pub async fn remove_worktree(workspace: &Workspace, path: &Path) -> AppResult<RemovedWorktree> {
     let listed = list_worktrees(workspace).await?.worktrees;
     let Some(worktree) = listed.iter().find(|worktree| worktree.path == path) else {
-        return refuse("Git no longer lists this worktree.");
+        return Ok(remove_empty_folder(path).await);
     };
     if worktree.is_main {
         return refuse("The main folder of a repository can't be deleted here.");
@@ -155,10 +168,81 @@ pub async fn remove_worktree(workspace: &Workspace, path: &Path) -> AppResult<()
             return refuse("It has commits that are on no branch. Create a branch for them first.");
         }
     }
-    let path = path.to_string_lossy();
+    if !worktree.missing {
+        refuse_folder_in_use(path).await?;
+    }
+    let folder = path.to_string_lossy();
     let settings = ["-c", "status.showUntrackedFiles=all"];
-    let remove = ["worktree", "remove", "--", &path];
-    run_mutation(workspace, &[&settings[..], &remove[..]].concat()).await
+    let remove = ["worktree", "remove", "--", &folder];
+    let removed = run_mutation(workspace, &[&settings[..], &remove[..]].concat()).await;
+    if removed.is_err() {
+        let listed = list_worktrees(workspace).await?.worktrees;
+        if listed.iter().any(|worktree| worktree.path == path) {
+            removed?;
+        }
+    }
+    Ok(remove_empty_folder(path).await)
+}
+
+/// Windows refuses to rename a folder while a program works or has a file open in it, so this
+/// finds out before Git deletes anything.
+async fn refuse_folder_in_use(path: &Path) -> AppResult<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".sage-delete");
+    let trial = path.with_file_name(name);
+    if trial.symlink_metadata().is_ok() {
+        let trial = trial.display();
+        return refuse(format!("{trial} is in the way. Move or delete it first."));
+    }
+    if retry(|| fs::rename(path, &trial)).await.is_err() {
+        return refuse(
+            "Another program is using its folder, or Sage may not change it. Close the terminals and programs that work in it, then try again.",
+        );
+    }
+    let renamed_back = retry(|| fs::rename(&trial, path)).await;
+    renamed_back.or_else(|_| {
+        let (trial, path) = (trial.display(), path.display());
+        refuse(format!(
+            "Nothing was deleted, but the folder is now called {trial}. Rename it to {path}."
+        ))
+    })
+}
+
+pub async fn remove_empty_folder(folder: &Path) -> RemovedWorktree {
+    match holds_files(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => RemovedWorktree::WithFolder,
+        Ok(false) if retry(|| remove_folders(folder)).await.is_ok() => RemovedWorktree::WithFolder,
+        Ok(false) => RemovedWorktree::EmptyFolderStays,
+        _ => RemovedWorktree::FilesStay,
+    }
+}
+
+fn holds_files(folder: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || holds_files(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn remove_folders(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        remove_folders(&entry?.path())?;
+    }
+    fs::remove_dir(folder)
+}
+
+async fn retry(mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let until = Instant::now() + FOLDER_WAIT;
+    loop {
+        let outcome = attempt();
+        if outcome.is_ok() || Instant::now() >= until {
+            return outcome;
+        }
+        tokio::time::sleep(FOLDER_RETRY).await;
+    }
 }
 
 async fn refuse_unsaved_work(path: &Path) -> AppResult<()> {

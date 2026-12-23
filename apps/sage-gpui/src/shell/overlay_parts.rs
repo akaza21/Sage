@@ -25,7 +25,7 @@ pub(super) fn sync_toast_timers<V: 'static>(
         .read(cx)
         .toasts
         .iter()
-        .map(|t| (t.id, t.is_error, t.in_progress))
+        .map(|t| (t.id, t.is_error, t.in_progress || t.action.is_some()))
         .collect();
     toast_timers.retain(|id, _| active.iter().any(|(tid, _, in_prog)| tid == id && !in_prog));
     for (id, is_error, in_progress) in active {

@@ -44,6 +44,18 @@ impl TerminalDock {
         self.write_paste_text(text, cx);
     }
 
+    pub(crate) fn run_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, cx| state.open_terminal_surface(cx));
+        self.output_feed = None;
+        if self.active_tab().is_some_and(|tab| !tab.ended) {
+            self.write_paste_text(text, cx);
+            self.write_active_bytes(b"\r".to_vec(), cx);
+        } else {
+            self.spawn_session(Some(text.to_owned()), false, cx);
+        }
+    }
+
     fn write_committed_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if text.is_empty() || !is_terminal_visible_in_ui(self.state.read(cx)) {
             return;

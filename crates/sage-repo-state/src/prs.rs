@@ -55,6 +55,7 @@ pub(crate) struct PrState {
     pub(crate) branch: Option<BranchTarget>,
     pub(crate) branch_keys: Vec<PrKey>,
     pub(crate) branch_due: Option<Instant>,
+    pub(crate) branch_error: Option<String>,
     pub(crate) branch_in_flight: bool,
     /// Bumped by every subscribe call so a late resolution cannot resurrect
     /// an unsubscribed or superseded branch.

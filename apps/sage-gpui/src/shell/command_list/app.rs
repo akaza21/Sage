@@ -144,6 +144,13 @@ pub(super) const COMMANDS: &[Command] = &[
         &[keys("cmd-p", "ctrl-p", OUTSIDE_PAGE)],
     ),
     command(
+        "git-clone",
+        "Git: Clone…",
+        &CloneRepository,
+        EVERYWHERE,
+        &[],
+    ),
+    command(
         "help-show-quick-access-options",
         "Help: Show Quick Access Options",
         &ShowQuickAccess,

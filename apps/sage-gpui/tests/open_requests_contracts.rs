@@ -1370,6 +1370,20 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
         now.state.read_with(now.cx, mode),
         WorkbenchWindowMode::Editor
     );
+    now.state.update(now.cx, |s, cx| {
+        let file = ResourceRef {
+            root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+            relative_path: "src/login.rs".into(),
+        };
+        s.open_file_tab(file, cx);
+    });
+    now.settle(0);
+    now.click("editor-original-request");
+    now.settle(0);
+    assert!(now.shows("original-request"));
+    now.click("original-request-close");
+    now.settle(0);
+    assert!(!now.shows("original-request"));
 
     now.state.update(now.cx, |s, cx| {
         s.set_done(&chat, true, cx);
@@ -1387,11 +1401,29 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     install_every_agent(&mut now);
     let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
     let folders = [temp_dir("chosen"), temp_dir("other")];
-    let [chosen, other] =
-        (folders.each_ref()).map(|dir| runtime.create_project(dir).unwrap().project.unwrap().id);
+    let file = "mentioned.rs";
+    for dir in &folders {
+        std::fs::write(dir.join(file), "").unwrap();
+    }
+    let create = |dir: &PathBuf| runtime.create_project(dir).unwrap().project.unwrap().id;
+    let chosen = create(&folders[0]);
+    let shared = runtime.add_project_root(&chosen, &folders[1]).unwrap();
+    let shared = format!("{}:{file}", shared.roots[1].name);
+    let other = create(&folders[1]);
     now.state.update(now.cx, |s, cx| {
+        s.reload_bootstrap();
+        assert_eq!(s.active_project.as_ref().unwrap().id, other);
         s.choose_new_thread_project(Some(&chosen), cx);
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    now.cx.simulate_input(&format!(" @{shared}"));
+    now.settle(0);
+    now.cx.simulate_keystrokes("tab");
+    now.settle(0);
+    now.state.update(now.cx, |s, cx| {
+        let mentioned = format!("an idea @{shared} ");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
     now.settle(1_500);
@@ -3595,7 +3627,8 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {
             let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
@@ -3617,7 +3650,7 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         .iter()
         .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
         .collect();
-    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+    assert_eq!(edits, [(first.as_str(), late), (second.as_str(), middle)]);
 
     let git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");

@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-use gpui::{AnyElement, Context, MouseButton, Pixels, Role, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Hsla, MouseButton, Pixels, Role, SharedString, div, prelude::*, px,
+};
 use gpui_component::RopeExt as _;
 use gpui_component::input::GutterDecoration;
 use sage_domain::editor::FileDiff;
@@ -20,6 +22,7 @@ pub(super) struct MarkedChange {
     pub(super) hunk: usize,
     pub(super) lines: Range<usize>,
     pub(super) line: u32,
+    pub(super) color: Hsla,
     bars: Range<usize>,
 }
 
@@ -73,6 +76,11 @@ pub(super) fn mark_changes(
                     hunk: hunk_ix,
                     lines: run,
                     line,
+                    color: match (removed, added) {
+                        (_, 0) => palette.danger,
+                        (0, _) => palette.success,
+                        _ => palette.accent,
+                    },
                     bars: first_bar..bars.len(),
                 });
             }
@@ -124,23 +132,34 @@ impl CodeTabView {
         bars: &[Range<usize>],
         cx: &Context<Self>,
     ) -> Option<Range<Pixels>> {
+        let rows = self.change_rows(change, bars, cx)?;
+        let editor = self.editor.read(cx);
+        let line_height = editor.line_height()?;
+        let origin = editor.input_bounds().origin.y - self.body_bounds.get().origin.y
+            + editor.scroll_offset().y;
+        Some(origin + line_height * rows.start as f32..origin + line_height * rows.end as f32)
+    }
+
+    pub(super) fn change_rows(
+        &self,
+        change: &MarkedChange,
+        bars: &[Range<usize>],
+        cx: &App,
+    ) -> Option<Range<usize>> {
         let bars = bars.get(change.bars.clone())?;
         let (first, last) = (bars.first()?, bars.last()?);
         let editor = self.editor.read(cx);
-        let line_height = editor.line_height()?;
         let row_of = |offset: usize| {
             let line = editor.text().offset_to_position(offset).line as usize;
             editor.display_map().buffer_line_to_display_row(line)
         };
-        let origin = editor.input_bounds().origin.y - self.body_bounds.get().origin.y
-            + editor.scroll_offset().y;
-        let top = origin + line_height * row_of(first.start) as f32;
+        let top = row_of(first.start);
         let end = if first.is_empty() {
             top
         } else {
             let line = editor.text().offset_to_position(last.end).line as usize;
             let rows = editor.display_map().buffer_line_to_display_row_range(line);
-            origin + line_height * rows.map_or(row_of(last.end) + 1, |rows| rows.end) as f32
+            rows.map_or(row_of(last.end) + 1, |rows| rows.end)
         };
         Some(top..end)
     }
