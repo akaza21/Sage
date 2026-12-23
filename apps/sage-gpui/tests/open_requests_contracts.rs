@@ -20,8 +20,8 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ANSWER_HOLD, ActiveOverlay, CitationSource, ComposerAttachment, ComposerCitationMeta,
-    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SurfacePage, UnsentPrompt,
-    WorkbenchState, open_request_attention,
+    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SettingsSection, SurfacePage,
+    UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
@@ -57,7 +57,7 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
     .unwrap();
     tx.execute(
         "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,
-           installed_at) VALUES(?1,?2,?3,1,1)",
+           installed_at) VALUES(?1,?2,?3,0,1)",
         [project, chat, &session],
     )
     .unwrap();
@@ -77,7 +77,7 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
     tx.execute(
         "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
            item_bytes,fact_count,fact_bytes,payload_bytes,revision)
-         VALUES(?1,?2,?3,1,1,1024,0,0,1024,1)",
+         VALUES(?1,?2,?3,1,0,1024,0,0,1024,1)",
         [project, chat, &session],
     )
     .unwrap();
@@ -100,28 +100,31 @@ fn seed_item(
     at: i64,
 ) -> String {
     let id = Uuid::new_v4().to_string();
-    rt.database()
-        .write_connection()
-        .unwrap()
-        .execute(
-            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+    let conn = rt.database().write_connection().unwrap();
+    conn.execute(
+        "UPDATE acp_session_usage SET item_count=item_count+1 WHERE session_id=?1",
+        [session],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
                origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
                payload_digest,revision,created_at,updated_at,terminal_at)
              SELECT ?1,project_id,id,?3,?4,1,?8,'primary',json_extract(?6,'$.kind'),?5,
                IIF(?5='started','waitingForApproval',NULL),?1,?6,length(CAST(?6 AS BLOB)),?7,0,
                ?8,?8,IIF(?5='started',NULL,?8) FROM chats WHERE id=?2",
-            (
-                &id,
-                chat,
-                session,
-                turn,
-                lifecycle,
-                payload,
-                hex_digest(payload.as_bytes()),
-                at,
-            ),
-        )
-        .unwrap();
+        (
+            &id,
+            chat,
+            session,
+            turn,
+            lifecycle,
+            payload,
+            hex_digest(payload.as_bytes()),
+            at,
+        ),
+    )
+    .unwrap();
     id
 }
 
@@ -985,6 +988,72 @@ fn finished_chat(now: &mut NowBench, answer: &str) -> (String, [String; 2]) {
         now.settle(1_000);
     }
     (chat, ids)
+}
+
+#[gpui::test]
+fn another_default_agent_counts_for_new_chats_only(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    now.state.update(now.cx, |s, cx| {
+        s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Auto), cx);
+        s.open_settings_section(SettingsSection::Harnesses, cx);
+    });
+    let selection = |now: &mut NowBench, chat: &str| {
+        now.state
+            .read_with(now.cx, |s, _| s.selection_for_chat(chat))
+    };
+    let before = selection(&mut now, &chat);
+    assert_eq!(before.harness_id.as_deref(), Some("antigravity"));
+    now.settle(1_000);
+    now.click("default-harness-codex");
+    now.settle(1_000);
+    assert_eq!(selection(&mut now, &chat), before);
+    let agent = |now: &mut NowBench, chat: &str| selection(now, chat).harness_id;
+    let codex = Some("codex".to_owned());
+    assert_eq!(agent(&mut now, NEW_THREAD_KEY), codex);
+
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    now.state.update(now.cx, |s, cx| {
+        *s = WorkbenchState::new(rt.clone());
+        s.reload_bootstrap();
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(chat.clone(), cx);
+    });
+    install_every_agent(&mut now);
+    now.settle(1_000);
+    let restarted = selection(&mut now, &chat);
+    assert_eq!(restarted.harness_id, before.harness_id);
+    assert_eq!(restarted.access_mode, Some(SessionAccessMode::Auto));
+
+    let empty = now.state.update(now.cx, |s, cx| {
+        s.create_projectless_new_chat(cx);
+        s.active_chat_key()
+    });
+    now.settle(1_000);
+    assert_eq!(agent(&mut now, &empty), codex);
+    let choose = |now: &mut NowBench, pill| {
+        now.state.update(now.cx, |s, cx| {
+            s.open_settings_section(SettingsSection::Harnesses, cx);
+        });
+        now.settle(1_000);
+        now.click(pill);
+        now.settle(1_000);
+    };
+    choose(&mut now, "default-harness-claude-code");
+    let claude = Some("claude-code".to_owned());
+    assert_eq!(agent(&mut now, &empty), claude, "nobody has touched it");
+    now.state.update(now.cx, |s, cx| {
+        s.set_composer_draft(&empty, "Fix the login".to_owned(), cx);
+    });
+    choose(&mut now, "default-harness-codex");
+    assert_eq!(agent(&mut now, &empty), claude, "it holds text");
+    now.state.update(now.cx, |s, cx| {
+        s.set_composer_draft(&empty, String::new(), cx);
+        s.select_access_mode_for_chat(&empty, Some(SessionAccessMode::Plan), cx);
+    });
+    choose(&mut now, "default-harness-claude-code");
+    choose(&mut now, "default-harness-codex");
+    assert_eq!(agent(&mut now, &empty), claude, "its access was chosen");
 }
 
 #[gpui::test]

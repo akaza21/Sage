@@ -23,6 +23,7 @@ mod marked_done;
 mod models_cache;
 mod nav_history;
 mod navigation;
+mod new_chat_defaults;
 mod new_thread;
 mod open_requests;
 mod overview_ops;

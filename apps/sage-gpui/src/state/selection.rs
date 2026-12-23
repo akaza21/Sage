@@ -201,7 +201,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn is_untouched_empty_draft(&self, chat_id: &str) -> bool {
-        if self.chat_selections.contains_key(chat_id) || !self.is_unstarted_draft_chat(chat_id) {
+        !self.chat_selections.contains_key(chat_id) && self.is_empty_draft(chat_id)
+    }
+
+    pub(super) fn is_empty_draft(&self, chat_id: &str) -> bool {
+        if !self.is_unstarted_draft_chat(chat_id) {
             return false;
         }
         if self.chat_pages.get(chat_id).is_some_and(|l| {

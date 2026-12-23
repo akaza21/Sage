@@ -331,6 +331,7 @@ fn render_harness_pill(
             "default-harness-{}",
             harness.id
         )))
+        .debug_selector(|| format!("default-harness-{}", harness.id))
         .h(px(28.0))
         .px(px(10.0))
         .gap(px(6.0))
