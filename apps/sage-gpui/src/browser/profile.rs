@@ -4,12 +4,15 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gpui::{App, Entity};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use crate::state::WorkbenchState;
+
 pub const PROFILE_LOCK_FALLBACK_TOAST: &str =
     "Another Sage window is using the browser profile; this window's tabs won't stay signed in.";
-pub const LEGACY_PROFILE_RESET_TOAST: &str = "Browser sign-ins were reset for improved security.";
+const LEGACY_PROFILE_RESET_TOAST: &str = "Browser sign-ins were reset for improved security.";
 
 fn has_sage_legacy_profile_marker(legacy: &Path) -> bool {
     if legacy.join(PROFILE_LOCK_FILENAME).is_file() {
@@ -25,12 +28,30 @@ fn has_sage_legacy_profile_marker(legacy: &Path) -> bool {
 /// Safely removes a pre-Wave-37 legacy `<parent>/browser-profile` directory ONLY for the default
 /// OS app-data profile (`BB9`), verifying a Sage marker, refusing symlinks/junctions, and taking
 /// the profile lock first so an older running build cannot lose its live profile.
-pub fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
+fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
     let expected = std::env::var_os("SAGE_PROFILE_DIR")
         .is_none()
         .then(crate::runtime::default_os_sage_profile_dir)
         .flatten();
     cleanup_legacy_sibling_browser_profile_checked(profile_dir, expected.as_deref())
+}
+
+pub(crate) fn remove_legacy_profile(state: &Entity<WorkbenchState>, cx: &App) {
+    let profile_dir = state.read(cx).runtime.profile_dir().to_path_buf();
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let executor = cx.background_executor();
+        let removed = executor
+            .spawn(async move { cleanup_legacy_sibling_browser_profile(&profile_dir) })
+            .await;
+        if removed {
+            let _ = state.update(cx, |state, cx| {
+                state.push_toast(LEGACY_PROFILE_RESET_TOAST, false);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
 }
 
 pub fn cleanup_legacy_sibling_browser_profile_checked(

@@ -82,7 +82,6 @@ use crate::editor::RunSideCommand;
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
 use crate::popover::BoundsCell;
-use crate::ui::toast;
 
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
@@ -236,26 +235,11 @@ impl WorkbenchView {
         });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
         state.update(cx, |s, cx| {
             s.root_focus_handle = Some(focus_handle.clone());
             s.keep_unsent_work(cx);
         });
-        cx.spawn(async move |this, cx| {
-            let removed = cx
-                .background_executor()
-                .spawn(async move {
-                    crate::browser::cleanup_legacy_sibling_browser_profile(&profile_dir_for_cleanup)
-                })
-                .await;
-            if removed {
-                let _ = this.update(cx, |view, cx| {
-                    let message = crate::browser::LEGACY_PROFILE_RESET_TOAST;
-                    toast(&view.state, message, false, cx);
-                });
-            }
-        })
-        .detach();
+        crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
             this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
