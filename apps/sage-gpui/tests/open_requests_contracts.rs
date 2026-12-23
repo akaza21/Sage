@@ -1,16 +1,22 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::state::{PermissionTarget, WorkbenchState, open_request_attention};
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{
+    ANSWER_HOLD, ActiveOverlay, PermissionTarget, SurfacePage, WorkbenchState,
+    open_request_attention,
+};
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
 use uuid::Uuid;
 
+const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
 const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
@@ -28,8 +34,8 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
         "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
            external_session_id,capabilities_json,state,residency,legacy,revision,
            projection_revision,created_at,updated_at)
-         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,'{}','active','hot',0,1,0,1,1)",
-        [project, chat, &session, &digest],
+         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,?5,'active','hot',0,1,0,1,1)",
+        [project, chat, &session, &digest, CAPABILITIES],
     )
     .unwrap();
     tx.execute(
@@ -221,6 +227,119 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("held"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [approval, question] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    seed_request(&rt, &project, &approval, PERMISSION, 10);
+    seed_request(&rt, &project, &question, QUESTION, 20);
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    cx.run_until_parked();
+    let waiting = |s: &WorkbenchState| s.open_requests.waiting().count();
+    let list = state.update(cx, |s, _| s.open_requests.list().clone());
+    let id = list[0].request_id.as_str();
+    let hold = |s: &mut WorkbenchState, cx: &mut gpui::Context<WorkbenchState>| {
+        s.hold_answer(
+            &list[0],
+            PermissionDecision::DENY,
+            Some("Use pnpm".into()),
+            cx,
+        )
+    };
+
+    state.update(cx, |s, cx| {
+        assert_eq!(waiting(s), 2);
+        assert!(hold(s, cx));
+        assert!(!hold(s, cx), "one answer for one request");
+        assert!(s.open_requests.is_answering(id));
+        assert_eq!(waiting(s), 1);
+        let undone = s.undo_answer(id, cx).expect("still held");
+        assert_eq!(undone.typed_text(), Some("Use pnpm"));
+        assert_eq!(waiting(s), 2);
+    });
+    cx.executor().advance_clock(ANSWER_HOLD);
+    cx.run_until_parked();
+    state.update(cx, |s, cx| {
+        assert!(s.toasts.is_empty(), "an undone answer is never sent");
+        assert!(hold(s, cx));
+    });
+    cx.executor().advance_clock(ANSWER_HOLD);
+    cx.run_until_parked();
+    state.update(cx, |s, cx| {
+        assert_eq!(
+            waiting(s),
+            2,
+            "an answer that fails leaves the request open"
+        );
+        assert_eq!(s.restored_drafts[&approval], "Use pnpm");
+        assert!(hold(s, cx));
+        s.send_held_answers_before_quit();
+        assert!(s.open_requests.held().is_empty());
+        assert!(s.undo_answer(id, cx).is_none());
+        assert!(hold(s, cx));
+        s.runtime
+            .database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE server_requests SET state='cancelled',resolved_at=99 WHERE id=?1",
+                [id],
+            )
+            .unwrap();
+        s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        assert_eq!(waiting(s), 1);
+        assert!(s.open_requests.held().is_empty(), "withdrawn");
+    });
+    for dir in [profile, repo] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("outside"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [chat, never_started] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    seed_turn(&rt, &project, &chat, "running", 1);
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute("DELETE FROM chat_tabs", [])
+        .unwrap();
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.harnesses = s.runtime.harness_definitions();
+        s.selected_harness_id = Some("codex".into());
+        for chat in [&chat, &never_started] {
+            s.send_after_answer(&project, chat, "Use pnpm".into(), cx);
+        }
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        let queued = s.queued_prompts_for(&chat);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].harness_id.as_deref(), Some("antigravity"));
+        assert!(s.queued_prompts_for(&never_started).is_empty());
+        assert_eq!(s.restored_drafts[&never_started], "Use pnpm");
+    });
+    for dir in [profile, repo] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
 fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (profile, repo) = (temp_dir("profile"), temp_dir("thread"));
@@ -380,4 +499,257 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+struct NotchBench<'a> {
+    rt: BackendRuntime,
+    project: String,
+    chats: [String; 2],
+    state: Entity<WorkbenchState>,
+    vcx: &'a mut VisualTestContext,
+    dirs: [PathBuf; 2],
+}
+
+impl Drop for NotchBench<'_> {
+    fn drop(&mut self) {
+        self.rt.shutdown_background_workers();
+        for dir in &self.dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+impl NotchBench<'_> {
+    fn play(&mut self, time: Duration) {
+        const FRAME: Duration = Duration::from_millis(50);
+        for _ in 0..time.as_millis().div_ceil(FRAME.as_millis()) {
+            self.vcx.executor().advance_clock(FRAME);
+            self.vcx.run_until_parked();
+            self.vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    }
+
+    fn ask(&mut self, chat: usize, payload: &str) {
+        let at = 10 + chat as i64;
+        seed_request(&self.rt, &self.project, &self.chats[chat], payload, at);
+        self.state.update(self.vcx, |s, cx| {
+            s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        });
+        self.vcx.run_until_parked();
+        self.vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+
+    fn size(&mut self) -> (i32, i32) {
+        let bounds = self.vcx.debug_bounds("notch").expect("notch");
+        let round = |length| f32::from(length).round() as i32;
+        (round(bounds.size.width), round(bounds.size.height))
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let bounds = self.vcx.debug_bounds(selector).expect(selector);
+        self.vcx
+            .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn press(&mut self, chord: &str) {
+        self.vcx.simulate_keystrokes(chord);
+    }
+
+    fn end_first_request(&mut self) {
+        self.rt
+            .database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE server_requests SET state='cancelled',resolved_at=99
+                 WHERE id=(SELECT id FROM server_requests WHERE state='received'
+                           ORDER BY created_at LIMIT 1)",
+                [],
+            )
+            .unwrap();
+        self.state.update(self.vcx, |s, cx| {
+            s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn draft(&mut self, chat: usize) -> String {
+        let chat = &self.chats[chat];
+        self.state
+            .read_with(self.vcx, |s, _| s.restored_drafts[chat].clone())
+    }
+
+    fn held(&mut self) -> usize {
+        self.state
+            .read_with(self.vcx, |s, _| s.open_requests.held().len())
+    }
+}
+
+fn open_notch<'a>(cx: &'a mut TestAppContext, page: SurfacePage) -> NotchBench<'a> {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let dirs = [temp_dir("profile"), temp_dir("notch")];
+    let rt = BackendRuntime::open_in(dirs[0].clone()).expect("open runtime");
+    let project = rt.create_project(&dirs[1]).unwrap().project.unwrap().id;
+    let chats = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    let state_rt = rt.clone();
+    let state = cx.new(|cx| {
+        let mut s = WorkbenchState::new(state_rt);
+        s.open_surface_page(page, cx);
+        s
+    });
+    let view_state = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(view_state, w, cx));
+    vcx.simulate_resize(size(px(1440.0), px(900.0)));
+    let mut bench = NotchBench {
+        rt,
+        project,
+        chats,
+        state,
+        vcx,
+        dirs,
+    };
+    bench.play(Duration::from_millis(100));
+    bench
+}
+
+const SETTLED: Duration = Duration::from_secs(2);
+
+#[gpui::test]
+fn a_new_request_opens_the_notch_without_taking_focus(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    assert_eq!(bench.size(), (280, 28));
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
+
+    bench.ask(0, PERMISSION);
+    bench.click("notch-answer-1");
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0, "too early, and keys belong to the page");
+    assert_eq!(bench.size(), (632, 106), "the command is shown too");
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+
+    bench.click("notch-answer-1");
+    bench.click("notch-answer-0");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 1);
+    assert_eq!(bench.size(), (430, 50));
+    bench.click("notch-undo");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert!(bench.vcx.debug_bounds("notch-choice-1").is_some());
+    bench.press("escape");
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+    assert!(bench.vcx.debug_bounds("notch-count").is_some());
+}
+
+#[gpui::test]
+fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Now);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, QUESTION);
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28), "Now shows its own cards");
+
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.press("2 2");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1, "the next request ignores a repeated key");
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 1, "the first was sent");
+    assert_eq!(bench.size(), (430, 50));
+    bench.play(Duration::from_secs(6));
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.size(), (280, 28));
+}
+
+#[gpui::test]
+fn a_command_that_does_not_fit_is_only_allowed_after_showing_all(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let long = format!("npm test {}", "--verbose ".repeat(12));
+    for (chat, command) in ["npm test\\nrm -rf dist", &long].into_iter().enumerate() {
+        bench.ask(chat, &PERMISSION.replace("npm test", command));
+        bench.play(SETTLED);
+        assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());
+        assert!(bench.vcx.debug_bounds("notch-answer-1").is_some());
+        bench.click("notch-details");
+        bench.play(SETTLED);
+        assert!(bench.vcx.debug_bounds("notch-choice-0").is_some());
+        bench.press("escape");
+        bench.play(SETTLED);
+    }
+}
+
+#[gpui::test]
+fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.overlay = Some(overlay);
+            cx.notify();
+        });
+        bench.play(SETTLED);
+        bench.press(label("cmd-i", "ctrl-i"));
+        bench.play(SETTLED);
+        bench.press("1");
+        bench.play(SETTLED);
+        assert_eq!(bench.held(), 0);
+        assert!(bench.vcx.debug_bounds("notch-choice-0").is_none());
+    }
+}
+
+#[gpui::test]
+fn a_request_that_ends_while_replying_never_answers_the_next(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, PERMISSION);
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.click("notch-reply");
+    bench.press("u s e");
+    bench.end_first_request();
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.draft(0), "use");
+}
+
+#[gpui::test]
+fn a_request_that_ends_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, PERMISSION);
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.press(label("cmd-2", "ctrl-2"));
+    bench.play(SETTLED);
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
+    bench.end_first_request();
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+}
+
+#[gpui::test]
+fn a_reply_put_aside_returns_to_the_chat_when_its_request_ends(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.click("notch-reply");
+    bench.press("u s e escape");
+    bench.play(SETTLED);
+    bench.end_first_request();
+    assert_eq!(bench.draft(0), "use");
 }

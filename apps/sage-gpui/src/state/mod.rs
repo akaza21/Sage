@@ -78,7 +78,7 @@ pub use layout::{
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
-pub use open_requests::{OpenRequests, PermissionTarget, open_request_attention};
+pub use open_requests::*;
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
 };

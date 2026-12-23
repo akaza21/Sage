@@ -4,7 +4,7 @@ Sage is a fast, persistent, GPU-native desktop workbench for agentic software de
 
 ## Overview
 
-The title bar switches the whole window between three levels (`Ctrl/Cmd+1`, `2`, `3`), and Back returns to the page you left:
+The title bar switches the whole window between three levels (`Ctrl/Cmd+1`, `2`, `3`), and Back returns to the page you left. The notch at its center opens search and shows requests that need your answer from any chat (`Ctrl/Cmd+I`); an answer can be undone for four seconds:
 
 - **Surface** — The hands-off level, with pages for Now, Threads, Projects, Recents, and Apps. Threads lists every thread with its subagents, latest update, and status, with search, filters, and Done. The other pages are being filled in; until then each one links to its place in Agent Mode.
 - **Agent Mode** — Projects and persistent chats on the left, one or two concurrent side-by-side chat panes in the center, and per-chat files, diffs, editable artifacts (plans, Markdown docs, native GPU Mermaid & SVG diagrams), subagent transcripts, and a lazy opt-in headless Chromium CDP Preview on the right.
