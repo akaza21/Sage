@@ -174,14 +174,16 @@ fn render_left(
                     })
                     .children(project.map(|project| {
                         h_flex()
-                            .flex_shrink_0()
+                            .min_w_0()
+                            .flex_shrink(8.0)
                             .gap(px(7.0))
-                            .child(div().max_w(px(160.0)).truncate().child(project))
+                            .child(div().min_w_0().max_w(px(160.0)).truncate().child(project))
                             .child(div().text_color(palette.text_dim).child("/"))
                     }))
                     .child(
                         div()
-                            .min_w_0()
+                            .debug_selector(|| "titlebar-thread-name".to_owned())
+                            .min_w(px(48.0))
                             .truncate()
                             .when(!is_split, |name| name.text_color(palette.text_primary))
                             .child(name),

@@ -14,6 +14,7 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
+use sage_gpui::ui::Status;
 use sage_workbench_store::SavedThreadView;
 
 struct Bench<'a> {
@@ -812,6 +813,14 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
              INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,
                depth,lifecycle,created_at,updated_at)
              VALUES('t-4','{project_id}','t-1','t-1',1,'running',1,1);
+             INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               capabilities_json,state,residency,created_at,updated_at)
+             SELECT 's-'||id,project_id,id,0,'agent',printf('%064d',0),'{{}}','ready','cold',1,1
+             FROM chats WHERE id IN ('t-1','t-2');
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             VALUES('turn-1','{project_id}','t-1','s-t-1',1,0,'i-1','running','correlated',2,2,NULL),
+               ('turn-2','{project_id}','t-2','s-t-2',1,0,'i-2','completed','correlated',1,1,1);
              PRAGMA foreign_keys=ON;"
         ))
         .unwrap();
@@ -849,6 +858,10 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
         });
     }
 
+    bench.read(|s| {
+        assert_eq!(s.chat_status("t-1"), Some(Status::Running));
+        assert_eq!(s.chat_status("t-2"), Some(Status::Review));
+    });
     bench.click("thread-chat-t-3");
     assert_eq!(
         bench.read(|s| s.active_chat_id.clone()).as_deref(),
@@ -867,4 +880,31 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
 
     open(&mut bench, "t-5");
     assert_eq!(shown(&mut bench), [false, false, false, false, true]);
+}
+
+#[gpui::test]
+fn a_renamed_thread_stays_named_beside_a_long_project_name(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let (project_id, chat_id) = (bench.project_id.clone(), bench.chat_a.clone());
+    let turn = SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+    let session = SageAgentSessionId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+    bench.project_turn(&turn, &session, TurnState::Completed);
+    let renamed = bench
+        .rt
+        .rename_chat(&project_id, &chat_id, "Renamed thread");
+    renamed.unwrap();
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.chat_pages.contains_key(&chat_id));
+        s.reload_bootstrap();
+        s.sidebar_collapsed = true;
+        s.active_project.as_mut().unwrap().name = "A project with a long name".repeat(4);
+        cx.notify();
+    });
+    bench.read(|s| assert_eq!(s.thread_title(Some(&chat_id)), "Renamed thread"));
+
+    bench.vcx.simulate_resize(size(px(720.0), px(800.0)));
+    bench.settle();
+    let name = bench.vcx.debug_bounds("titlebar-thread-name").unwrap();
+    let row = bench.vcx.debug_bounds("titlebar-thread").unwrap();
+    assert!(name.size.width >= px(48.0) && name.right() <= row.right());
 }
