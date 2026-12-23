@@ -22,7 +22,10 @@ use sage_gpui::state::{
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
-use sage_workbench_store::{ChatReadMark, SurfacePreferences, UnsentWorkRow};
+use sage_workbench_store::{
+    ChatReadMark, CleanupScope, DataCleanupStore as _, SurfacePreferences,
+    UnsentWorkRow,
+};
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -776,6 +779,63 @@ fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) 
         1,
         "the agent does not have it, so it is back once"
     );
+}
+
+#[gpui::test]
+fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let folders = [temp_dir("chosen"), temp_dir("other")];
+    let [chosen, other] =
+        (folders.each_ref()).map(|dir| runtime.create_project(dir).unwrap().project.unwrap().id);
+    now.state.update(now.cx, |s, cx| {
+        s.choose_new_thread_project(Some(&chosen), cx);
+        s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    now.settle(1_500);
+    let reopen = || WorkbenchState::new(runtime.clone());
+    let project = |s: &WorkbenchState| s.new_thread_project().map(|project| project.id.clone());
+    let agent = |s: &WorkbenchState| s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+    let reopened = reopen();
+    assert_eq!(project(&reopened).as_ref(), Some(&chosen));
+    assert_eq!(agent(&reopened).as_deref(), Some("antigravity"));
+    assert_eq!(reopened.new_thread_target_gone(), None);
+
+    let removed = runtime.database().clean_up(&chosen, CleanupScope::Project);
+    assert!(removed.unwrap().refusal.is_none());
+    now.state.update(now.cx, |s, cx| {
+        *s = WorkbenchState::new(runtime.clone());
+        cx.notify();
+    });
+    install_every_agent(&mut now);
+    now.settle(0);
+    assert!(now.shows("target-gone"));
+    let unsent = || UnsentPrompt {
+        prompt: "an idea".into(),
+        plan_mode: false,
+        images: Vec::new(),
+        snapshot: PendingSendSnapshot {
+            raw_draft: "an idea".into(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        },
+    };
+    now.state.update(now.cx, |s, cx| {
+        assert!(s.start_thread(unsent(), false, cx).is_err());
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], "an idea");
+        s.choose_new_thread_project(Some(&other), cx);
+        s.harnesses.retain(|agent| agent.id != "antigravity");
+    });
+    now.settle(0);
+    assert!(now.shows("target-gone"), "the agent is gone too");
+    now.state.update(now.cx, |s, cx| {
+        assert!(s.start_thread(unsent(), false, cx).is_err());
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+    });
+    now.settle(0);
+    assert!(!now.shows("target-gone"));
 }
 
 #[gpui::test]
@@ -1807,7 +1867,7 @@ fn unsent_work_of_a_deleted_chat_is_forgotten(cx: &mut TestAppContext) {
     reopened.send_held_answers_before_quit();
     let rows = bench.rt.settings().unsent_work().unwrap();
     assert!(rows.iter().all(|row| row.chat_id != "deleted"));
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.iter().filter(|row| row.part == "text").count(), 2);
 }
 
 #[gpui::test]
