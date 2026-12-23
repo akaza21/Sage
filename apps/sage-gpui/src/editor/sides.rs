@@ -65,9 +65,16 @@ impl EditorView {
         if !asked && !left_behind {
             return;
         }
-        let view = tab_id.and_then(|id| self.code_tabs.get(&(at, id)));
-        if let Some((view, _)) = view {
+        let tab = tab_id.map(|id| (at, id));
+        let code = tab.as_ref().and_then(|tab| self.code_tabs.get(tab));
+        let diff = tab.as_ref().and_then(|tab| self.diff_tabs.get(tab));
+        if let Some((view, _)) = code {
             view.update(cx, |view, cx| view.focus_editor(cx));
+        } else if let Some(view) = diff {
+            let focus = view.read(cx).focus.clone();
+            if !focus.contains_focused(window, cx) {
+                focus.focus(window, cx);
+            }
         } else {
             window.focus(&self.side_focus[at as usize], cx);
         }

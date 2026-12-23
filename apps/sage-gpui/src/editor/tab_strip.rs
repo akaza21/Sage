@@ -18,6 +18,7 @@ use super::sides::side_name;
 use crate::ui::ghost_icon_button;
 
 const EDITOR_TAB_CTX_MENU_ID: &str = "editor-file-tab-ctx";
+const MIN_TABS_WIDTH: f32 = 100.0;
 pub(super) const STRIP_HEIGHT: f32 = 35.0;
 const TAB_HEIGHT: f32 = 32.0;
 const TAB_MAX_WIDTH: f32 = 240.0;
@@ -99,7 +100,7 @@ impl EditorView {
                 h_flex()
                     .id(("editor-tab-strip", side.at as usize))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(MIN_TABS_WIDTH))
                     .h_full()
                     .px(px(6.0))
                     .children(tabs)
@@ -129,19 +130,13 @@ impl EditorView {
             palette.text_secondary
         };
         let icon = match &tab.kind {
-            EditorTabKind::File { resource, .. } => {
+            EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
                 render_file_icon(&resource.relative_path, 13.0, &palette)
             }
-            kind => {
-                let icon = match kind {
-                    EditorTabKind::Settings => IconName::Settings,
-                    _ => IconName::Replace,
-                };
-                Icon::new(icon)
-                    .size(px(13.0))
-                    .text_color(color)
-                    .into_any_element()
-            }
+            EditorTabKind::Settings => Icon::new(IconName::Settings)
+                .size(px(13.0))
+                .text_color(color)
+                .into_any_element(),
         };
         let after_inactive = index > 0 && !is_active && active_index != Some(index - 1);
         let file = match &tab.kind {

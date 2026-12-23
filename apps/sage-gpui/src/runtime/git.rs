@@ -4,10 +4,11 @@
 
 use std::future::Future;
 
-use sage_core::error::AppResult;
-use sage_domain::editor::FileDiff;
+use sage_core::error::{AppError, AppResult};
+use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_git::blocks::{BlockAction, change_block, file_blocks};
 use sage_git::diff::GitDiffScope;
 use sage_workspace::Workspace;
 
@@ -28,6 +29,66 @@ impl BackendRuntime {
         self.inner.tokio.block_on(sage_git::diff::scoped_file_diff(
             &workspace, resource, scope,
         ))
+    }
+
+    pub fn git_whole_file_diff(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        scope: Option<GitDiffScope>,
+    ) -> AppResult<FileDiff> {
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        self.inner
+            .tokio
+            .block_on(sage_git::diff::whole_file_diff(&workspace, resource, scope))
+    }
+
+    /// Stages, unstages or undoes the change that shows exactly `lines`. Refused once the file no
+    /// longer has that change at that place.
+    pub fn git_change_block(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        lines: Vec<DiffLine>,
+        action: BlockAction,
+    ) -> AppResult<()> {
+        let resource = resource.clone();
+        let root_id = resource.root_id.clone();
+        self.git_mutation(project_id, &root_id, |ws| async move {
+            let shown = file_blocks(&ws, &resource, action.scope()).await?;
+            let block = shown
+                .diff
+                .hunks
+                .iter()
+                .position(|hunk| hunk.lines == lines)
+                .ok_or_else(|| {
+                    AppError::InvalidRequest(
+                        "This change moved or is partly staged. Choose Staged or Unstaged, then try again"
+                            .into(),
+                    )
+                })?;
+            change_block(&ws, &resource, &shown.version, block, action).await
+        })
+    }
+
+    /// Discards the unstaged changes of a file. Refused once its diff is not the one in `shown`.
+    pub fn git_discard_shown_file(
+        &self,
+        project_id: &str,
+        shown: &FileDiff,
+        scope: Option<GitDiffScope>,
+    ) -> AppResult<()> {
+        let resource = &shown.resource;
+        if self.git_whole_file_diff(project_id, resource, scope)?.hunks != shown.hunks {
+            return Err(AppError::InvalidRequest(
+                "The file changed since its changes were shown. Look again first".into(),
+            ));
+        }
+        self.git_discard_paths(
+            project_id,
+            &resource.root_id,
+            std::slice::from_ref(resource),
+        )
     }
 
     /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.

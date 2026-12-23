@@ -40,7 +40,7 @@ pub enum BlockAction {
 }
 
 impl BlockAction {
-    fn scope(self) -> GitDiffScope {
+    pub fn scope(self) -> GitDiffScope {
         match self {
             Self::Unstage => GitDiffScope::Staged,
             Self::Stage | Self::Undo => GitDiffScope::Unstaged,

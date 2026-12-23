@@ -7,6 +7,8 @@ use crate::browser::keys::{
     BrowserNewTab, BrowserToggleCommentMode, BrowserToggleConsole,
 };
 
+use crate::editor::diff_tab::{DIFF_EDITOR_KEY_CONTEXT, NextChange, PreviousChange};
+
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
 const WORKBENCH_NON_INPUT_CONTEXT: &str =
     "Workbench && !Input && !Terminal && !CodeEditor && !BrowserPage";
@@ -58,6 +60,7 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         Some(WORKBENCH_NON_BROWSER_PAGE_CONTEXT),
         Some(BROWSER_TAB_KEY_CONTEXT),
     );
+    let diff = Some(DIFF_EDITOR_KEY_CONTEXT);
     let c = |mac, other| choose(platform, mac, other);
     let mut bindings = vec![
         KeyBinding::new("escape", DismissOverlay, ctx),
@@ -109,6 +112,8 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
             Some("Workbench && !Terminal"),
         ),
         KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
+        KeyBinding::new("alt-f5", NextChange, diff),
+        KeyBinding::new("shift-alt-f5", PreviousChange, diff),
     ];
     let side_keys = [
         (c("cmd-\\", "ctrl-\\"), SideCommand::SplitRight),

@@ -13,6 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::editor::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
 use crate::editor::diff_render::{unified_line_cells, unified_row_bg};
+use crate::editor::diff_syntax::DiffSyntax;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::AgentRightPane;
@@ -268,7 +269,12 @@ fn render_artifact_rows(
                 .when(active_box && bg.is_none(), |d| d.bg(p.accent_surface))
                 .hover(|h| h.bg(p.row_hover))
                 .on_click(cx.listener(move |t, _, _, cx| t.start_artifact_comment(side, ln, cx)))
-                .children(unified_line_cells(row, dual_gutter, *p)),
+                .children(unified_line_cells(
+                    row,
+                    dual_gutter,
+                    &DiffSyntax::default(),
+                    *p,
+                )),
         );
         if active_box {
             rendered_box = true;
