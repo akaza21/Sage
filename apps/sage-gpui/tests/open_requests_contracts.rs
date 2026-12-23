@@ -1346,3 +1346,29 @@ fn a_reply_from_now_takes_its_card_away(cx: &mut TestAppContext) {
         assert!(!s.last_send_errors.contains_key(&chat));
     });
 }
+
+#[gpui::test]
+fn single_keys_only_type_while_a_box_has_the_cursor(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    let sidebar = |s: &WorkbenchState, _: &gpui::App| (s.sidebar_open(), s.surface_rail_open);
+    let before = bench.state.read_with(bench.vcx, sidebar);
+    let keys = "/ [ ] 1 space up down home left x";
+
+    bench.press("/");
+    bench.press(keys);
+    bench.play(SETTLED);
+    assert!(!bench.shows("peek"), "keys go to the search box");
+    bench.press("escape home space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press(keys);
+    bench.play(SETTLED);
+    let draft = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.composer_drafts[&bench.chats[0]].clone());
+    assert_eq!(draft, "x/[]1 ");
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.state.read_with(bench.vcx, sidebar), before);
+}

@@ -34,6 +34,9 @@ impl ThreadsPage {
             cx.stop_propagation();
             return;
         }
+        if self.peek.read(cx).is_typing(window, cx) {
+            return;
+        }
         let last = self.table.items.len().saturating_sub(1);
         let current = self.selected_index();
         let page = self.visible.len().saturating_sub(2).max(1);
