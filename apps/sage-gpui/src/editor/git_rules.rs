@@ -239,6 +239,10 @@ pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTr
     }
 }
 
+pub fn can_sync(root: &RootRepositoryStatus) -> bool {
+    exclusive_sequence(root).is_none() && !has_conflicts(root) && push_remote(root).is_some()
+}
+
 pub fn push_remote(root: &RootRepositoryStatus) -> Option<String> {
     let branch = current_local_branch(root.branch.as_deref())?;
     let remotes = visible_remotes(&root.remotes);

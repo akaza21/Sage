@@ -63,7 +63,7 @@ impl CodeDocument {
                         view.doc_revision = doc.buffer.revision;
                         view.dirty = doc.dirty;
                         view.load_error = None;
-                        view.replace_text(doc.buffer.content);
+                        view.replace_text(doc.buffer.content, cx);
                         view.sync_tab_dirty(doc.dirty, cx);
                     }
                     Err(err) => {
@@ -323,7 +323,7 @@ impl CodeDocument {
                         view.conflict_message = None;
                         view.dirty = false;
                         view.sync_tab_dirty(false, cx);
-                        view.replace_text(doc.buffer.content);
+                        view.replace_text(doc.buffer.content, cx);
                         view.refresh_git_gutter(cx);
                     }
                     Err(err) => toast(&view.state, format!("Discard failed: {err}"), true, cx),

@@ -1,10 +1,8 @@
 use std::ops::Range;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, Role, ScrollStrategy,
-    SharedString, Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, h_flex, v_flex};
@@ -20,8 +18,6 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::panel_icon_button;
 
-const TYPING_PAUSE: Duration = Duration::from_millis(250);
-
 pub(super) struct JumpToLine(pub(super) usize);
 
 pub(super) type OpenFile = (String, ResourceRef);
@@ -33,7 +29,6 @@ pub(super) struct Outline {
     code: Option<Entity<CodeTabView>>,
     document: Option<Entity<CodeDocument>>,
     git_revision: u64,
-    read_text: Option<SharedString>,
     symbols: Vec<DocumentSymbol>,
     current: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -52,7 +47,6 @@ impl Outline {
             code: None,
             document: None,
             git_revision: 0,
-            read_text: None,
             symbols: Vec::new(),
             current: None,
             scroll: UniformListScrollHandle::new(),
@@ -80,7 +74,7 @@ impl Outline {
         if !is_same_file {
             self.symbols.clear();
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            (self.read_text, self.task) = (None, None);
+            self.task = None;
         }
         self._subscriptions = [
             code.as_ref().map(|code| {
@@ -120,30 +114,25 @@ impl Outline {
 
     fn read_symbols(&mut self, cx: &mut Context<Self>) {
         let Some((project, file)) = self.file.clone().filter(|_| self.open) else {
-            if self.task.take().is_some() {
-                self.read_text = None;
-            }
+            self.task = None;
             return;
         };
-        let text = self.document.as_ref().map(|document| document.read(cx));
-        if text.is_some_and(|it| it.loading || self.read_text.as_ref() == Some(&it.text)) {
-            return;
+        if let Some(document) = &self.document {
+            if let Some(symbols) = &document.read(cx).symbols
+                && self.symbols != *symbols
+            {
+                self.symbols.clone_from(symbols);
+                self.follow_cursor(cx);
+            }
+            return cx.notify();
         }
-        let text = text.map(|document| document.text.clone());
-        let is_typing = self.read_text.is_some();
-        self.read_text = text.clone();
         let runtime = self.state.read(cx).runtime.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            if is_typing {
-                cx.background_executor().timer(TYPING_PAUSE).await;
-            }
             let symbols = cx
                 .background_spawn(async move {
-                    let text = text.or_else(|| {
-                        let read = runtime.read_text_file(&project, &file).ok()?;
-                        Some(read.content.into())
-                    });
-                    document_symbols(&text.unwrap_or_default(), &file.relative_path)
+                    let read = runtime.read_text_file(&project, &file);
+                    let text = read.map(|read| read.content).unwrap_or_default();
+                    document_symbols(&text, &file.relative_path)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -205,7 +194,10 @@ impl Outline {
             || self
                 .document
                 .as_ref()
-                .is_some_and(|document| document.read(cx).loading);
+                .map(|document| document.read(cx))
+                .is_some_and(|document| {
+                    document.symbols.is_none() && document.load_error.is_none()
+                });
         match &self.file {
             _ if !self.symbols.is_empty() => {
                 let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
@@ -233,10 +225,13 @@ impl Outline {
                 render_list_skeleton("outline-loading-skeleton", 5, palette, true)
                     .into_any_element()
             }
-            Some((_, file)) => notice_text(
-                format!("No symbols found in document ‘{}’", file_name(file)),
-                palette.text_muted,
-            ),
+            Some((_, file)) => div()
+                .debug_selector(|| "outline-without-symbols".into())
+                .child(notice_text(
+                    format!("No symbols found in document ‘{}’", file_name(file)),
+                    palette.text_muted,
+                ))
+                .into_any_element(),
         }
     }
 }
@@ -267,7 +262,6 @@ impl Render for Outline {
                                 "Refresh outline",
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.read_text = None;
                                 this.read_symbols(cx);
                             })),
                         )

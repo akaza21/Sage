@@ -870,6 +870,13 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
     draw_settle(vcx);
     assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
     assert!(!ws.state.read_with(vcx, |s, _| s.sidebar_collapsed));
+    ws.state.update(vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+        s.add_file_to_editor_chat(&file, cx);
+    });
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this? @src/sample.rs "));
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
 
     vcx.simulate_resize(size(px(800.0), px(720.0)));
     ws.state.update(vcx, |s, cx| {

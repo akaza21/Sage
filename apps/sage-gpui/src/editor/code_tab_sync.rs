@@ -102,7 +102,7 @@ impl CodeDocument {
                     self.doc_revision = doc.buffer.revision;
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;
-                    self.replace_text(doc.buffer.content);
+                    self.replace_text(doc.buffer.content, cx);
                 }
             }
         }

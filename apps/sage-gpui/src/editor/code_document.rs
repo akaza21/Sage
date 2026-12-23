@@ -1,10 +1,17 @@
-use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity};
+use std::time::Duration;
+
+use gpui::{
+    AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
+};
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
+use super::symbols::{DocumentSymbol, document_symbols};
+
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
 pub(super) enum DocumentEvent {
     Edited,
@@ -17,6 +24,8 @@ pub(super) struct CodeDocument {
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
     pub(super) text: SharedString,
+    pub(super) symbols: Option<Vec<DocumentSymbol>>,
+    symbols_task: Option<Task<()>>,
     pub(super) loads: u64,
     pub(super) last_edited_in: WeakEntity<CodeTabView>,
     pub(super) saved_content: String,
@@ -90,6 +99,8 @@ impl CodeDocument {
             project_id,
             resource,
             text: SharedString::default(),
+            symbols: None,
+            symbols_task: None,
             loads: 0,
             last_edited_in: WeakEntity::new_invalid(),
             saved_content: String::new(),
@@ -125,9 +136,27 @@ impl CodeDocument {
         document
     }
 
-    pub(super) fn replace_text(&mut self, text: String) {
+    pub(super) fn replace_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.text = text.into();
         self.loads += 1;
+        self.read_symbols(cx);
+    }
+
+    fn read_symbols(&mut self, cx: &mut Context<Self>) {
+        let (text, path) = (self.text.clone(), self.resource.relative_path.clone());
+        let is_typing = self.symbols.is_some();
+        self.symbols_task = Some(cx.spawn(async move |this, cx| {
+            if is_typing {
+                cx.background_executor().timer(TYPING_PAUSE).await;
+            }
+            let symbols = cx
+                .background_spawn(async move { document_symbols(&text, &path) })
+                .await;
+            let _ = this.update(cx, |document, cx| {
+                document.symbols = Some(symbols);
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn edit(
@@ -152,6 +181,7 @@ impl CodeDocument {
             self.sync_tab_dirty(dirty, cx);
         }
         self.auto_save_soon(cx);
+        self.read_symbols(cx);
         cx.emit(DocumentEvent::Edited);
         cx.notify();
     }
@@ -165,6 +195,7 @@ impl CodeDocument {
         self.tab_id = tab_id;
         let old = std::mem::replace(&mut self.resource, resource);
         self.disk_sync_task = None;
+        self.read_symbols(cx);
         self.refresh_git_gutter(cx);
         if self.loading || self.load_error.is_some() {
             self.spawn_load_document(cx);
