@@ -304,10 +304,7 @@ impl NowModel {
 
 pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
     let threads = s.thread_list();
-    let waiting = |row: &&Arc<_>| {
-        let status = s.listed_thread_status(row);
-        ThreadFilter::Inbox.shows(status) || status.is_none() && s.failed_to_send(row)
-    };
+    let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
     let count = threads.rows().iter().filter(waiting).count();
     threads.loaded().then_some(count)
 }

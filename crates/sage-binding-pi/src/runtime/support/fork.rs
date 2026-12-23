@@ -330,7 +330,11 @@ fn fork_entry(
     };
     let counted = (messages.iter().rev()).nth(target.following_messages as usize);
     let row = counted.filter(is_target).or_else(|| {
-        let mut same_text = messages.iter().filter(is_target);
+        let kept = messages
+            .iter()
+            .rev()
+            .take(target.following_messages as usize);
+        let mut same_text = kept.filter(is_target);
         same_text.next().filter(|_| same_text.next().is_none())
     })?;
     let entry = row.get("entryId")?.as_str()?;

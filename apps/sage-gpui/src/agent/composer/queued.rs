@@ -14,7 +14,7 @@ use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(780.0);
+const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
 pub(super) fn set_textarea_value_at_end(
     ta: &Entity<gpui_component::input::TextareaState>,

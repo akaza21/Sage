@@ -67,10 +67,10 @@ pub fn open_held_parent(
     })
 }
 
-/// Per-directory safety cap for Explorer listings (high enough for huge
-/// real-world folders; `.git` is skipped and the frontend tree is virtualized).
 const OUTSIDE_THE_PROJECT: &str = "This file is behind a link to a folder outside the project.";
 
+/// Per-directory safety cap for Explorer listings (high enough for huge
+/// real-world folders; `.git` is skipped and the frontend tree is virtualized).
 pub const MAX_DIRECTORY_ENTRIES: usize = 50_000;
 /// The largest File the editor opens or saves (50 MiB, Zed/VS Code parity).
 pub const MAX_EDITABLE_BYTES: u64 = 50 * 1024 * 1024;
