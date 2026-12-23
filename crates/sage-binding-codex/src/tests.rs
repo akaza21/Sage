@@ -232,7 +232,7 @@ fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
         assert_eq!(
             wire["params"]["approvalPolicy"],
             if mode == sage_acp_protocol::access_mode::SessionAccessMode::Ask {
-                "untrusted"
+                crate::turn_policy::ASK_APPROVAL
             } else {
                 "never"
             }
@@ -516,6 +516,22 @@ fn an_approval_shows_what_it_allows_and_never_allows_a_command_for_good() {
     let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
     let card = approval_card(&mut adapter, "more-access", COMMAND, more);
     assert_eq!(card["summary"], "command cannot be displayed safely");
+
+    let elsewhere = json!({"command":"rm -rf data","cwd":r"\\server\share\project"});
+    let card = approval_card(&mut adapter, "hidden-folder", COMMAND, elsewhere);
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+
+    let subagent = json!({"id":"subagent","method":COMMAND,"params":{
+        "threadId":"thread-2","turnId":"turn-9","itemId":"item-9","command":"ls"
+    }});
+    let answered = events(adapter.feed_ok(&subagent));
+    let [IncomingEvent::HostToolReply { bytes }] = &answered[..] else {
+        panic!("a subagent's question is declined at once")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap(),
+        json!({"id":"subagent","result":{"decision":"decline"}})
+    );
 
     let card = approval_card(&mut adapter, "unknown-files", FILES, json!({}));
     assert_eq!(card["summary"], "command cannot be displayed safely");

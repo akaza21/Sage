@@ -8,7 +8,8 @@ use sage_core::limits::LIMITS;
 
 use super::super::CODEX_BROWSE_TOOL_NAME;
 use super::super::state::{
-    CodexAdapter, ExternalKind, PermissionRegistration, PermissionRequestParams, USER_INPUT_METHOD,
+    CodexAdapter, ELICITATION_METHOD, ExternalKind, PermissionRegistration,
+    PermissionRequestParams, USER_INPUT_METHOD,
 };
 use super::{
     DenyResponse, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
@@ -29,7 +30,7 @@ pub(super) fn server_request(
     if method == USER_INPUT_METHOD {
         return user_input::request(adapter, object, params);
     }
-    if method == elicitation::ELICITATION_METHOD {
+    if method == ELICITATION_METHOD {
         return elicitation::request(adapter, object, params);
     }
     let Some(category) = approval_category(method) else {
@@ -38,14 +39,16 @@ pub(super) fn server_request(
     let thread = text(params, "threadId", 512)?;
     let turn = text(params, "turnId", 512)?;
     let item = text(params, "itemId", 512)?;
-    adapter.expect_thread(thread).map_err(identity)?;
-    adapter.expect_turn(turn).map_err(identity)?;
     let result = if method == "item/permissions/requestApproval" {
         json!({"permissions": {}})
     } else {
         json!({"decision": "decline"})
     };
     let bytes = reply(id, "result", result)?;
+    if adapter.expect_thread(thread).is_err() {
+        return Ok(IncomingEvent::HostToolReply { bytes }.into());
+    }
+    adapter.expect_turn(turn).map_err(identity)?;
     let offered = offered_approval_kinds(method, params);
     let requested_permissions = (method == "item/permissions/requestApproval")
         .then(|| params.get("permissions").cloned())

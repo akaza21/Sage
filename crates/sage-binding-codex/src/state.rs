@@ -21,7 +21,7 @@ mod permission_resolution;
 mod permissions;
 use permissions::PermissionRequestEntry;
 pub(crate) use permissions::PermissionRequestParams;
-pub(crate) use permissions::USER_INPUT_METHOD;
+pub(crate) use permissions::{ELICITATION_METHOD, USER_INPUT_METHOD};
 mod provisional;
 mod rate_limits;
 mod revert;

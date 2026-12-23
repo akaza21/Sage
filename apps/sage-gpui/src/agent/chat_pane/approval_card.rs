@@ -45,6 +45,7 @@ pub(super) fn render_docked_approval_card(
         category,
         user_input,
         is_plan_approval,
+        reason,
         ..
     } = &item.content
     else {
@@ -233,6 +234,14 @@ pub(super) fn render_docked_approval_card(
                         palette,
                     ))
                 })
+                .children(reason.as_ref().filter(|_| !is_plan).map(|reason| {
+                    div()
+                        .debug_selector(|| "perm-reason".into())
+                        .whitespace_normal()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_secondary)
+                        .child(reason.as_str().to_owned())
+                }))
                 .child(rows)
                 .child(write_in_row)
                 .child(actions_row),

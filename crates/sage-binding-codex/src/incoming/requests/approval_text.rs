@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, sanitize_permission_command_with_cwd, sanitize_permission_cwd,
+    CommandSummaryError, sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
 
@@ -35,9 +35,7 @@ pub(super) fn summary(
         .and_then(|text| {
             SafeText::new("permissionSummary", text).map_err(|_| CommandSummaryError::TooLong)
         })
-        .unwrap_or_else(|error| {
-            SafeText::new("permissionSummary", error.placeholder()).expect("fixed summary")
-        })
+        .unwrap_or_else(placeholder)
 }
 
 fn present<'a>(params: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
@@ -62,10 +60,20 @@ fn command(
             Some(posix_script(raw).unwrap_or(raw))
         })
         .ok_or(undisplayable)?;
-    let cwd = present(params, "cwd").and_then(Value::as_str);
-    let shown = sanitize_permission_command_with_cwd(command, cwd, workspace_roots)?;
+    let shown = sanitize_permission_command_with_roots(command, workspace_roots)?;
+    let shown = match present(params, "cwd").and_then(Value::as_str) {
+        Some(cwd) => {
+            let folder = if workspace_roots.contains(&Path::new(cwd)) {
+                ".".to_owned()
+            } else {
+                sanitize_permission_cwd(cwd, workspace_roots).ok_or(undisplayable)?
+            };
+            format!("{} (cwd: {folder})", shown.as_str())
+        }
+        None => shown.as_str().to_owned(),
+    };
     let Some(network) = present(params, "networkApprovalContext") else {
-        return Ok(shown.as_str().to_owned());
+        return Ok(shown);
     };
     let plain = |key| {
         let text = network.get(key)?.as_str()?;
@@ -74,7 +82,7 @@ fn command(
             .then_some(text)
     };
     let (protocol, host) = plain("protocol").zip(plain("host")).ok_or(undisplayable)?;
-    Ok(format!("{} (network: {protocol} {host})", shown.as_str()))
+    Ok(format!("{shown} (network: {protocol} {host})"))
 }
 
 fn posix_script(command: &str) -> Option<&str> {
@@ -152,6 +160,31 @@ fn permissions(params: &Map<String, Value>, workspace_roots: &[&Path]) -> Option
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+pub(super) fn tool_call(params: &Map<String, Value>) -> Option<SafeText<SUMMARY_BYTES>> {
+    let meta = params.get("_meta")?;
+    if meta.get("codex_approval_kind")?.as_str()? != "mcp_tool_call" {
+        return None;
+    }
+    let mut lines = vec![params.get("message")?.as_str()?.to_owned()];
+    match meta.get("tool_params").and_then(Value::as_object) {
+        Some(values) if !values.is_empty() => lines.extend(
+            values
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}")),
+        ),
+        _ => lines.push("Codex named no values for this tool.".to_owned()),
+    }
+    let shown = sanitize(&lines.join("\n"));
+    Some(
+        SafeText::new("permissionSummary", shown)
+            .unwrap_or_else(|_| placeholder(CommandSummaryError::TooLong)),
+    )
+}
+
+fn placeholder(error: CommandSummaryError) -> SafeText<SUMMARY_BYTES> {
+    SafeText::new("permissionSummary", error.placeholder()).expect("fixed summary")
 }
 
 pub(super) fn reason(params: &Map<String, Value>) -> Option<SafeText<2048>> {

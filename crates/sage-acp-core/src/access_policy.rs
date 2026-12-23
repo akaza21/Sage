@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 pub const CODEX_ASK_NATIVE_APPROVAL_PROVEN: bool = false;
@@ -23,6 +25,27 @@ pub enum Unavailable {
     Missing,
     #[error("this Sage build's Pi bridge resource does not match the pinned bytes")]
     Modified,
+}
+
+static CODEX_ASKING_HELD_BACK: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_back_codex_asking(held: bool) {
+    CODEX_ASKING_HELD_BACK.store(held, Ordering::Release);
+}
+
+pub fn codex_offers_asking() -> bool {
+    CODEX_ASK_NATIVE_APPROVAL_PROVEN && !CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
+}
+
+pub fn usable_saved_mode(binding: &str, saved: SessionAccessMode) -> SessionAccessMode {
+    if binding == "codex-app-server"
+        && CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
+        && CODEX_ASKING_MODES.contains(&saved)
+    {
+        SessionAccessMode::ReadOnly
+    } else {
+        saved
+    }
 }
 
 const PI_READ_ONLY: &[(SessionAccessMode, &str, &str)] = &[(
@@ -246,7 +269,7 @@ pub fn admitted_modes(
         .filter(|(id, _, _)| {
             binding != "codex-app-server"
                 || !CODEX_ASKING_MODES.contains(id)
-                || CODEX_ASK_NATIVE_APPROVAL_PROVEN
+                || codex_offers_asking()
         })
         .enumerate()
         .map(|(index, (id, label, description))| AccessModeCapability {

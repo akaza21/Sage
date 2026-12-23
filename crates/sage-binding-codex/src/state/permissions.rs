@@ -5,6 +5,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+pub(crate) const ELICITATION_METHOD: &str = "mcpServer/elicitation/request";
 pub(crate) const USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
 
 use super::{AdapterError, CodexAdapter, ExternalKind, PermissionRegistration, always};
@@ -239,6 +240,9 @@ impl CodexAdapter {
                             .clone()
                             .unwrap_or_else(|| serde_json::json!({}));
                         serde_json::json!({"permissions": granted})
+                    }
+                    _ if entry.method == ELICITATION_METHOD => {
+                        serde_json::json!({"action": "accept", "content": {}})
                     }
                     _ => serde_json::json!({"decision": accepted_decision}),
                 };

@@ -24,9 +24,11 @@ pub(super) fn request(
     let thread = text(params, "threadId", 512)?;
     let turn = text(params, "turnId", 512)?;
     let item = text(params, "itemId", 512)?;
-    adapter.expect_thread(thread).map_err(identity)?;
-    adapter.expect_turn(turn).map_err(identity)?;
     let bytes = reply(id, "result", json!({"answers": {}}))?;
+    if adapter.expect_thread(thread).is_err() {
+        return Ok(IncomingEvent::HostToolReply { bytes }.into());
+    }
+    adapter.expect_turn(turn).map_err(identity)?;
     let payload = parse(params).map(|request| NormalizedPayload::PermissionRequest {
         category: ToolCategory::Other,
         summary: SafeText::new("permissionSummary", "Answer the agent's questions")

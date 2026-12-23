@@ -367,17 +367,31 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
         cap(M::WorkspaceWrite, "Workspace edits", false),
     ];
 
-    let keep = resolve_harness_switch_access_mode(M::Auto, &claude_modes, "Claude Code");
+    let harness = |binding: &str, name: &str, modes| -> sage_domain::harness::HarnessDefinition {
+        serde_json::from_value(serde_json::json!({
+            "id":name,"name":name,"description":"","installState":"available","source":"curated",
+            "transport":"acp","bindingId":binding,"accountModelDiscovery":false,
+            "accessModes":modes,"versionChecking":false
+        }))
+        .unwrap()
+    };
+    let asking_codex_modes = [&codex_modes[..], &[cap(M::Auto, "Auto", false)]].concat();
+    let claude = harness("claude-code-sdk", "Claude Code", claude_modes);
+    let pi = harness("pi-rpc", "Pi", pi_modes);
+    let codex = harness("codex-app-server", "Codex", codex_modes);
+    let asking_codex = harness("codex-app-server", "Codex", asking_codex_modes);
+
+    let keep = resolve_harness_switch_access_mode(M::Auto, Some(&claude));
     assert_eq!(keep.resolved_mode, M::Auto);
     assert!(!keep.changed);
     assert_eq!(keep.notice, None);
 
-    let unprobed = resolve_harness_switch_access_mode(M::Auto, &[], "Claude Code");
+    let unprobed = resolve_harness_switch_access_mode(M::Auto, None);
     assert_eq!(unprobed.resolved_mode, M::Auto);
     assert!(!unprobed.changed);
     assert_eq!(unprobed.notice, None);
 
-    let fallback_pi = resolve_harness_switch_access_mode(M::Auto, &pi_modes, "Pi");
+    let fallback_pi = resolve_harness_switch_access_mode(M::Auto, Some(&pi));
     assert_eq!(fallback_pi.resolved_mode, M::Ask);
     assert!(fallback_pi.changed);
     assert!(
@@ -387,7 +401,7 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
             .is_some_and(|n| n.contains("Ask each time") && n.contains("Pi"))
     );
 
-    let fallback_codex = resolve_harness_switch_access_mode(M::Auto, &codex_modes, "Codex");
+    let fallback_codex = resolve_harness_switch_access_mode(M::Auto, Some(&codex));
     assert_eq!(fallback_codex.resolved_mode, M::WorkspaceWrite);
     assert!(fallback_codex.changed);
     assert!(
@@ -395,6 +409,13 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
             .notice
             .as_deref()
             .is_some_and(|n| n.contains("Workspace edits") && n.contains("Codex"))
+    );
+
+    let never_chosen = resolve_harness_switch_access_mode(M::Auto, Some(&asking_codex));
+    assert_eq!(never_chosen.resolved_mode, M::WorkspaceWrite);
+    assert_eq!(
+        never_chosen.notice.as_deref(),
+        Some("Switched access to Workspace edits (choose Auto again for Codex)")
     );
 }
 
@@ -2169,7 +2190,9 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     )
                     .unwrap(),
                     source: sage_acp_store::PermissionRequestSource::Harness,
-                    reason: None,
+                    reason: Some(
+                        SafeText::new("reason", "command failed; retry without sandbox?").unwrap(),
+                    ),
                     state: ServerRequestState::Asked,
                     offered_option_kinds: Some(
                         BoundedVec::new(
@@ -2329,7 +2352,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(
         vcx.debug_bounds("perm-opt-deny-selected").is_some()
             && vcx.debug_bounds("perm-opt-allow-idle").is_some()
-            && vcx.debug_bounds("perm-hidden-deny-warning").is_some(),
+            && vcx.debug_bounds("perm-hidden-deny-warning").is_some()
+            && vcx.debug_bounds("perm-reason").is_some(),
         "L-S1: hidden command approval must default selection to Deny with warning"
     );
     let write_in = vcx

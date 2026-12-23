@@ -81,7 +81,7 @@ impl CodexAdapter {
         {
             return Err(AdapterError::TurnAlreadyActive);
         }
-        if !sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN
+        if !sage_acp_core::codex_offers_asking()
             && matches!(
                 access_mode,
                 SessionAccessMode::AcceptEdits | SessionAccessMode::Auto

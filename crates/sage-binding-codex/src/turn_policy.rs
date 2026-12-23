@@ -45,6 +45,11 @@ pub(super) struct TurnRequestPolicy {
     pub(super) network_access: Option<bool>,
 }
 
+pub(super) const ASK_APPROVAL: &str = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+    "untrusted"
+} else {
+    "on-request"
+};
 const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
     reviewer: "user",
@@ -52,7 +57,7 @@ const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
     network_access: Some(false),
 };
 const ASK: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "untrusted",
+    approval: ASK_APPROVAL,
     reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
@@ -204,7 +209,7 @@ mod tests {
     fn each_asking_mode_sends_its_own_approval_policy_reviewer_and_sandbox() {
         use SessionAccessMode::{AcceptEdits, Ask, Auto};
         for (mode, approval, reviewer, sandbox) in [
-            (Ask, "untrusted", "user", "readOnly"),
+            (Ask, ASK_APPROVAL, "user", "readOnly"),
             (AcceptEdits, "on-request", "user", "workspaceWrite"),
             (Auto, "on-request", "auto_review", "workspaceWrite"),
         ] {
