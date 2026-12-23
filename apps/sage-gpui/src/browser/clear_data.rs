@@ -219,7 +219,7 @@ pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<(), String>
     })?;
     if !ran {
         return Err(
-            "No live browser session is running; use Settings -> Browser -> Clear browsing data."
+            "No live browser session is running; use Settings, Browser, Clear browsing data."
                 .to_owned(),
         );
     }

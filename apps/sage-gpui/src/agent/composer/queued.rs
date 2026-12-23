@@ -1,7 +1,7 @@
 //! Composer text helpers, popover anchor placement, and Full Access confirmation card.
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
@@ -9,9 +9,12 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
 use super::{ComposerPopover, ComposerView};
+use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, composer::file_mention};
 use crate::theme::SagePalette;
+
+const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
 pub(super) fn set_textarea_value_at_end(
     ta: &Entity<gpui_component::input::TextareaState>,
@@ -81,10 +84,41 @@ pub(super) fn composer_popover_id(slot_tag: &str, kind: ComposerPopover, hero: b
     }
 }
 
+pub(super) fn above_message(gap: f32) -> Div {
+    div().bottom_full().mb(px(gap))
+}
+
+pub(super) fn opens_from_footer(menu: Option<ComposerPopover>) -> bool {
+    matches!(
+        menu,
+        Some(
+            ComposerPopover::Device
+                | ComposerPopover::Project
+                | ComposerPopover::Branch
+                | ComposerPopover::Access
+        )
+    )
+}
+
+pub(super) fn footer_menu_edge(
+    menu: Option<ComposerPopover>,
+    slot: ChatSlot,
+    state: &WorkbenchState,
+    window: &gpui::Window,
+) -> Div {
+    let on_first_page = slot == ChatSlot::NewThread && !state.has_threads();
+    let has_room = window.viewport_size().height >= ROOM_FOR_PROJECTS_BELOW;
+    if menu == Some(ComposerPopover::Project) && on_first_page && has_room {
+        div().top_full().mt(px(4.0))
+    } else {
+        above_message(4.0)
+    }
+}
+
 pub(super) fn render_popover_anchor(
     slot_tag: &str,
     pop_kind: Option<ComposerPopover>,
-    gap_px: f32,
+    edge: Div,
     narrow: bool,
     pop: AnyElement,
     composer: &Entity<ComposerView>,
@@ -107,10 +141,8 @@ pub(super) fn render_popover_anchor(
             _ => 0.0,
         }
     };
-    let anchor = div()
+    let anchor = edge
         .absolute()
-        .bottom_full()
-        .mb(px(gap_px))
         .when(!is_right, |p| p.left(px(left_offset)))
         .when(is_right || is_full, |p| p.right(px(0.0)))
         .when(!is_full, |p| p.max_w(gpui::relative(0.98)));

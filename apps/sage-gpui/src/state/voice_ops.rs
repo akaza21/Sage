@@ -22,7 +22,7 @@ use super::{
 };
 
 const MISSING_VOICE_MODELS_TOAST: &str =
-    "Download offline voice models in Settings -> Voice to enable dictation.";
+    "Download offline voice models in Settings, Voice to enable dictation.";
 const STOP_FLUSH_TIMEOUT: Duration = Duration::from_millis(1500);
 
 impl WorkbenchState {

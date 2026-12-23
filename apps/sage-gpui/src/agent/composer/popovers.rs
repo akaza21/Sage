@@ -129,7 +129,7 @@ pub(super) fn render_plus_popover(
                 format!("plus-chg-{slot_tag}"),
                 IconName::Eye,
                 "Workspace changes",
-                "Open Changes lens",
+                "Open Changes",
             )
             .child(
                 Icon::new(IconName::ChevronRight)

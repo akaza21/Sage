@@ -1,5 +1,6 @@
 //! Per-pane read-only subagent identity cache and `ToolPresentation::Subagent` row builder.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use gpui::{AnyElement, Entity};
@@ -222,6 +223,15 @@ fn parse_spawn_input_identity(
     Some((hid, mid, eff))
 }
 
+fn refusal_reason(output: &str) -> Option<Cow<'_, str>> {
+    if !output.starts_with('{') {
+        return Some(output.into());
+    }
+    let reply: serde_json::Value = serde_json::from_str(output).ok()?;
+    let message = reply.pointer("/error/message")?.as_str()?;
+    Some(message.to_owned().into())
+}
+
 pub(in super::super) struct SubagentToolRowInput<'a> {
     pub slot_tag: &'a str,
     pub item: &'a ItemProjection,
@@ -259,6 +269,10 @@ pub(in super::super) fn render_subagent_tool_item(
             ),
             _ => (None, None),
         };
+        let ui_state = SubagentUiState::of_sage_run_call(child_id, item);
+        let reason = output_summary.and_then(refusal_reason);
+        let refusal = reason.as_deref();
+        let refusal = refusal.filter(|_| ui_state == SubagentUiState::NotStarted);
         let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
         let props = SubagentRowProps {
             id: format!("sub-tool-{}-{item_id}", input.slot_tag),
@@ -266,14 +280,14 @@ pub(in super::super) fn render_subagent_tool_item(
             item_id,
             child_thread_id: child_id,
             role_label: input.label.into(),
-            summary: "",
+            summary: refusal.unwrap_or_default(),
             identity: input.subagent_ctx.resolve_sagerun_item_identity(
                 child_id,
                 input_summary,
                 input.label,
             ),
-            ui_state: SubagentUiState::of_sage_run_call(child_id, item),
-            state_reason: output_summary.filter(|reason| !reason.starts_with('{')),
+            ui_state,
+            state_reason: reason.as_deref(),
             stalled: false,
             duration_tag: dur,
             is_followup: is_follow_up(input.label),

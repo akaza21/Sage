@@ -69,6 +69,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Agent sidebar starts with the open thread: its name, status, computer, main chat, side threads, and a menu for each. The old list with its icon rail is gone: every thread is in Threads, Recents, and Projects in Surface. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
 - Reconciled Windows bundle configuration (`src-tauri/tauri.windows.conf.json`) to target NSIS with SHA-256 package checksums.
+- Finished plans are listed in Artifacts. A subagent in Overview shows its status, name, computer, and Stop on one line, and in the chat's place it has its facts under its name. The project menu on the first page opens below its button.
 - The switches for project, device, agent, pull request, diff stats, timestamps, and status badges now change Threads, Recents, and Peek. There is a new one for the branch.
 - Timeline of the open file under the files in Explorer: unsaved changes, the threads that edited it, and its commits. The Outline follows the text while you type and marks the symbol at the cursor.
 - The Editor is made of cards: a 44px left bar joined to the side bar, the tabs and file, the panel, and a status bar below. Outline moved under the files in Explorer, the panel can fill the center, and the branch in the status bar opens Source Control.
@@ -108,6 +109,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A question from Pi waits until it is answered. Before, it vanished after 60 seconds and Pi went on without the command.
 - Changing the default agent no longer carries over the thinking level chosen for the agent before.
 - A thread name that is too long is shortened instead of refused.
+- A subagent the agent's own limits refused appears once as "Not started" with the reason, instead of not at all.
+- A side thread whose first message could not be sent says "Not sent" in Threads and Agent, also after a restart, and counts in the number beside Now.
+- A Pi chat can be forked from an earlier answer after a message was refused. When that is not possible, Sage says why.
+- When the chosen model no longer exists, the chat says so instead of a general start error.
+- A file or folder behind a link that leads outside the project says so when it is opened, moved to the trash, or changed in Git.
+- Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 
 ## [0.1.0] - Initial Architecture Milestone

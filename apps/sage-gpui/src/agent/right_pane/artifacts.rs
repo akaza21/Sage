@@ -2,7 +2,7 @@
 //! plus harness-agnostic feedback dispatch, copy, reset, and safe workspace persistence.
 
 use gpui::Context;
-use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{ItemContent, TextRole};
 
 use sage_core::time::now_millis;
@@ -11,14 +11,13 @@ use sage_repo_state::RefreshReason;
 use crate::agent::chat_pane::annotations::{
     compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };
-use crate::mermaid::{
-    MarkdownSegment, detect_mermaid_kind, is_supported_mermaid_header, split_mermaid_blocks,
-};
+use crate::agent::chat_pane::plan_card::plan_markdown;
+use crate::mermaid::{MarkdownSegment, is_supported_mermaid_header, split_mermaid_blocks};
 
 use super::AgentRightPane;
 use super::artifact_model::{
-    ArtifactOrigin, SaveOutcome, compose_revision_prompt, suggest_artifact_path_for,
-    validate_relative_artifact_path, write_artifact_file,
+    ArtifactOrigin, SaveOutcome, compose_revision_prompt, mermaid_artifact_title, plan_title,
+    suggest_artifact_path_for, validate_relative_artifact_path, write_artifact_file,
 };
 use crate::ui::toast;
 
@@ -97,6 +96,20 @@ pub(super) fn collect_artifacts_from_turns(
         };
         let turn_id = turn.id.as_str();
         for item in turn.items.as_slice().iter().rev() {
+            if let Some(plan) =
+                plan_markdown(item).filter(|_| item.lifecycle == ItemLifecycle::Completed)
+            {
+                out.push(new_transcript_artifact(
+                    item.id.as_str().to_owned(),
+                    plan_title(plan, turn_num),
+                    "Plan",
+                    "markdown",
+                    plan.to_owned(),
+                    turn_id,
+                    turn_num,
+                ));
+                continue;
+            }
             match &item.content {
                 ItemContent::Text {
                     role: TextRole::Assistant,
@@ -179,15 +192,6 @@ pub(super) fn collect_artifacts_from_turns(
 
 pub(super) fn suggest_artifact_path(art: &ChatArtifact) -> String {
     suggest_artifact_path_for(&art.title, art.lang.as_str())
-}
-
-fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
-    let label = if is_supported_mermaid_header(src) {
-        detect_mermaid_kind(src).unwrap_or("Mermaid")
-    } else {
-        "Mermaid"
-    };
-    format!("Turn {turn_num} {label}")
 }
 
 fn looks_like_mermaid(raw: &str) -> bool {

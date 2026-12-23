@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use super::super::CodexSessionError;
 use crate::ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_acp_protocol::{
     contract::{ProjectGeneration, RuntimeEpoch, SageProjectId, SageRootId},
@@ -77,14 +78,11 @@ impl DiscoveryCache {
         binding_id: &BindingId,
         binding_digest: [u8; 32],
         model_id: Option<&ModelId>,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        let entry = self
-            .entry
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Drift)?;
+    ) -> Result<(), CodexSessionError> {
+        let entry = self.entry.lock().map_err(|_| CodexSessionError::Intent)?;
         entry
             .as_ref()
-            .ok_or(CodexDiscoveryRunError::InvalidScope)?
+            .ok_or(CodexSessionError::Intent)?
             .validate_session_model(project_root, binding_id, binding_digest, model_id)
     }
 
@@ -198,9 +196,9 @@ impl CachedDiscovery {
         binding_id: &BindingId,
         binding_digest: [u8; 32],
         model_id: Option<&ModelId>,
-    ) -> Result<(), CodexDiscoveryRunError> {
+    ) -> Result<(), CodexSessionError> {
         if !self.key.scope.matches_session(project_root, binding_digest) {
-            return Err(CodexDiscoveryRunError::InvalidScope);
+            return Err(CodexSessionError::Intent);
         }
         if &self.response.binding_id != binding_id
             || !matches!(
@@ -210,12 +208,12 @@ impl CachedDiscovery {
                     | CodexDiscoveryAccount::ProviderManaged
             )
         {
-            return Err(CodexDiscoveryRunError::InvalidScope);
+            return Err(CodexSessionError::Intent);
         }
         if model_id
             .is_some_and(|model| !self.response.models.iter().any(|entry| &entry.id == model))
         {
-            return Err(CodexDiscoveryRunError::InvalidScope);
+            return Err(CodexSessionError::ModelGone);
         }
         Ok(())
     }
