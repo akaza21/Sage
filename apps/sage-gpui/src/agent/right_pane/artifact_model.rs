@@ -335,6 +335,10 @@ pub fn write_artifact_file(
     Ok(SaveOutcome::Written)
 }
 
+pub(super) fn is_media(kind: &str) -> bool {
+    matches!(kind, "Image" | "Audio" | "Video")
+}
+
 /// Maps an artifact kind/language to an embedded Lucide icon for headers and inline chat cards.
 pub fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
     match (

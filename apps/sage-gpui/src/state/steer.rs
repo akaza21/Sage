@@ -5,7 +5,7 @@ use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent};
 use sage_domain::chat::WorkbenchWindowMode;
 
-use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
+use super::{ComposerAttachment, PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn try_steer_queued_entry(&mut self, chat_id: &str, queue_id: u64) {
@@ -108,11 +108,21 @@ impl WorkbenchState {
             return Err(msg);
         };
         self.apply_auto_pin_if_enabled(&project_id, &chat_id);
+        let images = queued.images.iter().map(|(media_type, bytes)| {
+            let name = self.runtime.attached_image_name(bytes);
+            ComposerAttachment::image(
+                uuid::Uuid::new_v4().to_string(),
+                name.unwrap_or_else(|| "image".to_owned()),
+                *media_type,
+                bytes.clone(),
+            )
+        });
+        let attachments = images.collect();
         self.pending_sends.insert(
             chat_id.clone(),
             PendingSendSnapshot {
                 raw_draft: queued.text.clone(),
-                attachments: Vec::new(),
+                attachments,
                 chips: Vec::new(),
             },
         );

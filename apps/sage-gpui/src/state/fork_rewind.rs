@@ -148,14 +148,13 @@ impl WorkbenchState {
     }
 
     fn resend_from_box(&mut self, chat_id: &str, prompt: &str, cx: &mut Context<Self>) -> bool {
-        let holds_prompt = self.composer_drafts.get(chat_id).is_some_and(|draft| {
-            let boxed = compose_prompt(
-                draft.trim(),
-                self.attachments_for(chat_id),
-                self.context_chips_for(chat_id),
-            );
-            boxed.trim() == prompt.trim()
-        });
+        let draft = self.composer_drafts.get(chat_id);
+        let boxed = compose_prompt(
+            draft.map_or("", |draft| draft.trim()),
+            self.attachments_for(chat_id),
+            self.context_chips_for(chat_id),
+        );
+        let holds_prompt = self.holds_unsent_content(chat_id) && boxed.trim() == prompt.trim();
         if holds_prompt {
             let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
             let _ = self.dispatch_box_with_voice(chat_id, "", plan_mode, cx);

@@ -663,7 +663,9 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
         s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Ask), cx);
+        s.choose_new_thread_project(None, cx);
         s.continue_in_surface(&old, cx);
+        assert!(s.new_thread_project().is_some());
         let unsent = UnsentPrompt {
             prompt: "Too early".into(),
             plan_mode: false,
@@ -719,6 +721,10 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         (own.harness_id.unwrap(), own.access_mode.unwrap())
     };
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Ask));
+    let project = |now: &mut NowBench| {
+        (now.state).read_with(now.cx, |s, _| s.new_thread_project().map(|p| p.id.clone()))
+    };
+    assert_eq!(project(&mut now), None, "the project chosen before");
     now.state
         .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
     now.settle(0);
@@ -770,6 +776,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now).0, "antigravity", "a retry asks the old agent");
+    assert!(project(&mut now).is_some(), "in the old project");
     assert!(now.shows("carried-summary"));
     run("DROP TRIGGER full");
     now.cx.simulate_keystrokes("enter");

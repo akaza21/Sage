@@ -498,6 +498,59 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
 }
 
 #[gpui::test]
+fn a_picture_survives_a_failure_and_a_new_chat_opens_only_while_it_is_awaited(
+    cx: &mut TestAppContext,
+) {
+    let profile = temp_dir("picture-profile");
+    let repo = temp_dir("picture-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let [chat, other] = [(); 2].map(|()| runtime.create_chat(&pid).expect("create chat"));
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let picture = (ImageMediaType::Png, TINY_PNG.to_vec());
+
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.select_chat(chat.clone(), cx);
+        assert!(s.queue_prompt_with_plan_and_images(
+            &chat,
+            String::new(),
+            false,
+            vec![picture.clone()],
+            cx
+        ));
+        let queued = s.queued_prompts_for(&chat)[0].id;
+        assert!(s.send_queued_now(&chat, queued, cx));
+        let failed = BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: String::new(),
+            error: "Send failed: offline".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        assert_eq!(s.attachments_for(&chat)[0].image_bytes, Some(picture.1));
+
+        s.retry_sent_prompt(chat.clone(), String::new(), cx);
+        assert!(s.attachments_for(&chat).is_empty());
+        assert_eq!(s.pending_send_turns[&chat].images.len(), 1);
+
+        s.active_chat_id = None;
+        s.dispatch_prompt_to_chat(None, "Start".into(), false, cx)
+            .unwrap();
+        s.select_chat(other.clone(), cx);
+    });
+    cx.run_until_parked();
+    state.read_with(cx, |s, _| {
+        assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+        assert_eq!(s.active_chat_id.as_ref(), Some(&other));
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
 fn a_queued_message_waits_after_an_uncertain_delivery(cx: &mut TestAppContext) {
     let profile = temp_dir("uncertain-queue-profile");
     let repo = temp_dir("uncertain-queue-repo");

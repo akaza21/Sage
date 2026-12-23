@@ -1425,7 +1425,17 @@ fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext
     let mut opened = Vec::new();
     for _ in 0..2 {
         bench.click("new-side-thread");
-        opened.extend(bench.read(|s| s.active_chat_id.clone()));
+        let side_thread = bench.read(|s| s.active_chat_id.clone()).unwrap();
+        bench.click("new-side-thread");
+        assert_eq!(
+            bench.read(|s| s.active_chat_id.clone()).as_ref(),
+            Some(&side_thread),
+            "an empty side thread is used again"
+        );
+        bench.state.update(bench.vcx, |s, cx| {
+            s.set_composer_draft(&side_thread, "Not sent yet".into(), cx);
+        });
+        opened.push(side_thread);
     }
     let side_threads = |bench: &mut Bench<'_>| {
         bench.read(|s| {

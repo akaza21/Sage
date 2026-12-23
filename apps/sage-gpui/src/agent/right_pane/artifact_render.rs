@@ -36,7 +36,7 @@ use super::artifact_list::render_artifact_list;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
 use super::artifact_model::{
     ArtifactComment, ArtifactHeaderInput, ArtifactOrigin, ArtifactViewMode, CommentSide,
-    build_artifact_header_model, hash_artifact_text,
+    build_artifact_header_model, hash_artifact_text, is_media,
 };
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{
@@ -330,7 +330,9 @@ fn render_preview_mode(
             on_selection.clone(),
             p,
         ))
-        .child(render_reference_button(p, cx));
+        .when(!is_media(sel.kind), |body| {
+            body.child(render_reference_button(p, cx))
+        });
     let scoped = scope_container(
         "rp-artifact-preview-scope",
         SelectionScope::ArtifactPane,

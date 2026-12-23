@@ -74,9 +74,9 @@ pub(crate) fn note_agent_ended(
     candidate: &RecoveryCandidate,
     now_millis: i64,
 ) -> Result<(), StoreError> {
-    let turn_is_open = transaction.query_row(
+    let turn_says_it = transaction.query_row(
         &format!(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND {OPEN_TURNS})"
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ({OPEN_TURNS} OR (state='cancelled' AND ordinal=(SELECT MAX(ordinal) FROM turns WHERE session_id=?1))))"
         ),
         params![
             candidate.session_id.as_str(),
@@ -84,7 +84,7 @@ pub(crate) fn note_agent_ended(
         ],
         |row| row.get::<_, bool>(0),
     )?;
-    if turn_is_open {
+    if turn_says_it {
         return Ok(());
     }
     let text = RequiredText::new("text", AGENT_ENDED)

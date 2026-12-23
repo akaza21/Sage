@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::Hsla;
-use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_store::{FileOperation, ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::repository::FileChange;
@@ -266,7 +265,7 @@ fn collect_edits_from_items(
             continue;
         }
         for ch in changes.as_slice() {
-            let SafeResourceLocation::Resource { resource } = &ch.resource else {
+            let Some(resource) = ch.resource.named() else {
                 continue;
             };
             let status = match ch.operation {
@@ -324,7 +323,7 @@ fn collect_edits_from_items(
             _ => continue,
         };
         for loc in resources {
-            let SafeResourceLocation::Resource { resource } = loc else {
+            let Some(resource) = loc.named() else {
                 continue;
             };
             if turn_diff_files.contains(&(

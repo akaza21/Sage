@@ -63,7 +63,10 @@ impl WorkbenchState {
         let title = crate::shell::display_chat_title(self.chat_title(chat_id).unwrap_or_default());
         let title = sanitize_single_line_bounded(&private(&title), MAX_CITATION_LABEL_BYTES);
         let in_project = self.projects.iter().any(|p| p.id == project_id);
+        let own_project = self.new_thread.own_project.take();
+        let own_project = own_project.unwrap_or_else(|| self.new_thread.chosen_project.clone());
         self.choose_new_thread_project(in_project.then_some(project_id.as_str()), cx);
+        self.new_thread.own_project = Some(own_project);
         self.new_thread.wants_focus = true;
         self.open_surface_page(SurfacePage::Now, cx);
         let key = carried_key(chat_id);
@@ -155,7 +158,15 @@ impl WorkbenchState {
         }
     }
 
-    pub(in crate::state) fn continue_with_agent_again(&mut self, sent: &ChatComposerSelection) {
+    pub(in crate::state) fn continue_again(
+        &mut self,
+        sent: &ChatComposerSelection,
+        project_id: Option<String>,
+    ) {
+        if self.new_thread.own_project.is_none() {
+            let own = self.new_thread.chosen_project.replace(project_id);
+            self.new_thread.own_project = Some(own);
+        }
         if self.new_thread.own_selection.is_some() {
             return;
         }

@@ -228,6 +228,7 @@ impl WorkbenchState {
                     fallback_prompt,
                     "Cancelled starting session.".to_owned(),
                 );
+                self.last_send_errors.remove(chat_key);
                 // Replace the error flag on the cancellation toast so it reads calmly.
                 if let Some(last) = self.toasts.last_mut()
                     && last.message.ends_with("Cancelled starting session.")
@@ -248,6 +249,10 @@ impl WorkbenchState {
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
+        let left_project = self
+            .active_project
+            .as_ref()
+            .map(|project| project.id.clone());
         cx.spawn(async move |this, cx| {
             let created = cx
                 .background_executor()
@@ -299,6 +304,9 @@ impl WorkbenchState {
                         let pending_snap = state.pending_sends.remove(&req.pending_key);
                         state.projects = snap.projects;
                         state.unscoped_chats = snap.unscoped_chats;
+                        let shows_draft = state.active_chat_id.is_none()
+                            && state.active_project.as_ref().map(|project| &project.id)
+                                == left_project.as_ref();
                         if matches!(req.arrival, DraftArrival::ActiveDraft) {
                             if let Some(plan) = state.composer_plan_modes.remove(DRAFT_CHAT_KEY)
                                 && plan
@@ -308,8 +316,10 @@ impl WorkbenchState {
                             if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
                                 state.insert_chat_selection(chat_id.clone(), sel);
                             }
-                            state.active_project = snap.project;
-                            state.active_chat_id = Some(chat_id.clone());
+                            if shows_draft {
+                                state.active_project = snap.project;
+                                state.active_chat_id = Some(chat_id.clone());
+                            }
                         } else {
                             state.insert_chat_selection(chat_id.clone(), req.selection.clone());
                             if req.plan_mode {
@@ -320,7 +330,7 @@ impl WorkbenchState {
                         state.rail_revision = state.rail_revision.wrapping_add(1);
                         state.projection_revision = state.projection_revision.wrapping_add(1);
                         let opens = match &req.arrival {
-                            DraftArrival::ActiveDraft => true,
+                            DraftArrival::ActiveDraft => shows_draft,
                             DraftArrival::StayInSurface => false,
                             DraftArrival::OpenInAgent { from_chat } => {
                                 state.window_mode == WorkbenchWindowMode::Surface
@@ -361,7 +371,7 @@ impl WorkbenchState {
                         let draft_key = req.arrival.draft_key();
                         if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
                             if snap.chips.iter().any(|chip| chip.is_carried()) {
-                                state.continue_with_agent_again(&req.selection);
+                                state.continue_again(&req.selection, req.target_project_id);
                             }
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
