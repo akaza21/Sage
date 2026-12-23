@@ -55,24 +55,22 @@ impl Peek {
             self.asked_at = cx.background_executor().now();
             return;
         };
-        self.picked = Some((index, choice));
+        self.picked = Some((index, choice, by_number));
         let tick = answer_tick(by_number, cx);
         self.pick_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(tick).await;
-            let _ = this.update(cx, |this, cx| {
-                if by_number && this.state.read(cx).open_requests.numbers.typed_over() {
-                    this.picked = None;
-                    return cx.notify();
-                }
-                this.hold_picked(cx);
-            });
+            let _ = this.update(cx, Self::hold_picked);
         }));
     }
 
     pub(super) fn hold_picked(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, choice)) = self.picked.take() {
-            self.hold(choice.decision, None, cx);
+        let Some((_, choice, by_number)) = self.picked.take() else {
+            return;
+        };
+        if by_number && self.state.read(cx).open_requests.numbers.typed_over() {
+            return cx.notify();
         }
+        self.hold(choice.decision, None, cx);
     }
 
     pub(super) fn hold(

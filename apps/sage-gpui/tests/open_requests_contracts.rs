@@ -1478,12 +1478,13 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     assert_eq!(bench.size(), (280, 28));
 }
 
-const TYPED: [(&str, usize); 6] = [
+const TYPED: [(&str, usize); 7] = [
     ("d 2", 0),
     ("shift-b 2", 0),
     ("d 2 2 2", 0),
     ("2 0 2 4", 0),
     ("2 m o r e", 0),
+    ("2 space m", 0),
     ("2", 1),
 ];
 
@@ -1517,6 +1518,8 @@ fn only_a_number_on_its_own_answers_in_the_notch_and_peek(cx: &mut TestAppContex
             }
             bench.play(Duration::from_millis(400));
             assert_eq!(bench.held(), answers, "{typed} after {open}");
+            let refused = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
+            assert_eq!(refused, 0, "{typed} after {open} was sent");
         }
     }
 }
