@@ -15,6 +15,7 @@ use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 use super::approval::extract_plan_markdown_body;
 use super::format::is_mcp_tool_label;
 use super::md_style::chat_text_view_style;
+use super::proposed_plan::proposed_plan;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> Icon {
@@ -158,16 +159,17 @@ pub(super) fn render_approval_summary_body(
 }
 
 pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
-    matches!(
-        &item.content,
-        sage_acp_store::ItemContent::ToolCall {
-            presentation: sage_acp_store::ToolPresentation::SwitchMode {
-                plan_markdown: Some(md),
+    proposed_plan(item).is_some()
+        || matches!(
+            &item.content,
+            sage_acp_store::ItemContent::ToolCall {
+                presentation: sage_acp_store::ToolPresentation::SwitchMode {
+                    plan_markdown: Some(md),
+                    ..
+                },
                 ..
-            },
-            ..
-        } if !md.as_str().trim().is_empty()
-    )
+            } if !md.as_str().trim().is_empty()
+        )
 }
 
 /// Returns true for Claude internal scratch plan file edits (`"Drafted plan"` / `"Updated plan"` /
@@ -191,6 +193,7 @@ pub(super) struct SwitchModeRowProps<'a> {
     pub detail: Option<&'a str>,
     pub tool_state: Option<ToolState>,
     pub plan_decision: Option<ServerRequestState>,
+    pub action: Option<AnyElement>,
 }
 
 /// Renders a persisted `ToolPresentation::SwitchMode` item as a Markdown plan card when
@@ -209,6 +212,7 @@ pub(super) fn render_switch_mode_row(
         detail,
         tool_state,
         plan_decision,
+        action,
     } = props;
     let plan_body = plan_markdown.map(str::trim).filter(|s| !s.is_empty());
     if let Some(md) = plan_body {
@@ -286,6 +290,13 @@ pub(super) fn render_switch_mode_row(
                             .style(chat_text_view_style()),
                     ),
             )
+            .children(action.map(|action| {
+                h_flex()
+                    .justify_end()
+                    .px(px(12.0))
+                    .pb(px(10.0))
+                    .child(action)
+            }))
             .into_any_element();
     }
     let mode = mode_label

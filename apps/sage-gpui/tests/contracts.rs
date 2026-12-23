@@ -2601,7 +2601,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         assert_eq!(q[0].harness_id.as_deref(), Some("codex"));
         assert_eq!(
             q[0].access_mode,
-            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            sage_acp_protocol::access_mode::SessionAccessMode::Plan
         );
         let cmds = sage_gpui::agent::resolve_composer_slash_commands(
             s,
