@@ -10,9 +10,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Global, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString,
-    Stateful, Styled as _, Window, deferred, px,
+    AnyElement, AnyTooltip, App, AppContext as _, Bounds, Div, ElementId, EmptyView, Global,
+    InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, SharedString, Stateful, Styled as _, Window, deferred, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -361,6 +361,22 @@ pub fn popover_menu_row_shell(id: impl Into<ElementId>, palette: &SagePalette) -
         .hover(move |h| h.bg(hover))
 }
 
+fn no_tooltips_from_below() -> AnyElement {
+    gpui::canvas(
+        |_, window, cx| {
+            window.set_tooltip(AnyTooltip {
+                view: cx.new(|_| EmptyView).into(),
+                mouse_position: window.mouse_position(),
+                check_visible_and_update: Rc::new(|_, _, _| true),
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 /// Renders an anchored, deferred floating popover with unified outside-click (any mouse button),
 /// Escape, window-blur, and context-switch dismissal via `PopoverDismissRegistry`.
 pub fn render_anchored_popover(
@@ -398,6 +414,7 @@ pub fn render_anchored_popover(
                     }
                 }
             })
+            .child(no_tooltips_from_below())
             .child(content),
     )
     .with_priority(3)
