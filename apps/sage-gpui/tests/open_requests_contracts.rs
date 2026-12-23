@@ -622,14 +622,23 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     let edit = format!(
         r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
     );
-    for (at, payload) in (11..).zip([
-        asked("Fix the login"),
-        answer("Looking at it"),
-        edit,
-        asked("Now add a test"),
-        answer(&long_answer),
-    ]) {
-        seed_item(&rt, &old, &ids, "completed", &payload, at);
+    let second = [ids[0].clone(), Uuid::new_v4().to_string()];
+    let turn = "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         SELECT ?2,project_id,chat_id,session_id,1,2,?2,state,delivery_state,1,13,13,13
+         FROM turns WHERE id=?1";
+    let database = rt.database().write_connection().unwrap();
+    database.execute(turn, [&ids[1], &second[1]]).unwrap();
+    drop(database);
+    for (at, turn, payload) in [
+        (11, &ids, asked("Fix the login")),
+        (12, &ids, answer("Looking at it")),
+        (13, &ids, edit),
+        (14, &second, asked("Now add a test")),
+        (15, &second, asked("Also cover the timeout")),
+        (16, &second, answer(&long_answer)),
+    ] {
+        seed_item(&rt, &old, turn, "completed", &payload, at);
     }
     let stored = || -> String {
         let chat = "SELECT (SELECT group_concat(id||payload_json||revision) FROM items
@@ -642,6 +651,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.state.update(now.cx, |s, cx| {
         s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+        s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Ask), cx);
         s.continue_in_surface(&old, cx);
         let unsent = UnsentPrompt {
             prompt: "Too early".into(),
@@ -680,7 +690,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         "Go on",
         "Mind the timeout. This is a summary of an earlier Sage thread",
         "First request:\nFix the login",
-        "Latest request:\nNow add a test",
+        "Latest request:\nNow add a test\n\nAlso cover the timeout",
         "Last answer:\nI read [redacted] first.",
         "[…]",
         "The test passes",
@@ -693,6 +703,21 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     );
     assert!(now.cx.debug_bounds("carried-summary").is_none());
     assert_eq!(stored(), before, "the old thread is unchanged");
+    let own = |now: &mut NowBench| {
+        let own = (now.state).read_with(now.cx, |s, _| s.selection_for_chat(NEW_THREAD_KEY));
+        (own.harness_id.unwrap(), own.access_mode.unwrap())
+    };
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Ask));
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
+    now.settle(0);
+    now.state.update(now.cx, |s, cx| {
+        s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Plan), cx);
+    });
+    now.cx.simulate_input("And this");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
 }
 
 #[gpui::test]
@@ -808,10 +833,11 @@ fn a_summary_changed_after_a_failed_send_is_the_one_sent(cx: &mut TestAppContext
 fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     install_every_agent(&mut now);
-    now.state.update(now.cx, |s, cx| {
-        let empty = only_chat(&s.runtime);
-        s.continue_in_surface(&empty, cx);
-    });
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let empty = only_chat(&rt);
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&empty, cx));
     now.settle(0);
     now.click("carried-retry");
     now.settle(0);
@@ -851,6 +877,55 @@ fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) 
         1,
         "the agent does not have it, so it is back once"
     );
+
+    let ids = seed_turn(&rt, &project, &empty, "completed", 10);
+    let answer = r#"{"kind":"text","payload":{"text":"All done"}}"#;
+    seed_item(&rt, &empty, &ids, "completed", answer, 11);
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&empty, cx));
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        let [summary] = s.context_chips_for(NEW_THREAD_KEY) else {
+            panic!("an answer without a request is carried");
+        };
+        assert!(summary.payload.ends_with("Last answer:\nAll done"));
+    });
+}
+
+#[gpui::test]
+fn an_access_choice_is_not_lost_when_many_chats_have_one(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let blank = only_chat(&rt);
+    let choose = |now: &mut NowBench, chat: &str, mode| {
+        now.state.update(now.cx, |s, cx| {
+            s.select_access_mode_for_chat(chat, Some(mode), cx);
+        });
+    };
+    choose(&mut now, NEW_THREAD_KEY, SessionAccessMode::Ask);
+    choose(&mut now, &blank, SessionAccessMode::Ask);
+    now.settle(0);
+    let unsent: Vec<_> = (0..20).map(|chat| format!("unsent {chat}")).collect();
+    for chat in &unsent {
+        now.state.update(now.cx, |s, _| {
+            s.composer_drafts.insert(chat.clone(), "Not sent".into());
+        });
+        choose(&mut now, chat, SessionAccessMode::Ask);
+    }
+    for other in 0..1_000 {
+        choose(&mut now, &format!("{other}"), SessionAccessMode::Auto);
+    }
+    now.state.update(now.cx, |s, cx| {
+        s.chat_selections.remove(&blank);
+        s.selected_access_mode = None;
+        s.select_chat(blank.clone(), cx);
+        let others = [NEW_THREAD_KEY.to_owned(), blank];
+        for chat in unsent.iter().chain(&others) {
+            let access = s.selection_for_chat(chat).access_mode;
+            assert_eq!(access, Some(SessionAccessMode::Ask), "{chat}");
+        }
+    });
 }
 
 const ASKED: &str = r#"{"kind":"text","payload":{"role":"user","text":"Fix\nthe login"}}"#;
@@ -2238,6 +2313,88 @@ fn now_offers_finished_threads_the_sidebar_does_not_list(cx: &mut TestAppContext
         assert!(bench.shows(part), "{part}");
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn all_finished_threads_can_be_marked_done_and_brought_back(cx: &mut TestAppContext) {
+    let mut done_before = String::new();
+    let mut bench = open_seeded(cx, SurfacePage::Threads, |rt, project, chats| {
+        done_before = rt.create_chat(project).unwrap();
+        rt.settings().set_chat_done(&done_before, true).unwrap();
+        let waiting = rt.create_chat(project).unwrap();
+        for (chat, state) in [
+            (&chats[0], "completed"),
+            (&chats[1], "failed"),
+            (&chats[2], "running"),
+            (&done_before, "completed"),
+        ] {
+            seed_turn(rt, project, chat, state, 1);
+        }
+        seed_request(rt, project, &waiting, PERMISSION, 10);
+        rt.create_chat(project).unwrap();
+    });
+    bench.requests_changed();
+    bench.play(SETTLED);
+    let done = |bench: &mut NotchBench| {
+        let shown = bench
+            .state
+            .read_with(bench.vcx, |s, _| s.done_chat_ids.clone());
+        assert_eq!(bench.rt.done_chat_ids(), shown, "saved as shown");
+        shown
+    };
+    let before = done(&mut bench);
+    let shortcut = label("cmd-shift-d", "ctrl-shift-d");
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    assert_eq!(done(&mut bench), before, "only for the Inbox");
+
+    bench.click("threads-filter-inbox");
+    bench.play(SETTLED);
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    let finished = [&bench.chats[0], &bench.chats[1], &done_before].map(String::clone);
+    assert_eq!(done(&mut bench), finished.into());
+    assert!(!bench.shows("threads-mark-all-done"));
+
+    bench.click("toast-undo-done-btn");
+    bench.play(SETTLED);
+    assert_eq!(done(&mut bench), before);
+    bench.end_first_request();
+    bench.play(SETTLED);
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    assert!(bench.shows("threads-no-match"));
+    bench.click("toast-undo-done-btn");
+    bench.play(SETTLED);
+    let solo = format!("thread-solo-{}", bench.chats[1]).leak();
+    assert!(bench.shows(solo), "the rows are filled in again");
+
+    let change = |bench: &NotchBench, sql: &str| {
+        let conn = bench.rt.database().write_connection().unwrap();
+        conn.execute(sql, (&bench.chats[0], now_millis())).unwrap();
+    };
+    change(
+        &bench,
+        "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at)
+         SELECT 'again',project_id,chat_id,session_id,1,2,'again','running','correlated',1,?2,?2
+         FROM turns WHERE chat_id=?1",
+    );
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    change(
+        &bench,
+        "UPDATE turns SET state='completed',terminal_at=?2,updated_at=?2
+         WHERE chat_id=?1 AND id='again'",
+    );
+    bench.requests_changed();
+    bench.play(SETTLED);
+    let still_done = [&bench.chats[1], &done_before].map(String::clone);
+    assert_eq!(
+        done(&mut bench),
+        still_done.into(),
+        "the new result is back"
+    );
 }
 
 #[gpui::test]

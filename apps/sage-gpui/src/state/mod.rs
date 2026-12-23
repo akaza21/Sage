@@ -19,6 +19,7 @@ mod editor_tabs;
 mod events;
 mod fork_rewind;
 mod layout;
+mod marked_done;
 mod models_cache;
 mod nav_history;
 mod navigation;

@@ -247,11 +247,8 @@ impl WorkbenchState {
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
-        if done {
-            self.done_chat_ids.insert(chat_id.to_owned());
-        } else {
-            self.done_chat_ids.remove(chat_id);
-        }
+        self.show_done(chat_id, done);
+        self.changed_done_by_hand(chat_id);
         if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
             self.push_toast(format!("Persist done state failed: {err}"), true);
         }

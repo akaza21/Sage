@@ -392,6 +392,7 @@ impl Render for RecentsPage {
                     &self.state,
                     &self.list.menu_focus,
                     Self::close_menu,
+                    None,
                     &palette,
                     cx,
                 ))

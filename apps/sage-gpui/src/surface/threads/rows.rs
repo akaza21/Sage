@@ -133,7 +133,8 @@ impl ThreadsPage {
                         cell.child(subagent_graph(subagents, &palette))
                     })
                     .when(details.is_some() && subagents.is_empty(), |cell| {
-                        cell.text_size(px(12.0))
+                        cell.debug_selector(|| format!("thread-solo-{id}"))
+                            .text_size(px(12.0))
                             .text_color(palette.text_muted)
                             .child("Solo")
                     })

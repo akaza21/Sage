@@ -111,6 +111,7 @@ struct ThreadMenu {
     thread: ListedThread,
     state: Entity<WorkbenchState>,
     focus: FocusHandle,
+    last_command: Option<Stateful<Div>>,
     close: Rc<dyn Fn(&mut App)>,
 }
 
@@ -119,6 +120,7 @@ pub(crate) fn thread_menu<V: 'static>(
     state: &Entity<WorkbenchState>,
     focus: &FocusHandle,
     close: fn(&mut V, &mut Context<V>) -> bool,
+    last_command: Option<Stateful<Div>>,
     palette: &SagePalette,
     cx: &Context<V>,
 ) -> Div {
@@ -127,6 +129,7 @@ pub(crate) fn thread_menu<V: 'static>(
         thread: thread.clone(),
         state: state.clone(),
         focus: focus.clone(),
+        last_command,
         close: Rc::new(move |cx| {
             let _ = view.update(cx, close);
         }),
@@ -149,13 +152,7 @@ impl ThreadMenu {
     fn commands(&self, cx: &App) -> Vec<(&'static str, AssetIcon, &'static str, Command)> {
         let (snap, thread) = (self.state.read(cx), &self.thread);
         let in_agent = snap.window_mode == WorkbenchWindowMode::Agent;
-        let on_screen = in_agent
-            && match &snap.split_chats {
-                Some(split) => {
-                    [&split.primary_chat_id, &split.secondary_chat_id].contains(&&thread.thread_id)
-                }
-                None => snap.active_chat_id.as_ref() == Some(&thread.thread_id),
-            };
+        let on_screen = in_agent && snap.visible_chat_ids().contains(&thread.thread_id);
         let can_open_beside = !on_screen
             && snap
                 .all_chat_containers()
@@ -270,7 +267,7 @@ impl ThreadMenu {
                     }
                 })
         });
-        v_flex().children(rows)
+        v_flex().children(rows).children(self.last_command)
     }
 
     fn render_rename(&self, name: &Entity<InputState>, cx: &App) -> Div {

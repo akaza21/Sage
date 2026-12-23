@@ -175,12 +175,7 @@ impl WorkbenchState {
             .all_chat_containers()
             .flat_map(|p| p.rail_chats.iter().map(|c| (p.id.as_str(), c)))
             .find(|(_, c)| c.id == chat_id)?;
-        let drafted = (read_persisted && chat.last_binding_id.is_none())
-            .then(|| self.runtime.settings().chat_draft_access(chat_id).ok())
-            .flatten()
-            .flatten();
-        let last_binding = chat.last_binding_id.as_deref();
-        let bid = last_binding.or(drafted.as_ref().map(|choice| choice.binding_id.as_str()))?;
+        let bid = chat.last_binding_id.as_deref()?;
         let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
         let session = if read_persisted {
             sage_acp_store::current_or_last_session(self.runtime.database(), project_id, chat_id)

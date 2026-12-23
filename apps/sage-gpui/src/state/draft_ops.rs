@@ -153,6 +153,7 @@ impl WorkbenchState {
         let Some(sel) = self.resolve_new_chat_default_selection() else {
             return;
         };
+        let _ = self.runtime.settings().clear_chat_draft_access(chat_id);
         let hid = sel.harness_id.clone();
         self.insert_chat_selection(chat_id.to_owned(), sel.clone());
         if self.active_chat_id.as_deref() == Some(chat_id) {

@@ -8,6 +8,7 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
+    composer::resolve_harness_id_for_binding, is_unsent_key,
 };
 
 impl WorkbenchState {
@@ -60,7 +61,8 @@ impl WorkbenchState {
             .chat_pages
             .get(chat_id)
             .and_then(|loaded| self.selection_from_page(&loaded.page, true))
-            .or_else(|| self.selection_from_rail_binding(chat_id, true));
+            .or_else(|| self.selection_from_rail_binding(chat_id, true))
+            .or_else(|| self.selection_from_saved_draft(chat_id));
         if let Some(seeded) = seeded {
             self.insert_chat_selection(chat_id.to_owned(), seeded);
         }
@@ -143,16 +145,36 @@ impl WorkbenchState {
         (model_id, effort)
     }
 
+    fn is_open_or_unsent(&self, chat_key: &str) -> bool {
+        is_unsent_key(chat_key)
+            || self.active_chat_id.as_deref() == Some(chat_key)
+            || self.visible_chat_ids().iter().any(|id| id == chat_key)
+            || self.composer_drafts.contains_key(chat_key)
+            || !self.attachments_for(chat_key).is_empty()
+            || !self.context_chips_for(chat_key).is_empty()
+            || !self.queued_prompts_for(chat_key).is_empty()
+    }
+
+    fn selection_from_saved_draft(&self, chat_id: &str) -> Option<ChatComposerSelection> {
+        let saved = self.runtime.settings().chat_draft_access(chat_id);
+        let saved = saved.ok().flatten()?;
+        let harness_id = resolve_harness_id_for_binding(&self.harnesses, &saved.binding_id)?;
+        let (model_id, effort) = self.model_and_effort(Some(&harness_id), None, None);
+        Some(ChatComposerSelection {
+            harness_id: Some(harness_id),
+            model_id,
+            effort,
+            access_mode: Some(saved.mode),
+        })
+    }
+
     pub(super) fn insert_chat_selection(&mut self, chat_key: String, sel: ChatComposerSelection) {
         if !self.chat_selections.contains_key(&chat_key)
             && self.chat_selections.len() >= MAX_CHAT_SELECTIONS
             && let Some(evict) = self
                 .chat_selections
                 .keys()
-                .find(|k| {
-                    self.active_chat_id.as_deref() != Some(k.as_str())
-                        && !self.visible_chat_ids().iter().any(|v| v == *k)
-                })
+                .find(|key| !self.is_open_or_unsent(key))
                 .cloned()
         {
             self.chat_selections.remove(&evict);

@@ -3,6 +3,7 @@ use gpui::{
     SharedString, Styled as _, Window, px,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::thread_menu::{
     MENU_EDGE, MENU_ROW_H, MENU_W, PageMenu, THREAD_MENU_SIZE, menu_item, thread_menu,
@@ -18,6 +19,7 @@ use crate::theme::SagePalette;
 use crate::ui::{MenuRow, menu_separator};
 
 const MAX_PROJECTS_H: f32 = 300.0;
+pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
 
 #[derive(Clone, PartialEq)]
 pub(super) enum OpenMenu {
@@ -139,16 +141,26 @@ impl ThreadsPage {
                 let index = self.table.index_of(thread_id)?;
                 let thread = &self.table.threads[self.table.items[index].thread()];
                 let thread = &thread.row.thread;
+                let mark_all = self.finished_threads(self.state.read(cx)).next().map(|_| {
+                    let row = MenuRow::new("threads-menu-all-done", MARK_ALL_DONE)
+                        .icon(AssetIcon::CircleCheck);
+                    menu_item(row, 9, palette, cx, |this: &mut Self, cx| {
+                        this.close_menu(cx);
+                        this.mark_all_done(cx);
+                    })
+                });
+                let height = THREAD_MENU_SIZE.1 + mark_all.iter().len() as f32 * MENU_ROW_H;
                 (
                     thread_menu(
                         thread,
                         &self.state,
                         &self.menu_focus,
                         Self::close_menu,
+                        mark_all,
                         palette,
                         cx,
                     ),
-                    THREAD_MENU_SIZE.1,
+                    height,
                     *anchor,
                 )
             }

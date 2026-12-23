@@ -263,30 +263,35 @@ type MemberRow = (
     Option<String>,
 );
 
-pub fn load_first_and_latest_prompt(
+pub fn load_first_and_latest_prompts(
     database: &Database,
     project_id: &SageProjectId,
     chat_id: &SageChatId,
-) -> Result<[Option<String>; 2], StoreError> {
+) -> Result<(Option<String>, Vec<String>), StoreError> {
     let connection = database.read_connection();
     let roots = load_project_roots(&connection, project_id)?;
-    let prompt = |direction: &str| -> Result<Option<String>, StoreError> {
+    let prompts = |turn_id: Option<&str>, direction: &str, limit: usize| {
         let sql = format!(
             "SELECT {} FROM items i JOIN turns t ON t.id=i.turn_id
              JOIN agent_sessions s ON s.id=i.session_id
              WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary'
-               AND i.kind='text'
+               AND i.kind='text' AND (?3 IS NULL OR i.turn_id=?3)
                AND (json_extract(i.payload_json,'$.kind')='userPrompt'
                  OR json_extract(i.payload_json,'$.payload.role')='user') AND {VISIBLE_ITEM}
              ORDER BY s.ordinal {direction},t.ordinal {direction},i.ordinal {direction}",
             item_rows::item_columns_sql(Some("i"))
         );
         let mut items = connection.prepare_cached(&sql)?;
-        let rows = items.query([project_id.as_str(), chat_id.as_str()])?;
-        let item = readable_items(rows, &roots, |item| prompt_text(item).is_some(), 1)?.pop();
-        Ok(item.as_ref().and_then(prompt_text).map(str::to_owned))
+        let rows = items.query(params![project_id.as_str(), chat_id.as_str(), turn_id])?;
+        readable_items(rows, &roots, |item| prompt_text(item).is_some(), limit)
     };
-    Ok([prompt("ASC")?, prompt("DESC")?])
+    let text = |item: &ItemProjection| prompt_text(item).map(str::to_owned);
+    let first = prompts(None, "ASC", 1)?.first().and_then(text);
+    let Some(newest) = prompts(None, "DESC", 1)?.pop() else {
+        return Ok((first, Vec::new()));
+    };
+    let latest = prompts(Some(newest.turn_id.as_str()), "ASC", MAX_CHAT_WORK_ITEMS)?;
+    Ok((first, latest.iter().filter_map(text).collect()))
 }
 
 type Outcome = (Option<ItemProjection>, Vec<Vec<ItemProjection>>);

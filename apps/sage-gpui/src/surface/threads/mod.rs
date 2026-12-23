@@ -5,6 +5,7 @@ mod graph;
 pub(super) mod inputs;
 mod keys;
 mod layout;
+mod mark_all_done;
 mod menus;
 mod order;
 mod peeked;
@@ -194,9 +195,7 @@ impl ThreadsPage {
         self.focus_list |= opened;
         if changed || !current {
             self.rebuild(cx);
-            if self.board.shown {
-                self.sync(cx);
-            }
+            self.sync(cx);
         }
     }
 

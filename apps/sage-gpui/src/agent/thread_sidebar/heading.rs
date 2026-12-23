@@ -64,7 +64,15 @@ impl ThreadSidebar {
             .chain(&self.shown.thread);
         let thread = threads.find(|thread| thread.thread_id == self.menu_chat_id)?;
         let close = Self::close_menu;
-        let content = thread_menu(thread, &self.state, &self.menu_focus, close, palette, cx);
+        let content = thread_menu(
+            thread,
+            &self.state,
+            &self.menu_focus,
+            close,
+            None,
+            palette,
+            cx,
+        );
         PageMenu {
             id: menu_id(&self.menu_chat_id),
             anchor,
