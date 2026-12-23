@@ -22,7 +22,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `composer` / `input` | `#232321` | `#FFFFFF` | `24px`-rounded Composer pill, inline rename input, Approval card, URL pill, inline diff comment |
 | `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, Search, Sidebar options, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
 | `submenu` | `#2D2D2B` | `#F4F4F6` | Nested menus (`Group By`, `Decorations`) |
-| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), active `Agent/Editor` pill, Undo toast |
+| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), Undo toast |
 | `hairline` | `rgba(255,255,255,0.06)` | `rgba(17,17,20,0.08)` | Inset card border, subtle section dividers |
 | `hairline_strong` | `rgba(255,255,255,0.10)` | `rgba(17,17,20,0.14)` | Popover & composer borders (`0.20` when composer focused) |
 | `row_hover` | `rgba(255,255,255,0.05)` | `rgba(17,17,20,0.045)` | Hover rows (`0.07` active popover option, `0.09` active icon button) |
@@ -60,7 +60,8 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 
 ### A. Window Frame & TitleBar (`40px` — `App.dc.html`)
 - **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, and `Sage · Split (2 chats)` label when split.
-- **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Agent | Editor ]` segmented radio group** (`padding: 2px`, `8px` radius, `#2B2B29` active `24px` pill), and native window controls (`44×40`).
+- **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Surface | Agent | Editor ]` level switch** (`Ctrl+1/2/3`, `padding: 2px`, `seg_active` filled `24px` pill), and native window controls (`44×40`).
+- **Center (Surface and Editor):** search pill centered in the window, `280px` wide from `1200px`, `200px` below, icon only below `900px` in Surface. Opens Search threads (`Ctrl+K`) in Surface and Quick Open (`Ctrl+P`) in Editor.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)

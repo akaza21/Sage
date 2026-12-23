@@ -62,6 +62,10 @@ pub use self::sidebar::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,
     is_chat_unread, is_empty_unsent_draft,
 };
+pub(crate) use self::sidebar::{
+    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
+    render_quota_ring,
+};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;

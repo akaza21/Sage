@@ -125,10 +125,11 @@ pub struct AgentChatSplit {
     pub split_percent: u8,
 }
 
-/// Top-level two-mode workbench switch owned by the title bar (D0).
+/// Top-level Surface / Agent / Editor switch owned by the title bar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkbenchWindowMode {
+    Surface,
     #[default]
     Agent,
     Editor,

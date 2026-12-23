@@ -186,14 +186,15 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
     assert_eq!(&cleaned[ranges[0].clone()], "load_chat_page");
 
     // S-24 / S-023: Command Palette uses distinct canonical mode shortcuts and covers core actions.
-    let (agent_chord, editor_chord) = if cfg!(target_os = "macos") {
-        ("Cmd+1", "Cmd+2")
+    let (surface_chord, agent_chord, editor_chord) = if cfg!(target_os = "macos") {
+        ("Cmd+1", "Cmd+2", "Cmd+3")
     } else {
-        ("Ctrl+1", "Ctrl+2")
+        ("Ctrl+1", "Ctrl+2", "Ctrl+3")
     };
     let all_cmds = filter_commands("");
     assert!(all_cmds.len() >= 12);
     for (id, want) in [
+        (CommandId::SwitchToSurface, surface_chord),
         (CommandId::SwitchToAgent, agent_chord),
         (CommandId::SwitchToEditor, editor_chord),
     ] {

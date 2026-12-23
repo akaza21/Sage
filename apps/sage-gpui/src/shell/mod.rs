@@ -1,4 +1,4 @@
-//! Root `WorkbenchView` hosting the `40px` TitleBar, active Agent or Editor view
+//! Root `WorkbenchView` hosting the `40px` TitleBar, active Surface, Agent, or Editor view
 //! on the `#09090A` Linear Charcoal tray, collapsible inset `TerminalDock`, and `OverlayHost`.
 //!
 //! All global shortcuts are registered as idiomatic GPUI `actions!` bound to the
@@ -45,6 +45,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::agent::AgentView;
 use crate::editor::EditorView;
 use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
@@ -60,8 +61,8 @@ pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
     OpenChatSearch, OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
-    SwitchToEditorMode, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme, ToggleWindowMode, register_keybindings, workbench_bindings_for,
+    SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane, ToggleSidebar,
+    ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings, workbench_bindings_for,
 };
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
@@ -80,6 +81,7 @@ pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
+    surface_view: Entity<SurfaceView>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
     pub(super) focus_handle: FocusHandle,
@@ -217,6 +219,7 @@ impl WorkbenchView {
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
         let editor_view =
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
+        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -252,6 +255,7 @@ impl WorkbenchView {
             state,
             agent_view,
             editor_view,
+            surface_view,
             terminal_dock,
             overlay_host,
             focus_handle,
@@ -341,6 +345,11 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_right_pane))
             .on_action(cx.listener(Self::on_toggle_mode))
+            .on_action(cx.listener(|this, _: &SwitchToSurface, _, cx| {
+                this.state.update(cx, |s, cx| {
+                    s.set_window_mode(WorkbenchWindowMode::Surface, cx)
+                });
+            }))
             .on_action(cx.listener(|this, _: &SwitchToAgentMode, _, cx| {
                 this.state.update(cx, |s, cx| {
                     s.set_window_mode(WorkbenchWindowMode::Agent, cx)
@@ -395,6 +404,9 @@ impl Render for WorkbenchView {
                     .overflow_hidden()
                     // Heavy inactive view is unmounted/not rendered per AGENTS.md.
                     .child(match mode {
+                        WorkbenchWindowMode::Surface => {
+                            self.surface_view.clone().into_any_element()
+                        }
                         WorkbenchWindowMode::Agent => self.agent_view.clone().into_any_element(),
                         WorkbenchWindowMode::Editor => self.editor_view.clone().into_any_element(),
                     }),

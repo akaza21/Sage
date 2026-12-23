@@ -1,8 +1,10 @@
 //! Headerless per-provider compact usage popovers & split-arc quota math
 //! for the 3 subscription provider rings (Codex, Claude, Antigravity).
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
@@ -11,11 +13,12 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 
-use super::AgentSidebar;
 pub(super) use super::usage_bars::UsageRowView as QuotaRowView;
 use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
+
+pub(crate) type CloseCard = Rc<dyn Fn(&mut App)>;
 
 /// Summary extracted for one provider ring (`5-hour` and `weekly` used percentages,
 /// `None` when no quota data is available so the ring draws track-only instead of fake 100%).
@@ -192,19 +195,17 @@ fn format_reset_countdown(resets_at_ms: i64, now_ms: i64) -> Option<String> {
 pub(super) fn render_provider_usage_popover(
     view: &ProviderQuotaView,
     state: &Entity<WorkbenchState>,
-    close_sidebar: Option<&Entity<AgentSidebar>>,
+    on_close: Option<CloseCard>,
     palette: SagePalette,
 ) -> AnyElement {
     let color = brand_color(Some(view.brand), &palette);
     let refresh_st = state.clone();
     let settings_st = state.clone();
-    let settings_sb = close_sidebar.cloned();
+    let settings_close = on_close.clone();
     let signin_st = state.clone();
-    let signin_sb = close_sidebar.cloned();
+    let signin_close = on_close.clone();
     let signin_hid = view.harness_id.clone();
     let refresh_hid = view.harness_id.clone();
-    let close_sb = close_sidebar.cloned();
-    let close_brand = view.brand;
 
     let mut card = v_flex()
         .id(SharedString::from(format!("usage-pop-{}", view.binding_id)))
@@ -281,7 +282,7 @@ pub(super) fn render_provider_usage_popover(
                                 .text_color(palette.text_muted),
                         ),
                 )
-                .when_some(close_sb, |row, sb| {
+                .when_some(on_close, |row, close| {
                     row.child(
                         div()
                             .id(SharedString::from(format!("usage-cls-{}", view.binding_id)))
@@ -292,13 +293,7 @@ pub(super) fn render_provider_usage_popover(
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(palette.row_hover))
-                            .on_click(move |_, _, cx| {
-                                sb.update(cx, |this, cx| {
-                                    this.hovered_usage_brand = None;
-                                    this.dismissed_hover_brand = Some(close_brand);
-                                    this.close_popover(cx);
-                                });
-                            })
+                            .on_click(move |_, _, cx| close(cx))
                             .child(
                                 Icon::new(IconName::Close)
                                     .size(px(12.0))
@@ -325,7 +320,7 @@ pub(super) fn render_provider_usage_popover(
                     .when(view.can_sign_in && signin_hid.is_some(), |row| {
                         let hid = signin_hid.clone().unwrap_or_default();
                         let st = signin_st.clone();
-                        let sb = signin_sb.clone();
+                        let close = signin_close.clone();
                         row.child(
                             div()
                                 .id(SharedString::from(format!(
@@ -341,8 +336,8 @@ pub(super) fn render_provider_usage_popover(
                                 .text_size(px(11.0))
                                 .text_color(palette.text_inverse)
                                 .on_click(move |_, _, cx| {
-                                    if let Some(s_ent) = &sb {
-                                        s_ent.update(cx, |this, cx| this.close_popover(cx));
+                                    if let Some(close) = &close {
+                                        close(cx);
                                     }
                                     st.update(cx, |s, cx| {
                                         s.start_harness_sign_in_async(hid.clone(), cx);
@@ -363,8 +358,8 @@ pub(super) fn render_provider_usage_popover(
                             .text_size(px(11.0))
                             .text_color(palette.text_secondary)
                             .on_click(move |_, _, cx| {
-                                if let Some(s_ent) = &settings_sb {
-                                    s_ent.update(cx, |this, cx| this.close_popover(cx));
+                                if let Some(close) = &settings_close {
+                                    close(cx);
                                 }
                                 settings_st.update(cx, |s, cx| {
                                     s.open_settings_section(SettingsSection::Harnesses, cx);

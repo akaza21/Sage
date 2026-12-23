@@ -22,7 +22,9 @@ pub(super) type HarnessSignatureKey = (
 /// Settings never re-render or perform sync work on background streaming/drag ticks.
 pub fn is_settings_visible(state: &WorkbenchState) -> bool {
     match state.window_mode {
-        WorkbenchWindowMode::Agent => matches!(state.overlay, Some(ActiveOverlay::SettingsModal)),
+        WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
+            matches!(state.overlay, Some(ActiveOverlay::SettingsModal))
+        }
         WorkbenchWindowMode::Editor => state
             .active_editor_tab_id
             .as_deref()
@@ -55,7 +57,7 @@ impl SettingsView {
     pub(super) fn close_settings_view(&mut self, cx: &mut Context<Self>) {
         self.stop_resources_auto_poll();
         self.state.update(cx, |s, cx| match s.window_mode {
-            WorkbenchWindowMode::Agent => {
+            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
                 if matches!(s.overlay, Some(ActiveOverlay::SettingsModal)) {
                     s.overlay = None;
                     cx.notify();

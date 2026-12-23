@@ -7,7 +7,6 @@ use std::time::Instant;
 use gpui::{Context, Image};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{
     ChatComposerSelection, ComposerAttachment, DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState,
@@ -303,9 +302,6 @@ impl WorkbenchState {
                         state.async_refresh.last_rail_refresh = Some(Instant::now());
                         state.rail_revision = state.rail_revision.wrapping_add(1);
                         state.projection_revision = state.projection_revision.wrapping_add(1);
-                        if state.window_mode != WorkbenchWindowMode::Agent {
-                            state.window_mode = WorkbenchWindowMode::Agent;
-                        }
                         if let Some(page) = page {
                             let mut cache = sage_ui_model::ChatViewModelCache::new();
                             let view = cache.apply_page(&page).clone();
@@ -313,7 +309,7 @@ impl WorkbenchState {
                                 .chat_pages
                                 .insert(chat_id.clone(), super::LoadedChat { page, cache, view });
                         }
-                        state.runtime.set_shown_chats(state.visible_chat_ids());
+                        state.sync_shown_chats();
                         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
                             state.insert_pending_send(chat_id.clone(), snap, turn);
                         }

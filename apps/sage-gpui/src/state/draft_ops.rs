@@ -221,9 +221,13 @@ impl WorkbenchState {
     /// Creates a projectless-by-default `New chat` (switching to Agent mode, reusing
     /// any existing untouched empty private draft, and honoring Settings Default Agent).
     pub fn create_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
-        if self.window_mode != sage_domain::chat::WorkbenchWindowMode::Agent {
-            self.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
-        }
+        self.record_one_nav_step(|s| {
+            s.open_projectless_new_chat(cx);
+            s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+        });
+    }
+
+    fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         if self.is_active_project_private()
             && let Some(cid) = self.active_chat_id.clone()
             && self.is_unstarted_draft_chat(&cid)

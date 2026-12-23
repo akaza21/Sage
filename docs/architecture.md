@@ -2,10 +2,13 @@
 
 Sage is a desktop workbench built on **Rust**, **SQLite (WAL)**, **Tauri 2**, **React 19**, **Zustand**, and **CodeMirror 6**. Durable state, filesystem/Git work, and agent process supervision live in the native Rust host; the WebView renders bounded projections and holds only disposable UI state.
 
-## 1. Two-Mode Workbench Model
+## 1. Three-Level Workbench Model
 
-The title bar owns a two-mode **Agent / Editor** window toggle (`D0`):
+The title bar owns a three-level **Surface / Agent / Editor** window switch. The level is saved in `settings.db` (`workbench_layout.window_mode`):
 
+- **Surface**
+  - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings.
+  - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
 - **Agent Mode**
   - Left rail: project switcher and persistent chat navigation.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).

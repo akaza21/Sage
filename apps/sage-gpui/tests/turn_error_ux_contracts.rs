@@ -618,14 +618,14 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     assert_eq!(formatted.title, "Sign-in credentials are busy");
     assert!(formatted.body.as_deref().unwrap_or("").contains("Retry"));
 
-    // S-023: Command palette hides redundant mode switch and advertises Ctrl+1 / Ctrl+2.
+    // S-023: Command palette hides redundant mode switch and advertises its own shortcut.
     let agent_cmds =
         filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Agent));
     assert!(!agent_cmds.iter().any(|c| c.id == CommandId::SwitchToAgent));
     assert!(
         agent_cmds
             .iter()
-            .any(|c| c.id == CommandId::SwitchToEditor && c.shortcut.ends_with("+2"))
+            .any(|c| c.id == CommandId::SwitchToEditor && c.shortcut.ends_with("+3"))
     );
     let editor_cmds =
         filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Editor));
@@ -637,7 +637,7 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     assert!(
         editor_cmds
             .iter()
-            .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+1"))
+            .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+2"))
     );
     assert!(
         !editor_cmds

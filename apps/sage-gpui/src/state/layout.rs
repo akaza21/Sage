@@ -171,7 +171,7 @@ impl WorkbenchState {
         }
     }
 
-    /// Direct mode switch (TitleBar toggle, Ctrl+1/2, Ctrl+Shift+E): clears any `editor_origin`
+    /// Direct level switch (TitleBar toggle, Ctrl+1/2/3, Ctrl+Shift+E): clears any `editor_origin`
     /// so entering Editor directly never displays a stale Back-to-chat control (`F1`).
     pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
         self.editor_origin = None;
@@ -188,7 +188,8 @@ impl WorkbenchState {
         }
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
-        if mode != WorkbenchWindowMode::Agent
+        self.sync_chats_with_level();
+        if mode == WorkbenchWindowMode::Editor
             && self.overlay == Some(super::ActiveOverlay::SettingsModal)
         {
             self.overlay = None;
@@ -361,17 +362,15 @@ impl WorkbenchState {
         self.open_right_pane_lens(super::RightPaneLens::Artifacts, cx);
     }
 
-    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode,
-    /// bottom dock in Editor mode.
+    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode
+    /// (entered from Surface, which has no terminal), bottom dock in Editor mode.
     pub fn open_terminal_surface(&mut self, cx: &mut Context<Self>) {
-        match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
-            }
-            WorkbenchWindowMode::Editor => {
-                self.terminal_open = true;
-                cx.notify();
-            }
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.terminal_open = true;
+            cx.notify();
+        } else {
+            self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+            self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
         }
     }
 
@@ -380,12 +379,14 @@ impl WorkbenchState {
     /// bottom dock in Editor mode (`T4`).
     pub fn toggle_terminal(&mut self, cx: &mut Context<Self>) {
         match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                if self.right_pane_open && self.right_pane_lens == super::RightPaneLens::Terminal {
-                    self.set_right_pane(false, false, cx);
-                } else {
-                    self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
-                }
+            WorkbenchWindowMode::Agent
+                if self.right_pane_open
+                    && self.right_pane_lens == super::RightPaneLens::Terminal =>
+            {
+                self.set_right_pane(false, false, cx);
+            }
+            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
+                self.open_terminal_surface(cx);
             }
             WorkbenchWindowMode::Editor => {
                 self.terminal_open = !self.terminal_open;

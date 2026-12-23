@@ -192,6 +192,7 @@ fn surfaces() -> Vec<(String, Enter)> {
         }),
         ("Editor", |s, cx| s.open_settings_section(S::Editor, cx)),
     ];
+    out.push(("surface".into(), |s, cx| s.set_window_mode(M::Surface, cx)));
     out.push(("agent/return".into(), |s, cx| {
         s.set_window_mode(M::Agent, cx)
     }));

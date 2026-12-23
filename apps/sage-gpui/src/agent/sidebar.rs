@@ -14,6 +14,7 @@ mod inbox_projection;
 mod list;
 mod menus;
 mod project_menu;
+mod quota_ring;
 mod rail;
 mod rail_pinned;
 mod row_actions;
@@ -50,6 +51,10 @@ pub use self::inbox_projection::{
     is_empty_unsent_draft,
 };
 use self::menus::SidebarPopover;
+pub(crate) use self::quota_ring::{
+    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
+};
+pub(crate) use self::rail::rail_button_shell;
 use self::rail::{RailProps, render_icon_rail};
 pub use self::row_actions::equalizer_bar_frames;
 use self::state_ops::SidebarSnapshot;

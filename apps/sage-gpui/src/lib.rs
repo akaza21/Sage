@@ -1,10 +1,11 @@
 //! Sage GPU-native desktop workbench (`gpui` + `gpui-component`).
 //!
-//! Clean 6-seam layout:
+//! Seams:
 //! - `runtime`: BackendRuntime wrapping all pure-Rust `crates/*`
 //! - `theme`: Sage Dark & Light mineral-sage design tokens
 //! - `state`: Reactive `WorkbenchState` GPUI Entity (`sage-ui-model` backed)
-//! - `shell`: Root window, custom TitleBar (Agent/Editor toggle), overlays
+//! - `shell`: Root window, custom TitleBar (Surface/Agent/Editor switch), overlays
+//! - `surface`: Rail and page router for Now, Threads, Projects, Recents, and Apps
 //! - `agent`: Project/Chat sidebar, 1-2 split Chat panes, Composer, Changes/Preview right pane
 //! - `editor`: Explorer/Search/Git/Outline rail, File/Diff/Settings tabs, Review popover
 //! - `terminal`: Pure-Rust `alacritty_terminal` + `sage-terminal` PTY dock
@@ -29,6 +30,7 @@ pub mod runtime;
 pub mod settings;
 pub mod shell;
 pub mod state;
+pub mod surface;
 pub mod terminal;
 pub mod theme;
 pub mod theme_icons;

@@ -16,6 +16,7 @@ use gpui::{
     Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_gpui::platform::label;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, WorkbenchState};
@@ -155,16 +156,17 @@ fn quit_question_takes_focus_and_closes_without_quitting(cx: &mut TestAppContext
             "an abandoned press must not arm Enter"
         );
 
-        state.update(vcx, |s, cx| {
-            let other = match s.window_mode {
-                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Editor => WorkbenchWindowMode::Agent,
-            };
-            s.set_window_mode(other, cx);
-        });
-        draw(vcx);
-        draw(vcx);
-        assert_eq!(focused(vcx), dialog, "switching level must not take focus");
+        for (chord, level) in [
+            (label("cmd-1", "ctrl-1"), WorkbenchWindowMode::Surface),
+            (label("cmd-3", "ctrl-3"), WorkbenchWindowMode::Editor),
+            (label("cmd-2", "ctrl-2"), WorkbenchWindowMode::Agent),
+        ] {
+            vcx.simulate_keystrokes(chord);
+            draw(vcx);
+            draw(vcx);
+            assert_eq!(state.read_with(vcx, |s, _| s.window_mode), level);
+            assert_eq!(focused(vcx), dialog, "{chord} must not take focus");
+        }
 
         if escape {
             vcx.simulate_keystrokes("escape");

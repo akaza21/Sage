@@ -54,6 +54,9 @@ impl WorkbenchState {
         open_popover_if_collapsed: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.window_mode == WorkbenchWindowMode::Surface {
+            return;
+        }
         let in_agent = self.window_mode == WorkbenchWindowMode::Agent;
         if in_agent && self.overview_dock.collapsed {
             self.set_overview_popover_open(open_popover_if_collapsed, cx);

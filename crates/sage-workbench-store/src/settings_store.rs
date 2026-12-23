@@ -11,6 +11,7 @@ pub(crate) mod agent_chat_split;
 pub(crate) mod agent_panel_preferences;
 pub(crate) mod agent_rail_view;
 pub(crate) mod artifact_preferences;
+mod backup;
 pub(crate) mod browser_preferences;
 pub(crate) mod browser_tabs;
 pub(crate) mod chat_access;
@@ -65,6 +66,8 @@ impl SettingsStore {
             .db()?;
         let legacy_pull_requests_backed_up =
             pull_requests::backup_before_migrate(&connection, path)?;
+        let two_level_layout_backed_up =
+            workbench_layout::backup_before_migrate(&connection, path)?;
         {
             let migration = connection.transaction().db()?;
             migration
@@ -123,7 +126,7 @@ impl SettingsStore {
             title_preferences::migrate(&migration)?;
             transcript_display::migrate(&migration)?;
             voice_preferences::migrate(&migration)?;
-            workbench_layout::migrate(&migration)?;
+            workbench_layout::migrate(&migration, two_level_layout_backed_up)?;
             new_chat_defaults::migrate(&migration)?;
             custom_acp_agents::migrate(&migration).db()?;
             draft_commands::migrate(&migration)?;
