@@ -58,7 +58,7 @@ impl GitRailState {
             label.unwrap_or(&root.root_id).clone()
         };
         let changes: Vec<&FileChange> = roots.iter().flat_map(|root| &root.changes).collect();
-        let default_mode = match state.editor_settings.get("scm.defaultViewMode") {
+        let default_mode = match &self.default_view_mode {
             Some(EditorValue::Text("tree")) => Some(ScmViewMode::Tree),
             Some(EditorValue::Text("list")) => Some(ScmViewMode::Flat),
             _ => None,

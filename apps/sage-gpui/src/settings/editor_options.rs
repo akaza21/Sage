@@ -44,6 +44,7 @@ pub struct EditorOptions {
     bounds: BoundsCell,
     pub(super) tab: Option<TabParts>,
     shown_revision: u64,
+    shown_excluded: String,
     _subs: [Subscription; 2],
 }
 
@@ -54,13 +55,16 @@ impl EditorOptions {
         cx: &mut Context<Self>,
     ) -> Self {
         let excluded = excluded_text(&state.read(cx).editor_settings);
-        let patterns = cx.new(|cx| InputState::new(window, cx).default_value(excluded));
+        let patterns = cx.new(|cx| InputState::new(window, cx).default_value(&excluded));
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
             let revision = state.read(cx).editor_settings_revision;
             if std::mem::replace(&mut this.shown_revision, revision) != revision {
                 let excluded = excluded_text(&state.read(cx).editor_settings);
-                this.patterns
-                    .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
+                if excluded != this.shown_excluded {
+                    this.shown_excluded.clone_from(&excluded);
+                    this.patterns
+                        .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
+                }
                 cx.notify();
             }
             let state = state.read(cx);
@@ -71,7 +75,7 @@ impl EditorOptions {
                 && is_active
                 && !tab.focus.contains_focused(window, cx)
             {
-                tab.search.update(cx, |search, cx| search.focus(window, cx));
+                this.focus_search(window, cx);
             }
         });
         let patterns_sub = cx.subscribe(&patterns, |this, patterns, event: &InputEvent, cx| {
@@ -94,6 +98,7 @@ impl EditorOptions {
             menu: None,
             bounds: BoundsCell::default(),
             tab: None,
+            shown_excluded: excluded,
             shown_revision: state.read(cx).editor_settings_revision,
             state,
             _subs: [state_sub, patterns_sub],
@@ -128,6 +133,12 @@ impl EditorOptions {
         }
     }
 
+    pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = &self.tab {
+            tab.search.update(cx, |search, cx| search.focus(window, cx));
+        }
+    }
+
     pub(super) fn save(&mut self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
         self.state
             .update(cx, |state, cx| state.save_editor_setting(key, value, cx));
@@ -158,7 +169,7 @@ impl EditorOptions {
         let search = self.tab.as_ref().map(|tab| tab.search.read(cx).value());
         let search = search.unwrap_or_default().to_lowercase();
         let only_modified = search.contains(MODIFIED);
-        let words = search.replace(MODIFIED, "");
+        let words = search.replace(MODIFIED, "").replace(':', " ");
         let settings = &self.state.read(cx).editor_settings;
         std::array::from_fn(|group| {
             OPTIONS[group]

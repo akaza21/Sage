@@ -173,12 +173,16 @@ impl EditorOptions {
                 )
             }
             OptionControl::Patterns => row.child(detail).child(
-                option_box(palette).w_full().max_w(px(420.0)).child(
-                    Input::new(&self.patterns)
-                        .small()
-                        .appearance(false)
-                        .bordered(false),
-                ),
+                option_box(palette)
+                    .debug_selector(|| "option-patterns".to_owned())
+                    .w_full()
+                    .max_w(px(420.0))
+                    .child(
+                        Input::new(&self.patterns)
+                            .small()
+                            .appearance(false)
+                            .bordered(false),
+                    ),
             ),
             OptionControl::Number(_) | OptionControl::Choice(_) => {
                 let chosen = serde_json::to_value(value).unwrap_or_default();

@@ -201,16 +201,16 @@ impl WorkbenchState {
     }
 
     pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
-        let id = "settings".to_owned();
-        self.use_side_of_tab(&id);
-        if !self.editor_tabs.iter().any(|t| t.id == id) {
+        self.use_side_of_tab("settings");
+        if !self.editor_tabs.iter().any(|t| t.id == "settings") {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
                 return;
             }
             self.editor_tabs.push(EditorTab::settings());
         }
-        self.active_editor_tab_id = Some(id);
+        self.active_editor_tab_id = Some("settings".to_owned());
+        self.ask_editor_focus();
         self.show_editor_code();
         self.save_editor_tabs_soon(cx);
         cx.notify();
