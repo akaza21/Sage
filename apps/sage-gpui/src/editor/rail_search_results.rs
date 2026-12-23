@@ -20,7 +20,6 @@ pub(super) enum SearchRow {
     Match(usize, usize),
 }
 
-/// The part of the results that Dismiss acts on.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum ResultScope {
     All,
@@ -54,7 +53,6 @@ fn resource_key(resource: &ResourceRef) -> String {
     format!("{}:{}", resource.root_id, resource.relative_path)
 }
 
-/// Groups workspace search hits by file in the order they were found.
 pub fn group_search_hits(hits: Vec<SearchHit>) -> Vec<SearchFileGroup> {
     let mut index_by_key: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<SearchFileGroup> = Vec::new();
