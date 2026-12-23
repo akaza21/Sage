@@ -361,6 +361,15 @@ fn releasing_a_chat_with_a_reserved_turn_is_refused_and_keeps_its_runtime() {
         ),
         Err(ChatRuntimeRelease::TurnRunning)
     );
+    let of_project = |project: &SageProjectId| {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(service.release_project_runtimes(project))
+    };
+    assert_eq!(
+        of_project(&owner.project_id),
+        Err(ChatRuntimeRelease::TurnRunning)
+    );
+    assert_eq!(of_project(&SageProjectId::parse("other").unwrap()), Ok(()));
     assert!(service.lanes[0].scheduler.active().is_some());
     assert!(!service.lanes[0].activating.load(Ordering::Acquire));
 }
