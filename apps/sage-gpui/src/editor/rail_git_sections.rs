@@ -13,7 +13,7 @@ use crate::ui::ghost_icon_button;
 
 use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
-use super::rail_git_rows::{ChangeGroup, ChangeRows};
+use super::rail_git_rows::{ChangeGroup, ChangeRows, reveal};
 
 pub(super) fn render_group(
     rows: &ChangeRows<'_>,
@@ -26,6 +26,7 @@ pub(super) fn render_group(
     let (root_id, key) = (rows.root_id.to_owned(), rows.group.key());
     let collapsed = rows.git.collapsed_groups.contains(&(root_id.clone(), key));
     let name = SharedString::from(format!("scm-group-{key}-{root_id}"));
+    let actions = group_actions(rows, entries, cx).into_iter();
     let heading: Stateful<Div> = h_flex()
         .id(name.clone())
         .debug_selector(move || format!("scm-group-{key}"))
@@ -71,9 +72,7 @@ pub(super) fn render_group(
         .child(
             h_flex()
                 .gap(px(2.0))
-                .invisible()
-                .group_hover(name, |actions| actions.visible())
-                .children(group_actions(rows, entries, cx)),
+                .children(actions.map(|button| reveal(button, &name, p))),
         )
         .child(
             div()

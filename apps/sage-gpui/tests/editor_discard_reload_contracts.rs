@@ -822,10 +822,19 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         "one\n"
     );
 
-    let heading = vcx.debug_bounds("scm-group-changes").unwrap().center();
-    vcx.simulate_mouse_move(heading, None, Modifiers::default());
-    settle(&mut vcx);
-    click(&mut vcx, "scm-changes-all");
+    let remote = base.join("remote.git");
+    git(&base, &["init", "--bare", "remote.git"]);
+    git(&repo, &["remote", "add", "origin", "../remote.git"]);
+    click(&mut vcx, "scm-group-changes");
+    click(&mut vcx, "scm-group-changes");
+    for _ in ["Discard All Changes", "Stage All Changes"] {
+        vcx.update(|window, cx| window.focus_next(cx));
+        settle(&mut vcx);
+    }
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     wait_until(&mut vcx, "the change is staged", |vcx| {
         vcx.debug_bounds("scm-group-staged").is_some()
     });
@@ -841,6 +850,14 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         })
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
+
+    click(&mut vcx, "scm-commit");
+    let pushed = || remote.join("refs/heads/main").exists();
+    assert!(!pushed());
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    click(&mut vcx, "scm-commit");
+    wait_until(&mut vcx, "the branch is on the remote", |_| pushed());
     let _ = fs::remove_dir_all(&base);
 }
 

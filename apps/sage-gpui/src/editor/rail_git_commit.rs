@@ -191,7 +191,8 @@ fn render_main_button(
             (IconName::Check.into(), label.into(), can_start_commit(root))
         }
     };
-    let ready = possible && !git.busy;
+    let is_second_click = transport.is_some() && git.just_committed.is_some();
+    let ready = possible && !git.busy && !is_second_click;
     h_flex()
         .id(("scm-commit-btn", root_idx))
         .debug_selector(|| "scm-commit".to_owned())

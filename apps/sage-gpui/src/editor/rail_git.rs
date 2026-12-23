@@ -5,6 +5,7 @@
 //! and merge/rebase/cherry-pick/revert sequence Continue/Abort.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
@@ -18,6 +19,8 @@ use crate::ui::toast;
 use super::git_rules::current_local_branch;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_tree::ScmViewMode;
+
+const SECOND_CLICK: Duration = Duration::from_secs(1);
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -52,6 +55,7 @@ pub(super) struct GitRailState {
     pub(super) confirm_smart_commit_root: Option<String>,
     pub(super) busy: bool,
     pub(super) committing: bool,
+    pub(super) just_committed: Option<Task<()>>,
     clear_commit_pending: Vec<String>,
     pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
@@ -88,6 +92,7 @@ impl GitRailState {
             confirm_smart_commit_root: None,
             busy: false,
             committing: false,
+            just_committed: None,
             clear_commit_pending: Vec::new(),
             clear_branch_input_pending: false,
             git_task: None,
@@ -179,6 +184,13 @@ impl GitRailState {
                 match outcome {
                     Ok(()) => {
                         if let Some(rid) = meta.clear_commit_root {
+                            rail.git.just_committed = Some(cx.spawn(async move |rail, cx| {
+                                cx.background_executor().timer(SECOND_CLICK).await;
+                                let _ = rail.update(cx, |rail, cx| {
+                                    rail.git.just_committed = None;
+                                    cx.notify();
+                                });
+                            }));
                             rail.git.clear_commit_pending.push(rid);
                         }
                         rail.state.update(cx, |st, cx| {
