@@ -17,6 +17,8 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
+pub(super) const SHRINKS_BEFORE_THE_PROJECT: f32 = 1_000.0;
+
 /// Toggles Dark / Light appearance, updates `gpui_component::Theme`, and persists via `SettingsStore`.
 pub(crate) fn toggle_theme(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
     state.update(cx, |s, cx| {

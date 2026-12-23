@@ -42,7 +42,7 @@ impl CodeTabView {
                 .spawn(async move {
                     let doc = runtime
                         .open_editor_document(&pid, &resource)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| e.public_message())?;
                     let baseline = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)

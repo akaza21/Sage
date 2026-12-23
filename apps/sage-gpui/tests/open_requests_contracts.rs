@@ -113,7 +113,8 @@ fn seed_item(
                origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
                payload_digest,revision,created_at,updated_at,terminal_at)
              SELECT ?1,project_id,id,?3,?4,1,?8,'primary',json_extract(?6,'$.kind'),?5,
-               IIF(?5='started','waitingForApproval',NULL),?1,?6,length(CAST(?6 AS BLOB)),?7,0,
+               CASE WHEN ?5='started' THEN 'waitingForApproval'
+                 WHEN json_extract(?6,'$.kind')='toolCall' THEN 'failed' END,?1,?6,length(CAST(?6 AS BLOB)),?7,0,
                ?8,?8,IIF(?5='started',NULL,?8) FROM chats WHERE id=?2",
         (
             &id,
@@ -1204,6 +1205,30 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     seed_subagent(&rt, &project, &chat, &child);
     seed_turn(&rt, &project, &child, "running", 30);
     assert!(!offers_review_after_change(&mut now, child));
+}
+
+#[gpui::test]
+fn a_refused_subagent_is_one_of_the_actions_and_not_a_subagent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let (rt, project_id) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let refused = r#"{"kind":"toolCall","payload":{"category":"mcp","label":"sage_spawn_subthread","inputSummary":"{\"title\":\"Count\"}","outputSummary":"{\"error\":{\"message\":\"Four are running.\"}}"}}"#;
+    let item_id = seed_item(&rt, &chat, &ids, "completed", refused, 14);
+    let changed = BackendEvent::ProjectionChanged {
+        project_id,
+        chat_id: chat,
+    };
+    (now.state).update(now.cx, |s, cx| s.handle_backend_event(changed, cx));
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let turn = &ids[1];
+    let row: &'static str = format!("sub-tool-primary-{item_id}").leak();
+    now.click("turn-work-hdr:closed:Worked · 2 actions");
+    now.settle(1_000);
+    assert!(now.shows(row));
+    assert!(!now.shows(format!("subagents-primary-{turn}").leak()));
 }
 
 #[gpui::test]
@@ -3478,6 +3503,9 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
         rows.any(|row| row.thread.thread_id == chat)
     });
     assert!(listed);
+    now.state.update(now.cx, |s, cx| s.toggle_sidebar(cx));
+    now.settle(350);
+    assert!(now.shows("surface-rail-now-count"));
     now.settle(350);
     now.click("now-card-open");
     now.settle(0);

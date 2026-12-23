@@ -7,6 +7,7 @@ use sage_binding_codex::{
     CodexDiscoveryRunError, CodexProjectRootAuthority, discover_admitted,
 };
 
+use super::CodexSessionError;
 use super::codex_boundary::{CodexDiscoveryWindow, CodexRunError};
 
 use super::codex_operation::{ActiveCodexOperation, CodexOperationGate, PreparedCodexOperation};
@@ -306,10 +307,10 @@ impl CodexDiscoveryManager {
         binding_id: &sage_acp_protocol::intent::BindingId,
         binding_digest: [u8; 32],
         model_id: Option<&sage_acp_protocol::intent::ModelId>,
-    ) -> Result<(), CodexDiscoveryRunError> {
+    ) -> Result<(), CodexSessionError> {
         project_root
             .revalidate()
-            .map_err(|_| CodexDiscoveryRunError::Drift)?;
+            .map_err(|_| CodexSessionError::Intent)?;
         self.cache
             .validate_session_model(project_root, binding_id, binding_digest, model_id)
     }

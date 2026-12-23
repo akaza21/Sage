@@ -69,6 +69,8 @@ pub fn open_held_parent(
 
 /// Per-directory safety cap for Explorer listings (high enough for huge
 /// real-world folders; `.git` is skipped and the frontend tree is virtualized).
+const OUTSIDE_THE_PROJECT: &str = "This file is behind a link to a folder outside the project.";
+
 pub const MAX_DIRECTORY_ENTRIES: usize = 50_000;
 /// The largest File the editor opens or saves (50 MiB, Zed/VS Code parity).
 pub const MAX_EDITABLE_BYTES: u64 = 50 * 1024 * 1024;
@@ -286,9 +288,7 @@ impl Workspace {
         let relative = Path::new(relative_path);
         let resolved = self.root.join(relative).canonicalize()?;
         if !resolved.starts_with(&self.root) {
-            return Err(AppError::InvalidRequest(
-                "resolved path escapes the workspace".into(),
-            ));
+            return Err(AppError::InvalidRequest(OUTSIDE_THE_PROJECT.into()));
         }
         Ok(resolved)
     }
@@ -371,7 +371,7 @@ fn join_contract_path(parent: &str, name: &str) -> String {
 fn canonical_contract_relative(root: &Path, resolved: &Path) -> AppResult<String> {
     let relative = resolved
         .strip_prefix(root)
-        .map_err(|_| AppError::InvalidRequest("resolved path escapes the workspace".into()))?;
+        .map_err(|_| AppError::InvalidRequest(OUTSIDE_THE_PROJECT.into()))?;
     relative
         .components()
         .map(|component| match component {

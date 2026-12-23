@@ -73,6 +73,7 @@ struct SurfaceRenderSig {
     device_name: String,
     harnesses: Vec<(Option<HarnessBrand>, String, bool, bool)>,
     provider_usage: Option<ProviderUsageSummaryDto>,
+    in_inbox: usize,
     pins: Vec<PinnedThread>,
 }
 
@@ -105,6 +106,7 @@ impl SurfaceRenderSig {
                 })
                 .collect(),
             provider_usage: s.provider_usage.clone(),
+            in_inbox: now::threads_in_inbox(s).unwrap_or_default(),
             pins: s
                 .thread_list()
                 .rows()

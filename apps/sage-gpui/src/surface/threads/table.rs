@@ -62,6 +62,10 @@ impl TableThread {
         }
     }
 
+    pub(in crate::surface) fn shows_unread(&self) -> bool {
+        self.row.unread && !self.done
+    }
+
     pub(in crate::surface) fn latest_update(
         &self,
         state: &WorkbenchState,
@@ -77,6 +81,10 @@ impl TableThread {
             "Couldn't load the latest update".into()
         } else if self.status == Some(Status::Running) {
             result().unwrap_or_else(|| "Working…".into())
+        } else if let Some(unsent) =
+            (self.row.side_chats.iter()).find_map(|side| state.unsent_side_text(side))
+        {
+            unsent.into()
         } else {
             let draft = || state.typed_text(&self.row.thread.thread_id);
             result()
@@ -97,20 +105,20 @@ pub(in crate::surface) fn thread_title(
     details: RowDetails,
     palette: &SagePalette,
 ) -> Div {
-    let (weight, color) = if thread.row.unread {
-        (FontWeight::MEDIUM, palette.text_primary)
+    let color = if thread.shows_unread() {
+        palette.text_primary
     } else {
-        (FontWeight::NORMAL, palette.text_body)
+        palette.text_body
     };
     h_flex()
         .min_w_0()
         .gap(px(7.0))
-        .font_weight(weight)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .child(div().min_w_0().truncate().child(thread.title.clone()))
         .children(unread_dot(
             &thread.row.thread.thread_id,
-            thread.row.unread && details.status,
+            thread.shows_unread() && details.status,
             palette,
         ))
 }

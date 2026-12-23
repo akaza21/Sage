@@ -22,8 +22,8 @@ use sage_workbench_store::UiTheme;
 
 use self::away::Away;
 use self::inbox_card::InboxCard;
-pub(super) use self::model::first_line;
 use self::model::{NowModel, recent_threads};
+pub(super) use self::model::{first_line, threads_in_inbox};
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
 use crate::state::{SurfacePage, WorkbenchState};
@@ -99,8 +99,15 @@ impl NowPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer =
-            cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, WeakEntity::new_invalid(), window, cx));
+        let composer = cx.new(|cx| {
+            ComposerView::new(
+                state.clone(),
+                ChatSlot::NewThread,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
             cx.on_focus_lost(window, Self::take_focus),

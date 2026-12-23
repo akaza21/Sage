@@ -192,7 +192,7 @@ impl ExplorerState {
                 .spawn(async move {
                     runtime
                         .trash_workspace_resource(&pid, &res, is_dir)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.public_message())
                 })
                 .await;
             let _ = this.update(cx, |rail, cx| {

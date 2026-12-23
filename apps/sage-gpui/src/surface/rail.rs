@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -102,6 +102,19 @@ fn rail_item(
         )
 }
 
+fn inbox_count(count: usize, palette: &SagePalette) -> Div {
+    div()
+        .debug_selector(|| "surface-rail-now-count".to_owned())
+        .flex_shrink_0()
+        .px(px(6.0))
+        .rounded(px(5.0))
+        .bg(palette.row_selected)
+        .text_size(px(11.0))
+        .line_height(px(18.0))
+        .text_color(palette.warning)
+        .child(count.to_string())
+}
+
 fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button {
     let (id, title) = (SharedString::from(id), SharedString::from(title.to_owned()));
     let selector = id.clone();
@@ -175,14 +188,19 @@ impl SurfaceView {
                 cx.notify();
             }))
         });
+        let in_inbox = self.last_sig.as_ref().map_or(0, |sig| sig.in_inbox);
         let items = page_items().map(|(page, id, icon, label)| {
             let active =
                 page == current || (page, current) == (SurfacePage::Recents, SurfacePage::Archive);
-            rail_item(id, icon, label, label, active, open, palette).on_click(cx.listener(
-                move |this, _, _, cx| {
+            let count = (page == SurfacePage::Now && open && in_inbox > 0).then_some(in_inbox);
+            rail_item(id, icon, label, label, active, open, palette)
+                .when_some(count, |item, count| {
+                    item.accessibility_label(format!("{label}, {count} waiting"))
+                        .child(inbox_count(count, &palette))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.update(cx, |s, cx| s.open_surface_page(page, cx));
-                },
-            ))
+                }))
         });
         let device_tip = format!("{device_name} · Local machine (click to rename)");
 

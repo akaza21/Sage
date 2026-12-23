@@ -189,7 +189,13 @@ pub(super) fn render_composer_footer(
                 .border_color(border_for(ComposerPopover::Project))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .labeled(proj_tip)
+                .map(|chip| {
+                    if props.active_popover == Some(ComposerPopover::Project) {
+                        chip.role(gpui::Role::Button).aria_label(proj_tip)
+                    } else {
+                        chip.labeled(proj_tip)
+                    }
+                })
                 .on_click(move |_, win, cx| {
                     proj_c.update(cx, |c, cx| {
                         c.toggle_popover(ComposerPopover::Project, win, cx);

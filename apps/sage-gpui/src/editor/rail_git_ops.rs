@@ -113,7 +113,7 @@ impl GitRailState {
             move || {
                 for resource in &resources {
                     if let Err(err) = runtime.trash_workspace_resource(&pid, resource, false) {
-                        return Err(err.to_string());
+                        return Err(err.public_message());
                     }
                 }
                 Ok(())
@@ -144,7 +144,7 @@ impl GitRailState {
             move || {
                 runtime
                     .trash_workspace_resource(&pid, &resource, false)
-                    .map_err(|err| err.to_string())
+                    .map_err(|err| err.public_message())
             },
             cx,
         );

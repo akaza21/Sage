@@ -290,7 +290,7 @@ impl super::SessionDispatchError {
     pub fn user_message(&self) -> String {
         match self {
             Self::Binding => {
-                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
+                "The selected harness is unavailable. Check Settings, Harnesses and try again."
                     .into()
             }
             Self::Operation(op) => op.user_message(),
@@ -302,15 +302,18 @@ impl CodexSessionError {
     pub fn user_message(&self) -> String {
         match self {
             Self::PromptRefused(msg) => (*msg).to_owned(),
-            Self::SignInRequired => "Sign-in required in Settings -> Harnesses.".into(),
+            Self::SignInRequired => "Sign-in required in Settings, Harnesses.".into(),
             Self::Capacity | Self::CapacityAnswering => {
                 "Another session is busy right now. Try again in a moment.".into()
             }
             Self::RepositoryBusy(pause) => pause.to_string(),
             Self::RewindUnavailable => self.to_string(),
             Self::Binding(_) => {
-                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
+                "The selected harness is unavailable. Check Settings, Harnesses and try again."
                     .into()
+            }
+            Self::ModelGone => {
+                "This model is no longer available. Choose another model and send again.".into()
             }
             Self::Intent => "The chat session changed before sending. Try again.".into(),
             Self::DeliveryUnknown => {
@@ -327,7 +330,7 @@ impl CodexSessionError {
                     .into()
             }
             Self::LaunchFailure(_) | Self::LaunchSetup(_) => {
-                "Could not start the harness process. Check Settings -> Harnesses and try again."
+                "Could not start the harness process. Check Settings, Harnesses and try again."
                     .into()
             }
             Self::Recovery | Self::Session(_) => {
