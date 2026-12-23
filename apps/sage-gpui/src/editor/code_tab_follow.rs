@@ -21,6 +21,7 @@ impl CodeTabView {
         }
         let read_again = std::mem::replace(&mut self.shown_load, loads) > 0;
         self.match_decorations.set(Vec::new(), cx);
+        self.cursor_marks.set(Vec::new(), cx);
         self.editor.update(cx, |editor, cx| {
             let (shown, text_now) = (editor.value(), text.clone());
             let (old, new) = changed_ranges(&shown, &text);
@@ -34,9 +35,10 @@ impl CodeTabView {
                 editor.set_scroll_y_f64(scroll_top, cx);
             }
         });
-        self.sync_cursor_position(self.editor.clone(), cx);
         self.apply_gutter_decorations(cx);
         self.restore_place(cx);
+        self.sync_cursor_position(self.editor.clone(), cx);
+        self.mark_around_cursor_soon(cx);
         self.find.update(cx, |find, cx| find.text_changed(cx));
     }
 
