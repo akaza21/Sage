@@ -1,9 +1,10 @@
-use gpui::{Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
+use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity};
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
 
+use super::auto_save::SaveReason;
 use super::code_tab::CodeTabView;
 
 pub(super) enum DocumentEvent {
@@ -40,6 +41,11 @@ pub(super) struct CodeDocument {
     pub(super) save_task: Option<Task<()>>,
     pub(super) gutter_task: Option<Task<()>>,
     pub(super) disk_sync_task: Option<Task<()>>,
+    pub(super) auto_save_task: Option<Task<()>>,
+    pub(super) auto_save_failed: bool,
+    pub(super) asked_to_close: bool,
+    seen_settings_rev: u64,
+    _settings_sub: Subscription,
 }
 
 impl EventEmitter<DocumentEvent> for CodeDocument {}
@@ -52,10 +58,20 @@ impl CodeDocument {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev) = {
+        let (last_git_rev, last_save_rev, seen_settings_rev) = {
             let state = state.read(cx);
-            (state.git_revision, state.editor_save_revision)
+            (
+                state.git_revision,
+                state.editor_save_revision,
+                state.editor_settings_revision,
+            )
         };
+        let settings_sub = cx.observe(&state, |document, state, cx| {
+            let revision = state.read(cx).editor_settings_revision;
+            if std::mem::replace(&mut document.seen_settings_rev, revision) != revision {
+                document.auto_save_soon(cx);
+            }
+        });
         let mut document = Self {
             state,
             tab_id,
@@ -85,6 +101,11 @@ impl CodeDocument {
             save_task: None,
             gutter_task: None,
             disk_sync_task: None,
+            auto_save_task: None,
+            auto_save_failed: false,
+            asked_to_close: false,
+            seen_settings_rev,
+            _settings_sub: settings_sub,
         };
         document.spawn_load_document(cx);
         document.refresh_git_gutter(cx);
@@ -117,6 +138,7 @@ impl CodeDocument {
             self.dirty = dirty;
             self.sync_tab_dirty(dirty, cx);
         }
+        self.auto_save_soon(cx);
         cx.emit(DocumentEvent::Edited);
         cx.notify();
     }
@@ -141,7 +163,7 @@ impl CodeDocument {
         self.forget_stored_text(old, cx);
         if self.conflict_message.take().is_some() {
             self.conflict_disk = None;
-            self.save(false, cx);
+            self.save(SaveReason::Asked, cx);
         }
     }
 
@@ -151,16 +173,17 @@ impl CodeDocument {
 
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
         self.disk_sync_task = None;
-        self.save(false, cx);
+        self.save(SaveReason::Asked, cx);
     }
 
     pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
         self.disk_sync_task = None;
-        self.save(true, cx);
+        self.save(SaveReason::Closing, cx);
     }
 
     pub(super) fn ask_to_revert(&mut self, ask: bool, cx: &mut Context<Self>) {
         self.confirm_revert = ask;
+        self.auto_save_soon(cx);
         cx.notify();
     }
 }

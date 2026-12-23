@@ -1486,3 +1486,57 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     assert_eq!(searched.as_deref(), Some("zero"));
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut TestAppContext) {
+    let (base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "autosave", &[("notes.txt", "one  \ntwo  \nthree")]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let set = |vcx: &mut VisualTestContext, key: &str, value: serde_json::Value| {
+        state.update(vcx, |s, cx| s.save_editor_setting(key, value, cx));
+    };
+    let on_disk = || fs::read_to_string(repo.join("notes.txt")).unwrap();
+    let typed = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.simulate_input(text);
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+    };
+    set(&mut vcx, "files.trimTrailingWhitespace", true.into());
+    set(&mut vcx, "files.insertFinalNewline", true.into());
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} pageup down end", CHORDS.0));
+    typed(&mut vcx, "! ");
+    assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    set(&mut vcx, "files.autoSave", "afterDelay".into());
+    typed(&mut vcx, "");
+    wait_until(&mut vcx, "saved as typed", |_| {
+        on_disk() == "one  \ntwo  ! \nthree"
+    });
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "cleaned up", |_| {
+        on_disk() == "one\ntwo  !\nthree\n"
+    });
+    wait_until(&mut vcx, "the cursor on its line", |vcx| {
+        vcx.debug_bounds("code-tab-cursor-2-7").is_some()
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes.txt"));
+
+    fs::write(repo.join("notes.txt"), "written elsewhere").unwrap();
+    typed(&mut vcx, "?");
+    wait_until(&mut vcx, "told about the conflict", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains("conflict"))
+        })
+    });
+    typed(&mut vcx, "?");
+    assert_eq!(on_disk(), "written elsewhere");
+    assert!(read_active_editor_text(&mut vcx).contains("two  !??"));
+    let _ = fs::remove_dir_all(&base);
+}

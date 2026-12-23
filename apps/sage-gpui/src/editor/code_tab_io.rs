@@ -2,11 +2,12 @@
 //! background Git gutter diff lookup for `CodeDocument`.
 
 use gpui::Context;
-use sage_domain::editor::{EditorDocument, EditorSaveResult};
+use sage_domain::editor::{BufferSnapshotRequest, EditorDocument, EditorSaveResult};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::EditorTabKind;
 
+use super::auto_save::SaveReason;
 use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_tab_bar::file_basename;
 use crate::ui::toast;
@@ -110,14 +111,14 @@ impl CodeDocument {
         });
     }
 
-    pub(super) fn save(&mut self, close_after: bool, cx: &mut Context<Self>) {
+    pub(super) fn save(&mut self, reason: SaveReason, cx: &mut Context<Self>) {
         if self.load_error.is_some() || self.saving {
             return;
         }
         let Some(base) = self.doc_base.clone() else {
             return;
         };
-        self.run_save_op(close_after, false, base, cx);
+        self.run_save_op(reason, false, base, cx);
     }
 
     pub(super) fn overwrite_on_conflict(&mut self, cx: &mut Context<Self>) {
@@ -127,12 +128,12 @@ impl CodeDocument {
         let Some(expected_disk) = self.conflict_disk.clone() else {
             return;
         };
-        self.run_save_op(false, true, expected_disk, cx);
+        self.run_save_op(SaveReason::Asked, true, expected_disk, cx);
     }
 
     fn run_save_op(
         &mut self,
-        close_after: bool,
+        reason: SaveReason,
         rebase_overwrite: bool,
         version: sage_domain::editor::DocumentVersion,
         cx: &mut Context<Self>,
@@ -158,6 +159,15 @@ impl CodeDocument {
                             next_revision,
                             content,
                         )
+                    } else if reason == SaveReason::Auto {
+                        let request = BufferSnapshotRequest {
+                            resource,
+                            base: version,
+                            line_ending,
+                            content,
+                            revision: next_revision,
+                        };
+                        runtime.save_editor_text_as_typed(&pid, request)
                     } else {
                         runtime.save_editor_document(
                             &pid,
@@ -177,10 +187,10 @@ impl CodeDocument {
                 let is_saved = matches!(&outcome, Ok(saved) if saved.outcome != "conflict");
                 if view.resource != saved_to && !is_saved {
                     view.forget_stored_text(saved_to, cx);
-                    view.save(close_after, cx);
+                    view.save(reason, cx);
                     return;
                 }
-                view.apply_save_outcome(outcome, saved_edit_seq, close_after, cx);
+                view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
                 cx.notify();
             });
         }));
@@ -202,7 +212,7 @@ impl CodeDocument {
         &mut self,
         outcome: Result<EditorSaveResult, String>,
         saved_edit_seq: u64,
-        close_after: bool,
+        reason: SaveReason,
         cx: &mut Context<Self>,
     ) {
         match outcome {
@@ -218,6 +228,10 @@ impl CodeDocument {
             }
             Ok(saved) => {
                 let saved_text = saved.document.buffer.content;
+                if saved_edit_seq == self.edit_seq && self.text != saved_text {
+                    self.text = saved_text.clone().into();
+                    cx.emit(DocumentEvent::Edited);
+                }
                 let still_dirty =
                     resolve_post_save_dirty(&saved_text, &self.text, saved_edit_seq, self.edit_seq);
                 self.saved_content = saved_text;
@@ -227,14 +241,17 @@ impl CodeDocument {
                 self.conflict_disk = None;
                 self.conflict_message = None;
                 self.confirm_revert = false;
+                self.auto_save_failed = false;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
                 let tab_id = self.tab_id.clone();
-                let should_close = close_after && !still_dirty;
+                let should_close = reason == SaveReason::Closing && !still_dirty;
                 self.state.update(cx, |st, cx| {
                     st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
-                    st.push_toast(format!("Saved {name}"), false);
+                    if reason != SaveReason::Auto {
+                        st.push_toast(format!("Saved {name}"), false);
+                    }
                     if should_close {
                         st.close_editor_tab(&tab_id, cx);
                     } else {
@@ -243,9 +260,16 @@ impl CodeDocument {
                 });
                 if !should_close {
                     self.refresh_git_gutter(cx);
+                    self.auto_save_soon(cx);
                 }
             }
-            Err(err) => toast(&self.state, format!("Save failed: {err}"), true, cx),
+            Err(err) => {
+                let told_before =
+                    std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
+                if reason != SaveReason::Auto || !told_before {
+                    toast(&self.state, format!("Save failed: {err}"), true, cx);
+                }
+            }
         }
     }
 
@@ -285,6 +309,7 @@ impl CodeDocument {
     }
 
     pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
+        self.auto_save_task = None;
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {

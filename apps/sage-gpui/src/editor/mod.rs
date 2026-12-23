@@ -4,11 +4,13 @@
 //! cursor moves do not fan out through `WorkbenchState::notify()`.
 
 mod active_code;
+mod auto_save;
 mod change_marks;
 mod change_peek;
 mod change_peek_view;
 mod close_question;
 mod code_document;
+mod code_options;
 mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;

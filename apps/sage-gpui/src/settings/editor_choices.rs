@@ -10,6 +10,7 @@ pub(super) const LINE_HEIGHTS: &[(&str, &str)] = &[
 pub(super) const FONT_FAMILIES: &[(&str, &str)] = &[
     ("system", "System"),
     ("cascadiaCode", "Cascadia"),
+    ("consolas", "Consolas"),
     ("jetbrainsMono", "JetBrains"),
     ("firaCode", "Fira Code"),
 ];
@@ -79,13 +80,13 @@ pub(super) const EDITING_BOOLS: &[(&str, &str, &str, bool)] = &[
 pub(super) const FILE_BOOLS: &[(&str, &str, &str, bool)] = &[
     (
         "Trim Trailing Whitespace",
-        "Strip trailing spaces from modified lines when saving files.",
+        "Cut trailing spaces when you save a file. Auto Save leaves them alone.",
         "files.trimTrailingWhitespace",
         false,
     ),
     (
         "Insert Final Newline",
-        "Ensure saved text files end with a trailing newline.",
+        "End a file with a new line when you save it. Auto Save leaves it alone.",
         "files.insertFinalNewline",
         false,
     ),

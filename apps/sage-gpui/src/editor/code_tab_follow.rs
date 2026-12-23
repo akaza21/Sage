@@ -22,12 +22,14 @@ impl CodeTabView {
         let read_again = std::mem::replace(&mut self.shown_load, loads) > 0;
         self.match_decorations.set(Vec::new(), cx);
         self.editor.update(cx, |editor, cx| {
-            let (old, new) = changed_ranges(&editor.value(), &text);
+            let (shown, text_now) = (editor.value(), text.clone());
+            let (old, new) = changed_ranges(&shown, &text);
             let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
             let scroll_top = editor.scroll_y_f64();
             editor.set_value(text, window, cx);
             if read_again {
-                let selected = moved(selected.start, &old, &new)..moved(selected.end, &old, &new);
+                let place = |offset| same_line_and_column(offset, &shown, &old, &text_now, &new);
+                let selected = place(selected.start)..place(selected.end);
                 editor.set_selected_range_with_direction(selected, reversed, cx);
                 editor.set_scroll_y_f64(scroll_top, cx);
             }
@@ -56,7 +58,8 @@ impl CodeTabView {
             if editor.value() != text {
                 editor.set_value(text.clone(), window, cx);
             }
-            let selected = moved(selected.start, &old, &new)..moved(selected.end, &old, &new);
+            let place = |offset| same_line_and_column(offset, &shown, &old, &text, &new);
+            let selected = place(selected.start)..place(selected.end);
             editor.set_selected_range_with_direction(selected, reversed, cx);
             editor.set_scroll_y_f64(scroll_top, cx);
         });
@@ -112,6 +115,30 @@ pub(super) fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> us
     } else {
         offset.min(new.end)
     }
+}
+
+/// Keeps a cursor inside changed text on its line, for example when a save cuts trailing spaces.
+fn same_line_and_column(
+    offset: usize,
+    old_text: &str,
+    old: &Range<usize>,
+    new_text: &str,
+    new: &Range<usize>,
+) -> usize {
+    if offset <= old.start || offset >= old.end {
+        return moved(offset, old, new);
+    }
+    let before = &old_text[old.start..offset];
+    let column = before.len() - before.rfind('\n').map_or(0, |newline| newline + 1);
+    let mut lines = new_text[new.clone()].split_inclusive('\n');
+    let skipped: usize = lines
+        .by_ref()
+        .take(before.matches('\n').count())
+        .map(str::len)
+        .sum();
+    let line = lines.next().unwrap_or_default().trim_end_matches('\n');
+    let column = (0..=column.min(line.len())).rfind(|column| line.is_char_boundary(*column));
+    new.start + skipped + column.unwrap_or_default()
 }
 
 pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {

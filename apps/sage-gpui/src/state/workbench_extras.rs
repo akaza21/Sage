@@ -6,7 +6,9 @@ use sage_workbench_store::{
     EditorSettings, EditorValue, SidebarEnrichment, SurfacePreferences, UiTheme,
 };
 
-use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
+use crate::theme::{
+    DarkThemePreset, SagePalette, apply_sage_theme_preset, sync_active_line_highlight,
+};
 
 use super::{
     ActiveOverlay, EditorRailTab, PendingTerminalCommand, SettingsSection, WorkbenchState,
@@ -20,6 +22,11 @@ pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
 }
 
 impl WorkbenchState {
+    pub fn sync_active_line_highlight(&self) -> bool {
+        let choice = self.editor_settings.get("editor.highlightActiveLine");
+        sync_active_line_highlight(choice != Some(&EditorValue::Bool(false)))
+    }
+
     pub(crate) fn request_composer_focus(&mut self) {
         self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
     }
@@ -307,6 +314,9 @@ impl WorkbenchState {
             Ok(updated) => {
                 self.editor_settings = updated;
                 self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+                if self.sync_active_line_highlight() {
+                    apply_sage_theme_preset(self.theme, self.dark_preset, None, cx);
+                }
             }
             Err(err) => self.push_toast(format!("Editor setting failed: {err}"), true),
         }

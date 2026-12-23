@@ -12,7 +12,7 @@ use gpui::{
     Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
-    EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection, TabSize,
+    EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection,
 };
 use gpui_component::v_flex;
 
@@ -24,9 +24,10 @@ use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
 use super::change_marks::MarkedChange;
 use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
+use super::code_options::CodeOptions;
 use super::code_tab_bar::{
-    infer_language, read_editor_prefs, render_code_body, render_conflict_banner,
-    render_revert_confirm_banner, sync_editor_settings_and_line,
+    infer_language, render_code_body, render_conflict_banner, render_revert_confirm_banner,
+    sync_editor_settings_and_line,
 };
 use super::code_tab_find::FindWidget;
 use super::code_tab_keys::{
@@ -69,7 +70,7 @@ pub(super) struct CodeTabView {
     pub(super) change_action: Option<Task<()>>,
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) applied_settings_rev: u64,
-    pub(super) editor_font_size: f32,
+    pub(super) options: CodeOptions,
     pub(super) shown_load: u64,
     pub(super) pending_jump: Option<SearchJumpTarget>,
     pub(super) place: PlaceMemory,
@@ -97,24 +98,20 @@ impl CodeTabView {
             )
         };
         let language = infer_language(&resource.relative_path);
-        let (ed_settings, settings_rev) = {
+        let (options, settings_rev) = {
             let s = state.read(cx);
-            (s.editor_settings.clone(), s.editor_settings_revision)
+            (
+                CodeOptions::read(&s.editor_settings, cx),
+                s.editor_settings_revision,
+            )
         };
         let path_bar = cx.new(|_| PathBar::new(state.clone(), project_id, resource));
-        let (font_size, tab_size, insert_spaces, word_wrap, line_numbers, indent_guides) =
-            read_editor_prefs(&ed_settings);
         let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut editor = EditorState::new(window, cx)
                 .language(language)
-                .line_number(line_numbers)
-                .soft_wrap(word_wrap)
-                .indent_guides(indent_guides)
-                .tab_size(TabSize {
-                    tab_size,
-                    hard_tabs: !insert_spaces,
-                })
-                .searchable(false)
+                .searchable(false);
+            options.apply(&mut editor, window, cx);
+            editor
         });
         let gutter_decorations = editor.update(cx, |ed, cx| {
             ed.create_gutter_decorations_collection(Vec::new(), cx)
@@ -167,7 +164,7 @@ impl CodeTabView {
             change_action: None,
             body_bounds: Rc::default(),
             applied_settings_rev: settings_rev,
-            editor_font_size: font_size,
+            options,
             shown_load: 0,
             pending_jump: None,
             place,

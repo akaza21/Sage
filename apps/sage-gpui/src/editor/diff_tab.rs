@@ -19,6 +19,7 @@ use sage_git::diff::GitDiffScope;
 use crate::runtime::BackendRuntime;
 use crate::state::{EditorTab, WorkbenchState};
 
+use super::code_options::CodeOptions;
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_model::PreparedDiff;
@@ -357,8 +358,9 @@ impl DiffHost for DiffTabView {
 impl Render for DiffTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.surface.focus_pending_comment(window, cx);
-        let palette = self.state.read(cx).palette();
-        let mono_font = cx.theme().mono_font_family.clone();
+        let state = self.state.read(cx);
+        let palette = state.palette();
+        let options = CodeOptions::read(&state.editor_settings, cx);
 
         let empty_msg = match self.scope {
             Some(GitDiffScope::Staged) => "No staged diff hunks for this file.",
@@ -368,7 +370,7 @@ impl Render for DiffTabView {
         let chrome = DiffListChrome {
             hscroll_id: format!("diff-hscroll-{}", self.tab_id).into(),
             bg: Some(palette.card),
-            code_px: 13.0,
+            code_px: options.font_size,
             bottom_pad: 0.0,
         };
         let content = render_diff_body(
@@ -378,7 +380,7 @@ impl Render for DiffTabView {
             empty_msg,
             chrome,
             palette,
-            mono_font,
+            options.font_family,
         );
 
         v_flex()

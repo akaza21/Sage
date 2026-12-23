@@ -7,7 +7,7 @@ use gpui::{
     px, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::blocks::BlockAction;
 
@@ -24,7 +24,6 @@ use super::diff_render::{MONO_CHAR_WIDTH, unified_line_cells, unified_row_bg};
 const HEADER_PX: f32 = 28.0;
 const ROW_PX: f32 = 20.0;
 const MAX_ROWS_PX: f32 = 160.0;
-const CODE_PX: f32 = 13.0;
 const RIGHT_GAP_PX: f32 = 24.0;
 
 impl ChangePeek {
@@ -53,8 +52,8 @@ impl CodeTabView {
         } else {
             area.end
         };
-        let mono = cx.theme().mono_font_family.clone();
-        let content_width = peek.max_chars as f32 * CODE_PX * MONO_CHAR_WIDTH + 140.0;
+        let code_px = self.options.font_size;
+        let content_width = peek.max_chars as f32 * code_px * MONO_CHAR_WIDTH + 140.0;
         let rows = uniform_list(
             "change-peek-rows",
             peek.rows.len(),
@@ -107,8 +106,8 @@ impl CodeTabView {
                         .h(height - px(HEADER_PX + 2.0))
                         .flex()
                         .flex_col()
-                        .font_family(mono)
-                        .text_size(px(CODE_PX))
+                        .font_family(self.options.font_family.clone())
+                        .text_size(px(code_px))
                         .line_height(px(ROW_PX))
                         .child(axis_locked_hscroll_box(
                             "change-peek-scroll",

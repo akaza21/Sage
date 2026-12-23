@@ -5,7 +5,6 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
-use sage_workbench_store::EditorValue;
 
 use crate::popover::PopoverDismissRegistry;
 use crate::shell::messages::MESSAGE_LIST_ID;
@@ -14,6 +13,7 @@ use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
 use super::EditorView;
+use super::code_options::CodeOptions;
 use super::git_rules::{is_conflicted, is_staged, is_unstaged_tracked};
 
 /// Returns at most `limit` tracked modified, staged, or conflicted files for the
@@ -55,14 +55,11 @@ pub(super) fn render_status_bar(
                 .roots
                 .iter()
                 .any(|r| r.truncated || r.changes_overflowed);
-        let tab_size = match st.editor_settings.get("editor.tabSize") {
-            Some(EditorValue::Int(v)) => (*v).clamp(2, 8),
-            _ => 2,
-        };
-        let insert_spaces = match st.editor_settings.get("editor.insertSpaces") {
-            Some(EditorValue::Bool(v)) => *v,
-            _ => true,
-        };
+        let CodeOptions {
+            tab_size,
+            insert_spaces,
+            ..
+        } = CodeOptions::read(&st.editor_settings, cx);
         let indent = if insert_spaces {
             format!("Spaces: {tab_size}")
         } else {
