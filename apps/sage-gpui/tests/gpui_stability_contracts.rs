@@ -424,6 +424,19 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
         );
         s.select_harness_for_chat(&key, "claude-code".into(), cx);
         assert!(s.toasts.is_empty(), "the notice is about Pi");
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::FullAccess,
+            "Claude has the chosen access again"
+        );
+        s.select_harness_for_chat(&key, "pi".into(), cx);
+        s.select_access_mode_for_chat(&key, Some(SessionAccessMode::ReadOnly), cx);
+        s.select_harness_for_chat(&key, "claude-code".into(), cx);
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::ReadOnly,
+            "a choice made on Pi stays"
+        );
     });
 
     let _ = fs::remove_dir_all(profile);

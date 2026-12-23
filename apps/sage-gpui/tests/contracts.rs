@@ -2699,7 +2699,9 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
 
     // 2c. Subagent child transcript read resolves native `external_session_id` != Sage `session_id`.
     state.read_with(cx, |s, _| {
+        use sage_acp_protocol::codex_protocol::{ChildItem, ChildTurn};
         use sage_acp_protocol::contract::RuntimeEpoch;
+        use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
         use sage_acp_service::ChildTranscriptRead;
         use sage_gpui::runtime::ChildTranscriptRequest;
 
@@ -2770,7 +2772,19 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             &sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot {
                 child_thread_id: child_id.to_owned(),
                 parent_thread_id: ext_id.to_owned(),
-                turns: Vec::new(),
+                turns: vec![ChildTurn {
+                    id: "child-turn".into(),
+                    status: "inProgress".into(),
+                    items: vec![ChildItem {
+                        id: "command".into(),
+                        role: None,
+                        observed_sequence: None,
+                        lifecycle: ItemLifecycle::Started,
+                        tool_state: Some(ToolState::InProgress),
+                        payload: serde_json::from_str(r#"{"kind":"text","payload":{"text":"ls"}}"#)
+                            .unwrap(),
+                    }],
+                }],
                 retention_limited: false,
             },
         )
@@ -2818,7 +2832,13 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
                 (sess_id, now),
             )
             .unwrap();
-        assert!(matches!(read(), ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
+        let ChildTranscriptRead::FromEarlierSession(ended) = read() else {
+            panic!("its agent has ended");
+        };
+        let (turn, command) = (&ended.turns[0], &ended.turns[0].items[0]);
+        assert_eq!(turn.status, "interrupted");
+        assert_eq!(command.lifecycle, ItemLifecycle::Cancelled);
+        assert_eq!(command.tool_state, Some(ToolState::Cancelled));
     });
 
     // 3. Referenced thread jump + return pill (clears on unrelated chat), Lightbox step/close, and lazy Browser Preview lens.
