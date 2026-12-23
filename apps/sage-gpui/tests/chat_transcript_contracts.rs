@@ -3073,6 +3073,17 @@ struct FakeCodex {
 
 impl FakeCodex {
     fn install() -> Self {
+        let _ = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing_subscriber::filter::LevelFilter::INFO)
+            .with_writer(|| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(std::env::temp_dir().join("sage-chat-tests.log"))
+                    .unwrap()
+            })
+            .try_init();
         let base = std::env::temp_dir().join(format!("sage-fake-codex-{}", uuid::Uuid::new_v4()));
         let profile = base.join("profile");
         let repo = base.join("repo");
@@ -3105,6 +3116,10 @@ if (process.argv.includes('--version')) {{
   process.exit(0);
 }}
 const root = {root_js};
+const note = (what) => fs.appendFileSync(path.join(path.dirname(root), 'sage-chat-tests.log'), `${{new Date().toISOString()}} stand-in ${{path.basename(root)}} ${{process.pid}} ${{what}} after ${{Math.round(process.uptime() * 1000)}} ms\n`);
+note('running');
+process.on('uncaughtException', (error) => {{ note(error.stack); process.exit(1); }});
+process.on('exit', (code) => note(`exit ${{code}}`));
 const logPath = path.join(root, 'rpc.jsonl');
 const modePath = path.join(root, 'mode.txt');
 const seqPath = path.join(root, 'seq.txt');

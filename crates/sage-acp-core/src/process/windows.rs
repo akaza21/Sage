@@ -55,6 +55,10 @@ pub(super) fn launch(
     spec: &LaunchSpec,
     mut lease: TreeCapacityLease,
 ) -> Result<RunningTree, LaunchFailure> {
+    let began = Instant::now();
+    let step = |name: &str| {
+        tracing::info!(name, ms = began.elapsed().as_millis() as u64, cwd = ?spec.project_root.as_path(), "launch step");
+    };
     if spec.required_guarantee != RequiredContainment::EnforcedTree
         || spec.limits.active_processes != spec.limits.descendants.saturating_add(1)
         || !lease.matches(spec.limits.descendants)
@@ -120,6 +124,7 @@ pub(super) fn launch(
     // before node receives the derived Codex script path.
     pre_spawn!(artifact.revalidate(spec, "pre-spawn .cmd"));
     let (frequency_hz, spawn_started_tick) = pre_spawn!(performance_clock());
+    step("checked");
     let suspended = match suspended::SuspendedLaunch::create(
         &application,
         &mut command_line,
@@ -149,6 +154,7 @@ pub(super) fn launch(
             return Err(classify_started_failure(error, recovery));
         }
     };
+    step("created");
     let process_ready_tick = monotonic_tick();
     lease.activate();
     let (process, thread, stdio) = suspended.into_parts();
@@ -192,6 +198,7 @@ pub(super) fn launch(
     if let Err(error) = recovery.resume() {
         return Err(classify_started_failure(error, recovery));
     }
+    step("resumed");
     recovery.use_termination_deadline(spec);
     recovery.into_running(parent_stdin, parent_stdout)
 }

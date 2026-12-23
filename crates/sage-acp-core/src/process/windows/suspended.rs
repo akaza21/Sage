@@ -40,7 +40,12 @@ impl SuspendedLaunch {
         cwd: &[u16],
         environment: Option<&[u16]>,
     ) -> Result<Self, SuspendedCreateFailure> {
+        let queued = Instant::now();
         let launch = sage_process::spawn::Launch::begin();
+        tracing::info!(
+            ms = queued.elapsed().as_millis() as u64,
+            "launch step: left the queue"
+        );
         let (stdio, child_stdio) = StdioSet::create()?;
         let child_handles = child_stdio.handles();
         let attributes = AttributeList::handles(&child_handles)?;
@@ -73,6 +78,7 @@ impl SuspendedLaunch {
             )
         } == 0
         {
+            tracing::warn!(error = %std::io::Error::last_os_error(), "CreateProcessW failed");
             return Err(LaunchError::Io.into());
         }
         drop(child_stdio);
