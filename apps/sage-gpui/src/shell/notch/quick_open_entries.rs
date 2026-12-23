@@ -137,7 +137,7 @@ impl Entry {
 
 pub(super) fn split_line(text: &str) -> (&str, Option<usize>) {
     match text.rsplit_once(':') {
-        Some((name, line)) if line.is_empty() => (name, None),
+        Some((name, "")) => (name, None),
         Some((name, line)) => match line.trim().parse() {
             Ok(line) => (name, Some(line)),
             Err(_) => (text, None),
