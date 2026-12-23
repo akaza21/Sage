@@ -4,8 +4,9 @@ mod record_box;
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -143,6 +144,7 @@ impl ShortcutsPage {
                 .debug_selector(|| format!("shortcut-{id}-{label}"))
                 .size(px(BUTTON_SIZE))
                 .tab_index(0)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .opacity(0.0)
@@ -223,7 +225,9 @@ impl Render for ShortcutsPage {
                 "Every command and the keys that run it. Double-click a row to change its keys.",
                 palette,
             ))
-            .child(search_box(&self.search, palette))
+            .child(
+                search_box(&self.search, palette).debug_selector(|| "shortcut-search".to_owned()),
+            )
             .child(
                 v_flex()
                     .text_size(px(13.0))

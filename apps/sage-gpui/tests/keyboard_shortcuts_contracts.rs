@@ -75,7 +75,7 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
     assert!(toggles("secondary-shift-l", cx));
 
     click(format!("shortcut-{THEME}"), 2, cx);
-    for refused in ["a", "secondary-c", "secondary-v", "tab"] {
+    for refused in ["a", "secondary-c", "secondary-v", "ctrl-shift-c", "tab"] {
         cx.simulate_keystrokes(refused);
         cx.simulate_keystrokes("enter");
         assert!(records(cx) && warns(cx), "{refused} was accepted");
@@ -84,7 +84,7 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
     assert!(!records(cx));
     assert!(toggles("secondary-shift-l", cx));
 
-    click(format!("shortcut-change-{THEME}"), 1, cx);
+    click(format!("shortcut-change-{THEME}"), 2, cx);
     cx.simulate_keystrokes("secondary-b");
     assert!(records(cx) && warns(cx));
     cx.simulate_keystrokes("enter");
@@ -92,6 +92,9 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
     let was_open = sidebar(cx);
     assert!(toggles("secondary-b", cx));
     assert_eq!(sidebar(cx), was_open);
+    click("shortcut-search".into(), 1, cx);
+    cx.simulate_keystrokes("[ backspace");
+    assert_eq!(sidebar(cx), was_open, "[ was not typed");
     assert!(!toggles("secondary-shift-l", cx));
 
     cx.update(|_, cx| {

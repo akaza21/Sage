@@ -11,6 +11,7 @@ use sage_workbench_store::SettingsStore;
 
 use super::command_list::{Command, all_commands, is_text_action};
 use crate::platform::{TargetPlatform, label};
+use crate::terminal::vt_keys::{is_copy_shortcut, is_paste_shortcut};
 
 type ByCommand = BTreeMap<String, String>;
 
@@ -25,6 +26,7 @@ const NEEDS_MODIFIER: &str = label(
 );
 const TYPES_TEXT: &str = "These keys type a character.";
 const USED_BY_SYSTEM: &str = label("macOS uses these keys.", "The system uses these keys.");
+const USED_BY_TERMINAL: &str = "The terminal copies and pastes with these keys.";
 const USED_BY_TEXT_FIELDS: &str = "Text fields use these keys.";
 
 impl Command {
@@ -44,14 +46,30 @@ impl Command {
     }
 
     fn keys_and_places(&self, platform: TargetPlatform, cx: &App) -> Vec<(String, &'static str)> {
+        let defaults: Vec<_> = self.default_keys(platform).collect();
         let Some(chosen) = self.chosen_keys(cx) else {
-            let keys = self.default_keys(platform);
-            return keys.map(|(keys, place)| (keys.to_owned(), place)).collect();
+            return defaults
+                .into_iter()
+                .map(|(keys, place)| (keys.to_owned(), place))
+                .collect();
         };
-        let places = self.places(platform);
+        let places_of = |keys: &str| {
+            let is_same = |default| parse(default, cx) == parse(keys, cx);
+            let own = defaults.iter().filter(|(default, _)| is_same(default));
+            let own: Vec<_> = own.map(|(_, place)| *place).collect();
+            if own.is_empty() {
+                self.places(platform)
+            } else {
+                own
+            }
+        };
         let keys = chosen.split_whitespace();
-        keys.flat_map(|keys| places.iter().map(|place| (keys.to_owned(), *place)))
-            .collect()
+        keys.flat_map(|keys| {
+            places_of(keys)
+                .into_iter()
+                .map(|place| (keys.to_owned(), place))
+        })
+        .collect()
     }
 
     fn uses(&self, keys: &KeybindingKeystroke, cx: &App) -> bool {
@@ -82,6 +100,8 @@ impl Command {
             Some(NEEDS_MODIFIER)
         } else if is_used_by_system(typed) {
             Some(USED_BY_SYSTEM)
+        } else if is_copy_shortcut(typed) || is_paste_shortcut(typed) {
+            Some(USED_BY_TERMINAL)
         } else {
             is_used_by_text_fields(typed, cx).then_some(USED_BY_TEXT_FIELDS)
         }

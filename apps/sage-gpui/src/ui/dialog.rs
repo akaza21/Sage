@@ -211,7 +211,11 @@ pub fn over_window(
         .items_center()
         .justify_center()
         .bg(hsla(0.0, 0.0, 0.0, shade))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| cancel(window, cx))
+        .on_mouse_down(MouseButton::Left, move |press, window, cx| {
+            if press.click_count < 2 {
+                cancel(window, cx);
+            }
+        })
         .on_action(move |_: &DismissOverlay, window, cx| on_escape(window, cx))
         .child(card);
     deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop))

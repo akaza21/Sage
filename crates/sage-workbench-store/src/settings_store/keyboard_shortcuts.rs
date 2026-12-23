@@ -18,8 +18,6 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 }
 
 impl SettingsStore {
-    /// The keys a person chose, by command. Several keys are separated by spaces, and a command
-    /// without keys has an empty text.
     pub fn keyboard_shortcuts(&self) -> AppResult<BTreeMap<String, String>> {
         let connection = self
             .0
