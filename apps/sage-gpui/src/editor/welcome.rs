@@ -8,6 +8,7 @@ use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::EditorView;
+use super::menu_commands::EditorCommand;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 use crate::ui::check_mark;
@@ -63,7 +64,9 @@ pub(super) fn render_welcome(
                     "New File…",
                     palette,
                 )
-                .on_click(cx.listener(|editor, _, _, cx| editor.start_new_file(cx))),
+                .on_click(cx.listener(|editor, _, window, cx| {
+                    editor.run_command(EditorCommand::NewFile, window, cx);
+                })),
             )
         })
         .child(

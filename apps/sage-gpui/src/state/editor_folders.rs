@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
 
+mod closed_tabs;
 mod moved_files;
 mod side_commands;
 mod sides;
@@ -39,6 +41,7 @@ pub(super) struct EditorFolders {
     pub other_side: Option<EditorSide>,
     pub right_is_active: bool,
     pub left_share: f32,
+    closed: Vec<EditorTab>,
     both_fit: bool,
     focus_requests: u64,
     shown: Option<String>,
@@ -54,6 +57,7 @@ impl Default for EditorFolders {
             other_side: None,
             right_is_active: false,
             left_share: EVEN_SHARE,
+            closed: Vec::new(),
             both_fit: true,
             focus_requests: 0,
             shown: None,
@@ -92,10 +96,17 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                 place: tab.place,
             },
             EditorTabKind::Diff {
-                resource, commit, ..
+                scope: Some(GitDiffScope::File(_)),
+                ..
+            } => continue,
+            EditorTabKind::Diff {
+                resource, scope, ..
             } => SavedEditorTab::Diff {
                 resource: resource.clone(),
-                commit: commit.clone(),
+                commit: match scope {
+                    Some(GitDiffScope::Commit(oid)) => Some(oid.clone()),
+                    _ => None,
+                },
             },
             EditorTabKind::Settings | EditorTabKind::Welcome | EditorTabKind::Review { .. } => {
                 continue;
@@ -235,7 +246,8 @@ impl WorkbenchState {
                     if !self.is_root_of_active_project(&resource) {
                         continue;
                     }
-                    self.changes_tab(project_id.to_owned(), resource, commit)
+                    let scope = commit.map(GitDiffScope::Commit);
+                    self.changes_tab(project_id.to_owned(), resource, scope)
                 }
             };
             if active == Some(index) {

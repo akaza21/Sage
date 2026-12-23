@@ -982,6 +982,42 @@ fn a_moved_file_keeps_its_tabs_and_never_replaces_another(cx: &mut TestAppContex
     assert!(!paths.contains(&"one.txt".to_owned()));
 }
 
+#[gpui::test]
+fn a_copied_file_gets_a_free_name_and_two_files_are_compared(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    let bytes = [0, 159, 146, 150];
+    fs::write(api.path.join("one.txt"), bytes).unwrap();
+    let row = |name: &'static str, vcx: &mut VisualTestContext| {
+        wait_until(vcx, name, |vcx| vcx.debug_bounds(name).is_some());
+        vcx.debug_bounds(name).unwrap().center()
+    };
+    let menu = |name, entry, vcx: &mut VisualTestContext| {
+        let at = row(name, vcx);
+        vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        settle(vcx);
+        click(entry, vcx);
+    };
+    menu("explorer-entry-one.txt", "file-ctx-copy", &mut vcx);
+    let at = row("explorer-entry-one.txt", &mut vcx);
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("file-ctx-paste").is_none());
+    menu("explorer-entry-one.txt", "file-ctx-paste", &mut vcx);
+    row("explorer-entry-one copy.txt", &mut vcx);
+    press("v", &mut vcx);
+    row("explorer-entry-one copy 2.txt", &mut vcx);
+    let copy = api.path.join("one copy 2.txt");
+    assert_eq!(fs::read(copy).unwrap(), bytes);
+
+    let select = "file-ctx-select-for-compare";
+    menu("explorer-entry-long.txt", select, &mut vcx);
+    menu("explorer-entry-two.txt", "file-ctx-compare", &mut vcx);
+    let compared = [side(&["long.txt ↔ two.txt"], true)];
+    assert_eq!(sides(&state, &vcx), compared);
+}
+
 #[gpui::test(iterations = 8)]
 fn text_typed_and_saved_while_its_file_moves_goes_along(cx: &mut TestAppContext) {
     let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);

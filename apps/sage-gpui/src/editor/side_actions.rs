@@ -1,5 +1,5 @@
 use gpui::{Action, AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*, px};
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui_component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::editor::{FindInFile, GoToLine, RunSideCommand, SaveFile};
@@ -12,11 +12,11 @@ use crate::state::{ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, Sid
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
 
-use super::EditorView;
 use super::code_tab::CodeTabView;
 use super::diff_inline::{diff_commands, render_diff_buttons};
 use super::image_tab::image_format_for_path;
 use super::review_bar::{REVIEW_CHAT_PLACES, REVIEW_SCOPES};
+use super::{EditorCommand, EditorView};
 
 const MENU_ID: &str = "editor-side-menu";
 const MENU_WIDTH: f32 = 330.0;
@@ -48,6 +48,10 @@ impl EditorView {
         let diff_buttons =
             diff.map(|view| view.update(cx, |view, cx| render_diff_buttons(view, cx)));
         let state = self.state.read(cx);
+        let request_shown = state
+            .editor_chat()
+            .filter(|_| changes.is_some())
+            .map(|(chat, _)| state.is_request_pinned(chat));
         let can_split = state.can_run_side_command(SideCommand::SplitRight);
         let button = |id, icon, label: SharedString| {
             ghost_icon_button(id, icon, label)
@@ -71,6 +75,22 @@ impl EditorView {
             .px(px(6.0))
             .gap(px(2.0))
             .children(diff_buttons)
+            .when_some(request_shown, |this, is_shown| {
+                let label = if is_shown {
+                    "Hide the original request"
+                } else {
+                    "Show the original request"
+                };
+                this.child(
+                    button("editor-original-request", AssetIcon::Quote, label.into())
+                        .debug_selector(|| "editor-original-request".into())
+                        .selected(is_shown)
+                        .on_click(|_, window, cx| {
+                            let command = EditorCommand::ToggleOriginalRequest;
+                            window.dispatch_action(Box::new(command), cx);
+                        }),
+                )
+            })
             .when_some(changes, |this, (project_id, resource)| {
                 this.child(
                     button(
