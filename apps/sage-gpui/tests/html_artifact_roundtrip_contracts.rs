@@ -18,7 +18,9 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+};
 use sage_core::artifacts::{ArtifactKind, CreateAnnotationInput, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode as Mode;
 use sage_domain::project::ProjectSummary;
@@ -211,6 +213,18 @@ fn copy_at(vcx: &mut VisualTestContext, dx: f32, dy: f32) -> Option<String> {
     vcx.read_from_clipboard().and_then(|c| c.text())
 }
 
+fn click_menu_copy(vcx: &mut VisualTestContext) {
+    let comment = vcx.debug_bounds("rp-art-sel-comment").unwrap();
+    vcx.simulate_click(
+        point(
+            comment.right() + comment.size.width * 1.15 + px(30.0),
+            comment.center().y,
+        ),
+        Modifiers::default(),
+    );
+    settle(vcx);
+}
+
 fn open_dash<'a>(
     cx: &'a mut TestAppContext,
     rt: BackendRuntime,
@@ -389,12 +403,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             "n1-br-popover-open",
             "rp-art-sel-comment",
         );
-        let cb = vcx.debug_bounds("rp-art-sel-comment").unwrap();
-        vcx.simulate_click(
-            point(cb.right() + cb.size.width * 1.15 + px(30.0), cb.center().y),
-            Modifiers::default(),
-        );
-        settle(vcx);
+        click_menu_copy(vcx);
         wait_until(vcx, 5, "n1-br-popover-copy", |v| {
             v.debug_bounds("rp-art-sel-comment").is_none()
                 && v.read_from_clipboard().and_then(|c| c.text()).as_deref()
@@ -423,6 +432,38 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             v.debug_bounds("rp-art-sel-comment").is_some()
                 && v.read_from_clipboard().and_then(|c| c.text()).as_deref()
                     == Some("Line one\nLine two")
+        });
+
+        let origin = vcx.debug_bounds("browser-live-frame").unwrap().origin;
+        let first_line = origin + point(px(35.0), px(16.0));
+        let outside = origin + point(px(-40.0), px(16.0));
+        vcx.simulate_mouse_down(first_line, MouseButton::Left, Modifiers::default());
+        settle(vcx);
+        assert!(
+            vcx.debug_bounds("rp-art-sel-comment").is_none(),
+            "a new press closes the menu of the old selection"
+        );
+        vcx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
+        wait_until(vcx, 5, "menu-after-letting-go-outside", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_some()
+        });
+        click_menu_copy(vcx);
+        wait_until(vcx, 5, "copy-after-letting-go-outside", |v| {
+            v.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("Target metric")
+        });
+
+        for y in [16.0, 72.0, 104.0] {
+            vcx.simulate_click(origin + point(px(35.0), px(y)), Modifiers::default());
+            std::thread::sleep(Duration::from_millis(20));
+            settle(vcx);
+        }
+        wait_until(vcx, 5, "menu-after-quick-clicks", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_some()
+        });
+        click_menu_copy(vcx);
+        wait_until(vcx, 5, "copy-after-quick-clicks", |v| {
+            v.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("Line one\nLine two")
         });
 
         // C2: text-transform:uppercase (`KPI Total`) + `<br>` (`Line one Line two`) both save and paint clickable marks.
