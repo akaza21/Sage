@@ -249,22 +249,34 @@ pub fn session_chat_and_binding(
         .optional()?)
 }
 
-/// Returns `(session_id, binding_id)` for a chat's active session head, if one exists.
-pub fn chat_head_session_binding(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatHeadSession {
+    pub session_id: String,
+    pub binding_id: String,
+    pub model_id: Option<String>,
+}
+
+pub fn chat_head_session(
     database: &Database,
     project_id: &str,
     chat_id: &str,
-) -> Result<Option<(String, String)>, StoreError> {
+) -> Result<Option<ChatHeadSession>, StoreError> {
     Ok(database
         .connection()
         .query_row(
-            "SELECT h.session_id, s.binding_id
+            "SELECT h.session_id, s.binding_id, s.model_id
              FROM chat_session_heads h
              JOIN agent_sessions s
                ON s.id = h.session_id AND s.project_id = h.project_id AND s.chat_id = h.chat_id
              WHERE h.project_id = ?1 AND h.chat_id = ?2",
             params![project_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok(ChatHeadSession {
+                    session_id: row.get(0)?,
+                    binding_id: row.get(1)?,
+                    model_id: row.get(2)?,
+                })
+            },
         )
         .optional()?)
 }

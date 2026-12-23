@@ -230,16 +230,15 @@ impl BackendRuntime {
                 return Ok(false);
             }
         }
-        let head =
-            sage_acp_store::chat_head_session_binding(&self.inner.database, project_id, chat_id)
-                .ok()
-                .flatten();
+        let head = sage_acp_store::chat_head_session(&self.inner.database, project_id, chat_id)
+            .ok()
+            .flatten();
         let resolved_binding = binding_id
             .filter(|b| !b.trim().is_empty())
             .map(str::to_owned)
-            .or_else(|| head.as_ref().map(|(_, b)| b.clone()));
-        if let Some((session_id, _)) = head {
-            persist_session_access(&self.inner.settings, &session_id, mode)?;
+            .or_else(|| head.as_ref().map(|head| head.binding_id.clone()));
+        if let Some(head) = head {
+            persist_session_access(&self.inner.settings, &head.session_id, mode)?;
             if self
                 .inner
                 .settings

@@ -26,12 +26,14 @@ use sage_acp_protocol::contract::{
     BoundedVec, ClientIntentId, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
     SageChatId, SageItemId, SageProjectId, SageTurnId,
 };
-use sage_acp_protocol::intent::BindingId;
+use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue};
 use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, StartSessionCommand, TextRole, TurnProjection,
-    TurnStatus, TurnTerminalReasonProjection, load_chat_status, start_session,
+    TurnStatus, TurnTerminalReasonProjection, load_chat_status, record_session_config_choice,
+    start_session,
 };
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::project::AgentRailChat;
@@ -589,6 +591,92 @@ fn s104_s105_newer_page_error_and_exited_background_terminals_kept_until_cap() {
             .any(|(id, _, _, ended)| *id == 4 && *ended),
         "newer exited background tab must remain open"
     );
+}
+
+#[gpui::test]
+fn the_chats_model_and_effort_are_shown_and_sent_after_a_restart(cx: &mut TestAppContext) {
+    let guard = TempDirGuard::new("model-restart");
+    let (pid, chats) = {
+        let rt = guard.open_runtime();
+        let repo = guard.0.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
+        let chats = [
+            (Some("changed"), ("changed", Some("high"))),
+            (None, ("started", None)),
+        ]
+        .map(|(changed, expected)| {
+            let chat = rt.create_chat(&pid).unwrap();
+            let revision = rt.load_chat_page(&pid, &chat).unwrap().projection_revision;
+            let session_id = start_session(
+                &mut rt.database().write_connection().unwrap(),
+                StartSessionCommand {
+                    project_id: SageProjectId::parse(&pid).unwrap(),
+                    chat_id: SageChatId::parse(&chat).unwrap(),
+                    expected_projection_revision: revision,
+                    client_intent_id: ClientIntentId::new(),
+                    binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
+                    binding_digest: "a".repeat(64),
+                    harness_version: None,
+                    model_id: Some(ModelId::new("modelId", "started").unwrap()),
+                    now_millis: 100,
+                },
+            )
+            .unwrap()
+            .session_id;
+            for (id, value) in changed.map_or(vec![], |m| vec![("model", m), ("effort", "high")]) {
+                let choice = ConfigMutation::Option {
+                    config_id: ConfigId::new("configId", id).unwrap(),
+                    value: ConfigValue::Select {
+                        value: ConfigId::new("value", value).unwrap(),
+                    },
+                };
+                record_session_config_choice(
+                    &rt.database().write_connection().unwrap(),
+                    &session_id,
+                    &choice,
+                    100,
+                )
+                .unwrap();
+            }
+            (chat, expected)
+        });
+        (pid, chats)
+    };
+
+    let rt = guard.open_runtime();
+    rt.switch_project(&pid).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    for (chat, (model, effort)) in &chats {
+        state.update(cx, |s, cx| {
+            s.active_chat_id = None;
+            s.chat_selections.clear();
+            s.select_chat(chat.clone(), cx);
+        });
+        for page_loaded in [false, true] {
+            state.update(cx, |s, cx| {
+                if page_loaded {
+                    s.chat_selections.clear();
+                    s.select_chat(chat.clone(), cx);
+                }
+                let shown = s.selection_for_chat(chat);
+                assert!(s.queue_prompt(chat, "next".into(), cx));
+                let sent = s.queued_prompts_for(chat).last().unwrap();
+                for (at, model_id, sent_effort) in [
+                    ("shown", &shown.model_id, &shown.effort),
+                    ("sent", &sent.model_id, &sent.effort),
+                ] {
+                    assert_eq!(
+                        (model_id.as_deref(), sent_effort.as_deref()),
+                        (Some(*model), *effort),
+                        "{at}, page loaded {page_loaded}"
+                    );
+                }
+                s.flush_pending_chat_loads(cx);
+            });
+            cx.run_until_parked();
+        }
+    }
 }
 
 #[gpui::test]
