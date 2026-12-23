@@ -13,10 +13,9 @@ use crate::shell::splitter::{
 };
 use crate::theme::SagePalette;
 
-use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::status_bar::render_status_bar;
-use super::tab_strip::render_file_menu;
+use super::{EditorView, FindInFile};
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -228,15 +227,14 @@ impl Render for EditorView {
         let chat_covers_code = chat_mode == EditorChatPopoverMode::Docked && is_narrow(window);
         let show_status = st.show_editor_status_bar;
         let panel_open = st.terminal_open;
-        let panel_fills_center =
-            panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
+        let panel_fills_center = panel_open && st.editor_panel_fills_center;
 
         let (sides, active_meta) = self.render_sides(palette, window, cx);
         let (code, document) = (self.active_code_view(cx), self.active_document(cx));
         let rail = self.rail.clone();
         cx.defer(move |cx| rail.update(cx, |rail, cx| rail.follow_file(code, document, cx)));
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
-        let file_menu = render_file_menu(self, window, cx);
+        let file_menu = self.render_file_menu(window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
         let side_bar = StyleRefinement::default()
             .h_full()
@@ -276,6 +274,12 @@ impl Render for EditorView {
             .text_color(palette.text_primary)
             .overflow_hidden()
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
+            .on_action(cx.listener(|this, find: &FindInFile, window, cx| {
+                if let Some(code) = this.active_code_view(cx) {
+                    this.show_center(cx);
+                    code.update(cx, |code, cx| code.on_find_in_file(find, window, cx));
+                }
+            }))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
                 this.drag_side_bar(event, cx);
             }))
@@ -327,5 +331,6 @@ impl Render for EditorView {
             )
             .children(file_menu)
             .children(self.render_side_menu(palette, window, cx))
+            .children(self.render_close_question(palette, window, cx))
     }
 }

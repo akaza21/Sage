@@ -7,6 +7,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_workbench_store::EditorValue;
 
+use crate::popover::PopoverDismissRegistry;
+use crate::shell::messages::MESSAGE_LIST_ID;
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
@@ -67,6 +69,11 @@ pub(super) fn render_status_bar(
             format!("Tab Size: {tab_size}")
         };
         (branch, dirty, overflowed, st.active_file_line_col, indent)
+    };
+    let bell = if state.read(cx).message_list.has_unread() {
+        AssetIcon::BellDot
+    } else {
+        AssetIcon::Bell
     };
     let line_col = meta.line_col.unwrap_or(fallback_line_col);
     let branch_label = if dirty_count > 0 {
@@ -140,7 +147,22 @@ pub(super) fn render_status_bar(
                         .child("UTF-8")
                         .child(eol)
                 })
-                .children(meta.language),
+                .children(meta.language)
+                .child(
+                    item("editor-status-messages")
+                        .labeled("Messages")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let is_open = this.state.read(cx).message_list.is_open;
+                            let open = PopoverDismissRegistry::should_open_on_toggle(
+                                MESSAGE_LIST_ID,
+                                is_open,
+                                window,
+                                cx,
+                            );
+                            this.state.update(cx, |st, cx| st.show_messages(open, cx));
+                        }))
+                        .child(Icon::new(bell).size(px(14.0))),
+                ),
         )
         .into_any_element()
 }

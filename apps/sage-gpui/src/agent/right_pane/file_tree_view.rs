@@ -13,39 +13,45 @@ use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 
 use crate::editor::dir_tree::TreeRow;
-use crate::file_actions::{FileContextMenuTarget, render_file_context_menu};
+use crate::file_actions::{FileContextMenuTarget, system_file_rows};
 use crate::file_icons::render_file_icon;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
 use super::file_tree::RightPaneFileTree;
 use super::{AgentRightPane, notice_row, split_path};
-use crate::ui::ghost_icon_button;
+use crate::ui::{ContextMenu, ghost_icon_button};
 
 const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
 
 pub(super) fn render_files_tree_context_menu(
     pane: &AgentRightPane,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AgentRightPane>,
 ) -> Option<AnyElement> {
     let target = pane.file_context_menu.clone()?;
     let ent = cx.entity();
-    Some(render_file_context_menu(
-        FILES_TREE_CTX_MENU_ID,
-        target,
-        &pane.root_bounds,
-        pane.state.clone(),
-        window,
-        move |cx| {
-            ent.update(cx, |this, cx| {
-                if this.file_context_menu.take().is_some() {
-                    cx.notify();
-                }
-            });
-        },
-        cx,
-    ))
+    let palette = pane.state.read(cx).palette();
+    let menu = ContextMenu {
+        id: FILES_TREE_CTX_MENU_ID,
+        width: 200.0,
+        groups: vec![system_file_rows(
+            &pane.state,
+            &target.project_id,
+            &target.resource,
+            target.is_dir,
+        )],
+        at: target.position,
+        host_bounds: &pane.root_bounds,
+    };
+    let close = move |cx: &mut App| {
+        ent.update(cx, |this, cx| {
+            if this.file_context_menu.take().is_some() {
+                cx.notify();
+            }
+        });
+    };
+    Some(menu.render(palette, window, close, cx))
 }
 
 impl RightPaneFileTree {
@@ -366,7 +372,6 @@ fn open_tree_context_menu(
                 project_id: pid,
                 resource,
                 is_dir,
-                in_tree: false,
                 position: ev.position,
             });
             cx.notify();

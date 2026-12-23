@@ -266,6 +266,10 @@ pub struct EditorTab {
 }
 
 impl EditorTab {
+    pub const fn is_unsaved(&self) -> bool {
+        matches!(self.kind, EditorTabKind::File { dirty: true, .. })
+    }
+
     pub const REVIEW_ID: &str = "review";
 
     pub fn review(project_id: String, resource: ResourceRef) -> Self {

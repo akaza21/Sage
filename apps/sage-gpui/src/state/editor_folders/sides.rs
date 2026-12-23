@@ -174,7 +174,7 @@ impl WorkbenchState {
             .chain(parked.flat_map(|(_, tabs)| tabs.tabs_by_side_mut()))
     }
 
-    pub(in crate::state) fn every_editor_tab(&self) -> impl Iterator<Item = &EditorTab> {
+    pub(crate) fn every_editor_tab(&self) -> impl Iterator<Item = &EditorTab> {
         self.every_editor_tab_by_side().map(|(_, tab)| tab)
     }
 

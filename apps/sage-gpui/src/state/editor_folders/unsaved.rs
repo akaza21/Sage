@@ -5,7 +5,7 @@ use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorBufferStore as _;
 
-use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
+use crate::state::{EditorTab, WorkbenchState};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UnsavedFiles {
@@ -24,14 +24,10 @@ impl UnsavedFiles {
     }
 }
 
-pub(super) fn is_unsaved(tab: &EditorTab) -> bool {
-    matches!(tab.kind, EditorTabKind::File { dirty: true, .. })
-}
-
 impl WorkbenchState {
     pub fn has_dirty_editor_tab(&self, project_id: &str, resource: &ResourceRef) -> bool {
         self.every_editor_tab().any(|tab| {
-            is_unsaved(tab) && tab.kind.project_resource() == Some((project_id, resource))
+            tab.is_unsaved() && tab.kind.project_resource() == Some((project_id, resource))
         })
     }
 
@@ -42,7 +38,7 @@ impl WorkbenchState {
     pub(crate) fn unsaved_file_in(&self, project_id: &str) -> AppResult<Option<ResourceRef>> {
         let in_a_tab = self
             .every_editor_tab()
-            .filter(|tab| is_unsaved(tab))
+            .filter(|tab| tab.is_unsaved())
             .filter_map(|tab| tab.kind.project_resource())
             .find(|(id, _)| *id == project_id)
             .map(|(_, resource)| resource.clone());
@@ -61,7 +57,7 @@ impl WorkbenchState {
     fn summarize_unsaved<'a>(&self, tabs: impl Iterator<Item = &'a EditorTab>) -> UnsavedFiles {
         let mut seen = HashSet::new();
         let mut project_ids: Vec<&str> = Vec::new();
-        for tab in tabs.filter(|tab| is_unsaved(tab)) {
+        for tab in tabs.filter(|tab| tab.is_unsaved()) {
             if let Some((project_id, _)) = tab.kind.project_resource()
                 && seen.insert(tab.id.as_str())
                 && !project_ids.contains(&project_id)
@@ -88,10 +84,10 @@ impl WorkbenchState {
             .editor_folders
             .parked
             .iter()
-            .filter(|(_, tabs)| tabs.tabs().any(is_unsaved))
+            .filter(|(_, tabs)| tabs.tabs().any(EditorTab::is_unsaved))
             .find_map(|(id, tabs)| {
                 let side = &tabs.active_side;
-                let mut unsaved = side.tabs.iter().filter(|tab| is_unsaved(tab));
+                let mut unsaved = side.tabs.iter().filter(|tab| tab.is_unsaved());
                 let tab = unsaved
                     .clone()
                     .find(|tab| Some(&tab.id) == side.active_tab_id.as_ref())

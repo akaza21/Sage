@@ -49,6 +49,7 @@ pub fn format_shortcut_for(platform: TargetPlatform, windows_label: &str) -> Str
         ("Ctrl+Shift+V", "Cmd+V"),
         ("Ctrl+W / Ctrl+F4", "Cmd+W"),
         ("Ctrl+L / Alt+D / F6", "Cmd+L / F6"),
+        ("F2 / Delete", "F2 / Cmd+Backspace"),
         ("Ctrl+", "Cmd+"),
     ]
     .into_iter()

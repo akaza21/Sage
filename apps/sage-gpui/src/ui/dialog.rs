@@ -1,13 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, hsla, point,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_base::FocusTrapElement as _;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 
+use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
 
 pub fn modal_card(width: f32, palette: &SagePalette) -> Div {
@@ -173,4 +175,34 @@ impl RenderOnce for Dialog {
             )
             .focus_trap("dialog-focus", &self.focus)
     }
+}
+
+pub fn dialog_over_window(
+    dialog: Dialog,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if !dialog.focus.contains_focused(window, cx) {
+        dialog.focus.focus(window, cx);
+    }
+    let shade = if dialog.palette.is_dark { 0.80 } else { 0.50 };
+    let size = window.viewport_size();
+    let cancel: DialogAction = Rc::new(on_cancel);
+    let on_escape = cancel.clone();
+    let backdrop = div()
+        .id("dialog-backdrop")
+        .w(size.width)
+        .h(size.height)
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hsla(0.0, 0.0, 0.0, shade))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| cancel(window, cx))
+        .on_action(move |_: &DismissOverlay, window, cx| on_escape(window, cx))
+        .child(dialog);
+    deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop))
+        .with_priority(4)
+        .into_any_element()
 }

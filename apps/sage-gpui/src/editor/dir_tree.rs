@@ -135,8 +135,8 @@ impl DirTreeCache {
         required
     }
 
-    /// Clears the root error and reloads every root plus visible expanded folders (and
-    /// `extra_dirs`) of the active non-private project.
+    /// Clears the root error and reloads every root plus visible expanded folders, those that
+    /// an earlier load has not listed yet, and `extra_dirs` of the active non-private project.
     pub fn load_roots<V: 'static>(
         &mut self,
         state: &Entity<WorkbenchState>,
@@ -168,7 +168,9 @@ impl DirTreeCache {
             &self.dir_cache,
             MAX_REFRESH_EXPANDED_DIRS,
         );
-        for key in extra_dirs {
+        let mut unread: Vec<&DirKey> = self.expanded_dirs.iter().collect();
+        unread.retain(|key| !self.dir_cache.contains_key(*key));
+        for key in extra_dirs.iter().chain(unread) {
             if dirs.len() >= MAX_REFRESH_EXPANDED_DIRS {
                 break;
             }

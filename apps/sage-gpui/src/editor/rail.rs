@@ -8,7 +8,6 @@ use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_ui_model::EditorChatPopoverMode;
 
-use crate::file_actions::FileContextMenuTarget;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
@@ -21,12 +20,20 @@ use super::rail_outline::{JumpToLine, Outline};
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_timeline::Timeline;
+use crate::file_actions::FileMenu;
 
 pub(super) enum EditorRailEvent {
-    OpenFileMenu(FileContextMenuTarget),
+    OpenFileMenu(FileMenu),
+    FileMoved(MovedFile),
     JumpToLine(usize),
     JumpToMatch(SearchJumpTarget),
     OpenScopedDiff(ResourceRef, Option<GitDiffScope>),
+}
+
+pub(super) struct MovedFile {
+    pub(super) project_id: String,
+    pub(super) from: ResourceRef,
+    pub(super) to: ResourceRef,
 }
 
 pub(super) struct EditorRail {
@@ -170,6 +177,14 @@ impl EditorRail {
         });
     }
 
+    pub(super) fn reveal_active_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(file) = active_tab_resource(self.state.read(cx)) {
+            self.explorer.files_open = true;
+            self.explorer.selected_resource = Some(file.clone());
+            self.explorer.reveal(&self.state, &file, cx);
+        }
+    }
+
     fn sync_project(&mut self, cx: &mut Context<Self>) {
         let (pid, mode, git_rev, active) = {
             let st = self.state.read(cx);
@@ -235,7 +250,10 @@ impl Render for EditorRail {
         let activity_bar =
             render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
         let view = (!collapsed).then(|| match active_tab {
-            EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
+            EditorRailTab::Explorer => {
+                let has_focus = self.explorer.focus.is_focused(window);
+                self.explorer.render(self, has_focus, palette, cx)
+            }
             EditorRailTab::Search => {
                 let project = project_id.as_deref();
                 let width = self.view_width(window, cx);
@@ -243,6 +261,7 @@ impl Render for EditorRail {
             }
             EditorRailTab::Git => self.git.render(self, palette, cx),
         });
+        let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()
             .size_full()
             .overflow_hidden()
@@ -251,6 +270,7 @@ impl Render for EditorRail {
             .border_color(palette.hairline)
             .bg(palette.card)
             .child(activity_bar)
+            .children(trash_question)
             .children(view.map(|view| {
                 v_flex()
                     .flex_1()

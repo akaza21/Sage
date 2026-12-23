@@ -8,16 +8,15 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
 use crate::back_button::BackButton;
-use crate::file_actions::{FileContextMenuTarget, render_file_context_menu};
 use crate::file_icons::render_file_icon;
 use crate::state::{EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::EditorView;
 use super::sides::side_name;
+use crate::file_actions::{FileMenu, MenuTarget};
 use crate::ui::ghost_icon_button;
 
-const EDITOR_TAB_CTX_MENU_ID: &str = "editor-file-tab-ctx";
 const MIN_TABS_WIDTH: f32 = 130.0;
 const SCROLLBAR_HEIGHT: f32 = 5.0;
 pub(super) const STRIP_HEIGHT: f32 = 35.0;
@@ -193,15 +192,7 @@ impl EditorView {
                 .into_any_element(),
         };
         let after_inactive = index > 0 && !is_active && active_index != Some(index - 1);
-        let file = match &tab.kind {
-            EditorTabKind::File {
-                project_id,
-                resource,
-                ..
-            } => Some((project_id.clone(), resource.clone())),
-            _ => None,
-        };
-        let [hovered, selected, closed] = [(); 3].map(|()| tab.id.clone());
+        let [hovered, selected, closed, for_menu] = [(); 4].map(|()| tab.id.clone());
         let element_id = |part: &str| format!("editor-{part}-{}-{}", side_name(at), tab.id);
 
         h_flex()
@@ -237,22 +228,18 @@ impl EditorView {
             .when(is_active && !side.is_active, |this| {
                 this.opacity(IDLE_SIDE_OPACITY)
             })
-            .when_some(file, |this, (project_id, resource)| {
-                this.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |view, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        view.file_menu = Some(FileContextMenuTarget {
-                            project_id: project_id.clone(),
-                            resource: resource.clone(),
-                            is_dir: false,
-                            in_tree: false,
-                            position: ev.position,
-                        });
-                        cx.notify();
-                    }),
-                )
-            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let tab_id = for_menu.clone();
+                    view.file_menu = Some(FileMenu {
+                        target: MenuTarget::Tab { at, tab_id },
+                        position: event.position,
+                    });
+                    cx.notify();
+                }),
+            )
             .on_hover(cx.listener(move |this, entered: &bool, _, cx| {
                 let tab = (at, hovered.clone());
                 if *entered {
@@ -301,7 +288,7 @@ impl EditorView {
                                 .rounded(px(4.0))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
-                                    this.request_close_tab(at, closed.clone(), cx);
+                                    this.request_close_tabs(at, vec![closed.clone()], cx);
                                 })),
                         )
                     }),
@@ -379,28 +366,4 @@ impl EditorView {
                 .into_any_element(),
         )
     }
-}
-
-pub(super) fn render_file_menu(
-    view: &EditorView,
-    window: &Window,
-    cx: &mut Context<EditorView>,
-) -> Option<AnyElement> {
-    let target = view.file_menu.clone()?;
-    let ent = cx.entity();
-    Some(render_file_context_menu(
-        EDITOR_TAB_CTX_MENU_ID,
-        target,
-        &view.root_bounds,
-        view.state.clone(),
-        window,
-        move |cx| {
-            ent.update(cx, |this, cx| {
-                if this.file_menu.take().is_some() {
-                    cx.notify();
-                }
-            });
-        },
-        cx,
-    ))
 }

@@ -13,6 +13,7 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::lightbox::render_image_lightbox;
+use super::messages::{message_corner, render_message_list, shown_toasts};
 use super::onboarding::OnboardingView;
 use super::overlay_parts::{render_toasts, sync_toast_timers};
 
@@ -130,14 +131,16 @@ impl Render for OverlayHost {
         let (overlay, lightbox, toasts, undo_archive, marked_done) = (
             snap.overlay,
             snap.lightbox.clone(),
-            snap.toasts.clone(),
+            shown_toasts(snap),
             snap.undo_archive.clone(),
             snap.marked_done_count(),
         );
         let palette = snap.palette();
+        let corner = message_corner(snap.window_mode);
 
+        let message_list = render_message_list(&self.state, palette, cx);
         let has_toasts = !toasts.is_empty() || undo_archive.is_some() || marked_done.is_some();
-        if overlay.is_none() && lightbox.is_none() && !has_toasts {
+        if overlay.is_none() && lightbox.is_none() && !has_toasts && message_list.is_none() {
             return div().into_any_element();
         }
         let mut root = div().size_full().relative();
@@ -151,12 +154,13 @@ impl Render for OverlayHost {
         if has_toasts {
             root = root.child(render_toasts(
                 &self.state,
-                &toasts,
+                corner,
+                toasts,
                 undo_archive.as_ref(),
                 marked_done,
                 palette,
             ));
         }
-        root.into_any_element()
+        root.children(message_list).into_any_element()
     }
 }

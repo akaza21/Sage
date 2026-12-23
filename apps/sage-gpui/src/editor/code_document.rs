@@ -121,6 +121,30 @@ impl CodeDocument {
         cx.notify();
     }
 
+    pub(super) fn follow_moved_file(
+        &mut self,
+        tab_id: String,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_id = tab_id;
+        let old = std::mem::replace(&mut self.resource, resource);
+        self.disk_sync_task = None;
+        self.refresh_git_gutter(cx);
+        if self.loading || self.load_error.is_some() {
+            self.spawn_load_document(cx);
+            return;
+        }
+        if self.saving {
+            return;
+        }
+        self.forget_stored_text(old, cx);
+        if self.conflict_message.take().is_some() {
+            self.conflict_disk = None;
+            self.save(false, cx);
+        }
+    }
+
     pub(super) const fn can_save(&self) -> bool {
         self.dirty && !self.saving && self.load_error.is_none()
     }

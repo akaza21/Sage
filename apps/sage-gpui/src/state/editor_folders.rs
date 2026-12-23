@@ -7,6 +7,7 @@ use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
 
+mod moved_files;
 mod side_commands;
 mod sides;
 mod unsaved;
@@ -15,7 +16,6 @@ pub use self::side_commands::SideCommand;
 use self::sides::EVEN_SHARE;
 pub use self::sides::{EditorSideAt, ShownEditorSide, TabLanding};
 pub use self::unsaved::UnsavedFiles;
-use self::unsaved::is_unsaved;
 use super::editor_resource_ops::editor_tab_id;
 use super::{EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
 
@@ -240,7 +240,7 @@ impl WorkbenchState {
         let asleep: HashSet<&str> = parked[..first_recent]
             .iter()
             .flat_map(|(_, tabs)| tabs.tabs())
-            .filter(|tab| !is_unsaved(tab) && !matches!(tab.kind, EditorTabKind::Settings))
+            .filter(|tab| !tab.is_unsaved() && !matches!(tab.kind, EditorTabKind::Settings))
             .map(|tab| tab.id.as_str())
             .collect();
         self.every_editor_tab_by_side()

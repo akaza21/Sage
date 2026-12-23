@@ -12,6 +12,7 @@ mod editor_menus;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
+pub(crate) mod messages;
 mod mode_actions;
 mod notch;
 mod onboarding;
@@ -63,8 +64,8 @@ pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
-    ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
-    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
+    ShowMessages, ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
+    ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
     register_keybindings, workbench_bindings_for,
 };
 use self::notch::Notch;
@@ -298,6 +299,7 @@ impl Render for WorkbenchView {
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
+            || snap.message_list.is_open
             || snap.undo_archive.is_some()
             || snap.marked_done_count().is_some();
 
@@ -336,12 +338,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)
             }))
-            .on_action(cx.listener(|this, _: &SearchInFiles, window, cx| {
-                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
-                    this.editor_view
-                        .update(cx, |editor, cx| editor.search_in_files(window, cx));
-                }
-            }))
+            .on_action(cx.listener(Self::on_search_in_files))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, _, cx| {
                 this.open_overlay(ActiveOverlay::CommandPalette, cx)
             }))
@@ -352,6 +349,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_show_quick_access))
             .on_action(cx.listener(Self::on_open_project_folder))
             .on_action(cx.listener(Self::on_rediscover_harnesses))
+            .on_action(cx.listener(Self::on_show_messages))
             .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
                 this.notch
                     .update(cx, |notch, cx| notch.toggle_inbox(window, cx));

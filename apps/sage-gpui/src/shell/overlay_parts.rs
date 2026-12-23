@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Styled as _, Task, div, px,
+    Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Styled as _, Task, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use crate::state::{ArchivedUndo, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
+
+use super::messages::message_card;
 
 pub(super) fn sync_toast_timers<V: 'static>(
     toast_timers: &mut HashMap<u64, Task<()>>,
@@ -121,7 +123,8 @@ fn undo_toast(
 
 pub(super) fn render_toasts(
     state: &Entity<WorkbenchState>,
-    toasts: &[ToastMessage],
+    corner: Div,
+    toasts: Vec<ToastMessage>,
     undo_archive: Option<&ArchivedUndo>,
     marked_done: Option<usize>,
     palette: SagePalette,
@@ -145,82 +148,23 @@ pub(super) fn render_toasts(
         undo_toast("toast-undo-done", message, actions, state, palette)
     });
 
-    // W55-P3-3 / W56-P2-4: anchor bottom-right above the composer/dock band (`bottom >= 148px`)
-    // so toasts never cover browser-find-bar, browser-downloads-popover, the ⋯ menu, the tab
-    // strip/toolbar, the composer send button, or the left sidebar footer.
-    v_flex()
+    corner
         .debug_selector(|| "workbench-toast-stack".into())
-        .absolute()
-        .bottom(px(148.0))
-        .right(px(16.0))
-        .w(px(320.0))
-        .gap_2()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
         .children(undo_row)
         .children(marked_done_row)
-        .children(toasts.iter().map(|toast| {
-            let id = toast.id;
-            let dismiss_state = state.clone();
-            let (bg, border, icon, tint) = if toast.is_error {
-                (
-                    palette.danger_surface,
-                    palette.danger,
-                    IconName::CircleAlert,
-                    palette.danger,
-                )
-            } else {
-                (
-                    palette.row_selected,
-                    palette.hairline_strong,
-                    IconName::Info,
-                    palette.accent,
-                )
-            };
-            h_flex()
-                .id(("toast", id))
-                .debug_selector(move || format!("toast-card-{id}"))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(px(10.0))
-                .bg(bg)
+        .children(toasts.into_iter().map(|toast| {
+            let is_error = toast.is_error;
+            message_card("toast", toast, state, palette)
+                .rounded(px(8.0))
                 .border_1()
-                .border_color(border)
+                .border_color(palette.hairline_strong)
+                .bg(palette.popover)
+                .when(is_error, |card| {
+                    card.bg(palette.danger_surface).border_color(palette.danger)
+                })
                 .shadow_md()
-                .child(
-                    h_flex()
-                        .items_start()
-                        .gap_2()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Icon::new(icon).small().flex_shrink_0().text_color(tint))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_xs()
-                                .text_color(palette.text_primary)
-                                .child(toast.message.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .debug_selector(move || format!("toast-dismiss-{id}"))
-                        .child(
-                            ghost_icon_button(
-                                ("toast-dismiss", id),
-                                IconName::Close,
-                                "Dismiss notification",
-                            )
-                            .on_click(move |_, _, cx| {
-                                dismiss_state.update(cx, |s, cx| s.dismiss_toast(id, cx));
-                            }),
-                        ),
-                )
         }))
 }

@@ -11,6 +11,7 @@ use super::code_document::CodeDocument;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path};
+use super::rail::MovedFile;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
@@ -53,7 +54,7 @@ impl EditorView {
         self.document_of(&editor_tab_id("file", project, file).0, cx)
     }
 
-    fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
+    pub(super) fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
         let left = self.code_tabs.get(&(EditorSideAt::Left, tab_id.to_owned()));
         let right = || {
             self.code_tabs
@@ -92,46 +93,6 @@ impl EditorView {
         });
     }
 
-    pub(super) fn request_close_tab(
-        &mut self,
-        at: EditorSideAt,
-        tab_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.use_side(at, cx);
-        self.show_center(cx);
-        let state = self.state.read(cx);
-        let loses_text = !state.is_open_on_both_sides(&tab_id)
-            && state.editor_tabs.iter().any(|tab| {
-                tab.id == tab_id && matches!(tab.kind, EditorTabKind::File { dirty: true, .. })
-            });
-        if loses_text {
-            self.confirm_close_tab = Some(tab_id.clone());
-            self.select_tab(at, tab_id, cx);
-            cx.notify();
-            return;
-        }
-        self.confirm_close_tab.take_if(|asked| *asked == tab_id);
-        self.state
-            .update(cx, |st, cx| st.close_tab_on_active_side(&tab_id, cx));
-    }
-
-    pub(super) fn confirm_save_and_close(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.confirm_close_tab = None;
-        if let Some(document) = self.document_of(tab_id, cx) {
-            document.update(cx, |document, cx| document.save_and_close(cx));
-        }
-        cx.notify();
-    }
-
-    pub(super) fn confirm_discard_and_close(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.confirm_close_tab = None;
-        if let Some(document) = self.document_of(tab_id, cx) {
-            document.update(cx, |document, cx| document.discard_and_close(cx));
-        }
-        cx.notify();
-    }
-
     fn code_view(
         &mut self,
         at: EditorSideAt,
@@ -156,6 +117,32 @@ impl EditorView {
         });
         self.code_tabs.insert(key, (view.clone(), events));
         Some(view)
+    }
+
+    pub(super) fn keep_view_of_moved_file(&mut self, moved: &MovedFile, cx: &mut Context<Self>) {
+        let MovedFile {
+            project_id,
+            from,
+            to,
+        } = moved;
+        let old_id = editor_tab_id("file", project_id, from).0;
+        let new_id = editor_tab_id("file", project_id, to).0;
+        let state = self.state.read(cx);
+        if state.every_editor_tab().any(|tab| tab.id == old_id) {
+            return;
+        }
+        self.code_tabs.retain(|(_, id), _| *id != new_id);
+        if let Some(document) = self.document_of(&old_id, cx) {
+            document.update(cx, |document, cx| {
+                document.follow_moved_file(new_id.clone(), to.clone(), cx);
+            });
+        }
+        for at in [EditorSideAt::Left, EditorSideAt::Right] {
+            if let Some((view, events)) = self.code_tabs.remove(&(at, old_id.clone())) {
+                view.update(cx, |view, cx| view.follow_moved_file(project_id, to, cx));
+                self.code_tabs.insert((at, new_id.clone()), (view, events));
+            }
+        }
     }
 
     fn show_reviewed_file(
