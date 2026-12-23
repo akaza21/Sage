@@ -128,7 +128,7 @@ use crate::state::WorkbenchState;
 
 type FindCacheKey = (Option<String>, u64, u64, u64, String);
 
-pub(super) struct ChatPane {
+pub(crate) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
     pub(super) composer: Entity<ComposerView>,

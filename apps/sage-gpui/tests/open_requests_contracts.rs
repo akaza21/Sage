@@ -740,6 +740,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.state.update(now.cx, |s, cx| {
         s.continue_in_surface(&old, cx);
         s.set_composer_draft(NEW_THREAD_KEY, "After a restart".into(), cx);
+        s.set_plan_mode(NEW_THREAD_KEY, true);
     });
     now.settle(1_500);
     now.state.update(now.cx, |s, cx| {
@@ -764,6 +765,8 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
+    let planning = rt.settings().planning_chat_ids().unwrap();
+    assert_eq!(planning.len(), 2, "the box and the new chat");
 
     let run = |sql| {
         let database = rt.database().write_connection().unwrap();

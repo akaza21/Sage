@@ -9,7 +9,8 @@
 
 use std::{fs, path::Path};
 
-use sage_git::status;
+use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
+use sage_git::{batch::mutate_paths, status};
 use sage_test_support::{
     factories::{init_fixture_git_repo, run_fixture_git},
     temp_dir::TestTempDir as TempDir,
@@ -120,6 +121,24 @@ fn a_folder_link_to_another_place_leaves_the_other_changes_listed() {
             ("new.txt", "untracked"),
         ])
     );
+    let workspace = Workspace::open("project-link", "root-link", &root).expect("workspace");
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let resource = |path: &str| ResourceRef {
+        root_id: "root-link".into(),
+        relative_path: path.into(),
+    };
+    let all = [resource("docs/guide.txt"), resource("new.txt")];
+    let stage = |paths| {
+        runtime.block_on(mutate_paths(
+            &workspace,
+            paths,
+            GitFileMutationAction::Stage,
+        ))
+    };
+    assert_eq!(stage(&all).expect("stage the rest"), 1);
+    assert_eq!(changes(&root)[2], ("new.txt".into(), "unmodified".into()));
+    let refused = stage(&all[..1]).expect_err("only files behind the link");
+    assert!(refused.to_string().contains("behind a link"));
 }
 
 #[test]

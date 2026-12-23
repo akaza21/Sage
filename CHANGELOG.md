@@ -56,7 +56,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Changing back to an agent that supports the access you chose restores that access and closes the notice about the change, also in the message box on Now. Plan mode hides the notice while it is on.
 - A Claude subagent's report shows once when it repeats its last message.
 - A chat started without a chosen model shows the model its agent runs after the first message, not only after a restart.
-- Git status keeps working when a folder in the project was replaced by a link to another place.
+- Git status keeps working when a folder in the project was replaced by a link to another place. Stage all and Discard all leave out the files behind it and say how many.
 - "This turn" in Changes also lists files the agent deleted.
 - Retry sends a message that is only a picture with its picture, and a queued message that could not be sent comes back with its pictures.
 - Going elsewhere while a new chat is being created no longer brings you back to it, and stopping it shows one notice.

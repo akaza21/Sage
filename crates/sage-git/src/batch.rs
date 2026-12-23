@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
@@ -11,13 +11,21 @@ use crate::{
 
 pub const MAX_BATCH_PATHS: usize = 300;
 
+fn is_behind_folder_link(workspace: &Workspace, resource: &ResourceRef) -> bool {
+    let folders = Path::new(&resource.relative_path).ancestors().skip(1);
+    folders
+        .map(|folder| workspace.root().join(folder))
+        .take_while(|folder| folder != workspace.root())
+        .any(|folder| folder.symlink_metadata().is_ok_and(|m| m.is_symlink()))
+}
+
 /// Validate the complete selection before issuing one contained Git mutation.
 /// The caller owns the Project transition lock and the final status refresh.
 pub async fn mutate_paths(
     workspace: &Workspace,
     resources: &[ResourceRef],
     action: GitFileMutationAction,
-) -> AppResult<()> {
+) -> AppResult<usize> {
     if resources.is_empty() || resources.len() > MAX_BATCH_PATHS {
         return Err(AppError::InvalidRequest(
             "Git batch requires 1 to 300 paths".into(),
@@ -33,7 +41,13 @@ pub async fn mutate_paths(
             "Git batch supports only stage, unstage and discard".into(),
         ));
     }
-    for resource in resources {
+    let (mut left_out, mut resources): (Vec<_>, Vec<_>) = resources
+        .iter()
+        .partition(|resource| is_behind_folder_link(workspace, resource));
+    if resources.is_empty() {
+        std::mem::swap(&mut left_out, &mut resources);
+    }
+    for resource in &resources {
         validate_resource_identity(workspace, resource)?;
     }
     let projected = crate::status::status_without_index_refresh(workspace).await?;
@@ -43,11 +57,11 @@ pub async fn mutate_paths(
         ));
     }
     let mut paths = BTreeSet::new();
-    for resource in resources {
+    for resource in &resources {
         let change = projected
             .changes
             .iter()
-            .find(|change| change.resource == *resource)
+            .find(|change| change.resource == **resource)
             .ok_or_else(|| {
                 AppError::InvalidRequest("resource is not a current Git change".into())
             })?;
@@ -86,5 +100,5 @@ pub async fn mutate_paths(
         GitProcessPolicy::mutation(budget::MUTATION).with_stdin(input),
     )
     .await?;
-    crate::ensure_success(&output)
+    crate::ensure_success(&output).map(|()| left_out.len())
 }

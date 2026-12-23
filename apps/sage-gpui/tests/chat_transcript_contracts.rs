@@ -3387,7 +3387,7 @@ rl.on('line', (line) => {{
         std::fs::write(self.mode_file(), mode).unwrap();
         let mut prompt = codex_prompt(&project, &chat, Some("high"), "list the files");
         prompt.access_mode = M::Ask;
-        rt.send_prompt_async(prompt);
+        rt.send_prompt_async(prompt, Box::new(|| ()));
         let deadline = Instant::now() + Duration::from_secs(10);
         while rt.open_requests().unwrap().is_empty() {
             assert!(Instant::now() < deadline, "asks: {}", self.rpc_log());
@@ -4662,7 +4662,7 @@ fn a_plan_cut_off_by_a_restart_is_retried_as_a_plan(cx: &mut TestAppContext) {
         std::fs::write(codex.mode_file(), "busy").unwrap();
         let mut plan = codex_prompt(&project, &chat, Some("high"), "add a file");
         plan.access_mode = M::Plan;
-        rt.send_prompt_async(plan);
+        rt.send_prompt_async(plan, Box::new(|| ()));
         let deadline = Instant::now() + Duration::from_secs(10);
         while codex.sent_turns().len() < 2 {
             assert!(Instant::now() < deadline, "sent: {}", codex.rpc_log());

@@ -78,7 +78,10 @@ impl TableThread {
         } else if self.status == Some(Status::Running) {
             result().unwrap_or_else(|| "Working…".into())
         } else {
-            let draft = || state.composer_drafts.get(&self.row.thread.thread_id);
+            let draft = || {
+                let text = state.composer_drafts.get(&self.row.thread.thread_id);
+                text.filter(|text| !text.trim().is_empty())
+            };
             result()
                 .or_else(|| {
                     let never_sent = self.status.is_none() && self.row.loaded;
