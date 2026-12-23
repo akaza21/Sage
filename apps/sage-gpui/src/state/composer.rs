@@ -5,6 +5,8 @@ use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_protocol::contract::SageAgentSessionId;
 use sage_domain::harness::HarnessDefinition;
+use sage_domain::project::ProjectSummary;
+use sage_domain::resource::ResourceRef;
 
 use super::{
     ComposerAttachment, ComposerContextChip, MAX_QUEUED_CHATS, MAX_QUEUED_PROMPTS, QueuedPrompt,
@@ -151,6 +153,21 @@ pub fn resolve_harness_id_for_binding(
         .iter()
         .find(|h| h.id == curated_id)
         .map(|h| h.id.clone())
+}
+
+pub(crate) fn mention_path(project: Option<&ProjectSummary>, file: &ResourceRef) -> String {
+    let folders = project.map_or(&[][..], |project| &project.roots);
+    let other = folders.iter().skip(1).find(|it| it.id == file.root_id);
+    let Some(folder) = other else {
+        return file.relative_path.clone();
+    };
+    let has_name_twice = folders.iter().filter(|it| it.name == folder.name).count() > 1;
+    let name = if has_name_twice {
+        &folder.id
+    } else {
+        &folder.name
+    };
+    format!("{name}:{}", file.relative_path)
 }
 
 pub(crate) fn file_mention(path: &str) -> String {

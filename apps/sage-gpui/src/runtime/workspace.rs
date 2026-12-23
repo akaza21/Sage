@@ -133,6 +133,10 @@ impl EditorPersistence for DbEditorStore<'_> {
 }
 
 impl BackendRuntime {
+    pub fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {
+        self.inner.database.project_summary(project_id)
+    }
+
     pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
         self.inner.database.add_project_root(project_id, folder)
     }

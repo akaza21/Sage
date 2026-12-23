@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use sage_acp_store::{FileEdit, last_edit_of_each_file};
 use sage_core::error::{AppError, AppResult};
+use sage_domain::resource::ResourceRef;
 use sage_git::file_history::files_committed_since;
 
 use super::BackendRuntime;
