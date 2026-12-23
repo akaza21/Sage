@@ -59,7 +59,7 @@ impl TerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.other_projects_menu_open = false;
+        self.header_menu = None;
         window.focus(&self.focus_handle, cx);
 
         if event.button == MouseButton::Right {
