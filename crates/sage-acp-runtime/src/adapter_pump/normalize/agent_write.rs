@@ -25,6 +25,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             payload:
                 NormalizedPayload::FileChangeDiff {
                     resource: SafeResourceLocation::Resource { resource },
+                    pair_available,
+                    truncated,
                     ..
                 },
             ..
@@ -32,7 +34,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         else {
             return None;
         };
-        (terminal.is_none() && self.exact_turn(id)).then(|| resource.clone())
+        ((*pair_available || *truncated) && terminal.is_none() && self.exact_turn(id))
+            .then(|| resource.clone())
     }
 
     pub(in crate::adapter_pump) async fn agent_writes(

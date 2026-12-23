@@ -4,13 +4,17 @@ use sage_acp_protocol::contract::{
 };
 use sage_acp_protocol::{
     contract::SafeText,
-    intent::{ExternalId, NormalizedPayload},
+    file_diff::{PairAdmission, admit_pair},
+    intent::{
+        ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
+        SafeResourceRef,
+    },
     lifecycle::{ItemLifecycle, TurnState},
     session_control::ConversationTarget,
 };
 use sage_acp_store::{
-    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemIngressCommand,
-    PrepareTurnCommand, SendObservation, StoreError, TurnMutationCommand,
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, FilePairCommand,
+    ItemIngressCommand, PrepareTurnCommand, SendObservation, StoreError, TurnMutationCommand,
     apply_adapter_inbound_batch, begin_send, hex_digest, prepare_turn, record_send_observation,
 };
 use sage_acp_store::{record_native_turn, rewind_target};
@@ -41,6 +45,26 @@ impl History {
     }
 
     pub fn turn_with_native(&mut self, prompt: Prompt, steer: Option<&str>, native: Option<&str>) {
+        self.record_turn(prompt, steer, native, &[]);
+    }
+
+    pub fn turn_editing(&mut self, file: &SafeResourceRef, edits: &[(&str, &str)]) {
+        let edits: Vec<_> = edits.iter().map(|(old, new)| (file, *old, *new)).collect();
+        self.record_turn(
+            Prompt::new("prompt", "edit it").unwrap(),
+            None,
+            None,
+            &edits,
+        );
+    }
+
+    fn record_turn(
+        &mut self,
+        prompt: Prompt,
+        steer: Option<&str>,
+        native: Option<&str>,
+        edits: &[(&SafeResourceRef, &str, &str)],
+    ) {
         let fixture = &self.fixture;
         let session_id = SageAgentSessionId::parse("session-a").unwrap();
         let runtime_epoch = RuntimeEpoch::new(fixture.epoch() as u64).unwrap();
@@ -119,6 +143,9 @@ impl History {
                 tool_state: None,
                 now_millis: 13,
             }));
+        }
+        for (index, (file, old, new)) in edits.iter().enumerate() {
+            events.extend(edit(&owner, index, file, old, new));
         }
         events.push(AdapterInboundEvent::Turn {
             state: TurnState::Completed,
@@ -215,6 +242,72 @@ impl History {
         }
         self.turns.push(turn);
     }
+}
+
+fn edit(
+    owner: &AdapterStoreOwner,
+    index: usize,
+    file: &SafeResourceRef,
+    old: &str,
+    new: &str,
+) -> [AdapterInboundEvent; 3] {
+    let PairAdmission::Admitted {
+        old_bytes,
+        new_bytes,
+        digest,
+    } = admit_pair(old, new)
+    else {
+        panic!("test edits stay under the diff limits");
+    };
+    let payload = NormalizedPayload::file_admitted(
+        FileChangeFacts {
+            resource: SafeResourceLocation::Resource {
+                resource: file.clone(),
+            },
+            summary: SafeText::new("fileSummary", "Updated a file").unwrap(),
+            additions: None,
+            deletions: None,
+            operation: FileChangeOperation::Updated,
+        },
+        0,
+        (old_bytes as u64, new_bytes as u64),
+        digest,
+    );
+    let external_item_id =
+        ExternalId::new("edit", format!("edit-{index}-{}", owner.turn_id.as_str())).unwrap();
+    [
+        AdapterInboundEvent::Item(ItemIngressCommand {
+            encoded_payload: None,
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            runtime_epoch: owner.runtime_epoch,
+            turn_id: owner.turn_id.clone(),
+            external_item_id: external_item_id.clone(),
+            activity_id: None,
+            payload_digest: hex_digest(&serde_json::to_vec(&payload).unwrap()),
+            payload,
+            lifecycle: ItemLifecycle::Completed,
+            tool_state: None,
+            now_millis: 13,
+        }),
+        AdapterInboundEvent::FilePair(FilePairCommand {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            turn_id: owner.turn_id.clone(),
+            runtime_epoch: owner.runtime_epoch,
+            external_item_id,
+            old_text: old.to_owned(),
+            new_text: new.to_owned(),
+            now_millis: 13,
+        }),
+        AdapterInboundEvent::AgentWrite {
+            resource: file.clone(),
+            digest: Some(<sha2::Sha256 as sha2::Digest>::digest(new).into()),
+            now_millis: 13,
+        },
+    ]
 }
 
 pub fn quoted_prompt() -> Prompt {
