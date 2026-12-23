@@ -1,5 +1,3 @@
-//! The text, saved state and Git changes of an open file, shared by its views on both sides.
-
 use gpui::{Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
@@ -19,7 +17,6 @@ pub(super) struct CodeDocument {
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
     pub(super) text: SharedString,
-    /// Grows when the text comes from disk, so that every view starts again from it.
     pub(super) loads: u64,
     pub(super) last_edited_in: WeakEntity<CodeTabView>,
     pub(super) saved_content: String,

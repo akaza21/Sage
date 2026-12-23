@@ -1,4 +1,4 @@
-//! Root `WorkbenchView` hosting the `40px` TitleBar, active Agent or Editor view
+//! Root `WorkbenchView` hosting the `40px` TitleBar, active Surface, Agent, or Editor view
 //! on the `#09090A` Linear Charcoal tray, collapsible inset `TerminalDock`, and `OverlayHost`.
 //!
 //! All global shortcuts are registered as idiomatic GPUI `actions!` bound to the
@@ -11,6 +11,7 @@ pub mod commands;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
+mod notch;
 mod onboarding;
 mod onboarding_cards;
 mod overlay_parts;
@@ -35,7 +36,7 @@ pub mod window_placement;
 mod workbench_actions;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -45,6 +46,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::agent::AgentView;
 use crate::editor::EditorView;
 use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
@@ -58,11 +60,13 @@ pub use self::commands::{
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
-    CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
-    OpenChatSearch, OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
-    SwitchToEditorMode, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme, ToggleWindowMode, register_keybindings, workbench_bindings_for,
+    CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
+    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
+    workbench_bindings_for,
 };
+use self::notch::Notch;
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
@@ -71,19 +75,27 @@ pub use self::titlebar_parts::display_chat_title;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
+use crate::editor::RunSideCommand;
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
+use crate::popover::BoundsCell;
 use crate::ui::toast;
 
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
+    pub(super) surface_view: Entity<SurfaceView>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
+    pub(super) notch: Entity<Notch>,
+    titlebar_buttons: BoundsCell,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
+    pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
+    pub(super) was_settings_open: bool,
+    pub(super) focus_before_terminal: Option<FocusHandle>,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -108,6 +120,7 @@ impl WorkbenchView {
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
+        let was_settings_open = initial.settings_page_open();
         let last_composer_focus_seq = initial.composer_focus_seq;
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
@@ -142,26 +155,18 @@ impl WorkbenchView {
             }
         });
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
-            let (
-                overlay,
-                terminal_open,
-                chat_find_open,
-                lightbox_open,
-                mode,
-                overview_chat,
-                proj_rev,
-                tray_turn_sig,
-                composer_focus_seq,
-                next_shell_sig,
-                popover_sig,
-            ) = {
+            let (focus, overview_chat, proj_rev, tray_turn_sig, next_shell_sig, popover_sig) = {
                 let snap = state.read(cx);
                 (
-                    snap.overlay,
-                    focus_tracks_terminal_open(snap),
-                    snap.chat_find_open,
-                    snap.lightbox.is_some(),
-                    snap.window_mode,
+                    FocusTransition {
+                        overlay: snap.overlay,
+                        terminal_open: focus_tracks_terminal_open(snap),
+                        chat_find_open: snap.chat_find_open,
+                        lightbox_open: snap.lightbox.is_some(),
+                        mode: snap.window_mode,
+                        composer_focus_seq: snap.composer_focus_seq,
+                        settings_open: snap.settings_page_open(),
+                    },
                     (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
@@ -171,7 +176,6 @@ impl WorkbenchView {
                         snap.rail_revision,
                         snap.pending_send_turns.len(),
                     ),
-                    snap.composer_focus_seq,
                     ShellRenderSig::capture(snap),
                     crate::popover::PopoverContextSig::capture(snap),
                 )
@@ -194,35 +198,30 @@ impl WorkbenchView {
                 overview_actions::refresh_overview_terminals(&state, cx);
                 this.last_overview_proj_rev = proj_rev;
             }
-            this.sync_focus_transitions(
-                FocusTransition {
-                    overlay,
-                    terminal_open,
-                    chat_find_open,
-                    lightbox_open,
-                    mode,
-                    composer_focus_seq,
-                },
-                window,
-                cx,
-            );
+            this.sync_focus_transitions(focus, window, cx);
             this.last_overview_chat_id = overview_chat;
             if this.last_shell_sig != next_shell_sig {
                 this.last_shell_sig = next_shell_sig;
                 cx.notify();
             }
         });
+        let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
         let editor_view =
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
+        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
+        let titlebar_buttons = BoundsCell::default();
+        let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let root_fh = focus_handle.clone();
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
-        state.update(cx, |s, _| s.root_focus_handle = Some(root_fh));
+        state.update(cx, |s, cx| {
+            s.root_focus_handle = Some(focus_handle.clone());
+            s.keep_unsent_work(cx);
+        });
         cx.spawn(async move |this, cx| {
             let removed = cx
                 .background_executor()
@@ -232,18 +231,15 @@ impl WorkbenchView {
                 .await;
             if removed {
                 let _ = this.update(cx, |view, cx| {
-                    toast(
-                        &view.state,
-                        crate::browser::LEGACY_PROFILE_RESET_TOAST,
-                        false,
-                        cx,
-                    );
+                    let message = crate::browser::LEGACY_PROFILE_RESET_TOAST;
+                    toast(&view.state, message, false, cx);
                 });
             }
         })
         .detach();
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
             this.state.update(cx, |s, _| {
+                s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
                 s.flush_editor_tabs();
             });
@@ -254,10 +250,16 @@ impl WorkbenchView {
             state,
             agent_view,
             editor_view,
+            surface_view,
             terminal_dock,
             overlay_host,
+            notch,
+            titlebar_buttons,
             focus_handle,
             saved_focus: None,
+            focus_before_settings: None,
+            was_settings_open,
+            focus_before_terminal: None,
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,
@@ -276,35 +278,11 @@ impl WorkbenchView {
                 activation_sub,
                 bounds_sub,
                 appearance_sub,
+                focus_sub,
                 state_sub,
                 quit_persist_sub,
             ],
         }
-    }
-
-    /// Exposes the root workbench focus handle (used by contract tests).
-    pub fn focus_handle(&self) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-
-    /// Exposes the terminal dock focus handle (used by contract tests).
-    pub fn terminal_focus_handle(&self, cx: &App) -> FocusHandle {
-        self.terminal_dock.read(cx).focus_handle()
-    }
-
-    pub fn composer_snapshot(
-        &self,
-        secondary: bool,
-        cx: &App,
-    ) -> (FocusHandle, String, bool, bool) {
-        self.agent_view.read(cx).composer_snapshot(secondary, cx)
-    }
-
-    pub fn primary_composer_textarea(
-        &self,
-        cx: &App,
-    ) -> Entity<gpui_component::input::TextareaState> {
-        self.agent_view.read(cx).primary_composer_textarea(cx)
     }
 }
 
@@ -317,7 +295,8 @@ impl Render for WorkbenchView {
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
-            || snap.undo_archive.is_some();
+            || snap.undo_archive.is_some()
+            || snap.marked_done_count().is_some();
 
         v_flex()
             .size_full()
@@ -329,11 +308,7 @@ impl Render for WorkbenchView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if !this.focus_handle.contains_focused(window, cx) {
-                        window.focus(&this.focus_handle, cx);
-                    }
-                }),
+                cx.listener(|this, _, window, cx| this.keep_keyboard(window, cx)),
             )
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
@@ -343,6 +318,11 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_right_pane))
             .on_action(cx.listener(Self::on_toggle_mode))
+            .on_action(cx.listener(|this, _: &SwitchToSurface, _, cx| {
+                this.state.update(cx, |s, cx| {
+                    s.set_window_mode(WorkbenchWindowMode::Surface, cx)
+                });
+            }))
             .on_action(cx.listener(|this, _: &SwitchToAgentMode, _, cx| {
                 this.state.update(cx, |s, cx| {
                     s.set_window_mode(WorkbenchWindowMode::Agent, cx)
@@ -363,6 +343,10 @@ impl Render for WorkbenchView {
             }))
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
                 this.open_overlay(ActiveOverlay::ChatSearch, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
+                this.notch
+                    .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
             }))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
@@ -385,10 +369,19 @@ impl Render for WorkbenchView {
                     this.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
                 }
             }))
+            .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
+                this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
+            }))
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)
             }))
-            .child(titlebar::render_titlebar(&self.state, window, cx))
+            .child(titlebar::render_titlebar(
+                &self.state,
+                &self.notch,
+                &self.titlebar_buttons,
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -397,10 +390,14 @@ impl Render for WorkbenchView {
                     .overflow_hidden()
                     // Heavy inactive view is unmounted/not rendered per AGENTS.md.
                     .child(match mode {
+                        WorkbenchWindowMode::Surface => {
+                            self.surface_view.clone().into_any_element()
+                        }
                         WorkbenchWindowMode::Agent => self.agent_view.clone().into_any_element(),
                         WorkbenchWindowMode::Editor => self.editor_view.clone().into_any_element(),
                     }),
             )
+            .child(self.notch.clone())
             .when(show_overlay_layer, |this| {
                 this.child(div().absolute().inset_0().child(self.overlay_host.clone()))
             })

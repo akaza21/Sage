@@ -38,13 +38,16 @@ pub fn format_shortcut_for(platform: TargetPlatform, windows_label: &str) -> Str
     if !platform.is_macos() {
         return windows_label.to_owned();
     }
+    match windows_label {
+        "Alt+Left" => return "Cmd+[".to_owned(),
+        "Alt+Right" => return "Cmd+]".to_owned(),
+        _ => {}
+    }
     [
         ("Ctrl+Shift+C", "Cmd+C"),
         ("Ctrl+Shift+V", "Cmd+V"),
         ("Ctrl+W / Ctrl+F4", "Cmd+W"),
         ("Ctrl+L / Alt+D / F6", "Cmd+L / F6"),
-        ("Alt+Left", "Cmd+["),
-        ("Alt+Right", "Cmd+]"),
         ("Ctrl+", "Cmd+"),
     ]
     .into_iter()

@@ -84,7 +84,6 @@ pub(super) fn render_drill_body(
                 props.chat_key,
                 slot_tag,
                 palette,
-                state,
                 composer,
             ),
         ),

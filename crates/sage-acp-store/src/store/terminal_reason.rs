@@ -251,13 +251,12 @@ pub(super) fn latest_kind(
     runtime_epoch: i64,
 ) -> Result<Option<TurnTerminalReason>, StoreError> {
     let raw: Option<String> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT kind FROM acp_turn_terminal_reasons
              WHERE session_id=?1 AND turn_id=?2 AND runtime_epoch=?3
              ORDER BY created_at DESC LIMIT 1",
-            params![session, turn, runtime_epoch],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![session, turn, runtime_epoch], |row| row.get(0))
         .optional()?;
     Ok(raw
         .as_deref()

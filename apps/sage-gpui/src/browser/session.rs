@@ -338,7 +338,7 @@ impl BrowserPane {
                 ..Default::default()
             });
         }
-        if let Some((intent, text)) = batch.sandbox_selection {
+        for (intent, text) in batch.sandbox_selections {
             self.apply_sandbox_selection(intent, text, cx);
         }
         if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {

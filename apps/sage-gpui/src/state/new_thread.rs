@@ -1,0 +1,223 @@
+mod carried_summary;
+
+use gpui::Context;
+use sage_acp_protocol::intent::ImageMediaType;
+use sage_domain::project::{AgentRailChat, ProjectListItem};
+use sage_domain::repository::ProjectRepositoryStatus;
+use sage_repo_state::RefreshReason;
+
+use super::draft_ops::is_reusable_empty_rail_draft;
+use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
+use super::repo_state_ops::empty_repo_status;
+use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
+
+pub use carried_summary::CarriedLoad;
+
+#[derive(Default)]
+pub(super) struct NewThreadDraft {
+    pub(super) chosen_project: Option<Option<String>>,
+    pub(super) default_selection: Option<ChatComposerSelection>,
+    pub(super) own_selection: Option<ChatComposerSelection>,
+    pub(super) carrying: Option<CarriedLoad>,
+    pub(super) wants_focus: bool,
+}
+
+pub struct UnsentPrompt {
+    pub prompt: String,
+    pub plan_mode: bool,
+    pub images: Vec<(ImageMediaType, Vec<u8>)>,
+    pub snapshot: PendingSendSnapshot,
+}
+
+impl WorkbenchState {
+    pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
+        !is_reusable_empty_rail_draft(chat) || self.pending_send_turns.contains_key(&chat.id)
+    }
+
+    pub fn has_threads(&self) -> bool {
+        !self.bootstrap_loaded
+            || self.bootstrap_error.is_some()
+            || !self.pending_send_turns.is_empty()
+            || self.all_chat_containers().any(|project| {
+                !project.rail_archived.is_empty()
+                    || project
+                        .rail_chats
+                        .iter()
+                        .any(|chat| self.is_started_thread(chat))
+            })
+    }
+
+    pub fn new_thread_project(&self) -> Option<&ProjectListItem> {
+        let id = match &self.new_thread.chosen_project {
+            Some(chosen) => chosen.as_deref(),
+            None => self.active_project.as_ref().map(|p| p.id.as_str()),
+        }?;
+        self.projects.iter().find(|project| project.id == id)
+    }
+
+    pub fn new_thread_target_gone(&self) -> Option<&'static str> {
+        let agent = self.chat_selections.get(NEW_THREAD_KEY);
+        let agent = agent.and_then(|chosen| chosen.harness_id.as_ref());
+        let chose_project = matches!(self.new_thread.chosen_project, Some(Some(_)));
+        if chose_project && self.bootstrap_error.is_none() && self.new_thread_project().is_none() {
+            Some("The project chosen for this thread is no longer in Sage. Choose where it goes.")
+        } else if agent.is_some_and(|id| self.harnesses.iter().all(|agent| agent.id != *id)) {
+            Some("The agent chosen for this thread is no longer in Sage. Choose another one.")
+        } else {
+            None
+        }
+    }
+
+    pub fn choose_new_thread_project(&mut self, project_id: Option<&str>, cx: &mut Context<Self>) {
+        if let Some(project_id) = project_id {
+            self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
+        }
+        self.new_thread.chosen_project = Some(project_id.map(str::to_owned));
+        cx.notify();
+    }
+
+    pub(crate) fn new_thread_repositories(&self) -> ProjectRepositoryStatus {
+        self.new_thread_project()
+            .and_then(|project| self.runtime.repo_state().snapshot(&project.id))
+            .map_or_else(empty_repo_status, |snapshot| snapshot.status.clone())
+    }
+
+    pub(crate) fn refresh_new_thread_defaults(&mut self) {
+        self.new_thread.default_selection = self.resolve_new_chat_default_selection();
+    }
+
+    pub fn start_thread(
+        &mut self,
+        unsent: UnsentPrompt,
+        open_in_agent: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        self.last_send_errors.remove(NEW_THREAD_KEY);
+        let refusal = if self.pending_send_turns.len() >= MAX_PENDING_SENDS {
+            Some("Too many threads are starting. Wait a moment and send again.")
+        } else if self.carried_load().is_some_and(CarriedLoad::is_loading) {
+            Some("The summary is still being put together. Send again in a moment.")
+        } else {
+            self.new_thread_target_gone()
+        };
+        if let Some(message) = refusal {
+            let message = message.to_owned();
+            self.push_toast(message.clone(), true);
+            cx.notify();
+            return Err(message);
+        }
+        let project_id = self.new_thread_project().map(|project| project.id.clone());
+        let arrival = if open_in_agent || self.surface_prefs.open_new_threads_in_agent {
+            DraftArrival::OpenInAgent {
+                from_chat: self.active_chat_id.clone(),
+            }
+        } else {
+            DraftArrival::StayInSurface
+        };
+        let continues = unsent.snapshot.chips.iter().any(|chip| chip.is_carried());
+        let started = self.dispatch_unsent(unsent, project_id, arrival, cx);
+        if started.is_ok() {
+            self.composer_drafts.remove(NEW_THREAD_KEY);
+            self.new_thread.carrying = None;
+            let own = self.new_thread.own_selection.take();
+            if let Some(own) = own.filter(|_| continues) {
+                self.chat_selections.remove(NEW_THREAD_KEY);
+                if own != self.selection_for_chat(NEW_THREAD_KEY) {
+                    self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
+                }
+            }
+        }
+        started
+    }
+
+    pub(super) fn dispatch_unsent(
+        &mut self,
+        unsent: UnsentPrompt,
+        target_project_id: Option<String>,
+        arrival: DraftArrival,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let UnsentPrompt {
+            prompt,
+            plan_mode,
+            images,
+            snapshot,
+        } = unsent;
+        let draft_key = arrival.draft_key();
+        let selection = self.selection_for_chat(draft_key);
+        let binding_id = self.resolve_dispatch_binding(selection.harness_id.as_deref(), cx)?;
+        let access_mode = self.effective_access_mode_for(draft_key, plan_mode);
+        let turn = self.build_pending_send_turn(draft_key, &prompt, &snapshot);
+        let client_intent_id = turn.client_intent_id.clone();
+        let pending_key = match arrival {
+            DraftArrival::ActiveDraft => draft_key.to_owned(),
+            _ => client_intent_id.clone(),
+        };
+        self.insert_pending_send(pending_key.clone(), snapshot, turn);
+        self.mark_sending(&pending_key, None);
+        let auto_pin = self.sidebar_auto_pin;
+        self.spawn_draft_chat_send(
+            DraftSendRequest {
+                prompt,
+                images,
+                binding_id,
+                selection,
+                access_mode,
+                plan_mode,
+                target_project_id,
+                auto_pin,
+                client_intent_id,
+                pending_key: pending_key.clone(),
+                arrival,
+            },
+            cx,
+        );
+        cx.notify();
+        Ok(pending_key)
+    }
+
+    pub(super) fn settle_background_send(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.awaits_first_turn(chat_id) {
+            self.ensure_threads([(project_id, chat_id)], cx);
+        } else if !self.runtime.is_send_in_flight(chat_id) {
+            self.pending_send_turns.remove(chat_id);
+            self.pending_sends.remove(chat_id);
+        }
+        if !self.runtime.is_send_in_flight(chat_id) {
+            self.drain_background_queued_chat(project_id, chat_id, cx);
+        }
+    }
+
+    fn awaits_first_turn(&self, chat_id: &str) -> bool {
+        self.pending_send_turns
+            .get(chat_id)
+            .is_some_and(|pending| pending.baseline_turn_count == 0)
+            && self
+                .thread_summary(chat_id)
+                .is_none_or(|summary| summary.rail.is_none())
+    }
+
+    pub(super) fn forget_started_sends(&mut self) {
+        let shown = self.visible_chat_ids();
+        let started: Vec<String> = self
+            .pending_send_turns
+            .iter()
+            .filter(|(chat_id, pending)| {
+                pending.baseline_turn_count == 0
+                    && !shown.contains(chat_id)
+                    && !self.awaits_first_turn(chat_id)
+                    && !self.runtime.is_send_in_flight(chat_id)
+            })
+            .map(|(chat_id, _)| chat_id.clone())
+            .collect();
+        for chat_id in started {
+            self.pending_send_turns.remove(&chat_id);
+            self.pending_sends.remove(&chat_id);
+        }
+    }
+}

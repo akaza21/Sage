@@ -532,26 +532,39 @@ fn plan_mode_allows_user_approved_execute_without_safety_violation() {
     let reply = written(&mut fix.runtime, allow);
     assert_eq!(reply["result"]["outcome"]["optionId"], "allow-1");
 
-    let done = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "tc-plan-exec-1",
-                        "title": "Get-ChildItem -Directory crates",
-                        "kind": "execute",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &Mapper,
+    let has_state = |batch: &sage_acp_core::AdapterBatch, state| {
+        batch.events().iter().any(
+            |e| matches!(e, AdapterEvent::Item { tool_state: Some(shown), .. } if shown == &state),
         )
-        .expect("approved execute completion");
+    };
+    let started = fix.runtime.answers_delivered(&Mapper).unwrap().unwrap();
+    assert!(has_state(&started, ToolState::InProgress));
+    let mut report = |status: &str| {
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": SESSION,
+                        "update": {
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallId": "tc-plan-exec-1",
+                            "title": "Get-ChildItem -Directory crates",
+                            "kind": "execute",
+                            "status": status
+                        }
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("approved execute report")
+    };
+    assert!(!has_state(
+        &report("pending"),
+        ToolState::WaitingForApproval
+    ));
+    let done = report("completed");
     assert!(
         !done
             .events()

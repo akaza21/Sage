@@ -60,6 +60,9 @@ pub async fn mutate_paths(
             paths.insert(path);
         }
     }
+    if action == GitFileMutationAction::Stage {
+        crate::filters::refuse_filtered_files(workspace, &paths).await?;
+    }
     let mut arguments = match action {
         GitFileMutationAction::Stage => vec!["add"],
         // Path-limited reset also handles an unborn HEAD, without a separate probe.
@@ -85,5 +88,8 @@ pub async fn mutate_paths(
     .await?;
     // A multi-path restore may change earlier paths before a later path fails.
     // Always refresh authoritative status after a nonzero mutation exit.
-    crate::ensure_success(&output).map_err(|error| AppError::GitEffectUnknown(error.to_string()))
+    crate::ensure_success(&output).map_err(|error| match error {
+        AppError::InvalidRequest(_) => error,
+        error => AppError::GitEffectUnknown(error.to_string()),
+    })
 }

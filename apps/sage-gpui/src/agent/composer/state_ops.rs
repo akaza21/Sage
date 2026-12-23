@@ -15,8 +15,9 @@ use super::inline_popovers::{
 use super::queued::{
     replace_mention_at_cursor, set_textarea_value_at_cursor, set_textarea_value_at_end,
 };
-use super::{ComposerPopover, ComposerView, MAX_PER_CHAT_DRAFTS, ModelFlyout};
-use crate::agent::resolve_slot_chat_id;
+use super::target::slot_project;
+use super::{ComposerPopover, ComposerView, ModelFlyout};
+use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
 use crate::ui::toast;
 
@@ -27,32 +28,8 @@ impl ComposerView {
         let key = self.active_chat_key.clone();
         let text = self.textarea.read(cx).value().to_string();
         self.last_synced_draft = text.clone();
-        self.state.update(cx, |s, _| {
-            if text.is_empty() {
-                s.composer_drafts.remove(&key);
-                return;
-            }
-            if s.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
-                && !s.composer_drafts.contains_key(&key)
-            {
-                let split = s.split_chats.as_ref();
-                let visible = [
-                    s.active_chat_id.as_deref().unwrap_or(""),
-                    split.map(|sp| sp.primary_chat_id.as_str()).unwrap_or(""),
-                    split.map(|sp| sp.secondary_chat_id.as_str()).unwrap_or(""),
-                ];
-                if let Some(evict) = s
-                    .composer_drafts
-                    .keys()
-                    .find(|k| !visible.contains(&k.as_str()))
-                    .or_else(|| s.composer_drafts.keys().next())
-                    .cloned()
-                {
-                    s.composer_drafts.remove(&evict);
-                }
-            }
-            s.composer_drafts.insert(key, text);
-        });
+        self.state
+            .update(cx, |s, cx| s.set_composer_draft(&key, text, cx));
     }
 
     pub(super) fn sync_chat_draft_state(
@@ -124,8 +101,8 @@ impl ComposerView {
         }
         let s = self.state.read(cx);
         let chat_id = resolve_slot_chat_id(s, self.slot);
-        let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
-        let project_id = s.active_project.as_ref().map(|p| p.id.clone());
+        let chat_key = &slot_chat_key(s, self.slot);
+        let project_id = slot_project(s, self.slot).map(|project| project.id);
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
         let harness_id = s
             .harness_for_chat(chat_key)
@@ -257,7 +234,7 @@ impl ComposerView {
                         self.activate_slash_entry(&entry, win, cx);
                     }
                 } else {
-                    self.send_or_queue(win, cx);
+                    self.send_or_queue(false, win, cx);
                 }
             }
             Some(ComposerPopover::Mention) => {
@@ -270,7 +247,7 @@ impl ComposerView {
                 if let Some(rel) = picked {
                     self.insert_mention_at_cursor(&rel, win, cx);
                 } else {
-                    self.send_or_queue(win, cx);
+                    self.send_or_queue(false, win, cx);
                 }
             }
             _ => {}
@@ -373,6 +350,7 @@ impl ComposerView {
             self.active_popover = Some(ComposerPopover::Mention);
             self.mention_task = spawn_mention_walk(
                 &self.state,
+                self.slot,
                 &mut self.mention_project_id,
                 &mut self.mention_walked_project_id,
                 &mut self.mention_loading,

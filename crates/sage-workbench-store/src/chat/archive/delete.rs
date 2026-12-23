@@ -9,15 +9,28 @@ use sage_db::database::Database;
 use sage_domain::chat::{ChatDeleteRequest, ProjectLayoutRequest};
 
 pub trait ArchivedChatDeleteStore {
-    fn delete_archived_chat(&self, request: &ChatDeleteRequest) -> AppResult<()>;
+    fn delete_archived_chat(&self, request: &ChatDeleteRequest) -> AppResult<()> {
+        self.delete_archived_chats(&request.project_id, &[&request.chat_id])
+    }
+
+    fn admit_archived_delete(&self, project: &str, chats: &[&str]) -> AppResult<()>;
+
+    fn delete_archived_chats(&self, project: &str, chats: &[&str]) -> AppResult<()>;
 }
 
 impl ArchivedChatDeleteStore for Database {
-    fn delete_archived_chat(&self, request: &ChatDeleteRequest) -> AppResult<()> {
-        validate_chat_identifier("Project ID", &request.project_id)?;
-        validate_chat_identifier("Chat ID", &request.chat_id)?;
-        self.purge_chat(&request.project_id, &request.chat_id, |connection| {
-            admit_archived(connection, &request.project_id, &request.chat_id)
+    fn admit_archived_delete(&self, project: &str, chats: &[&str]) -> AppResult<()> {
+        validate_chat_identifier("Project ID", project)?;
+        for chat in chats {
+            validate_chat_identifier("Chat ID", chat)?;
+        }
+        admit_archived(&self.connection(), project, chats)
+    }
+
+    fn delete_archived_chats(&self, project: &str, chats: &[&str]) -> AppResult<()> {
+        self.admit_archived_delete(project, chats)?;
+        self.purge_chats(project, chats, |connection| {
+            admit_archived(connection, project, chats)
         })
     }
 }
@@ -61,7 +74,19 @@ pub(super) fn has_queued_prompts(
         .db()
 }
 
-fn admit_archived(connection: &Connection, project: &str, chat: &str) -> AppResult<()> {
+fn admit_archived(connection: &Connection, project: &str, chats: &[&str]) -> AppResult<()> {
+    let together = serde_json::json!(chats).to_string();
+    chats
+        .iter()
+        .try_for_each(|chat| admit_archived_chat(connection, project, chat, &together))
+}
+
+fn admit_archived_chat(
+    connection: &Connection,
+    project: &str,
+    chat: &str,
+    together: &str,
+) -> AppResult<()> {
     let state = connection
         .query_row(
             "SELECT
@@ -73,9 +98,10 @@ fn admit_archived(connection: &Connection, project: &str, chat: &str) -> AppResu
                       WHERE project_id=?1 AND chat_id=?2
                         AND state IN ('starting','running','terminating')),
                EXISTS(SELECT 1 FROM chat_lineage
-                      WHERE parent_project_id=?1 AND parent_chat_id=?2)
+                      WHERE parent_project_id=?1 AND parent_chat_id=?2
+                        AND child_chat_id NOT IN (SELECT value FROM json_each(?3)))
              FROM chats WHERE project_id=?1 AND id=?2",
-            params![project, chat],
+            params![project, chat, together],
             |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
         )
         .optional()

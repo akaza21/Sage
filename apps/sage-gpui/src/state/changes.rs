@@ -235,6 +235,20 @@ pub(super) fn edited_files_in_turns<'a>(
     out.into_iter().map(|entry| entry.change).collect()
 }
 
+pub(crate) fn is_edit_made(item: &ItemProjection) -> bool {
+    item.lifecycle == ItemLifecycle::Completed
+        && !matches!(
+            item.tool_state,
+            Some(
+                ToolState::Pending
+                    | ToolState::InProgress
+                    | ToolState::WaitingForApproval
+                    | ToolState::Declined
+                    | ToolState::Failed
+            )
+        )
+}
+
 fn collect_edits_from_items(
     items: &[ItemProjection],
     turn_num: usize,
@@ -248,18 +262,7 @@ fn collect_edits_from_items(
         let ItemContent::FileChangeDiff { changes, .. } = &item.content else {
             continue;
         };
-        if item.lifecycle != ItemLifecycle::Completed
-            || matches!(
-                item.tool_state,
-                Some(
-                    ToolState::Pending
-                        | ToolState::InProgress
-                        | ToolState::WaitingForApproval
-                        | ToolState::Declined
-                        | ToolState::Failed
-                )
-            )
-        {
+        if !is_edit_made(item) {
             continue;
         }
         for ch in changes.as_slice() {

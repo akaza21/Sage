@@ -8,26 +8,35 @@ use sage_acp_service::SubthreadView;
 use sage_acp_store::{ItemContent, ItemProjection, ThreadChat, load_thread};
 use sage_core::text::clip_utf8;
 use sage_domain::repository::FileChange;
-use sage_ui_model::{
-    ChatRailStatusViewModel, RailAttention, RailSessionStatus, SubagentUiState, TranscriptSubagent,
-    project_chat_rail_status, transcript_subagents,
-};
+use sage_ui_model::{ChatRailStatusViewModel, TranscriptSubagent, transcript_subagents};
 
 use super::changes::edited_files_in_turns;
 use super::{WorkbenchState, open_request_attention};
 use crate::runtime::BackendRuntime;
 use crate::ui::Status;
 
-const MAX_THREADS: usize = 128;
+mod list;
+mod names;
+mod rename_move;
+mod row;
+mod side_thread;
+
+use list::REFRESH_INTERVAL;
+pub use list::ThreadList;
+use row::thread_rail;
+pub use row::{ChatWork, SideChat, ThreadRow};
+
+pub const MAX_THREADS_PER_CALL: usize = 128;
+const MAX_THREADS: usize = 4 * MAX_THREADS_PER_CALL;
 const MAX_FILES: usize = 64;
 const MAX_NATIVE_SUBAGENTS: usize = 64;
 const MAX_RESULT_BYTES: usize = 4_096;
-const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ThreadSummary {
     pub chat_ids: Vec<String>,
     pub rail: Option<ChatRailStatusViewModel>,
+    pub started_at: Option<i64>,
     pub result: Option<ThreadResult>,
     pub changed_file_count: usize,
     pub additions: u64,
@@ -47,9 +56,11 @@ pub struct ThreadResult {
 
 #[derive(Default)]
 pub(super) struct Threads {
+    pub(super) list: ThreadList,
     entries: HashMap<String, ThreadEntry>,
     wanted: HashSet<String>,
     uses: u64,
+    revision: u64,
     load: Option<Task<()>>,
     changed_during_load: HashSet<String>,
     wait: Option<Task<()>>,
@@ -66,6 +77,7 @@ struct ThreadEntry {
 
 impl Threads {
     pub(super) fn chat_changed(&mut self, chat_id: &str) {
+        self.list.chat_changed(chat_id);
         if self.load.is_some() {
             self.changed_during_load.insert(chat_id.to_owned());
         }
@@ -79,13 +91,14 @@ impl Threads {
     }
 
     pub(super) fn all_changed(&mut self) {
+        self.list.all_changed();
         for entry in self.entries.values_mut() {
             entry.stale = true;
         }
     }
 
     fn want<'a>(&mut self, threads: impl IntoIterator<Item = (&'a str, &'a str)>) {
-        for (project_id, thread_id) in threads.into_iter().take(MAX_THREADS) {
+        for (project_id, thread_id) in threads.into_iter().take(MAX_THREADS_PER_CALL) {
             self.uses += 1;
             let entry = self
                 .entries
@@ -146,6 +159,7 @@ impl Threads {
         };
         let changed = entry.summary != summary || entry.error != error;
         (entry.summary, entry.error) = (summary, error);
+        self.revision += u64::from(changed);
         changed
     }
 }
@@ -160,6 +174,10 @@ impl WorkbenchState {
         self.load_wanted_threads(cx);
     }
 
+    pub fn threads_revision(&self) -> u64 {
+        self.async_refresh.threads.revision
+    }
+
     pub fn thread_summary(&self, thread_id: &str) -> Option<&Arc<ThreadSummary>> {
         let entry = self.async_refresh.threads.entries.get(thread_id)?;
         entry.summary.as_ref()
@@ -172,15 +190,39 @@ impl WorkbenchState {
 
     pub fn thread_status(&self, thread_id: &str) -> Option<Status> {
         let summary = self.thread_summary(thread_id)?;
+        self.status_of_thread(thread_id, &summary.chat_ids, summary.rail)
+    }
+
+    pub fn status_after_done_toggle(&self, row: &ThreadRow) -> Option<Status> {
+        let done = !self.done_chat_ids.contains(&row.thread.thread_id);
+        self.status_with_done(done, &row.chat_ids, row.rail)
+    }
+
+    pub(super) fn status_of_thread(
+        &self,
+        thread_id: &str,
+        chat_ids: &[String],
+        rail: Option<ChatRailStatusViewModel>,
+    ) -> Option<Status> {
+        self.status_with_done(self.done_chat_ids.contains(thread_id), chat_ids, rail)
+    }
+
+    fn status_with_done(
+        &self,
+        done: bool,
+        chat_ids: &[String],
+        rail: Option<ChatRailStatusViewModel>,
+    ) -> Option<Status> {
+        let Some(rail) = rail else {
+            return done.then_some(Status::Done);
+        };
         let requests = self.open_requests.list();
-        let attention = summary
-            .chat_ids
+        let attention = chat_ids
             .iter()
             .find_map(|chat_id| open_request_attention(requests, chat_id));
-        let rail = summary.rail?.with_open_request(attention);
         Some(Status::of_chat(
-            Some(rail),
-            self.done_chat_ids.contains(thread_id),
+            Some(rail.with_open_request(attention)),
+            done,
         ))
     }
 
@@ -222,6 +264,7 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 let threads = &mut state.async_refresh.threads;
                 if threads.apply(&thread_id, summary) {
+                    state.forget_started_sends();
                     cx.notify();
                 }
                 state.load_wanted_threads(cx);
@@ -243,8 +286,8 @@ fn summarize_thread(
     }
     let parents: HashSet<&str> = chats
         .iter()
-        .filter(|chat| chat.subagent)
-        .filter_map(|chat| chat.parent_chat_id.as_deref())
+        .filter(|chat| chat.member.subagent)
+        .filter_map(|chat| chat.member.parent_chat_id.as_deref())
         .collect();
     let mut delegated_subagents = Vec::new();
     for parent in parents {
@@ -270,11 +313,17 @@ fn summarize_thread(
     let deletions = changed_files.iter().filter_map(|file| file.deletions).sum();
     changed_files.truncate(MAX_FILES);
     Ok(Some(ThreadSummary {
-        rail: thread_rail(&chats, &delegated_subagents),
+        rail: thread_rail(chats.iter().map(|chat| &chat.member)),
+        started_at: chats
+            .iter()
+            .filter(|chat| !chat.member.subagent)
+            .filter_map(|chat| chat.member.status.latest_turn.as_ref())
+            .map(|turn| turn.created_at)
+            .max(),
         result: latest_result(&chats),
         chat_ids: chats
             .iter()
-            .map(|chat| chat.status.chat_id.as_str().to_owned())
+            .map(|chat| chat.member.status.chat_id.as_str().to_owned())
             .collect(),
         changed_file_count,
         additions,
@@ -285,62 +334,24 @@ fn summarize_thread(
     }))
 }
 
-fn thread_rail(
-    chats: &[ThreadChat],
-    delegated: &[SubthreadView],
-) -> Option<ChatRailStatusViewModel> {
-    let latest = chats
+pub(super) fn latest_result_text(chats: &[ThreadChat]) -> Option<(&ItemProjection, &str, bool)> {
+    let item = chats
         .iter()
-        .filter(|chat| !chat.subagent)
-        .filter_map(|chat| chat.status.latest_turn.as_ref())
-        .max_by_key(|turn| turn.created_at)?;
-    let rails: Vec<_> = chats
-        .iter()
-        .map(|chat| project_chat_rail_status(chat.status.latest_turn.as_ref()))
-        .collect();
-    let states = || {
-        delegated.iter().map(|subagent| {
-            SubagentUiState::from_sagerun(
-                subagent.state.as_str(),
-                subagent.wait_reason.map(|reason| reason.as_str()),
-            )
-        })
-    };
-    let waiting = rails
-        .iter()
-        .find(|rail| rail.status == RailSessionStatus::Waiting)
-        .and_then(|rail| rail.attention)
-        .or_else(|| {
-            states()
-                .any(|state| state == SubagentUiState::WaitingSpawnApproval)
-                .then_some(RailAttention::Approval)
-        });
-    let working = rails
-        .iter()
-        .any(|rail| rail.status == RailSessionStatus::Working)
-        || states().any(SubagentUiState::is_active);
-    let rail = if working {
-        ChatRailStatusViewModel::new(RailSessionStatus::Working, None)
-    } else {
-        project_chat_rail_status(Some(latest))
-    };
-    Some(rail.with_open_request(waiting))
+        .filter(|chat| !chat.member.subagent)
+        .filter_map(|chat| chat.result.as_ref())
+        .max_by_key(|item| item.created_at)?;
+    match &item.content {
+        ItemContent::Text { text, .. } => Some((item, text.as_str().trim(), false)),
+        ItemContent::Error { message, .. } => Some((item, message.as_str().trim(), true)),
+        _ => None,
+    }
 }
 
 fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
-    let item: &ItemProjection = chats
-        .iter()
-        .filter(|chat| !chat.subagent)
-        .filter_map(|chat| chat.result.as_ref())
-        .max_by_key(|item| item.created_at)?;
-    let (text, failed) = match &item.content {
-        ItemContent::Text { text, .. } => (text.as_str(), false),
-        ItemContent::Error { message, .. } => (message.as_str(), true),
-        _ => return None,
-    };
+    let (item, text, failed) = latest_result_text(chats)?;
     Some(ThreadResult {
         chat_id: item.chat_id.as_str().to_owned(),
-        text: clip_utf8(text.trim(), MAX_RESULT_BYTES).to_owned(),
+        text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
         failed,
         created_at: item.created_at,
     })

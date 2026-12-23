@@ -1,5 +1,3 @@
-//! The path of the open file above its page. Each part opens a menu with what lies next to it.
-
 use gpui::{AnyElement, Context, Entity, MouseButton, Role, Task, Window, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -136,7 +134,10 @@ impl PathBar {
             gap_below: 2.0,
         });
         let up = (!menu.folder.is_empty()).then(|| {
-            let parent = menu.folder.rsplit_once('/').map_or("", |(parent, _)| parent);
+            let parent = menu
+                .folder
+                .rsplit_once('/')
+                .map_or("", |(parent, _)| parent);
             let parent = parent.to_owned();
             MenuRow::new("path-menu-up", "..")
                 .icon(IconName::ArrowUp)

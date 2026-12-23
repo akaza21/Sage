@@ -16,7 +16,7 @@ pub use self::discovery::HarnessSignInAction;
 pub use self::event_batch::coalesce_backend_events;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
-    EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
+    EffortSelection, SaveFirst, SendPromptRequest, SteerTurnRequest, select_effort_option,
 };
 pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
@@ -25,6 +25,7 @@ pub use self::turn_ops::build_command_prompt;
 mod external_vault;
 mod git;
 mod model_discovery;
+mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;
@@ -45,6 +46,7 @@ pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -114,6 +116,7 @@ pub enum BackendEvent {
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {
+        session_id: String,
         target_chat_id: String,
         text: String,
         stable_text: String,
@@ -121,6 +124,7 @@ pub enum BackendEvent {
         is_final: bool,
     },
     VoiceDictationEnded {
+        session_id: String,
         error: Option<String>,
     },
     SteerAccepted {
@@ -182,8 +186,8 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
+    forking_chats: tokio::sync::watch::Sender<HashSet<String>>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
-    pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
@@ -282,8 +286,8 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             layout_lock: Mutex::default(),
+            forking_chats: tokio::sync::watch::Sender::default(),
             open_request_watch,
-            rail_limits: Mutex::default(),
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
@@ -376,9 +380,13 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        self.inner
+        let harnesses = &self.inner.harnesses;
+        let mut snapshot = self
+            .inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses, &self.rail_limits())
+            .bootstrap_snapshot_with_catalog(harnesses)?;
+        self.list_archived_threads(&mut snapshot)?;
+        Ok(snapshot)
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

@@ -6,9 +6,7 @@ use gpui::{App, Context, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
-use super::approval::{
-    deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
-};
+use super::approval::{deny_and_send_alternative, latest_pending_permission};
 use super::find_cache::collect_find_pass_zero_clone;
 use super::find_registry::RenderedFindRegistry;
 use super::header::FindMatch;
@@ -43,39 +41,6 @@ impl ChatPane {
                 .chat_pages
                 .get(self.last_chat_id.as_deref().unwrap_or_default())
                 .is_some_and(|l| self.earlier_turns.effective_next_cursor(&l.page).is_some())
-    }
-
-    pub(super) fn sync_pending_approval_state(
-        &mut self,
-        chat_id: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let pending_info = {
-            let s = self.state.read(cx);
-            chat_id
-                .and_then(|id| s.chat_pages.get(id))
-                .and_then(latest_pending_permission_item)
-                .map(|item| {
-                    (
-                        item.id.as_str().to_owned(),
-                        super::approval::default_selection_for_item(item),
-                    )
-                })
-        };
-        let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
-        if self.last_approval_request_id != pending_approval_id {
-            let has_new = pending_approval_id.is_some();
-            self.last_approval_request_id = pending_approval_id;
-            self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
-            self.question_choices.clear();
-            self.approval_input
-                .update(cx, |inp, cx| inp.set_value("", window, cx));
-            self.sync_question_inputs(chat_id, window, cx);
-            if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
-                window.focus(&self.approval_focus, cx);
-            }
-        }
     }
 
     pub(super) fn submit_pending_approval_alternative(
@@ -138,7 +103,7 @@ impl ChatPane {
         self.thought_overrides.clear();
         self.expanded_prompts.clear();
         self.shell_overrides.clear();
-        self.expanded_diffs.clear();
+        self.diff_overrides.clear();
         self.tool_group_overrides.clear();
         self.expanded_turns.clear();
         self.rewind_menu_turn_id = None;
@@ -305,6 +270,7 @@ impl ChatPane {
                     if idx == found.turn_idx {
                         let item = p.items.as_slice().get(found.item_idx.checked_sub(base)?)?;
                         let in_working = vm.final_answer_id.as_ref() != Some(&item.id)
+                            && !vm.always_visible_item_ids.contains(&item.id)
                             && vm.working_item_ids.iter().any(|w| w == &item.id);
                         return in_working.then(|| p.id.as_str().to_owned());
                     }

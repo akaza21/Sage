@@ -305,7 +305,8 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
         | RequestKind::TurnsList
         | RequestKind::SessionList
         | RequestKind::Fork
-        | RequestKind::ForkRelease
+        | RequestKind::ForkArchive
+        | RequestKind::ForkUnarchive
         | RequestKind::ForkDelete
         | RequestKind::RateLimitsRead
         | RequestKind::TerminalsList

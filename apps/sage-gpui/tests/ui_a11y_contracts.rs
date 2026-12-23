@@ -148,7 +148,7 @@ fn main() {
 #[cfg(windows)]
 type Enter = fn(&mut WorkbenchState, &mut gpui::Context<WorkbenchState>);
 
-/// Agent mode (+ each right-pane lens), Editor mode, then the Settings modal on every section.
+/// Agent mode (+ each right-pane lens), Editor mode, then Settings on every section.
 #[cfg(windows)]
 fn surfaces() -> Vec<(String, Enter)> {
     use sage_domain::chat::WorkbenchWindowMode as M;
@@ -170,10 +170,11 @@ fn surfaces() -> Vec<(String, Enter)> {
             cx.notify();
         }),
     ];
-    let sections: [(&str, Enter); 10] = [
+    let sections: [(&str, Enter); 11] = [
         ("Appearance", |s, cx| {
             s.open_settings_section(S::Appearance, cx)
         }),
+        ("Surface", |s, cx| s.open_settings_section(S::Surface, cx)),
         ("Shortcuts", |s, cx| {
             s.open_settings_section(S::Shortcuts, cx)
         }),
@@ -192,6 +193,7 @@ fn surfaces() -> Vec<(String, Enter)> {
         }),
         ("Editor", |s, cx| s.open_settings_section(S::Editor, cx)),
     ];
+    out.push(("surface".into(), |s, cx| s.set_window_mode(M::Surface, cx)));
     out.push(("agent/return".into(), |s, cx| {
         s.set_window_mode(M::Agent, cx)
     }));

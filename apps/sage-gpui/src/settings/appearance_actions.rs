@@ -1,12 +1,9 @@
 //! Persisted UI appearance mutations (curated themes, font size, density, chat layout,
-//! reduced motion), editor patches, and per-harness enable/disable toggles for `SettingsView`.
-
-use std::collections::BTreeMap;
+//! reduced motion) and per-harness enable/disable toggles for `SettingsView`.
 
 use gpui::{Context, Window};
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
+use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
 use sage_workbench_store::{ConversationWidth, NewChatDefaults, UiAppearance, UiDensity};
-use serde_json::json;
 
 use super::SettingsView;
 use super::actions::harness_signature;
@@ -176,49 +173,6 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn set_editor_int(&mut self, key: &str, value: i64, cx: &mut Context<Self>) {
-        let mut patch = BTreeMap::new();
-        patch.insert(key.to_owned(), json!(value));
-        self.apply_editor_patch(patch, cx);
-    }
-
-    pub(super) fn set_editor_bool(&mut self, key: &str, value: bool, cx: &mut Context<Self>) {
-        let mut patch = BTreeMap::new();
-        patch.insert(key.to_owned(), json!(value));
-        self.apply_editor_patch(patch, cx);
-    }
-
-    pub(super) fn set_editor_text(&mut self, key: &str, value: &str, cx: &mut Context<Self>) {
-        let mut patch = BTreeMap::new();
-        patch.insert(key.to_owned(), json!(value));
-        self.apply_editor_patch(patch, cx);
-    }
-
-    fn apply_editor_patch(
-        &mut self,
-        patch: BTreeMap<String, serde_json::Value>,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_editor_settings(&patch) {
-            Ok(updated) => {
-                self.editor_settings = updated.clone();
-                self.state.update(cx, |s, cx| {
-                    s.editor_settings = updated;
-                    s.editor_settings_revision = s.editor_settings_revision.wrapping_add(1);
-                    cx.notify();
-                });
-                cx.notify();
-            }
-            Err(err) => toast(
-                &self.state,
-                format!("Editor setting failed: {err}"),
-                true,
-                cx,
-            ),
-        }
-    }
-
     pub(super) fn set_title_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let mut next = self.title_prefs.clone();
         next.enabled = enabled;
@@ -243,7 +197,6 @@ impl SettingsView {
             s.editor_tool_rail_width = f32::from(EDITOR_TOOL_RAIL_BOUNDS.1);
             s.agent_right_pane_width = None;
             s.set_right_pane(false, false, cx);
-            s.set_window_mode(WorkbenchWindowMode::Agent, cx);
             s.persist_layout();
             cx.notify();
         });

@@ -16,7 +16,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 use uuid::Uuid;
 
@@ -310,18 +310,17 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(s.chat_pages.len() <= 1);
     });
 
-    // 2. Settings opens modal in Agent mode, tab in Editor mode.
+    // 2. Settings opens in Surface from Agent mode, and as a tab in Editor mode.
     entity.update(cx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.open_settings(cx);
     });
     entity.read_with(cx, |s, _| {
-        assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+        assert!(s.settings_page_open());
         assert!(s.editor_tabs.is_empty());
     });
 
     entity.update(cx, |s, cx| {
-        s.overlay = None;
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
         s.open_settings(cx);
     });
@@ -597,19 +596,24 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     let profile = temp_dir("focus");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
     let window = cx.add_window(|window, cx| WorkbenchView::new(state.clone(), window, cx));
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();
 
     let (root_focus, term_focus, external_focus) = window
-        .update(&mut vcx, |view, _, cx| {
-            (
-                view.focus_handle(),
-                view.terminal_focus_handle(cx),
-                cx.focus_handle(),
-            )
+        .update(&mut vcx, |view, window, cx| {
+            let root = view.focus_handle();
+            window.focus(&root, cx);
+            window.focus_next(cx);
+            let first_control = window.focused(cx).expect("a control to focus");
+            assert_ne!(first_control, root);
+            (root, view.terminal_focus_handle(cx), first_control)
         })
         .expect("handles");
+    let composer_focus = window
+        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
+        .expect("composer focus");
 
     // 1. Escape from QuickOpen restores prior focus (never overwrites with root).
     window
@@ -629,19 +633,15 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check escape restore");
 
-    // 2. 7a: Terminal focused -> direct SettingsModal open -> real Escape closes Settings & restores terminal.
+    // 2. 7a: Terminal focused -> Settings opens -> real Escape goes back & restores terminal.
     state.update(&mut vcx, |s, cx| {
-        s.terminal_open = true;
-        cx.notify();
+        s.open_terminal_surface(cx);
     });
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| window.focus(&term_focus, cx))
         .expect("focus terminal");
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| {
@@ -650,22 +650,21 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         .expect("check settings moved focus off terminal");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    assert!(!state.read_with(&vcx, |s, _| s.settings_page_open()));
     window
         .update(&mut vcx, |_, window, cx| {
             assert_eq!(window.focused(cx), Some(term_focus.clone()));
         })
         .expect("check settings escape restored terminal");
 
-    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on root.
+    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on the message box.
     state.update(&mut vcx, |s, cx| {
         s.overlay = Some(ActiveOverlay::CommandPalette);
         cx.notify();
     });
     vcx.run_until_parked();
     state.update(&mut vcx, |s, cx| {
-        s.terminal_open = false;
-        cx.notify();
+        s.toggle_terminal(cx);
     });
     vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
@@ -673,7 +672,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
     window
         .update(&mut vcx, |_, window, cx| {
-            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+            assert_eq!(window.focused(cx), Some(composer_focus.clone()));
         })
         .expect("check closed-under-overlay terminal does not regain focus");
 
@@ -705,7 +704,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check closed-under-overlay find falls back to root");
 
-    // 5. Mode switch while closing overlay or while SettingsModal stays open lands on root.
+    // 5. Mode switch while closing overlay lands on root.
     window
         .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
         .expect("focus external");
@@ -725,21 +724,18 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check mode switch focus");
 
-    // 6. Swapping QuickOpen -> SettingsModal focuses root so Escape closes Settings.
+    // 6. Settings replaces QuickOpen and focuses root so Escape goes back.
     state.update(&mut vcx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.overlay = Some(ActiveOverlay::QuickOpen);
         cx.notify();
     });
     vcx.run_until_parked();
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    assert!(!state.read_with(&vcx, |s, _| s.settings_page_open()));
 
     // 7. Closing unfocused terminal preserves external focus; closing chat find restores root.
     state.update(&mut vcx, |s, cx| {
@@ -831,9 +827,6 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         cx.notify();
     });
     vcx.run_until_parked();
-    let composer_focus = window
-        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
-        .expect("composer focus");
     window
         .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
         .expect("focus composer");
@@ -1494,31 +1487,6 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
         assert!(s.right_pane_open);
     });
 
-    // 4. Sidebar sorting distinguishes Manual (position ascending) from LastUpdated (newest first).
-    use sage_domain::project::AgentRailChat;
-    use sage_gpui::state::{SidebarSortBy, sort_rail_chats};
-    let make_chat = |id: &str, pos: i64, updated_at: i64| AgentRailChat {
-        id: id.to_owned(),
-        title: id.to_owned(),
-        position: pos,
-        pinned: false,
-        updated_at: Some(updated_at),
-        finished_at: None,
-        status: None,
-        last_binding_id: None,
-        active_subagent_count: 0,
-    };
-    let mut manual = vec![
-        make_chat("new-pos2", 2, 500),
-        make_chat("old-pos0", 0, 100),
-        make_chat("mid-pos1", 1, 300),
-    ];
-    sort_rail_chats(&mut manual, SidebarSortBy::Manual, |c| c);
-    let manual_ids: Vec<&str> = manual.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(manual_ids, vec!["old-pos0", "mid-pos1", "new-pos2"]);
-    sort_rail_chats(&mut manual, SidebarSortBy::LastUpdated, |c| c);
-    let recency_ids: Vec<&str> = manual.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(recency_ids, vec!["new-pos2", "mid-pos1", "old-pos0"]);
     let _ = fs::remove_dir_all(&profile);
 }
 
@@ -1862,6 +1830,11 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
             },
         }
     };
+    let not_made = [ItemLifecycle::Failed, ItemLifecycle::Streaming].map(|lifecycle| {
+        let edit = mk_diff_item("d-not-made", "src/a.rs", FileOperation::Updated, 1, 1);
+        ItemProjection { lifecycle, ..edit }
+    });
+    assert_eq!(collect_turn_file_changes(&not_made), (Vec::new(), false));
     let mut diff_items = vec![
         mk_diff_item("d-dup-1", "src/a.rs", FileOperation::Created, 10, 0),
         mk_diff_item("d-dup-2", "src/a.rs", FileOperation::Updated, 5, 2),

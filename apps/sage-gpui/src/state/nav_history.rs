@@ -1,15 +1,19 @@
-//! Workbench Back/Forward navigation history across projects, chats, rail views, and modes.
+//! Workbench Back/Forward navigation history across projects, chats, Surface pages, and levels.
 
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_workbench_store::SurfacePreferences;
 
-use super::{ActiveOverlay, NavHistoryEntry, SidebarRailTab, WorkbenchState};
+use super::{NavHistoryEntry, SurfacePage, WorkbenchState};
 
 const MAX_NAV_HISTORY: usize = 64;
 
 impl WorkbenchState {
     pub(super) fn current_nav_entry(&self) -> Option<NavHistoryEntry> {
         match self.window_mode {
+            WorkbenchWindowMode::Surface => Some(NavHistoryEntry::Surface {
+                page: self.surface_page,
+            }),
             WorkbenchWindowMode::Editor => Some(NavHistoryEntry::Editor {
                 project_id: self.active_project.as_ref().map(|p| p.id.clone()),
                 tab_id: self.active_editor_tab_id.clone(),
@@ -18,22 +22,22 @@ impl WorkbenchState {
                 (Some(proj), Some(cid)) => Some(NavHistoryEntry::AgentChat {
                     project_id: proj.id.clone(),
                     chat_id: cid.clone(),
-                    rail_tab: self.sidebar_rail_tab,
                 }),
-                _ => Some(NavHistoryEntry::AgentRailView {
-                    rail_tab: self.sidebar_rail_tab,
-                }),
+                _ => Some(NavHistoryEntry::Agent),
             },
         }
     }
 
+    pub(super) fn seed_nav_history(&mut self) {
+        if self.nav_history.is_empty() {
+            self.record_current_nav_entry();
+        }
+    }
+
     pub(super) fn ensure_nav_history_seeded(&mut self) {
-        if self.nav_history.is_empty()
-            && !self.nav_replaying
-            && let Some(entry) = self.current_nav_entry()
-        {
-            self.nav_history.push(entry);
-            self.nav_cursor = 0;
+        self.seed_nav_history();
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.record_current_nav_entry();
         }
     }
 
@@ -57,23 +61,61 @@ impl WorkbenchState {
         }
     }
 
-    /// Switches the Agent sidebar icon-rail destination, closing the Settings modal if open,
-    /// uncollapsing the sidebar, and recording a navigation history entry.
-    pub fn set_sidebar_rail_tab(&mut self, tab: SidebarRailTab, cx: &mut Context<Self>) {
-        if self.overlay == Some(ActiveOverlay::SettingsModal) {
-            self.overlay = None;
-        }
-        let changed =
-            self.sidebar_rail_tab != tab || self.window_mode != WorkbenchWindowMode::Agent;
+    pub(super) fn record_one_nav_step<R>(&mut self, step: impl FnOnce(&mut Self) -> R) -> R {
         self.ensure_nav_history_seeded();
-        if self.window_mode != WorkbenchWindowMode::Agent {
-            self.window_mode = WorkbenchWindowMode::Agent;
-            self.persist_layout();
+        let replaying = std::mem::replace(&mut self.nav_replaying, true);
+        let result = step(self);
+        self.nav_replaying = replaying;
+        self.record_current_nav_entry();
+        result
+    }
+
+    pub fn open_surface_page(&mut self, page: SurfacePage, cx: &mut Context<Self>) {
+        self.record_one_nav_step(|s| {
+            s.surface_page = page;
+            s.hovered_rail_pinned_app = None;
+            s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn open_chat_in_agent(
+        &mut self,
+        project_id: &str,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.record_one_nav_step(|s| {
+            let opened = s.select_chat_in_project(project_id, chat_id, cx);
+            if opened {
+                s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+            }
+            opened
+        })
+    }
+
+    pub fn sidebar_open(&self) -> bool {
+        match self.window_mode {
+            WorkbenchWindowMode::Surface => self.surface_prefs.show_labels,
+            WorkbenchWindowMode::Agent | WorkbenchWindowMode::Editor => !self.sidebar_collapsed,
         }
-        self.sidebar_rail_tab = tab;
-        self.sidebar_collapsed = false;
-        if changed {
-            self.push_nav_history(NavHistoryEntry::AgentRailView { rail_tab: tab });
+    }
+
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        match self.window_mode {
+            WorkbenchWindowMode::Surface => {
+                let show_labels = !self.surface_prefs.show_labels;
+                self.set_surface_prefs(
+                    SurfacePreferences {
+                        show_labels,
+                        ..self.surface_prefs
+                    },
+                    cx,
+                );
+            }
+            WorkbenchWindowMode::Agent | WorkbenchWindowMode::Editor => {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+            }
         }
         cx.notify();
     }
@@ -162,15 +204,14 @@ impl WorkbenchState {
     fn apply_nav_entry(&mut self, entry: NavHistoryEntry, cx: &mut Context<Self>) {
         self.nav_replaying = true;
         match entry {
+            NavHistoryEntry::Surface { page } => {
+                self.surface_page = page;
+                self.set_window_mode(WorkbenchWindowMode::Surface, cx);
+            }
             NavHistoryEntry::AgentChat {
                 project_id,
                 chat_id,
-                rail_tab,
             } => {
-                self.sidebar_rail_tab = rail_tab;
-                if self.window_mode != WorkbenchWindowMode::Agent {
-                    self.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                }
                 let same_project = self
                     .active_project
                     .as_ref()
@@ -186,13 +227,14 @@ impl WorkbenchState {
                 ) {
                     self.mark_chat_read(&project_id, &chat_id);
                 }
-            }
-            NavHistoryEntry::AgentRailView { rail_tab } => {
                 if self.window_mode != WorkbenchWindowMode::Agent {
                     self.set_window_mode(WorkbenchWindowMode::Agent, cx);
                 }
-                self.sidebar_rail_tab = rail_tab;
-                self.sidebar_collapsed = false;
+            }
+            NavHistoryEntry::Agent => {
+                if self.window_mode != WorkbenchWindowMode::Agent {
+                    self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                }
             }
             NavHistoryEntry::Editor { project_id, tab_id } => {
                 if let Some(pid) = project_id

@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
 use gpui::Context;
+use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::EditorBufferStore as _;
 
 use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 
-/// Unsaved files that quitting would lose, or that wait in folders not shown now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UnsavedFiles {
     pub count: usize,
@@ -13,10 +14,10 @@ pub struct UnsavedFiles {
 }
 
 impl UnsavedFiles {
-    /// `2 unsaved in api`, or `None` when nothing is.
-    pub fn text(&self) -> Option<String> {
+    pub fn text(&self, short: bool) -> Option<String> {
         match (self.count, self.folders.as_slice()) {
             (0, _) => None,
+            (count, _) if short => Some(format!("{count} unsaved")),
             (count, [folder]) => Some(format!("{count} unsaved in {folder}")),
             (count, folders) => Some(format!("{count} unsaved in {} folders", folders.len())),
         }
@@ -38,13 +39,18 @@ impl WorkbenchState {
         self.summarize_unsaved(self.every_editor_tab())
     }
 
-    pub fn unsaved_files_in(&self, project_id: &str) -> usize {
-        self.summarize_unsaved(self.every_editor_tab().filter(|tab| {
-            tab.kind
-                .project_resource()
-                .is_some_and(|(id, _)| id == project_id)
-        }))
-        .count
+    pub(crate) fn unsaved_file_in(&self, project_id: &str) -> AppResult<Option<ResourceRef>> {
+        let in_a_tab = self
+            .every_editor_tab()
+            .filter(|tab| is_unsaved(tab))
+            .filter_map(|tab| tab.kind.project_resource())
+            .find(|(id, _)| *id == project_id)
+            .map(|(_, resource)| resource.clone());
+        if in_a_tab.is_some() {
+            return Ok(in_a_tab);
+        }
+        let mut stored = self.runtime.database().unsaved_editor_files(project_id)?;
+        Ok(stored.pop())
     }
 
     pub fn unsaved_files_in_other_folders(&self) -> UnsavedFiles {
@@ -77,7 +83,6 @@ impl WorkbenchState {
         }
     }
 
-    /// Goes to an unsaved file of another folder. Repeated calls visit each such folder in turn.
     pub fn show_unsaved_file_in_other_folder(&mut self, cx: &mut Context<Self>) {
         let target = self
             .editor_folders

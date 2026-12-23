@@ -38,6 +38,8 @@ pub(in crate::process) struct AdmittedRepository {
     /// repository's own values.
     pub(super) parallel: Option<ParallelLimits>,
     pub(in crate::process) transport_refusal: Option<String>,
+    /// Line ending settings of the person that this repository leaves open.
+    pub(super) line_endings: Vec<String>,
 }
 
 impl AdmittedRepository {
@@ -49,10 +51,11 @@ impl AdmittedRepository {
         &self.work_tree
     }
 
-    pub(in crate::process) fn parallel_overrides(&self) -> impl Iterator<Item = String> {
+    pub(in crate::process) fn config_overrides(&self) -> impl Iterator<Item = String> {
         self.parallel
             .into_iter()
             .flat_map(ParallelLimits::overrides)
+            .chain(self.line_endings.iter().cloned())
     }
 }
 
@@ -92,12 +95,25 @@ pub(super) fn resolve(
                 work_tree: PathBuf::from(Component::CurDir.as_os_str()),
                 parallel: None,
                 transport_refusal: None,
+                line_endings: Vec::new(),
             },
             watched,
             config_files,
         }),
         None => Err(RepositoryLayout::ExternalGitDir),
     })
+}
+
+#[cfg(windows)]
+pub(in crate::process) fn index_lock(root: &Path) -> Option<PathBuf> {
+    let entry = root.join(GIT_DIR_NAME);
+    let git_dir = match std::fs::read(&entry) {
+        Ok(gitfile) => walk(root, paths::gitfile_path(&gitfile)?, &mut |path| {
+            Fingerprint::of(&path)
+        })?,
+        Err(_) => entry,
+    };
+    Some(git_dir.join("index.lock"))
 }
 
 struct Reported {

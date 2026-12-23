@@ -141,7 +141,16 @@ impl WorkerCtx {
             // surface live, so a static page would stay blank until its next repaint.
             Ok(Ok(frame)) => self.ok(|b| {
                 if seq != 0 || b.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
+                    b.nav_meta = None;
                     b.frame = Some((seq, frame));
+                } else {
+                    b.nav_meta = Some((
+                        frame.title,
+                        frame.url,
+                        frame.can_go_back,
+                        frame.can_go_forward,
+                        frame.is_error_page,
+                    ));
                 }
             }),
             Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
@@ -252,7 +261,7 @@ impl WorkerCtx {
                 }
             }
             C::ReadSelection(intent) => match s.read_sandbox_selection() {
-                Ok(text) => return self.ok(|b| b.sandbox_selection = Some((intent, text))),
+                Ok(text) => return self.ok(|b| b.sandbox_selections.push((intent, text))),
                 Err(e) if e.is_transport() => e,
                 Err(_) => return true,
             },
@@ -270,6 +279,7 @@ impl WorkerCtx {
                         Ok(frame) => {
                             return self.ok(|b| {
                                 b.find = Some((seq, res));
+                                b.nav_meta = None;
                                 b.frame = Some((0, frame));
                             });
                         }

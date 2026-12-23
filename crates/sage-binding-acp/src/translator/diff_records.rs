@@ -391,7 +391,11 @@ impl StandardAcpTranslator {
                 let truncated = promotable && settlement.resolved.is_some();
                 events.push(AdapterEvent::Item {
                     external_key,
-                    lifecycle: ItemLifecycle::Completed,
+                    lifecycle: if promotable {
+                        ItemLifecycle::Completed
+                    } else {
+                        ItemLifecycle::Failed
+                    },
                     tool_state: None,
                     payload: NormalizedPayload::file_summary_only(facts, truncated),
                 });

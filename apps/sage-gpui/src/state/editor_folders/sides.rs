@@ -1,6 +1,3 @@
-//! The two sides of the Editor. Only the user splits, moves or joins them. The active side is in
-//! `WorkbenchState::editor_tabs`; the other one waits in `EditorFolders::other_side`.
-
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -41,13 +38,10 @@ pub struct ShownEditorSide {
     pub active_tab_id: Option<String>,
 }
 
-/// Where a moved tab lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabLanding {
-    /// Before the tab at `index` of that side, as the strip shows it now.
     Strip { at: EditorSideAt, index: usize },
     Side(EditorSideAt),
-    /// A second side opens there and the tabs that stay go to the opposite one.
     NewSide(EditorSideAt),
 }
 
@@ -126,21 +120,22 @@ impl WorkbenchState {
         self.editor_folders.left_share = share;
     }
 
-    /// Without room for both sides, only the active one is drawn.
     pub fn draws_both_editor_sides(&self) -> bool {
         self.has_two_editor_sides() && self.editor_folders.both_fit
+    }
+
+    pub(crate) const fn both_editor_sides_fit(&self) -> bool {
+        self.editor_folders.both_fit
     }
 
     pub(crate) const fn set_both_editor_sides_fit(&mut self, fit: bool) {
         self.editor_folders.both_fit = fit;
     }
 
-    /// Changes each time the keyboard has to go to the active side.
     pub(crate) const fn editor_focus_requests(&self) -> u64 {
         self.editor_folders.focus_requests
     }
 
-    /// The sides of the shown folder from left to right.
     pub fn shown_editor_sides(&self) -> Vec<ShownEditorSide> {
         let at = self.active_editor_side();
         let mut sides = vec![ShownEditorSide {
@@ -224,7 +219,6 @@ impl WorkbenchState {
             > 1
     }
 
-    /// Makes the side that holds `tab_id` the active one, unless the active side has it already.
     pub(in crate::state) fn use_side_of_tab(&mut self, tab_id: &str) {
         let holds = |tabs: &[EditorTab]| tabs.iter().any(|tab| tab.id == tab_id);
         let other = self.editor_folders.other_side.as_ref();
@@ -273,7 +267,6 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    /// Whether `command` would change something now. Menus and the palette ask this.
     pub fn can_run_side_command(&self, command: SideCommand) -> bool {
         let tabs = &self.editor_tabs;
         let index = self.active_tab_index();
@@ -285,9 +278,7 @@ impl WorkbenchState {
                     !two && index.is_some_and(|i| tabs.len() > 1 || !exists_once(&tabs[i]))
                 }
                 SideCommand::MoveTabRight => index.is_some() && !right && (two || tabs.len() > 1),
-                SideCommand::MoveTabLeft => {
-                    index.is_some() && (right || !two && tabs.len() > 1)
-                }
+                SideCommand::MoveTabLeft => index.is_some() && (right || !two && tabs.len() > 1),
                 SideCommand::MoveTabForward => index.is_some_and(|i| i + 1 < tabs.len()),
                 SideCommand::MoveTabBack => index.is_some_and(|i| i > 0),
                 SideCommand::FocusOther | SideCommand::EvenWidths | SideCommand::Join => two,
@@ -344,8 +335,6 @@ impl WorkbenchState {
         self.move_editor_tab(from, &tab_id, landing, copy, cx);
     }
 
-    /// Moves a tab, or copies it. Settings exist once and always move; the only tab of the Editor
-    /// is copied when it opens a second side.
     pub fn move_editor_tab(
         &mut self,
         from: EditorSideAt,

@@ -5,7 +5,7 @@
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
 #[derive(PartialEq, Eq)]
@@ -13,7 +13,8 @@ pub(super) struct ShellRenderSig {
     mode: WorkbenchWindowMode,
     theme: UiTheme,
     dark_preset: DarkThemePreset,
-    sidebar_collapsed: bool,
+    surface_page: SurfacePage,
+    sidebar_open: bool,
     right_pane_open: bool,
     terminal_open: bool,
     overlay: Option<ActiveOverlay>,
@@ -21,6 +22,7 @@ pub(super) struct ShellRenderSig {
     toast_count: usize,
     last_toast_id: Option<u64>,
     undo_archive_chat_id: Option<String>,
+    marked_done_count: Option<usize>,
     active_project_id: Option<String>,
     active_chat_id: Option<String>,
     is_split: bool,
@@ -31,6 +33,7 @@ pub(super) struct ShellRenderSig {
     active_editor_tab_id: Option<String>,
     editor_tabs_len: usize,
     overview_visible: bool,
+    recording: bool,
 }
 
 impl ShellRenderSig {
@@ -39,7 +42,8 @@ impl ShellRenderSig {
             mode: s.window_mode,
             theme: s.theme,
             dark_preset: s.dark_preset,
-            sidebar_collapsed: s.sidebar_collapsed,
+            surface_page: s.surface_page,
+            sidebar_open: s.sidebar_open(),
             right_pane_open: s.right_pane_open,
             terminal_open: s.terminal_open,
             overlay: s.overlay,
@@ -47,6 +51,7 @@ impl ShellRenderSig {
             toast_count: s.toasts.len(),
             last_toast_id: s.toasts.last().map(|t| t.id),
             undo_archive_chat_id: s.undo_archive.as_ref().map(|u| u.chat_id.clone()),
+            marked_done_count: s.marked_done_count(),
             active_project_id: s.active_project.as_ref().map(|p| p.id.clone()),
             active_chat_id: s.active_chat_id.clone(),
             is_split: s.split_chats.is_some(),
@@ -61,6 +66,7 @@ impl ShellRenderSig {
             active_editor_tab_id: s.active_editor_tab_id.clone(),
             editor_tabs_len: s.editor_tabs.len(),
             overview_visible: s.overview_visible(),
+            recording: s.is_recording(),
         }
     }
 }

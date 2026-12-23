@@ -11,6 +11,7 @@ mod citation_format;
 pub mod clipboard;
 pub mod composer;
 mod composer_chips;
+mod deleted_chats;
 mod dispatch;
 mod draft_ops;
 mod editor_folders;
@@ -19,12 +20,15 @@ mod editor_tabs;
 mod events;
 mod fork_rewind;
 mod layout;
+mod marked_done;
 mod models_cache;
 mod nav_history;
 mod navigation;
+mod new_thread;
 mod open_requests;
 mod overview_ops;
 mod pending_send;
+mod pinned_request;
 mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
@@ -34,6 +38,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
 
@@ -50,14 +55,14 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
-    AgentPanelPreferences, AgentRailOrdering, AgentRailOrganize, DevicePreferences, EditorSettings,
-    EditorValue, PullRequestRecord, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
+    AgentPanelPreferences, DevicePreferences, EditorSettings, EditorValue, PullRequestRecord,
+    SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
-use self::types::OverviewArtifactsState;
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
+pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
@@ -66,36 +71,28 @@ pub use changes::{
 pub use citation_format::{compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, access_mode_label,
-    access_mode_to_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, access_mode_label,
+    access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
-pub use draft_ops::{
-    eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
-    resolve_default_agent_harness, resolve_default_model_for_harness,
-};
+pub use draft_ops::*;
 pub use editor_folders::{
     EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
 };
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
-    AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
+    AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
-pub use open_requests::{OpenRequests, PermissionTarget, open_request_attention};
-pub use pending_send::{
-    MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
-};
+pub use new_thread::*;
+pub use open_requests::*;
+pub use pending_send::*;
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
-pub use threads::{ThreadResult, ThreadSummary};
+pub use threads::*;
 pub use types::*;
-pub use voice_ops::{
-    AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
-    append_voice_transcript,
-};
-pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
+pub use voice_ops::*;
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -108,7 +105,6 @@ pub struct WorkbenchState {
     pub sidebar_enrichment: SidebarEnrichment,
     pub transcript_display: TranscriptDisplayPrefs,
     pub disabled_harnesses: Vec<String>,
-    pub done_tray_height: f32,
     pub chat_pull_requests: HashMap<String, Vec<PullRequestRecord>>,
     /// Bumped whenever pull-request records or forge status change.
     pub pr_revision: u64,
@@ -158,10 +154,9 @@ pub struct WorkbenchState {
     pub agent_sidebar_width: f32,
     pub agent_right_pane_width: Option<f32>,
     pub editor_tool_rail_width: f32,
-    pub sidebar_rail_tab: SidebarRailTab,
-    pub sidebar_group_by: SidebarGroupBy,
-    pub sidebar_sort_by: SidebarSortBy,
-    pub sidebar_show_subtitle: bool,
+    pub surface_page: SurfacePage,
+    pub surface_prefs: sage_workbench_store::SurfacePreferences,
+    pub sidebar_show_branches: bool,
     pub sidebar_show_timestamps: bool,
     pub sidebar_show_badges: bool,
     pub sidebar_auto_pin: bool,
@@ -221,7 +216,6 @@ pub struct WorkbenchState {
     pub voice_dictation_insert: Option<(String, String)>,
     pub voice_started_at: Option<Instant>,
     pub(super) voice_last_partial: Option<(String, String)>,
-    pub(super) voice_flush_on_stop: bool,
     pub(super) voice_pending_stop: Option<PendingVoiceStop>,
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
     pub annotation_voice: AnnotationVoiceState,
@@ -233,6 +227,8 @@ pub struct WorkbenchState {
     /// Chats with an active fork/rewind operation in flight so double-clicks never duplicate (`P3-2`).
     pub(crate) fork_rewind_in_flight: HashSet<String>,
     pub open_requests: OpenRequests,
+    new_thread: NewThreadDraft,
+    pinned_requests: HashMap<String, pinned_request::PinnedRequest>,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
     pub(crate) harness_refresh_toast_id: Option<u64>,
     pub(crate) quota_refresh_toast_id: Option<u64>,
@@ -252,7 +248,6 @@ impl WorkbenchState {
         let provider_usage = runtime.provider_usage();
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
-        let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
@@ -260,25 +255,27 @@ impl WorkbenchState {
             editor_settings.get("editor.statusBar"),
             Some(EditorValue::Bool(false))
         );
+        let (.., sidebar_show_branches) = settings
+            .sidebar_inbox_prefs()
+            .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
         let rail_view = settings.agent_rail_view().unwrap_or_default();
-        let onboarding_completed = settings.onboarding_completed().unwrap_or(false);
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
-        let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
+            surface_prefs: settings.surface_preferences().unwrap_or_default(),
+            onboarding_completed: settings.onboarding_completed().unwrap_or(false),
             runtime,
             window_mode: layout.window_mode,
-            theme,
+            theme: appearance.theme,
             dark_preset,
             provider_usage,
             device_prefs,
             sidebar_enrichment,
             transcript_display,
-            disabled_harnesses,
-            done_tray_height,
+            disabled_harnesses: appearance.disabled_harnesses,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,
             subagent_stack: Vec::new(),
@@ -327,17 +324,8 @@ impl WorkbenchState {
             agent_sidebar_width: layout.agent_sidebar_width,
             agent_right_pane_width: None,
             editor_tool_rail_width: layout.editor_tool_rail_width,
-            sidebar_rail_tab: SidebarRailTab::Home,
-            sidebar_group_by: match rail_view.organize {
-                AgentRailOrganize::Project => SidebarGroupBy::Project,
-                AgentRailOrganize::Status => SidebarGroupBy::Status,
-                AgentRailOrganize::List => SidebarGroupBy::None,
-            },
-            sidebar_sort_by: match rail_view.ordering {
-                AgentRailOrdering::Recency => SidebarSortBy::LastUpdated,
-                AgentRailOrdering::Manual => SidebarSortBy::Manual,
-            },
-            sidebar_show_subtitle: rail_view.show_subtitle,
+            surface_page: SurfacePage::Now,
+            sidebar_show_branches,
             sidebar_show_timestamps: rail_view.show_timestamps,
             sidebar_show_badges: rail_view.show_status_badges,
             sidebar_auto_pin: rail_view.auto_pin,
@@ -388,12 +376,10 @@ impl WorkbenchState {
             requested_settings_section: None,
             requested_browser_target: None,
             settings_section_rev: 0,
-            onboarding_completed,
             voice_state: VoiceUiState::default(),
             voice_dictation_insert: None,
             voice_started_at: None,
             voice_last_partial: None,
-            voice_flush_on_stop: true,
             voice_pending_stop: None,
             voice_stop_timeout_task: None,
             annotation_voice: AnnotationVoiceState::default(),
@@ -404,6 +390,8 @@ impl WorkbenchState {
             focused_composer_handle: None,
             fork_rewind_in_flight: HashSet::new(),
             open_requests: OpenRequests::default(),
+            new_thread: NewThreadDraft::default(),
+            pinned_requests: HashMap::new(),
             harness_refresh_toast_id: None,
             quota_refresh_toast_id: None,
             root_focus_handle: None,
@@ -414,6 +402,7 @@ impl WorkbenchState {
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();
+        this.restore_unsent_work();
         this
     }
 }

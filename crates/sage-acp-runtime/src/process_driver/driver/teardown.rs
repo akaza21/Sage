@@ -9,7 +9,7 @@ use super::{DriverState, ProcessAdapterDriver};
 
 fn structured_pump_error(error: &AdapterPumpError) -> StructuredTeardown {
     match error {
-        AdapterPumpError::Intent => StructuredTeardown {
+        AdapterPumpError::Intent | AdapterPumpError::PermissionWithdrawn => StructuredTeardown {
             class: "staleIntent",
             resource: None,
             limit: None,

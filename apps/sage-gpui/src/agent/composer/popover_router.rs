@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, Context, Entity, Hsla, IntoElement, ParentElement, ScrollHandle, Styled, Window,
+    div,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
@@ -15,6 +16,7 @@ use sage_git::LocalBranchList;
 use sage_workbench_store::{DevicePreferences, PullRequestRecord};
 
 use super::branch_menu::{BranchPopoverProps, render_branch_popover};
+use super::carried_summary::CarriedEditor;
 use super::citation_popover::render_citations_popover;
 use super::context_popover::{ContextUsage, render_context_popover};
 use super::dispatch::extract_mention_query;
@@ -27,10 +29,10 @@ use super::popovers::{
 use super::project_menu::{ProjectPopoverProps, render_project_popover};
 use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
-use crate::agent::resolve_slot_chat_id;
+use crate::agent::slot_chat_key;
 use crate::popover::PopoverDismissRegistry;
 use crate::runtime::SlashCommandEntry;
-use crate::state::{ComposerContextChip, DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
 
 impl ComposerView {
@@ -38,7 +40,7 @@ impl ComposerView {
         self.active_popover == Some(ComposerPopover::Project) && self.project_anchor_hero
     }
 
-    pub(in crate::agent) fn toggle_project_popover_from_hero(
+    pub(crate) fn toggle_project_popover_from_hero(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -92,6 +94,25 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.commit_browsed_harness(chat_key, cx);
+        self.state
+            .update(cx, |s, cx| s.select_model_for_chat(chat_key, model_id, cx));
+        self.close_popover(window, cx);
+    }
+
+    pub(super) fn commit_effort_selection(
+        &mut self,
+        chat_key: &str,
+        effort: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_browsed_harness(chat_key, cx);
+        self.state
+            .update(cx, |s, cx| s.select_effort_for_chat(chat_key, effort, cx));
+        self.set_model_flyout(ModelFlyout::None, false, cx);
+    }
+
+    fn commit_browsed_harness(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         if let Some(target_hid) = self.browsing_harness_id.take() {
             let current_hid = self
                 .state
@@ -105,9 +126,6 @@ impl ComposerView {
                 self.access_change_notice = notice;
             }
         }
-        self.state
-            .update(cx, |s, cx| s.select_model_for_chat(chat_key, model_id, cx));
-        self.close_popover(window, cx);
     }
 
     pub(in crate::agent) fn toggle_popover(
@@ -128,8 +146,7 @@ impl ComposerView {
         self.confirm_full_access = false;
         self.project_anchor_hero = false;
         if target == ComposerPopover::Model {
-            let ckey = resolve_slot_chat_id(self.state.read(cx), self.slot)
-                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let ckey = slot_chat_key(self.state.read(cx), self.slot);
             self.state.update(cx, |s, cx| {
                 if let Some(hid) = s.harness_for_chat(&ckey).map(|h| h.id.clone()) {
                     if s.cached_models_for_harness(&hid).is_empty() {
@@ -198,6 +215,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub repositories: &'a ProjectRepositoryStatus,
     pub chat_prs: &'a [PullRequestRecord],
     pub chips: &'a [ComposerContextChip],
+    pub carried_editor: Option<&'a Entity<CarriedEditor>>,
 }
 
 pub(super) fn render_active_popover(
@@ -307,6 +325,9 @@ pub(super) fn render_active_popover(
             state,
             composer,
         ),
+        ComposerPopover::Carried => div()
+            .children(ctx.carried_editor.cloned())
+            .into_any_element(),
         ComposerPopover::Access => h_flex()
             .w_full()
             .justify_end()

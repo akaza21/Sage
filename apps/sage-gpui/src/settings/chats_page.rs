@@ -1,5 +1,5 @@
 //! Chats settings page: New Chat Defaults (Harness, scrollable Model up to 200, Effort),
-//! Transcript Display, Chat Titles, Notifications & Artifacts, and Agent sidebar preferences.
+//! Transcript Display, Chat Titles, Notifications & Artifacts, and thread list preferences.
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -81,22 +81,22 @@ pub(super) fn render_chats(
     let sidebar_rows: [SidebarToggleRow; 3] = [
         (
             "chats-sidebar-timestamps",
-            "Sidebar Timestamps",
-            "Show relative last-updated timestamps on Agent sidebar chat rows.",
+            "Timestamps",
+            "Show when each thread was last updated in Threads and Recents.",
             show_timestamps,
             |s| s.sidebar_show_timestamps = !s.sidebar_show_timestamps,
         ),
         (
             "chats-sidebar-badges",
-            "Sidebar Status Badges",
-            "Show running, approval, and unread status indicators on chat rows.",
+            "Status Badges",
+            "Show the status and the unread mark in Threads, Recents, and Peek. Failed, interrupted, and done always show.",
             show_badges,
             |s| s.sidebar_show_badges = !s.sidebar_show_badges,
         ),
         (
             "chats-sidebar-auto-pin",
             "Auto-Pin Active Chats",
-            "Automatically pin chats to the top of the sidebar when you send a message.",
+            "Automatically pin chats to the top of Recents when you send a message.",
             auto_pin,
             |s| s.sidebar_auto_pin = !s.sidebar_auto_pin,
         ),
@@ -129,7 +129,7 @@ pub(super) fn render_chats(
         .gap(px(24.0))
         .child(section_header(
             "Chats",
-            "New chat defaults, transcript display, automatic titles, notifications, and sidebar behavior.",
+            "New chat defaults, transcript display, automatic titles, notifications, and thread lists.",
             palette,
         ))
         .when(!harnesses.is_empty(), |el| {
@@ -159,8 +159,8 @@ pub(super) fn render_chats(
         ))
         .child(render_notifications_and_artifacts_card(view, palette, cx))
         .child(card_section(
-            "Agent Sidebar",
-            Some("Control row indicators and automatic pinning in the left chat list."),
+            "Thread Lists",
+            Some("Choose what thread rows show, and pin threads automatically."),
             sidebar_card,
             palette,
         ))

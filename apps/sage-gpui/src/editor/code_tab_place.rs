@@ -1,20 +1,33 @@
-//! Cursor and scroll place of a File tab: jumps move it, and it comes back after a
-//! folder switch or a restart.
-
 use std::time::Duration;
 
-use gpui::{Context, Entity, Window};
+use gpui::{Context, Entity, Task, Window};
 use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
 use sage_workbench_store::EditorPlace;
+
+use crate::state::{EditorSideAt, WorkbenchState};
 
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
 
+pub(super) struct PlaceMemory {
+    to_restore: Option<EditorPlace>,
+    recording: Option<Task<()>>,
+}
+
+impl PlaceMemory {
+    pub(super) fn of_tab(side: EditorSideAt, tab_id: &str, state: &WorkbenchState) -> Self {
+        Self {
+            to_restore: state.editor_place(side, tab_id),
+            recording: None,
+        }
+    }
+}
+
 impl CodeTabView {
     pub(super) fn restore_place(&mut self, cx: &mut Context<Self>) {
-        let Some(place) = self.pending_place.take() else {
+        let Some(place) = self.place.to_restore.take() else {
             return;
         };
         if self.pending_jump.is_some() || place == EditorPlace::default() {
@@ -27,13 +40,16 @@ impl CodeTabView {
     }
 
     pub(super) fn record_place_soon(&mut self, cx: &mut Context<Self>) {
-        if self.has_old_text(cx) || self.pending_place.is_some() || self.place_task.is_some() {
+        if self.has_old_text(cx)
+            || self.place.to_restore.is_some()
+            || self.place.recording.is_some()
+        {
             return;
         }
-        self.place_task = Some(cx.spawn(async move |this, cx| {
+        self.place.recording = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RECORD_DELAY).await;
             let _ = this.update(cx, |view, cx| {
-                view.place_task = None;
+                view.place.recording = None;
                 let editor = view.editor.read(cx);
                 let place = EditorPlace {
                     cursor: editor.selected_range().end,
@@ -95,21 +111,22 @@ impl CodeTabView {
         }
         let next = (line_idx + 1, col + 1);
         self.last_cursor = next;
-        cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
+        cx.emit(CodeTabEvent::CursorChanged);
         cx.notify();
     }
 
     pub(super) fn sync_cursor_position(
         &mut self,
-        editor: &Entity<EditorState>,
+        editor: Entity<EditorState>,
         cx: &mut Context<Self>,
     ) {
+        self.record_place_soon(cx);
         let pos = editor.read(cx).cursor_position();
         let next = (pos.line as usize + 1, pos.character as usize + 1);
         if next == self.last_cursor {
             return;
         }
         self.last_cursor = next;
-        cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
+        cx.emit(CodeTabEvent::CursorChanged);
     }
 }

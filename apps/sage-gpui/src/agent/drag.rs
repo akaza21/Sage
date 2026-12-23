@@ -7,7 +7,6 @@ use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCE
 use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind};
 
 use super::{AGENT_CENTER_MIN_PX, AgentView};
-use crate::state::ICON_RAIL_PX;
 
 impl AgentView {
     pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
@@ -37,7 +36,7 @@ impl AgentView {
                         .update(cx, |s, cx| s.set_agent_right_pane_width(width, cx));
                 }
             }
-            SplitterKind::EditorToolRail | SplitterKind::DoneTray => {}
+            SplitterKind::EditorToolRail | SplitterKind::EditorSides => {}
         }
         cx.notify();
     }
@@ -56,12 +55,10 @@ impl AgentView {
                 if self.state.read(cx).sidebar_collapsed {
                     return;
                 }
-                let panel_w = (local_x - ICON_RAIL_PX - SPLITTER_WIDTH_PX * 0.5)
-                    .round()
-                    .clamp(
-                        f32::from(AGENT_SIDEBAR_BOUNDS.0),
-                        f32::from(AGENT_SIDEBAR_BOUNDS.2),
-                    );
+                let panel_w = (local_x - SPLITTER_WIDTH_PX * 0.5).round().clamp(
+                    f32::from(AGENT_SIDEBAR_BOUNDS.0),
+                    f32::from(AGENT_SIDEBAR_BOUNDS.2),
+                );
                 if self
                     .drag_sidebar_width
                     .is_none_or(|prev| (prev - panel_w).abs() >= 0.5)
@@ -75,9 +72,9 @@ impl AgentView {
                 let (sidebar_total, has_split) = {
                     let s = self.state.read(cx);
                     let sb = if s.sidebar_collapsed {
-                        ICON_RAIL_PX
+                        0.0
                     } else {
-                        ICON_RAIL_PX + self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width)
+                        self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width)
                     };
                     (sb, s.split_chats.is_some() && bounds_w >= 1080.0)
                 };
@@ -102,11 +99,9 @@ impl AgentView {
                 let sidebar_total = {
                     let s = self.state.read(cx);
                     if s.sidebar_collapsed {
-                        ICON_RAIL_PX + SPLITTER_WIDTH_PX
+                        SPLITTER_WIDTH_PX
                     } else {
-                        ICON_RAIL_PX
-                            + self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width)
-                            + SPLITTER_WIDTH_PX
+                        self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width) + SPLITTER_WIDTH_PX
                     }
                 };
                 let chats_w = (bounds_w - sidebar_total - 8.0).max(1.0);
@@ -119,7 +114,7 @@ impl AgentView {
                     cx.notify();
                 }
             }
-            SplitterKind::EditorToolRail | SplitterKind::DoneTray => {}
+            SplitterKind::EditorToolRail | SplitterKind::EditorSides => {}
         }
     }
 }

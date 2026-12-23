@@ -1,3 +1,5 @@
+mod held_answers;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -8,15 +10,18 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_service::PermissionDecisionIntent;
-use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
+use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, OpenRequest};
 use sage_ui_model::RailAttention;
 
+pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
 use super::WorkbenchState;
 
 #[derive(Default)]
 pub struct OpenRequests {
-    list: Arc<[OpenRequest]>,
+    pub(super) list: Arc<[OpenRequest]>,
     answering: HashSet<String>,
+    pub(super) held: Vec<HeldAnswer>,
+    peeked_chats: Vec<String>,
     refresh_gen: u64,
 }
 
@@ -27,6 +32,29 @@ impl OpenRequests {
 
     pub fn is_answering(&self, request_id: &str) -> bool {
         self.answering.contains(request_id)
+            || self.held.iter().any(|h| h.request_id() == request_id)
+    }
+
+    pub fn waiting(&self) -> impl Iterator<Item = &OpenRequest> {
+        self.list
+            .iter()
+            .filter(|open| !self.is_answering(open.request_id.as_str()))
+    }
+
+    pub fn held(&self) -> &[HeldAnswer] {
+        &self.held
+    }
+
+    pub fn peeked_chats(&self) -> &[String] {
+        &self.peeked_chats
+    }
+
+    pub(super) fn take_held(&mut self, request_id: &str) -> Option<HeldAnswer> {
+        let index = self
+            .held
+            .iter()
+            .position(|held| held.request_id() == request_id)?;
+        Some(self.held.remove(index))
     }
 }
 
@@ -74,9 +102,28 @@ impl PermissionTarget {
             accepts_deny_reason: *accepts_deny_reason,
         })
     }
+
+    pub(super) fn intent(&self, decision: PermissionDecision) -> PermissionDecisionIntent {
+        PermissionDecisionIntent {
+            project_id: self.project_id.clone(),
+            chat_id: self.chat_id.clone(),
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            runtime_epoch: self.runtime_epoch,
+            request_id: self.request_id.clone(),
+            decision,
+        }
+    }
 }
 
 impl WorkbenchState {
+    pub fn set_peeked_chats(&mut self, chat_ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.open_requests.peeked_chats != chat_ids {
+            self.open_requests.peeked_chats = chat_ids;
+            cx.notify();
+        }
+    }
+
     pub fn settled_chat_ids(&self) -> HashSet<String> {
         let mut settled = self.done_chat_ids.clone();
         for request in self.open_requests.list.iter() {
@@ -111,6 +158,7 @@ impl WorkbenchState {
     fn set_open_requests(&mut self, list: Arc<[OpenRequest]>, cx: &mut Context<Self>) {
         if self.open_requests.list != list {
             self.open_requests.list = list;
+            self.drop_withdrawn_answers(cx);
             self.rail_revision = self.rail_revision.wrapping_add(1);
             cx.notify();
         }
@@ -127,16 +175,9 @@ impl WorkbenchState {
         if !self.open_requests.answering.insert(request_id.clone()) {
             return None;
         }
+        self.open_requests.take_held(&request_id);
         cx.notify();
-        let intent = PermissionDecisionIntent {
-            project_id: target.project_id.clone(),
-            chat_id: target.chat_id.clone(),
-            session_id: target.session_id.clone(),
-            turn_id: target.turn_id.clone(),
-            runtime_epoch: target.runtime_epoch,
-            request_id: target.request_id.clone(),
-            decision,
-        };
+        let intent = target.intent(decision);
         let runtime = self.runtime.clone();
         let project_id = target.project_id.as_str().to_owned();
         let chat_id = target.chat_id.as_str().to_owned();
@@ -150,13 +191,17 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 state.open_requests.answering.remove(&request_id);
                 if let Err(error) = result {
-                    state.push_toast(format!("Permission failed: {error}"), true);
+                    tracing::warn!(%error, "an answer was refused");
+                    state.push_toast("Your answer wasn't sent. Try again or open the chat.", true);
                 } else {
+                    let open = state.open_requests.list.iter();
+                    let open = open.filter(|open| open.request_id.as_str() != request_id);
+                    state.set_open_requests(open.cloned().collect(), cx);
                     if state.chat_pages.contains_key(&chat_id) {
                         state.reload_chat_page(&project_id, &chat_id, cx);
                     }
                     if let Some(prompt) = follow_up {
-                        state.send_after_answer(&project_id, &chat_id, prompt, cx);
+                        state.reply_to_thread(&project_id, &chat_id, prompt, cx);
                     }
                 }
                 state.refresh_open_requests(cx);
@@ -167,21 +212,111 @@ impl WorkbenchState {
         Some(answer)
     }
 
-    fn send_after_answer(
+    pub fn reply_to_thread(
         &mut self,
         project_id: &str,
         chat_id: &str,
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
         let idle = self
             .chat_pages
             .get(chat_id)
             .map(|loaded| loaded.view.cancellable_turn_id.is_none());
-        if idle == Some(true) {
-            let _ = self.dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt, false, cx);
-        } else if self.queue_prompt(chat_id, prompt, cx) && idle.is_none() {
-            self.drain_background_queued_chat(project_id, chat_id, cx);
+        let sent = match idle {
+            Some(true) => self
+                .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), plan_mode, cx)
+                .is_ok(),
+            Some(false) => self.queue_prompt_with_plan(chat_id, prompt.clone(), plan_mode, cx),
+            None => {
+                self.with_unloaded_page(
+                    project_id,
+                    chat_id,
+                    cx,
+                    move |state, project, chat, page, cx| {
+                        let sent = page.is_some_and(|page| {
+                            state.send_to_unloaded_chat(
+                                project,
+                                &chat,
+                                &page,
+                                prompt.clone(),
+                                plan_mode,
+                                cx,
+                            )
+                        });
+                        if !sent {
+                            state.keep_unsent_text(chat, prompt, cx);
+                        }
+                    },
+                );
+                return;
+            }
+        };
+        if !sent {
+            self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
         }
+    }
+
+    pub(crate) fn return_typed_text(
+        &mut self,
+        chat_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "The reply you typed is waiting in the chat's text box.",
+            false,
+        );
+        cx.notify();
+    }
+
+    fn send_to_unloaded_chat(
+        &mut self,
+        project_id: String,
+        chat_id: &str,
+        page: &AcpChatPage,
+        prompt: String,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.chat_selections.contains_key(chat_id) {
+            let selection = self.selection_from_page(page, true);
+            let Some(selection) = selection.filter(|s| s.harness_id.is_some()) else {
+                return false;
+            };
+            self.insert_chat_selection(chat_id.to_owned(), selection);
+        }
+        let latest = page.turns.as_slice().first();
+        if latest.is_none_or(|turn| turn.state.is_terminal()) && !self.is_chat_busy(chat_id) {
+            let queued = self.queued_prompt(chat_id, prompt, plan_mode, Vec::new());
+            let sent = self
+                .dispatch_queued_entry(Some(project_id), chat_id.to_owned(), &queued, cx)
+                .is_ok();
+            if let Some(snapshot) = self.pending_sends.get(chat_id).cloned().filter(|_| sent) {
+                self.last_send_errors.remove(chat_id);
+                let turn = self.build_pending_send_turn(chat_id, &queued.text, &snapshot);
+                self.insert_pending_send(chat_id.to_owned(), snapshot, turn);
+            }
+            return sent;
+        }
+        let queued = self.queue_prompt_with_plan(chat_id, prompt, plan_mode, cx);
+        self.drain_background_queued_chat(&project_id, chat_id, cx);
+        queued
+    }
+
+    pub(crate) fn keep_unsent_text(
+        &mut self,
+        chat_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "Your message could not be sent. It is waiting in the chat's text box.",
+            true,
+        );
+        cx.notify();
     }
 }

@@ -41,9 +41,7 @@ impl HarnessCatalogRestore for EmptyCatalog {
 }
 
 fn live_layout(db: &sage_db::database::Database, project_id: &str) -> ProjectLayoutRequest {
-    let snap = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     ProjectLayoutRequest {
         project_id: project_id.to_owned(),
         tabs: snap.tabs,
@@ -300,9 +298,7 @@ fn rail_excludes_delegated_children_and_exposes_parent_active_child_count() {
         panic!("expected Created");
     };
 
-    let snap = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     let proj = snap.projects.iter().find(|p| p.id == project).unwrap();
     assert!(
         proj.rail_chats.iter().all(|c| c.id != child.child_chat_id),
@@ -329,9 +325,7 @@ fn rail_excludes_delegated_children_and_exposes_parent_active_child_count() {
         },
     )
     .unwrap();
-    let snap2 = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap2 = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     let parent_row2 = snap2
         .projects
         .iter()

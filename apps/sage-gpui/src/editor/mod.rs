@@ -4,9 +4,11 @@
 //! `drag_rail_width` during splitter drags (committing once on drop) and subscribing
 //! directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates.
 
+mod code_document;
 mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
+mod code_tab_follow;
 mod code_tab_io;
 mod code_tab_place;
 mod code_tab_sync;
@@ -18,6 +20,7 @@ mod diff_tab;
 pub mod dir_tree;
 pub mod git_rules;
 pub mod image_tab;
+mod path_bar;
 mod rail;
 mod rail_activity;
 mod rail_explorer;
@@ -41,25 +44,28 @@ mod rail_search_rows;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
+mod side_actions;
+mod sides;
 mod status_bar;
 mod tab_strip;
 mod view_tabs;
 #[cfg(test)]
 mod w8_editor_tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use gpui::{Context, DragMoveEvent, Entity, Subscription, Window, div, prelude::*};
+use gpui::{Context, DragMoveEvent, Entity, FocusHandle, Subscription, Window, div, prelude::*};
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
 use sage_git::diff::GitDiffScope;
 use sage_ui_model::EditorChatPopoverMode;
 
-use crate::settings::SettingsView;
+use crate::popover::BoundsCell;
+use crate::settings::EditorSettingsTab;
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
-use crate::state::WorkbenchState;
+use crate::state::{EditorSideAt, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
@@ -72,9 +78,11 @@ use self::rail::{EditorRail, EditorRailEvent};
 use self::rail_search_model::SearchJumpTarget;
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
+pub use self::sides::RunSideCommand;
+use self::sides::{SideTab, keep_views_of_moved_tabs};
 use self::status_bar::render_status_bar;
 pub use self::status_bar::welcome_modified_files;
-use self::tab_strip::{render_close_confirm_banner, render_tab_context_menu, render_tab_strip};
+use self::tab_strip::render_tab_context_menu;
 
 const DEFAULT_EDITOR_TERMINAL_HEIGHT: f32 = 240.0;
 const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
@@ -87,17 +95,22 @@ pub struct EditorView {
     rail: Entity<EditorRail>,
     terminal_dock: Entity<TerminalDock>,
     review_popover: Entity<ReviewPopover>,
-    code_tabs: HashMap<String, (Entity<CodeTabView>, Subscription)>,
-    image_tabs: HashMap<String, Entity<ImageTabView>>,
-    diff_tabs: HashMap<String, Entity<DiffTabView>>,
-    settings_view: Option<Entity<SettingsView>>,
+    code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
+    image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
+    diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
+    settings_tab: Option<Entity<EditorSettingsTab>>,
     pub(super) confirm_close_tab: Option<String>,
-    pub(super) hovered_tab: Option<String>,
+    pub(super) hovered_tab: Option<SideTab>,
+    side_menu_open: bool,
+    side_menu_button: BoundsCell,
+    side_focus: [FocusHandle; 2],
+    keyboard_side: EditorSideAt,
+    is_side_width_dragged: bool,
+    focus_requests: u64,
     pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
-    active_line_col: (usize, usize),
     drag_rail_width: Option<f32>,
     terminal_height: f32,
     _subs: Vec<Subscription>,
@@ -125,15 +138,12 @@ impl EditorView {
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
                 let res = resource.clone();
                 let sc = *scope;
-                let pid = this
-                    .state
-                    .read(cx)
-                    .active_project
-                    .as_ref()
-                    .map(|p| p.id.clone());
+                let state = this.state.read(cx);
+                let at = state.active_editor_side();
+                let pid = state.active_project.as_ref().map(|p| p.id.clone());
                 if let Some(pid) = pid {
                     let tab_id = format!("diff:{pid}:{}:{}", res.root_id, res.relative_path);
-                    if let Some(existing) = this.diff_tabs.get(&tab_id).cloned() {
+                    if let Some(existing) = this.diff_tabs.get(&(at, tab_id.clone())).cloned() {
                         existing.update(cx, |d, cx| d.set_scope(sc, cx));
                     } else {
                         this.pending_diff_scope = Some((tab_id, sc));
@@ -151,14 +161,19 @@ impl EditorView {
             code_tabs: HashMap::new(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
-            settings_view: None,
+            settings_tab: None,
             confirm_close_tab: None,
             hovered_tab: None,
+            side_menu_open: false,
+            side_menu_button: BoundsCell::default(),
+            side_focus: [cx.focus_handle(), cx.focus_handle()],
+            keyboard_side: EditorSideAt::Left,
+            is_side_width_dragged: false,
+            focus_requests: 0,
             tab_context_menu: None,
             root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
-            active_line_col: (1, 1),
             drag_rail_width: None,
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
             _subs: vec![state_sub, rail_sub, bounds_sub],
@@ -166,8 +181,9 @@ impl EditorView {
     }
 
     pub(crate) fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab_id) = self.state.read(cx).active_editor_tab_id.clone() {
-            self.request_close_tab(tab_id, cx);
+        let state = self.state.read(cx);
+        if let Some(tab_id) = state.active_editor_tab_id.clone() {
+            self.request_close_tab(state.active_editor_side(), tab_id, cx);
         }
     }
 
@@ -205,33 +221,29 @@ impl EditorView {
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let open_ids = state.editor_tabs_with_live_views();
-        let shown_ids: HashSet<String> = state.editor_tabs.iter().map(|t| t.id.clone()).collect();
-        self.code_tabs.retain(|id, _| open_ids.contains(id));
-        let closed_image_ids: Vec<String> = self
-            .image_tabs
-            .keys()
-            .filter(|id| !open_ids.contains(*id))
-            .cloned()
-            .collect();
-        for id in closed_image_ids {
-            if let Some(view) = self.image_tabs.remove(&id) {
-                view.update(cx, |tab, cx| tab.clear_image(cx));
+        let open = state.editor_tabs_with_live_views();
+        let at = state.active_editor_side();
+        let is_open = |tab: &SideTab| open.contains(tab);
+        self.confirm_close_tab
+            .take_if(|asked| !state.editor_tabs.iter().any(|tab| tab.id == *asked));
+        self.side_menu_open &= !state.editor_tabs.is_empty() && at == self.keyboard_side;
+        self.hovered_tab.take_if(|tab| !is_open(tab));
+        keep_views_of_moved_tabs(&mut self.code_tabs, is_open, |(view, _), at| {
+            view.update(cx, |view, _| view.side = at);
+        });
+        keep_views_of_moved_tabs(&mut self.image_tabs, is_open, |_, _| {});
+        keep_views_of_moved_tabs(&mut self.diff_tabs, is_open, |_, _| {});
+        self.code_tabs.retain(|tab, _| is_open(tab));
+        self.diff_tabs.retain(|tab, _| is_open(tab));
+        self.image_tabs.retain(|tab, view| {
+            let keep = is_open(tab);
+            if !keep {
+                view.update(cx, |image, cx| image.clear_image(cx));
             }
-        }
-        self.diff_tabs.retain(|id, _| open_ids.contains(id));
-        if !open_ids.contains("settings") {
-            self.settings_view = None;
-        }
-        if let Some(hovered) = &self.hovered_tab
-            && !shown_ids.contains(hovered)
-        {
-            self.hovered_tab = None;
-        }
-        if let Some(pending) = &self.confirm_close_tab
-            && !shown_ids.contains(pending)
-        {
-            self.confirm_close_tab = None;
+            keep
+        });
+        if !open.iter().any(|(_, id)| id == "settings") {
+            self.settings_tab = None;
         }
     }
 }
@@ -241,16 +253,7 @@ impl Render for EditorView {
         if self.drag_rail_width.is_some() && !cx.has_active_drag() {
             self.finish_rail_drag(cx);
         }
-        let (
-            palette,
-            tabs,
-            active_id,
-            editor_origin,
-            popover_mode,
-            show_status,
-            sidebar_collapsed,
-            terminal_open,
-        ) = {
+        let (palette, popover_mode, show_status, sidebar_collapsed, terminal_open) = {
             let st = self.state.read(cx);
             let mode = st
                 .editor_review
@@ -260,9 +263,6 @@ impl Render for EditorView {
                 .unwrap_or(EditorChatPopoverMode::Closed);
             (
                 st.palette(),
-                st.editor_tabs.clone(),
-                st.active_editor_tab_id.clone(),
-                st.editor_origin.clone(),
                 mode,
                 st.show_editor_status_bar,
                 st.sidebar_collapsed,
@@ -270,28 +270,8 @@ impl Render for EditorView {
             )
         };
 
-        let active_tab = active_id
-            .as_deref()
-            .and_then(|id| tabs.iter().find(|t| t.id == id).cloned());
         let review_bar = render_review_bar(&self.state, palette, cx);
-        let tab_strip = render_tab_strip(
-            &tabs,
-            active_id.as_deref(),
-            self.hovered_tab.as_deref(),
-            editor_origin.as_ref(),
-            &self.state,
-            palette,
-            cx,
-        );
-        let confirm_banner = self.confirm_close_tab.clone().and_then(|pending_id| {
-            tabs.iter()
-                .find(|t| t.id == pending_id)
-                .map(|t| render_close_confirm_banner(pending_id, t.title.clone(), palette, cx))
-        });
-        let (body, mut active_meta) = self.active_tab_element(active_tab, palette, window, cx);
-        if active_meta.line_col.is_none() {
-            active_meta.line_col = Some(self.active_line_col);
-        }
+        let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
 
         let is_docked = popover_mode == EditorChatPopoverMode::Docked;
@@ -329,9 +309,7 @@ impl Render for EditorView {
                 },
             ))
             .when_some(review_bar, |this, bar| this.child(bar))
-            .child(tab_strip)
-            .when_some(confirm_banner, |this, banner| this.child(banner))
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(div().flex_1().min_h_0().w_full().child(sides))
             .when(terminal_open, |this| {
                 this.child(
                     div()
@@ -403,5 +381,6 @@ impl Render for EditorView {
                 )
             })
             .when_some(tab_ctx_menu, |this, menu| this.child(menu))
+            .children(self.render_side_menu(palette, window, cx))
     }
 }

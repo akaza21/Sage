@@ -5,7 +5,7 @@ use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
-use super::{LoadedChat, MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
+use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
 
 /// Opens a native folder picker and registers the chosen directory as a Sage project.
 pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
@@ -24,8 +24,8 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                 if let Some(folder) = paths.into_iter().next() {
                     cx.update(|cx| {
                         state.update(cx, |s, cx| {
-                            let attach_private = s
-                                .is_active_project_private()
+                            let from_surface = s.window_mode == WorkbenchWindowMode::Surface;
+                            let attach_private = (!from_surface && s.is_active_project_private())
                                 .then(|| s.active_chat_id.clone())
                                 .flatten()
                                 .filter(|cid| {
@@ -45,7 +45,9 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                                         s.active_chat_id = None;
                                         s.reload_bootstrap();
                                     }
-                                    if let Some(pid) = new_pid {
+                                    if from_surface {
+                                        s.choose_new_thread_project(new_pid.as_deref(), cx);
+                                    } else if let Some(pid) = new_pid {
                                         s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
                                     }
                                     s.push_toast(format!("Opened {}", folder.display()), false);
@@ -245,43 +247,12 @@ impl WorkbenchState {
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
-        let full = self.done_chat_ids.len() >= MAX_DONE_CHATS;
-        if done && full && !self.done_chat_ids.contains(chat_id) {
-            self.push_toast("Done list limit reached; archive old chats first.", true);
-        } else {
-            if done {
-                self.done_chat_ids.insert(chat_id.to_owned());
-            } else {
-                self.done_chat_ids.remove(chat_id);
-            }
-            if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
-                self.push_toast(format!("Persist done state failed: {err}"), true);
-            }
+        self.show_done(chat_id, done);
+        self.changed_done_by_hand(chat_id);
+        if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
+            self.push_toast(format!("Persist done state failed: {err}"), true);
         }
         cx.notify();
-    }
-
-    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut gpui::App) {
-        self.discard_pending_send(chat_id);
-        self.queued_prompts.remove(chat_id);
-        self.chat_selections.remove(chat_id);
-        self.composer_attachments.remove(chat_id);
-        for mut chip in self
-            .composer_context_chips
-            .remove(chat_id)
-            .into_iter()
-            .flatten()
-        {
-            super::composer_chips::drop_chip_thumbnails(&mut chip, cx);
-        }
-        self.restored_drafts.remove(chat_id);
-        self.composer_drafts.remove(chat_id);
-        self.composer_plan_modes.remove(chat_id);
-        self.html_thumb_cache.purge_chat(chat_id, cx);
-        self.prune_chat_from_history(chat_id);
-        if self.done_chat_ids.remove(chat_id) {
-            let _ = self.runtime.set_chat_done(chat_id, false);
-        }
     }
 
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {

@@ -7,14 +7,13 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, Global, KeyBinding, Subscription, Task, Window, actions,
-    div, prelude::*,
+    App, Context, Entity, EventEmitter, Focusable as _, Global, KeyBinding, Subscription, Task,
+    Window, actions, div, prelude::*,
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
-    TabSize,
+    Rope, TabSize,
 };
-use sage_workbench_store::EditorPlace;
 
 use crate::state::{EditorSideAt, WorkbenchState};
 
@@ -24,9 +23,9 @@ use super::code_tab_bar::{
     render_revert_confirm_banner, sync_editor_settings_and_line,
 };
 use super::code_tab_find::render_floating_find;
+use super::code_tab_place::PlaceMemory;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
-use super::tab_strip::open_tab_for_project;
 
 const CODE_EDITOR_KEY_CONTEXT: &str = "CodeEditor";
 
@@ -36,7 +35,7 @@ actions!(
 );
 
 pub(super) enum CodeTabEvent {
-    CursorChanged(usize, usize),
+    CursorChanged,
     Focused,
 }
 
@@ -92,6 +91,7 @@ pub(super) struct CodeTabView {
     pub(super) find_open: bool,
     pub(super) goto_open: bool,
     pub(super) find_matches: Vec<Range<usize>>,
+    pub(super) matched_text: Rope,
     pub(super) active_match_idx: usize,
     pub(super) language: &'static str,
     pub(super) last_cursor: (usize, usize),
@@ -99,8 +99,7 @@ pub(super) struct CodeTabView {
     pub(super) editor_font_size: f32,
     pub(super) shown_load: u64,
     pub(super) pending_jump: Option<SearchJumpTarget>,
-    pub(super) pending_place: Option<EditorPlace>,
-    pub(super) place_task: Option<Task<()>>,
+    pub(super) place: PlaceMemory,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
     pub(super) focus_editor_pending: bool,
@@ -182,10 +181,7 @@ impl CodeTabView {
         let changed_sub = cx.observe(&document, |_, _, cx| cx.notify());
         let focus = editor.read(cx).focus_handle(cx);
         let focus_sub = cx.on_focus_in(&focus, window, |_, _, cx| cx.emit(CodeTabEvent::Focused));
-        let cursor_sub = cx.observe(&editor, |this, editor, cx| {
-            this.sync_cursor_position(&editor, cx);
-            this.record_place_soon(cx);
-        });
+        let cursor_sub = cx.observe(&editor, Self::sync_cursor_position);
         let find_sub =
             cx.subscribe_in(
                 &find_input,
@@ -224,7 +220,7 @@ impl CodeTabView {
             }
         });
 
-        let pending_place = state.read(cx).editor_place(side, &tab_id);
+        let place = PlaceMemory::of_tab(side, &tab_id, state.read(cx));
         Self {
             state,
             side,
@@ -239,6 +235,7 @@ impl CodeTabView {
             find_open: false,
             goto_open: false,
             find_matches: Vec::new(),
+            matched_text: Rope::new(),
             active_match_idx: 0,
             language,
             last_cursor: (1, 1),
@@ -246,8 +243,7 @@ impl CodeTabView {
             editor_font_size: font_size,
             shown_load: 0,
             pending_jump: None,
-            pending_place,
-            place_task: None,
+            place,
             focus_find_pending: false,
             focus_goto_pending: false,
             focus_editor_pending: false,
@@ -282,12 +278,6 @@ impl CodeTabView {
     pub(super) fn focus_editor(&mut self, cx: &mut Context<Self>) {
         self.focus_editor_pending = true;
         cx.notify();
-    }
-
-    pub(super) fn open_diff(&mut self, cx: &mut Context<Self>) {
-        let document = self.document.read(cx);
-        let (project_id, resource) = (document.project_id.clone(), document.resource.clone());
-        open_tab_for_project(&self.state, project_id, resource, true, cx);
     }
 
     fn on_find_in_file(&mut self, _: &FindInFile, _: &mut Window, cx: &mut Context<Self>) {
@@ -331,9 +321,7 @@ impl Render for CodeTabView {
             let document = self.document.read(cx);
             !document.loading && document.load_error.is_none()
         };
-        if ready
-            && let Some(target) = self.pending_jump.take()
-        {
+        if ready && let Some(target) = self.pending_jump.take() {
             self.apply_jump_to_match(target, window, cx);
         }
         if self.focus_find_pending {

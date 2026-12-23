@@ -27,6 +27,7 @@ pub(in crate::sdk) struct ToolStartInput {
     pub(in crate::sdk) name: String,
     pub(in crate::sdk) input: serde_json::Value,
     pub(in crate::sdk) display_title: Option<String>,
+    pub(in crate::sdk) asked_again: bool,
 }
 
 impl SdkTranslator {
@@ -42,6 +43,7 @@ impl SdkTranslator {
             name,
             input,
             display_title,
+            asked_again,
         } = start;
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
@@ -78,7 +80,12 @@ impl SdkTranslator {
             .filter(|s| !s.is_empty())
             .and_then(|s| sanitized_content_output(s).ok())
             .and_then(|s| SafeText::new("toolOutput", s).ok());
+        let row = match self.tools.get(&id) {
+            Some(tracked) => tracked.row.clone(),
+            None => turn_scoped_key(&id, self.turn_scope.as_deref().filter(|_| asked_again))?,
+        };
         let mut tracked = TrackedTool {
+            row: row.clone(),
             state: ToolState::InProgress,
             category: spec.category,
             label,
@@ -99,6 +106,7 @@ impl SdkTranslator {
         if !spec.diffs.is_empty()
             && let Some(summary) = self.diffs.open_tool_diffs(
                 &id,
+                &row,
                 &spec.diffs,
                 resources,
                 &|k| identity.item_id(k),
@@ -366,6 +374,16 @@ impl SdkTranslator {
         });
         Ok(())
     }
+}
+
+pub(in crate::sdk) fn conversation_missing(sdk: &serde_json::Value) -> bool {
+    sdk["type"] == "result"
+        && sdk["errors"].as_array().is_some_and(|errors| {
+            errors
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|error| error.starts_with("No conversation found with session ID"))
+        })
 }
 
 pub(in crate::sdk) fn auth_refusal_detail(message: &str) -> Option<RefusalDetail> {

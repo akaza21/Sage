@@ -62,14 +62,27 @@ impl CodeTabView {
 
     pub(super) fn recompute_matches(&mut self, cx: &mut Context<Self>) {
         let query = self.find_input.read(cx).value();
-        let content = self.editor.read(cx).value();
-        self.find_matches = find_all_matches(content.as_ref(), query.as_ref());
+        self.matched_text = self.editor.read(cx).text().clone();
+        self.find_matches = find_all_matches(&self.matched_text.to_string(), query.as_ref());
         if self.find_matches.is_empty() || self.active_match_idx >= self.find_matches.len() {
             self.active_match_idx = 0;
         }
+        self.mark_matches(cx);
+    }
+
+    fn mark_matches(&self, cx: &mut Context<Self>) {
         let palette = self.state.read(cx).palette();
         let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
         self.match_decorations.set(decs, cx);
+    }
+
+    fn refresh_outdated_matches(&mut self, cx: &mut Context<Self>) -> bool {
+        let outdated = *self.editor.read(cx).text() != self.matched_text;
+        if outdated {
+            self.recompute_matches(cx);
+            cx.notify();
+        }
+        outdated
     }
 
     pub(super) fn step_match(
@@ -78,6 +91,7 @@ impl CodeTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_outdated_matches(cx);
         if self.find_matches.is_empty() {
             return;
         }
@@ -92,13 +106,14 @@ impl CodeTabView {
         let pos = byte_offset_to_position(&content, target_start);
         self.editor
             .update(cx, |ed, cx| ed.set_cursor_position(pos, window, cx));
-        let palette = self.state.read(cx).palette();
-        let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
-        self.match_decorations.set(decs, cx);
+        self.mark_matches(cx);
         cx.notify();
     }
 
     pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refresh_outdated_matches(cx) {
+            return;
+        }
         let Some(range) = self.find_matches.get(self.active_match_idx).cloned() else {
             return;
         };
@@ -108,16 +123,21 @@ impl CodeTabView {
             && content.is_char_boundary(range.start)
             && content.is_char_boundary(range.end)
         {
+            let replaced_to = range.start + replacement.len();
             content.replace_range(range, &replacement);
             self.editor
                 .update(cx, |ed, cx| ed.replace_all(content, window, cx));
             self.recompute_matches(cx);
+            let mut matches = self.find_matches.iter();
+            let next = matches.position(|found| found.start >= replaced_to);
+            self.active_match_idx = next.unwrap_or(0);
+            self.mark_matches(cx);
             cx.notify();
         }
     }
 
     pub(super) fn replace_all_matches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find_matches.is_empty() {
+        if self.refresh_outdated_matches(cx) || self.find_matches.is_empty() {
             return;
         }
         let replacement = self.replace_input.read(cx).value().to_string();
@@ -261,6 +281,7 @@ pub(super) fn render_floating_find(
                     .child(find_input_box(&view.replace_input, false, false, palette))
                     .child(
                         Button::new(("code-replace-one", eid))
+                            .debug_selector(|| "code-replace-one".into())
                             .xsmall()
                             .secondary()
                             .disabled(!has_matches)
@@ -269,6 +290,7 @@ pub(super) fn render_floating_find(
                     )
                     .child(
                         Button::new(("code-replace-all", eid))
+                            .debug_selector(|| "code-replace-all".into())
                             .xsmall()
                             .ghost()
                             .disabled(!has_matches)

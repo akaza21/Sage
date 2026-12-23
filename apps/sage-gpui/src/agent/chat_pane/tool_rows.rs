@@ -8,12 +8,13 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
-use sage_domain::resource::ResourceRef;
+use sage_acp_store::ToolPresentation;
 
 use super::display_prefs::{ToolRowEnv, is_tool_live, toggle_disclosure};
 use super::shimmer::render_shimmer_text;
-use super::tool_detail::{format_file_tool_display, render_io_chevron, render_tool_io_drawer};
+use super::tool_detail::{render_io_chevron, render_tool_io_drawer};
 use super::tool_extra::{extract_resources, render_extra_resources};
+use super::tool_wording::{file_tool_line, tool_state_word};
 use crate::theme::SagePalette;
 
 /// Resolves the canonical `(header_label, drawer_input)` pair for an Execute row so non-MCP
@@ -81,14 +82,42 @@ pub(super) fn shimmer_glow(palette: &SagePalette) -> Hsla {
     }
 }
 
-fn render_file_tool_row(
+/// The word that says a row's tool call waits, failed or did not run.
+pub(super) fn render_state_word(env: &ToolRowEnv<'_>) -> Option<impl IntoElement + use<>> {
+    let color = match env.tool_state {
+        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
+        Some(ToolState::WaitingForApproval) => env.palette.warning,
+        _ => env.palette.text_dim,
+    };
+    tool_state_word(env.tool_state).map(|word| {
+        div()
+            .flex_shrink_0()
+            .text_size(px(10.5))
+            .text_color(color)
+            .child(word)
+    })
+}
+
+pub(super) fn render_file_tool_row(
     id: String,
-    icon: AssetIcon,
-    icon_color: Hsla,
-    display: &str,
-    all_res: &[ResourceRef],
+    presentation: &ToolPresentation,
+    resources: &[SafeResourceLocation],
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
+    let display =
+        file_tool_line(presentation, env.tool_state, env.input_summary).unwrap_or_default();
+    let icon = match presentation {
+        ToolPresentation::Read { .. } | ToolPresentation::List { .. } => AssetIcon::Eye,
+        ToolPresentation::ImageView { .. } => AssetIcon::Images,
+        _ => AssetIcon::FileDiff,
+    };
+    let icon_color = match env.tool_state {
+        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
+        Some(ToolState::Completed) if icon == AssetIcon::FileDiff => env.palette.success,
+        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
+        _ => env.palette.text_muted,
+    };
+    let all_res = extract_resources(resources);
     let first_res = all_res.first().cloned();
     let extras = all_res.get(1..).unwrap_or(&[]);
     let live = is_tool_live(env.tool_state);
@@ -143,21 +172,15 @@ fn render_file_tool_row(
                 .text_size(px(12.0))
                 .text_color(base_color)
                 .child(render_shimmer_text(
-                    display,
+                    &display,
                     live,
                     env.shimmer_phase,
                     base_color,
                     shimmer_glow(env.palette),
                 )),
         )
-        .when(failed, |r| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(env.palette.danger.opacity(0.75))
-                    .child("failed"),
-            )
+        .when(env.tool_state != Some(ToolState::WaitingForApproval), |r| {
+            r.children(render_state_word(env))
         })
         .when(!extras.is_empty(), |r| {
             r.child(
@@ -190,84 +213,6 @@ fn render_file_tool_row(
             ))
         })
         .into_any_element()
-}
-
-pub(super) fn render_read_row(
-    id: String,
-    label: &str,
-    resources: &[SafeResourceLocation],
-    env: &ToolRowEnv<'_>,
-) -> AnyElement {
-    let all_res = extract_resources(resources);
-    let live = is_tool_live(env.tool_state);
-    let display = format_file_tool_display(
-        label,
-        if live { "Reading" } else { "Read" },
-        resources,
-        env.input_summary,
-    );
-    let icon_color = match env.tool_state {
-        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
-        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
-        _ => env.palette.text_muted,
-    };
-    render_file_tool_row(id, AssetIcon::Eye, icon_color, &display, &all_res, env)
-}
-
-pub(super) fn render_edit_row(
-    id: String,
-    verbs: (&'static str, &'static str),
-    label: &str,
-    resources: &[SafeResourceLocation],
-    env: &ToolRowEnv<'_>,
-) -> AnyElement {
-    let (verb, live_verb) = verbs;
-    let all_res = extract_resources(resources);
-    let live = is_tool_live(env.tool_state);
-    let display = format_file_tool_display(
-        label,
-        if live { live_verb } else { verb },
-        resources,
-        env.input_summary,
-    );
-    let icon_color = match env.tool_state {
-        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
-        Some(ToolState::Completed) => env.palette.success,
-        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
-        _ => env.palette.text_muted,
-    };
-    render_file_tool_row(id, AssetIcon::FileDiff, icon_color, &display, &all_res, env)
-}
-
-pub(super) fn render_image_view_row(
-    id: String,
-    label: &str,
-    resources: &[SafeResourceLocation],
-    env: &ToolRowEnv<'_>,
-) -> AnyElement {
-    let all_res = extract_resources(resources);
-    let live = is_tool_live(env.tool_state);
-    let fallback_label = if label.trim().is_empty() {
-        if live {
-            "Viewing image"
-        } else {
-            "Viewed image"
-        }
-    } else {
-        label
-    };
-    let display = format_file_tool_display(
-        fallback_label,
-        if live { "Viewing" } else { "Viewed" },
-        resources,
-        env.input_summary,
-    );
-    let icon_color = match env.tool_state {
-        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
-        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
-        _ => env.palette.text_muted,
-    };
-    render_file_tool_row(id, AssetIcon::Images, icon_color, &display, &all_res, env)
 }
 
 pub(super) fn render_search_row(
@@ -362,15 +307,7 @@ pub(super) fn render_search_row(
                     shimmer_glow(palette),
                 )),
         )
-        .when(failed, |r| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(palette.danger.opacity(0.75))
-                    .child("failed"),
-            )
-        })
+        .children(render_state_word(env))
         .when_some(match_count, |r, n| {
             r.child(
                 div()

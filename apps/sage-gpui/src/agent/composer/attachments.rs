@@ -278,7 +278,10 @@ pub(super) fn render_chips_row(
     let mut wrap = v_flex().gap(px(6.0)).px(px(14.0)).pt(px(10.0));
     let mut row = h_flex().flex_wrap().gap(px(6.0));
     let mut expanded_lists = Vec::new();
-    for chip in chips.iter().filter(|c| c.citation.is_none()) {
+    for chip in chips
+        .iter()
+        .filter(|c| c.citation.is_none() && !c.is_carried())
+    {
         let st = state.clone();
         let key = chat_key.to_owned();
         let cid = chip.id.clone();

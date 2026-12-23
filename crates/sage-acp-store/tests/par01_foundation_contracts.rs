@@ -764,8 +764,8 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         non_fork_mut.is_err(),
         "P3-1/v41: non-fork session external_session_id must remain immutable"
     );
-    assert!(sage_acp_store::chat_exists(&db, chat_id.as_str()));
-    assert!(!sage_acp_store::chat_exists(&db, "chat-does-not-exist"));
+    assert!(sage_acp_store::chat_exists(&db, chat_id.as_str()).unwrap());
+    assert!(!sage_acp_store::chat_exists(&db, "chat-does-not-exist").unwrap());
 
     let turn2_id = SageTurnId::parse("turn-par01-2").unwrap();
     let mut conn = db.write_connection().unwrap();

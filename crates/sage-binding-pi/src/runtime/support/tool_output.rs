@@ -1,4 +1,4 @@
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{AdapterBatch, AdapterEvent, AdapterRuntimeError, ResourceMapper};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{SafeResourceLocation, ToolExecution, UnavailableResourceReason},
@@ -93,6 +93,18 @@ impl PiRuntime {
             Some(ToolState::InProgress),
             payload,
         )
+    }
+
+    pub(in crate::runtime) fn follow_delivered_answers(
+        &mut self,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        let next = self.advance_questions()?;
+        let Some(tool) = self.bridge.as_mut().and_then(|b| b.started_tool.take()) else {
+            return Ok(next);
+        };
+        let (mut events, egress) = next.map(AdapterBatch::into_parts).unwrap_or_default();
+        events.insert(0, self.tool_updated(tool, None)?);
+        AdapterBatch::new(events, egress).map(Some)
     }
 
     pub(super) fn tool_updated(

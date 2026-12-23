@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use sage_acp_core::sanitize_device_name;
 use sage_workbench_store::{
-    DeviceEntry, DeviceKind, PersistedBrowserTab, SettingsStore, SidebarEnrichment,
+    DeviceEntry, DeviceKind, PersistedBrowserTab, SettingsStore, SidebarEnrichment, UnsentWorkRow,
 };
 use uuid::Uuid;
 
@@ -138,14 +138,6 @@ fn device_name_sanitization_and_store_persistence_contract() {
             false,
         )
     );
-    assert!(SidebarEnrichment::is_non_default_inbox_view(
-        updated_prefs.0,
-        updated_prefs.1,
-        updated_prefs.2,
-    ));
-    store
-        .set_done_tray_height(212.0)
-        .expect("persist done tray height");
     store
         .set_chat_done("chat-done-1", true)
         .expect("persist done chat");
@@ -158,7 +150,6 @@ fn device_name_sanitization_and_store_persistence_contract() {
         reopened.sidebar_inbox_prefs().expect("reload inbox prefs"),
         updated_prefs
     );
-    assert!((reopened.done_tray_height().expect("reload tray height") - 212.0).abs() < 0.5);
     assert!(
         reopened
             .done_chat_ids()
@@ -492,5 +483,41 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
     );
     assert!(reopened.list_downloads().unwrap().is_empty());
 
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsent_work_keeps_typed_text_when_attachments_fill_the_space() {
+    let (dir, db_path) = temp_store_path("unsent");
+    let store = SettingsStore::open(&db_path).expect("open settings");
+    let row = |part: &str, body: Option<String>| UnsentWorkRow {
+        chat_id: "chat".to_owned(),
+        part: part.to_owned(),
+        body,
+    };
+    let attachment = || Some("a".repeat(40 * 1024 * 1024));
+    let too_large = store
+        .save_unsent_work([
+            row("extras-1", attachment()),
+            row("extras-2", attachment()),
+            row("text", Some("half a thought".to_owned())),
+            row("queued", Some("later".to_owned())),
+        ])
+        .expect("save");
+    assert_eq!(too_large, [("chat".to_owned(), "extras-2".to_owned())]);
+    store
+        .save_unsent_work([row("queued", None)])
+        .expect("remove");
+    drop(store);
+
+    let reopened = SettingsStore::open(&db_path).expect("reopen settings");
+    let kept: Vec<_> = reopened
+        .unsent_work()
+        .expect("read")
+        .into_iter()
+        .map(|row| row.part)
+        .collect();
+    assert_eq!(kept, ["extras-1", "text"]);
+    drop(reopened);
     let _ = fs::remove_dir_all(dir);
 }

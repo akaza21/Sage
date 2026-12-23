@@ -1,5 +1,3 @@
-//! Keeps a File view in step with the text it shares with the view on the other side.
-
 use std::ops::Range;
 
 use gpui::{Action, Context, Focusable as _, Window};
@@ -9,7 +7,6 @@ use super::code_tab::CodeTabView;
 use super::code_tab_bar::compute_gutter_decorations;
 
 impl CodeTabView {
-    /// True until this view shows the text its document read last.
     pub(super) fn has_old_text(&self, cx: &Context<Self>) -> bool {
         let document = self.document.read(cx);
         document.loading || document.loads != self.shown_load
@@ -28,6 +25,9 @@ impl CodeTabView {
             .update(cx, |editor, cx| editor.set_value(text, window, cx));
         self.apply_gutter_decorations(cx);
         self.restore_place(cx);
+        if self.find_open {
+            self.recompute_matches(cx);
+        }
     }
 
     pub(super) fn follow_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -88,7 +88,6 @@ impl CodeTabView {
         self.run_in_last_edited_view(redo, window, cx);
     }
 
-    /// The view that was edited last holds the steps as the person made them.
     fn run_in_last_edited_view(
         &mut self,
         action: &dyn Action,
@@ -115,7 +114,6 @@ impl CodeTabView {
     }
 }
 
-/// The part of `old` that differs from `new`, and what stands there in `new`.
 fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
     let pairs = old.char_indices().zip(new.chars());
     let start = pairs

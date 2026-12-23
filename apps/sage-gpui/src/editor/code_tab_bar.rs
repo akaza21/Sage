@@ -16,11 +16,7 @@ use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
 
-pub(super) fn render_code_body(
-    view: &CodeTabView,
-    palette: SagePalette,
-    cx: &App,
-) -> AnyElement {
+pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &App) -> AnyElement {
     let document = view.document.read(cx);
     if let Some(err) = &document.load_error {
         div()

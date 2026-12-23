@@ -71,8 +71,7 @@ impl CodeDocument {
             || self.load_task.is_some()
             || self.conflict_message.is_some()
             || self.load_error.is_some();
-        !blocked
-            && self.text == self.saved_content
+        !blocked && self.text == self.saved_content
     }
 
     fn apply_disk_sync_outcome(

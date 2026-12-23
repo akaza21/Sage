@@ -199,12 +199,8 @@ impl CodeDocument {
             }
             Ok(saved) => {
                 let saved_text = saved.document.buffer.content;
-                                let still_dirty = resolve_post_save_dirty(
-                    &saved_text,
-                    &self.text,
-                    saved_edit_seq,
-                    self.edit_seq,
-                );
+                let still_dirty =
+                    resolve_post_save_dirty(&saved_text, &self.text, saved_edit_seq, self.edit_seq);
                 self.saved_content = saved_text;
                 self.doc_base = Some(saved.document.base);
                 self.doc_line_ending = saved.document.line_ending;
