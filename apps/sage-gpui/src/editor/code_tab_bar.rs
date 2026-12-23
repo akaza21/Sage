@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
@@ -13,9 +13,14 @@ use crate::theme::SagePalette;
 
 use super::code_options::CodeOptions;
 use super::code_tab::CodeTabView;
+use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
 use super::relative_numbers::{hidden_numbers, relative_numbers};
 
-pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &App) -> AnyElement {
+pub(super) fn render_code_body(
+    view: &CodeTabView,
+    palette: SagePalette,
+    cx: &Context<CodeTabView>,
+) -> AnyElement {
     let document = view.document.read(cx);
     if let Some(err) = &document.load_error {
         div()
@@ -52,6 +57,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &Ap
             .w_full()
             .overflow_hidden()
             .bg(palette.card)
+            .pr(px(LANE_WIDTH_PX))
             .font_family(options.font_family.clone())
             .text_size(px(options.font_size))
             .line_height(options.line_height)
@@ -70,6 +76,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &Ap
             .when(options.relative_numbers, |body| {
                 body.child(relative_numbers(&view.editor, options.folding))
             })
+            .child(marks_lane(palette, cx))
             .into_any_element()
     }
 }

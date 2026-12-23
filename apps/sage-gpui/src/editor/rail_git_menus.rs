@@ -1,6 +1,6 @@
 //! More Actions of a repository: pull, fetch, push, stage, discard, and the recent commits.
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -100,59 +100,31 @@ pub(super) fn render_more_drawer(
             }
         }
     } else {
-        let rid_pull = rid.clone();
-        panel = panel.child(
-            Button::new("scm-m-pull")
-                .xsmall()
-                .ghost()
-                .w_full()
-                .disabled(!can_remote || root.upstream.is_none())
-                .label("Pull (Fast-Forward)")
-                .on_click(first_click(cx.listener(move |this, _, _, cx| {
-                    this.git.pull_root(&this.state, rid_pull.clone(), cx);
-                }))),
+        let root_id = rid.clone();
+        let can_pull = can_remote && root.upstream.is_some();
+        let pull = menu_button(
+            "scm-m-pull",
+            "Pull (Fast-Forward)",
+            can_pull,
+            cx,
+            move |rail, _, cx| rail.git.pull_root(&rail.state, root_id.clone(), cx),
         );
-        for (r_idx, remote) in remotes.into_iter().enumerate() {
-            let (r_f, rem_f) = (rid.clone(), remote.clone());
-            let (r_p, rem_p) = (rid.clone(), remote.clone());
-            panel = panel.child(
-                h_flex()
-                    .gap_1()
-                    .child(
-                        Button::new(SharedString::from(format!("scm-fetch-{r_idx}")))
-                            .xsmall()
-                            .ghost()
-                            .flex_1()
-                            .disabled(!can_remote)
-                            .label(format!("Fetch {remote}"))
-                            .on_click(first_click(cx.listener(move |this, _, _, cx| {
-                                this.git.remote_transport(
-                                    &this.state,
-                                    r_f.clone(),
-                                    rem_f.clone(),
-                                    Transport::Fetch,
-                                    cx,
-                                );
-                            }))),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("scm-push-{r_idx}")))
-                            .xsmall()
-                            .ghost()
-                            .flex_1()
-                            .disabled(!can_remote || !has_branch)
-                            .label(format!("Push {remote}"))
-                            .on_click(first_click(cx.listener(move |this, _, _, cx| {
-                                this.git.remote_transport(
-                                    &this.state,
-                                    r_p.clone(),
-                                    rem_p.clone(),
-                                    Transport::Push,
-                                    cx,
-                                );
-                            }))),
-                    ),
-            );
+        panel = panel.child(pull);
+        for (index, remote) in remotes.into_iter().enumerate() {
+            let transport = |id: &str, label: &str, can_run, transport: Transport| {
+                let (root_id, remote) = (rid.clone(), remote.clone());
+                let (id, label) = (format!("{id}-{index}"), format!("{label} {remote}"));
+                let button = menu_button(id, label, can_run, cx, move |rail, _, cx| {
+                    let (root_id, remote) = (root_id.clone(), remote.clone());
+                    rail.git
+                        .remote_transport(&rail.state, root_id, remote, transport, cx);
+                });
+                div().flex_1().min_w_0().child(button)
+            };
+            let can_push = can_remote && has_branch;
+            let fetch = transport("scm-fetch", "Fetch", can_remote, Transport::Fetch);
+            let push = transport("scm-push", "Push", can_push, Transport::Push);
+            panel = panel.child(h_flex().gap_1().child(fetch).child(push));
         }
         let parts = partition_root_changes(&root.changes);
         for (label, files, action) in [
@@ -170,119 +142,91 @@ pub(super) fn render_more_drawer(
             let resources: Vec<ResourceRef> =
                 files.iter().map(|change| change.resource.clone()).collect();
             let root_id = rid.clone();
-            panel = panel.child(
-                Button::new(label)
-                    .xsmall()
-                    .ghost()
-                    .w_full()
-                    .disabled(git.busy || resources.is_empty())
-                    .label(label)
-                    .on_click(first_click(cx.listener(move |rail, _, _, cx| {
-                        rail.git.more_menu_root = None;
-                        let (root_id, resources) = (root_id.clone(), resources.clone());
-                        rail.git
-                            .change_files(&rail.state, root_id, resources, action, cx);
-                    }))),
-            );
+            let can_run = !git.busy && !resources.is_empty();
+            let change = menu_button(label, label, can_run, cx, move |rail, _, cx| {
+                rail.git.more_menu_root = None;
+                let (root_id, resources) = (root_id.clone(), resources.clone());
+                rail.git
+                    .change_files(&rail.state, root_id, resources, action, cx);
+            });
+            panel = panel.child(change);
         }
         if has_safe_discard {
-            let rid_da = rid.clone();
-            panel = panel.child(
-                Button::new("scm-m-discall")
-                    .xsmall()
-                    .ghost()
-                    .w_full()
-                    .disabled(git.busy)
-                    .label("Discard All Changes…")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.more_menu_root = None;
-                        this.git.ask(rid_da.clone(), Question::DiscardAll, cx);
-                    })),
-            );
+            let root_id = rid.clone();
+            let label = "Discard All Changes…";
+            let discard = menu_button("scm-m-discall", label, !git.busy, cx, move |rail, _, cx| {
+                rail.git.more_menu_root = None;
+                rail.git.ask(root_id.clone(), Question::DiscardAll, cx);
+            });
+            panel = panel.child(discard);
         }
         let can_stash = !git.busy && !root.changes.is_empty() && !has_conflicts(root);
-        let stash_root = rid.clone();
-        let latest = git.stashes(&rid).first().map(|stash| stash.oid.clone());
-        let pop_root = rid.clone();
-        panel = panel
-            .child(
-                Button::new("scm-m-stash")
-                    .debug_selector(|| "scm-menu-stash".to_owned())
-                    .xsmall()
-                    .ghost()
-                    .w_full()
-                    .disabled(!can_stash)
-                    .label("Stash Changes…")
-                    .on_click(cx.listener(move |rail, _, window, cx| {
-                        rail.git.more_menu_root = None;
-                        rail.git.ask_to_stash(stash_root.clone(), window, cx);
-                    })),
-            )
-            .child(
-                Button::new("scm-m-pop")
-                    .xsmall()
-                    .ghost()
-                    .w_full()
-                    .disabled(git.busy || latest.is_none())
-                    .label("Pop Latest Stash")
-                    .on_click(first_click(cx.listener(move |rail, _, _, cx| {
-                        rail.git.more_menu_root = None;
-                        if let Some(oid) = latest.clone() {
-                            let root_id = pop_root.clone();
-                            rail.git.restore_stash(&rail.state, root_id, oid, false, cx);
-                        }
-                    }))),
-            );
-        let sync = push_remote(root).filter(|_| can_remote);
-        let sync_root = rid.clone();
-        panel = panel.child(
-            Button::new("scm-m-sync")
-                .xsmall()
-                .ghost()
-                .w_full()
-                .disabled(sync.is_none())
-                .label("Sync")
-                .on_click(first_click(cx.listener(move |rail, _, _, cx| {
-                    if let Some(remote) = sync.clone() {
-                        let root_id = sync_root.clone();
-                        rail.git.remote_transport(
-                            &rail.state,
-                            root_id,
-                            remote,
-                            Transport::Sync,
-                            cx,
-                        );
-                    }
-                }))),
+        let root_id = rid.clone();
+        let stash = menu_button(
+            "scm-menu-stash",
+            "Stash Changes…",
+            can_stash,
+            cx,
+            move |rail, window, cx| {
+                rail.git.more_menu_root = None;
+                rail.git.ask_to_stash(root_id.clone(), window, cx);
+            },
         );
+        let latest = git.stashes(&rid).first().map(|stash| stash.oid.clone());
+        let can_pop = !git.busy && latest.is_some();
+        let root_id = rid.clone();
+        let pop = menu_button(
+            "scm-m-pop",
+            "Pop Latest Stash",
+            can_pop,
+            cx,
+            move |rail, _, cx| {
+                rail.git.more_menu_root = None;
+                if let Some(oid) = latest.clone() {
+                    rail.git
+                        .restore_stash(&rail.state, root_id.clone(), oid, false, cx);
+                }
+            },
+        );
+        let remote = push_remote(root).filter(|_| can_remote);
+        let root_id = rid.clone();
+        let sync = menu_button(
+            "scm-m-sync",
+            "Sync",
+            remote.is_some(),
+            cx,
+            move |rail, _, cx| {
+                if let Some(remote) = remote.clone() {
+                    let root_id = root_id.clone();
+                    rail.git
+                        .remote_transport(&rail.state, root_id, remote, Transport::Sync, cx);
+                }
+            },
+        );
+        panel = panel.child(stash).child(pop).child(sync);
         if let Some(last) = root.recent_commits.first() {
             let (root_id, sha) = (rid.clone(), last.sha.clone());
-            panel = panel.child(
-                Button::new("scm-m-undo")
-                    .debug_selector(|| "scm-undo-commit".to_owned())
-                    .xsmall()
-                    .ghost()
-                    .w_full()
-                    .disabled(git.busy || !can_change_last_commit(root))
-                    .label("Undo Last Commit")
-                    .on_click(first_click(cx.listener(move |rail, _, _, cx| {
-                        let (root_id, sha) = (root_id.clone(), sha.clone());
-                        rail.git.undo_last_commit(&rail.state, root_id, sha, cx);
-                    }))),
+            let can_undo = !git.busy && can_change_last_commit(root);
+            let label = "Undo Last Commit";
+            let undo = menu_button(
+                "scm-undo-commit",
+                label,
+                can_undo,
+                cx,
+                move |rail, _, cx| {
+                    let (root_id, sha) = (root_id.clone(), sha.clone());
+                    rail.git.undo_last_commit(&rail.state, root_id, sha, cx);
+                },
             );
+            panel = panel.child(undo);
         }
-        let rid_rc = rid.clone();
-        panel = panel.child(
-            Button::new("scm-m-commits")
-                .xsmall()
-                .ghost()
-                .w_full()
-                .label(format!("Recent Commits ({})", root.recent_commits.len()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.git.recent_commits_root = Some(rid_rc.clone());
-                    cx.notify();
-                })),
-        );
+        let root_id = rid.clone();
+        let label = format!("Recent Commits ({})", root.recent_commits.len());
+        let commits = menu_button("scm-m-commits", label, true, cx, move |rail, _, cx| {
+            rail.git.recent_commits_root = Some(root_id.clone());
+            cx.notify();
+        });
+        panel = panel.child(commits);
     }
     let dismiss_ent = cx.entity();
     render_anchored_popover(
@@ -301,4 +245,26 @@ pub(super) fn render_more_drawer(
         },
         cx,
     )
+}
+
+fn menu_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    can_run: bool,
+    cx: &Context<EditorRail>,
+    run: impl Fn(&mut EditorRail, &mut Window, &mut Context<EditorRail>) + 'static,
+) -> AnyElement {
+    let id = id.into();
+    let selector = id.to_string();
+    Button::new(id)
+        .debug_selector(move || selector)
+        .xsmall()
+        .ghost()
+        .w_full()
+        .disabled(!can_run)
+        .label(label)
+        .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+            run(rail, window, cx);
+        })))
+        .into_any_element()
 }

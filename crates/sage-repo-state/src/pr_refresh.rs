@@ -281,10 +281,12 @@ fn apply(
                                 }
                             }
                             state.branch_keys = admitted;
+                            state.branch_error = None;
                             state.branch_due = Some(now + Duration::from_secs(120));
                         }
                         graphql::BranchFetch::Failed => {
                             state.branch_due = Some(now + backoff(1));
+                            state.branch_error = Some("GitHub gave no answer".into());
                         }
                         graphql::BranchFetch::Omitted => {}
                     }
@@ -305,6 +307,7 @@ fn apply(
                 }
                 if branch_matches {
                     state.branch_due = Some(now + retry_after(&error, 1, now_ms));
+                    state.branch_error = Some(message);
                 }
             }
         }

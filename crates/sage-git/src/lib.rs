@@ -10,6 +10,7 @@ pub mod budget;
 pub mod change_stamp;
 pub mod checkout;
 mod cli;
+pub mod clone;
 pub mod command_log;
 pub mod commit;
 pub mod commit_graph;

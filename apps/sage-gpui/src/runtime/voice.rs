@@ -195,7 +195,7 @@ impl VoiceManager {
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let paths = self.paths();
         if !paths.is_ready_fast(ort) {
-            return Err("Download offline voice models in Settings -> Voice first.".into());
+            return Err("Download offline voice models in Settings, Voice first.".into());
         }
         preflight_microphone_permission(query_microphone_permission(), || {
             request_microphone_permission(None)
@@ -415,6 +415,7 @@ impl super::BackendRuntime {
     }
 
     pub fn shutdown_background_workers(&self) {
+        self.cancel_clones();
         self.cancel_voice_download();
         self.inner.voice.stop_dictation(false);
         let _ = self.inner.acp.shutdown_blocking();

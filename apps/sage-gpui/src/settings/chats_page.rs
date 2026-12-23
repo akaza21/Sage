@@ -63,13 +63,12 @@ pub(super) fn render_chats(
     let mono = cx.theme().mono_font_family.clone();
     let titles_on = view.title_prefs.enabled;
     let title_hid = resolve_title_harness_id(view, &harnesses, selected_harness_id.as_deref());
-    let title_models: Vec<ModelOption> = if title_hid.as_deref() == selected_harness_id.as_deref()
-        && !view.harness_models.is_empty()
-    {
-        view.harness_models.clone()
-    } else {
-        cached_title_models
-    };
+    let title_models: Vec<ModelOption> =
+        if title_hid == view.harness_models_for && !view.harness_models.is_empty() {
+            view.harness_models.clone()
+        } else {
+            cached_title_models
+        };
 
     type SidebarToggleRow = (
         &'static str,
@@ -175,7 +174,15 @@ fn resolve_title_harness_id(
     view.title_model_harness_id
         .clone()
         .filter(|id| harnesses.iter().any(|h| h.id == *id))
-        .or_else(|| selected_harness_id.map(str::to_owned))
+        .or_else(|| {
+            resolve_displayed_default_harness_id(
+                harnesses,
+                &view.ui_appearance.disabled_harnesses,
+                view.configured_default_harness_id.as_deref(),
+                selected_harness_id,
+            )
+            .map(str::to_owned)
+        })
         .or_else(|| harnesses.first().map(|h| h.id.clone()))
 }
 

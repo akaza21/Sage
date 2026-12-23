@@ -64,12 +64,11 @@ pub(super) fn admits_unbuffered_snapshot(
     base: &DocumentVersion,
     disk: Option<&DiskDocument>,
 ) -> bool {
+    let was_opened_at_base =
+        || opened_at(workspace, resource).is_some_and(|opened| opened == base.fingerprint);
     match disk {
-        Some(disk) => disk.version.fingerprint == base.fingerprint,
-        None => {
-            base.fingerprint != ABSENT_FINGERPRINT
-                && opened_at(workspace, resource).is_some_and(|opened| opened == base.fingerprint)
-        }
+        Some(disk) if disk.version.fingerprint == base.fingerprint => true,
+        _ => base.fingerprint != ABSENT_FINGERPRINT && was_opened_at_base(),
     }
 }
 

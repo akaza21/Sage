@@ -2,7 +2,7 @@ use gpui::{AnyElement, App, Context, Entity, Window};
 use sage_domain::resource::ResourceRef;
 
 use crate::editor::{
-    CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
+    CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
 use crate::file_actions::{MenuTarget, copy_full_path, system_file_rows};
 use crate::shell::keys_of;
@@ -19,7 +19,7 @@ const MENU_ID: &str = "editor-file-ctx";
 const MENU_WIDTH: f32 = 260.0;
 
 #[derive(Clone, Copy)]
-enum ClosedTabs {
+pub(super) enum ClosedTabs {
     Others,
     ToTheRight,
     Saved,
@@ -146,6 +146,26 @@ impl EditorView {
                     .update(cx, |dock, cx| dock.open_in_folder(folder, cx));
             },
         ));
+        let explorer = &self.rail.read(cx).explorer;
+        let mut comparing = Vec::new();
+        if !is_dir {
+            comparing.push(in_rail(
+                "file-ctx-select-for-compare",
+                "Select for Compare",
+                |rail, file, _| rail.explorer.file_to_compare = Some(file.clone()),
+            ));
+            if explorer
+                .file_to_compare
+                .as_ref()
+                .is_some_and(|other| other != resource)
+            {
+                comparing.push(in_rail(
+                    "file-ctx-compare",
+                    "Compare with Selected",
+                    EditorRail::compare_with_selected,
+                ));
+            }
+        }
         let using = if is_dir {
             Vec::new()
         } else {
@@ -172,18 +192,24 @@ impl EditorView {
         if !is_dir {
             moving.push(
                 in_rail("file-ctx-cut", "Cut", |rail, _, cx| {
-                    rail.explorer.cut_selected(cx)
+                    rail.explorer.hold_selected(false, cx);
                 })
                 .keys(keys_of(&CutFile, cx)),
             );
+            moving.push(
+                in_rail("file-ctx-copy", "Copy", |rail, _, cx| {
+                    rail.explorer.hold_selected(true, cx);
+                })
+                .keys(keys_of(&CopyFile, cx)),
+            );
         }
-        let has_cut_file = self.rail.read(cx).explorer.cut_file.is_some();
+        let holds_file = explorer.held_file.is_some();
         moving.push(
             in_rail("file-ctx-paste", "Paste", |rail, _, cx| {
                 rail.explorer.paste(&rail.state, cx);
             })
             .keys(keys_of(&PasteFile, cx))
-            .only_if(has_cut_file),
+            .only_if(holds_file),
         );
         if !is_dir {
             editing.push(
@@ -208,6 +234,7 @@ impl EditorView {
         Some(vec![
             opening,
             in_system,
+            comparing,
             using,
             moving,
             copy_rows(state, &project_id, resource, keys_of(&CopyFilePath, cx)),
@@ -306,7 +333,7 @@ impl EditorView {
         Some(groups)
     }
 
-    fn close_tabs_like(
+    pub(super) fn close_tabs_like(
         &mut self,
         which: ClosedTabs,
         at: EditorSideAt,

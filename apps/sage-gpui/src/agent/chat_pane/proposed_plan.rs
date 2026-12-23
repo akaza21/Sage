@@ -1,9 +1,8 @@
-use gpui::{AnyElement, Entity, InteractiveElement as _, IntoElement as _, SharedString};
-use gpui_component::Sizable as _;
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui::{AnyElement, Entity, IntoElement as _, StatefulInteractiveElement as _};
 use sage_acp_protocol::lifecycle::TurnState;
 
 use super::plan_card::{SwitchModeRowProps, proposed_plan, render_switch_mode_row};
+use super::request_frame::answer_button;
 use super::turn_items::TurnRenderCtx;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -25,11 +24,7 @@ pub(super) fn render_proposed_plan(
         let id = format!("implement-plan-{slot_tag}-{}", item.id.as_str());
         let (state, chat_id) = (state.clone(), chat_id.to_owned());
         let (turn_id, plan) = (turn.id.as_str().to_owned(), plan.to_owned());
-        Button::new(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .small()
-            .primary()
-            .label("Implement plan")
+        answer_button(id, "Implement plan", "", true, palette)
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {
                     s.implement_plan(chat_id.clone(), &turn_id, &plan, cx);

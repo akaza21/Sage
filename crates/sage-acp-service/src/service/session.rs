@@ -35,6 +35,30 @@ struct DurableSession {
 }
 
 impl AcpService {
+    fn admit_session_model(
+        &self,
+        admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
+        project_root: &crate::service::registry::BindingProjectRoot,
+        command: &StartSessionCommand,
+    ) -> Result<(), CodexSessionError> {
+        let model = command.model_id.as_ref();
+        if !admitted
+            .has_model_discovery()
+            .map_err(CodexSessionError::Binding)?
+        {
+            let offered = model.is_none_or(|model| admitted.accepts_launch_model(model.as_str()));
+            return offered.then_some(()).ok_or(CodexSessionError::ModelGone);
+        }
+        self.codex_discovery.validate_session_model(
+            project_root
+                .codex_project_root()
+                .map_err(|_| CodexSessionError::Intent)?,
+            &command.binding_id,
+            admitted.identity().binding_digest,
+            model,
+        )
+    }
+
     pub async fn start_session(
         &self,
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,
@@ -48,27 +72,7 @@ impl AcpService {
         project_root
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
-        let model_discovery = admitted
-            .has_model_discovery()
-            .map_err(CodexSessionError::Binding)?;
-        if model_discovery {
-            self.codex_discovery
-                .validate_session_model(
-                    project_root
-                        .codex_project_root()
-                        .map_err(|_| CodexSessionError::Intent)?,
-                    &command.binding_id,
-                    identity.binding_digest,
-                    command.model_id.as_ref(),
-                )
-                .map_err(|_| CodexSessionError::Intent)?;
-        } else if command
-            .model_id
-            .as_ref()
-            .is_some_and(|model| !admitted.accepts_launch_model(model.as_str()))
-        {
-            return Err(CodexSessionError::Intent);
-        }
+        self.admit_session_model(&admitted, project_root, &command)?;
         command.binding_digest = identity.binding_digest_hex.to_owned();
         command.harness_version = (!identity.harness_version.is_empty())
             .then(|| SafeText::new("harnessVersion", identity.harness_version))

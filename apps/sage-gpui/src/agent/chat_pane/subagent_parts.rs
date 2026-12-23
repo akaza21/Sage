@@ -1,16 +1,14 @@
-//! Compact reusable subagent UI helpers (R2 overlapped mark stack, F1 spawn approval card,
-//! and R3 Sage-run header bar) shared by `subagent_row.rs` and `subagent_view.rs`.
+//! Compact reusable subagent UI helpers (R2 overlapped mark stack and F1 spawn approval card)
+//! shared by `subagent_row.rs` and `subagent_view.rs`.
 
 use gpui::{
     AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use sage_ui_model::{HarnessMark, SubagentOrigin};
 
-use super::render_subagent_status_chip;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::outlined_button;
@@ -176,71 +174,6 @@ pub(super) fn wrap_spawn_approval_card(
                     hover,
                     move |cx| st3.update(cx, |s, cx| s.decline_delegated_spawn(&p3, &c3, cx)),
                 )),
-        )
-        .into_any_element()
-}
-
-/// R3: header bar for a Sage-run subagent transcript tab with "Open as chat" action.
-pub(in super::super) fn render_sagerun_header_bar(
-    view: &SubagentTranscriptView,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let tip = view.identity.tooltip_for_state(view.ui_state);
-    let model = view.identity.model_display_name.clone();
-
-    h_flex()
-        .id(SharedString::from(format!(
-            "subagent-sagerun-hdr-{}",
-            view.child_thread_id
-        )))
-        .flex_shrink_0()
-        .h(px(36.0))
-        .px(px(12.0))
-        .gap(px(8.0))
-        .items_center()
-        .border_b_1()
-        .border_color(palette.hairline)
-        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-        .child(harness_mark(&view.identity.mark, 14.0, palette))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(view.role_label.clone()),
-        )
-        .when_some(model, |bar, m| {
-            bar.child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(150.0))
-                    .truncate()
-                    .h(px(18.0))
-                    .px(px(6.0))
-                    .rounded(px(5.0))
-                    .bg(palette.fill_soft)
-                    .flex()
-                    .items_center()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_muted)
-                    .child(m),
-            )
-        })
-        .child(render_subagent_status_chip(
-            format!("sub-hdr-chip-{}", view.child_thread_id),
-            view.ui_state,
-            view.state_reason.as_deref(),
-            view.stalled,
-            None,
-            palette,
-        ))
-        .children(
-            open_as_chat_button(view, state, palette)
-                .map(|button| button.h(px(24.0)).px(px(8.0)).text_size(px(11.5))),
         )
         .into_any_element()
 }

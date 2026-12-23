@@ -1,5 +1,7 @@
 //! Questions about a repository, asked under its Commit button or its row.
 
+use std::path::PathBuf;
+
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -40,6 +42,7 @@ pub(super) enum Question {
     DropStash(Stash),
     CreateWorktree,
     DeleteWorktree(ProjectWorktree),
+    DeleteEmptyFolder(PathBuf),
     Sync { remote: String },
 }
 
@@ -53,6 +56,7 @@ impl Question {
                 | Self::DropStash(_)
                 | Self::CreateWorktree
                 | Self::DeleteWorktree(_)
+                | Self::DeleteEmptyFolder(_)
         )
     }
 
@@ -115,6 +119,10 @@ impl Question {
                 "Delete the folder of “{}”? Files that Git ignores in it, such as builds or .env, are deleted too. The branch stays.",
                 shown.name()
             ),
+            Self::DeleteEmptyFolder(folder) => format!(
+                "The worktree is deleted, but another program still uses its empty folder {}. Close that program, then delete the folder.",
+                folder.display()
+            ),
             Self::Sync { remote } => {
                 let branch = root.branch.as_deref().unwrap_or_default();
                 format!("This pulls and pushes commits from and to “{remote}/{branch}”.")
@@ -144,6 +152,7 @@ impl Question {
             Self::DropStash(stash) => git.drop_stash(state, root_id, stash.oid, cx),
             Self::CreateWorktree => git.create_worktree(state, root_id, cx),
             Self::DeleteWorktree(shown) => rail.delete_worktree(root_id, shown, true, cx),
+            Self::DeleteEmptyFolder(folder) => rail.delete_empty_folder(root_id, folder, cx),
             Self::Sync { remote } => {
                 git.run_transport(state, root_id, remote, Transport::Sync, cx);
             }
@@ -166,6 +175,7 @@ impl Question {
             Self::DropStash(_) => "Drop".into(),
             Self::CreateWorktree => "Create Worktree".into(),
             Self::DeleteWorktree(_) => "Delete Worktree".into(),
+            Self::DeleteEmptyFolder(_) => "Delete Folder".into(),
             Self::Sync { .. } => "Sync".into(),
         }
     }

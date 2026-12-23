@@ -3,7 +3,6 @@
 
 use gpui::{Context, Keystroke, Window};
 use sage_acp_core::NativeControl;
-use sage_domain::project::WorkspaceEntry;
 
 use super::dispatch::{
     extract_mention_at_cursor, resolve_composer_slash_commands, slash_scroll_child_index,
@@ -237,9 +236,9 @@ impl ComposerView {
                     .unwrap_or("");
                 let picked = filtered_mention_files(q, &self.mention_files)
                     .get(self.inline_selected_idx)
-                    .map(|e| e.resource.relative_path.clone());
-                if let Some(rel) = picked {
-                    self.insert_mention_at_cursor(&rel, win, cx);
+                    .map(ToString::to_string);
+                if let Some(path) = picked {
+                    self.insert_mention_at_cursor(&path, win, cx);
                 } else {
                     self.send_or_queue(false, win, cx);
                 }
@@ -364,11 +363,11 @@ impl ComposerView {
     pub(super) fn finish_mention_walk(
         &mut self,
         req_pid: &str,
-        entries: Option<Vec<WorkspaceEntry>>,
+        paths: Option<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
         if self.mention_project_id.as_deref() == Some(req_pid) {
-            if let Some(files) = entries {
+            if let Some(files) = paths {
                 self.mention_files = files;
             }
             self.mention_walked_project_id = Some(req_pid.to_owned());

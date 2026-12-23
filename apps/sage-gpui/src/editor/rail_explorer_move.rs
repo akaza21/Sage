@@ -1,11 +1,13 @@
 use gpui::{AppContext as _, Context, DragMoveEvent, Entity};
+use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 
-use crate::state::WorkbenchState;
+use crate::file_actions::full_path;
+use crate::state::{Comparison, WorkbenchState};
 use crate::ui::toast;
 
 use super::rail::{EditorRail, EditorRailEvent, MovedFile, project_and_runtime};
-use super::rail_explorer::{ExplorerState, FolderLanding};
+use super::rail_explorer::{ExplorerState, FolderLanding, HeldFile};
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::tab_drag::EditorDrag;
 
@@ -21,6 +23,18 @@ pub(super) fn folder_of(file: &ResourceRef) -> ResourceRef {
 }
 
 impl EditorRail {
+    pub(super) fn compare_with_selected(&mut self, file: &ResourceRef, cx: &mut Context<Self>) {
+        if let Some((project_id, _)) = project_and_runtime(&self.state, cx)
+            && let Some(original) = &self.explorer.file_to_compare
+            && let Some(original) = full_path(&self.state, &project_id, original, cx)
+        {
+            let compared = Some(Comparison::File(original));
+            self.state.update(cx, |state, cx| {
+                state.open_changes_tab(project_id, file.clone(), compared, cx);
+            });
+        }
+    }
+
     pub(super) fn file_moved(
         &mut self,
         project_id: &str,
@@ -99,18 +113,40 @@ impl ExplorerState {
         }
     }
 
-    pub(super) fn cut_selected(&mut self, cx: &mut Context<EditorRail>) {
+    pub(super) fn hold_selected(&mut self, is_copy: bool, cx: &mut Context<EditorRail>) {
         let selected = self.selected_resource.clone();
-        self.cut_file = selected.filter(|selected| !self.tree.is_dir(selected));
+        let file = selected.filter(|selected| !self.tree.is_dir(selected));
+        self.held_file = file.map(|file| HeldFile { file, is_copy });
         cx.notify();
     }
 
     pub(super) fn paste(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<EditorRail>) {
         if let Some(folder) = self.resolve_create_parent(state, cx)
-            && let Some(file) = self.cut_file.take()
+            && let Some(held) = &self.held_file
         {
-            self.move_file(state, file, folder, cx);
+            let file = held.file.clone();
+            if held.is_copy {
+                self.copy_file(state, file, folder, cx);
+            } else {
+                self.held_file = None;
+                self.move_file(state, file, folder, cx);
+            }
         }
+    }
+
+    fn copy_file(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        file: ResourceRef,
+        folder: ResourceRef,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        let (project, from) = (project_id.clone(), file.clone());
+        let copying = move || runtime.copy_workspace_file(&project, &from, &folder);
+        self.place_file("copy", project_id, file, copying, |_, _, _, _, _| {}, cx);
     }
 
     fn move_file(
@@ -135,31 +171,40 @@ impl ExplorerState {
         if refuse_if_dirty(state, &project_id, &file, "moving it", cx) {
             return;
         }
+        let (project, from) = (project_id.clone(), file.clone());
+        let moving = move || runtime.move_workspace_file(&project, &from, &folder);
+        self.place_file("move", project_id, file, moving, EditorRail::file_moved, cx);
+    }
+
+    fn place_file(
+        &mut self,
+        verb: &'static str,
+        project_id: String,
+        file: ResourceRef,
+        place: impl FnOnce() -> AppResult<ResourceRef> + Send + 'static,
+        placed: fn(&mut EditorRail, &str, &ResourceRef, &ResourceRef, &mut Context<EditorRail>),
+        cx: &mut Context<EditorRail>,
+    ) {
+        if self.crud_busy {
+            return;
+        }
         self.crud_busy = true;
         self.crud_task = Some(cx.spawn(async move |rail, cx| {
-            let (moving, from, project) = (runtime, file.clone(), project_id.clone());
-            let moved = cx
-                .background_spawn(
-                    async move { moving.move_workspace_file(&project, &from, &folder) },
-                )
-                .await;
+            let result = cx.background_spawn(async move { place() }).await;
             let _ = rail.update(cx, |rail, cx| {
                 rail.explorer.crud_busy = false;
                 rail.explorer.crud_task = None;
-                match moved {
+                match result {
                     Ok(target) => {
-                        rail.file_moved(&project_id, &file, &target, cx);
+                        placed(rail, &project_id, &file, &target, cx);
                         if rail.explorer.tree.project_id() == Some(project_id.as_str()) {
                             rail.explorer.reveal(&rail.state, &target, cx);
                             rail.explorer.selected_resource = Some(target);
                         }
                     }
                     Err(error) => {
-                        let message = format!(
-                            "Could not move {}: {}",
-                            file.relative_path,
-                            error.public_message()
-                        );
+                        let (path, error) = (&file.relative_path, error.public_message());
+                        let message = format!("Could not {verb} {path}: {error}");
                         toast(&rail.state, message, true, cx);
                     }
                 }
