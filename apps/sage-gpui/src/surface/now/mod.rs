@@ -139,6 +139,10 @@ impl NowPage {
         }
         let before = std::mem::replace(&mut self.sig, sig);
         let Some(sig) = &self.sig else {
+            self.picked = None;
+            if let Some(card) = self.front_card().cloned() {
+                card.update(cx, |card, _| card.hovered = false);
+            }
             return;
         };
         let uncovered = before.as_ref().is_none_or(|before| before.covered) && !sig.covered;
@@ -150,7 +154,7 @@ impl NowPage {
             }
             let threads: Vec<_> = recent_threads(s)
                 .into_iter()
-                .map(|(project, chat)| (project.id.clone(), chat.id.clone()))
+                .map(|(project, chat)| (project.to_owned(), chat.id.clone()))
                 .collect();
             let threads = threads.iter();
             s.ensure_thread_list(cx);

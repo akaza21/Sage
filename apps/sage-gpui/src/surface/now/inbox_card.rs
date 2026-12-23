@@ -58,7 +58,7 @@ pub(super) struct InboxCard {
     handled: bool,
     pub(super) shows_numbers: bool,
     sending: Option<Task<()>>,
-    hovered: bool,
+    pub(super) hovered: bool,
     _input_subs: Vec<Subscription>,
 }
 
