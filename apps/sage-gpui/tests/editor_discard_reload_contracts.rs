@@ -27,8 +27,11 @@ use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, SideCommand, WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::default_editor_settings;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -454,6 +457,52 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
 }
 
 #[gpui::test]
+fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
+    git(&repo, &["checkout", "-qb", "other"]);
+    fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    git(&repo, &["commit", "-qam", "theirs"]);
+    git(&repo, &["checkout", "-q", "-"]);
+    fs::write(repo.join("a.txt"), "ours\n").unwrap();
+    git(&repo, &["stash", "-q"]);
+    git(&repo, &["merge", "-q", "--ff-only", "other"]);
+    let popped = std::process::Command::new("git")
+        .args(["stash", "pop"])
+        .current_dir(&repo)
+        .output();
+    assert!(!popped.unwrap().status.success());
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let is_conflicted = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let mut changes = s.repositories.roots.iter().flat_map(|root| &root.changes);
+            changes.any(|change| change.index_status == "conflicted")
+        })
+    };
+
+    let row = &*format!("scm-conflicts-{root_id}:a.txt").leak();
+    wait_until(&mut vcx, "the conflict", |vcx| {
+        vcx.debug_bounds(row).is_some()
+    });
+    let over = vcx.debug_bounds(row).unwrap().center();
+    vcx.simulate_mouse_move(over, None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, format!("{row}-resolved").leak());
+    wait_until(&mut vcx, "the question about the marks", |vcx| {
+        vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    assert!(is_conflicted(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the file is resolved", |vcx| !is_conflicted(vcx));
+    assert!(
+        fs::read_to_string(repo.join("a.txt"))
+            .unwrap()
+            .contains("<<<")
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     cx: &mut TestAppContext,
 ) {
@@ -707,8 +756,12 @@ fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut T
 #[gpui::test]
 fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
-        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
+        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n"), ("b.txt", "b\n")]);
     let vcx = &mut vcx;
+    let beside = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "b.txt".into(),
+    };
     state.update(vcx, |s, cx| {
         s.open_file_tab(
             ResourceRef {
@@ -742,6 +795,59 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     vcx.simulate_keystrokes("right enter");
     settle(vcx);
     assert_eq!(read_active_editor_text(vcx), "one\n", "Edit, Undo");
+
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save All");
+    wait_until(vcx, "all files are saved", |_| on_disk() == "one\n");
+    let open_tabs = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let ids = s.editor_tabs.iter().map(|tab| tab.id.clone());
+            ids.collect::<Vec<_>>()
+        })
+    };
+    let before = open_tabs(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Close All Tabs");
+    assert!(open_tabs(vcx).is_empty());
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert_eq!(read_active_editor_text(vcx), "one\n");
+    vcx.simulate_keystrokes("alt-z");
+    let wraps = state.read_with(vcx, |s, _| s.editor_settings["editor.wordWrap"].clone());
+    assert_ne!(wraps, default_editor_settings()["editor.wordWrap"]);
+
+    focus_code_editor(vcx);
+    vcx.simulate_input("three ");
+    let is_unsaved = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| s.editor_tabs.iter().any(EditorTab::is_unsaved))
+    };
+    click(vcx, "editor-menu-view");
+    click(vcx, "editor-menu-Editor Layout");
+    click(vcx, "editor-menu-Split Editor");
+    state.update(vcx, |s, cx| {
+        s.open_file_tab(beside, cx);
+        s.select_editor_tab(before[0].clone(), cx);
+    });
+    settle(vcx);
+    vcx.simulate_keystrokes(CLOSE_TAB);
+    settle(vcx);
+    assert!(!is_unsaved(vcx));
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert!(is_unsaved(vcx), "still unsaved on the other side");
+    for _ in 0..2 {
+        click(vcx, "editor-menu-file");
+        click(vcx, "editor-menu-Close All Tabs");
+    }
+    click(vcx, "editor-close-discard");
+    wait_until(vcx, "closed without saving", |vcx| {
+        open_tabs(vcx).is_empty()
+    });
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert!(!is_unsaved(vcx));
 
     for (width, first) in [(1280.0, "editor-menu-view"), (720.0, "editor-menu-all")] {
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
@@ -1368,7 +1474,7 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
         settle(vcx);
     };
     let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
-    run(&mut vcx, "file: save");
+    run(&mut vcx, "revert file");
     assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::CommandPalette));
     vcx.simulate_keystrokes("escape");
 
@@ -1455,6 +1561,30 @@ fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
             .collect();
         assert_eq!(found, expected, "{path}");
     }
+}
+
+#[gpui::test]
+fn a_click_in_the_marks_lane_scrolls_to_the_change_there(cx: &mut TestAppContext) {
+    let text: String = (1..=600).map(|n| format!("line {n}\n")).collect();
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "marks-lane", &[("alpha.txt", &text)]);
+    fs::write(repo.join("alpha.txt"), text.replace("line 450\n", "new\n")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let alpha = ResourceRef {
+        root_id,
+        relative_path: "alpha.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    wait_until(&mut vcx, "the change is known", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-dirty").is_some()
+    });
+    assert!(vcx.debug_bounds("change-mark-0").is_none());
+    let lane = vcx.debug_bounds("marks-lane").unwrap();
+    let mark = gpui::point(lane.center().x, lane.top() + lane.size.height * 0.75);
+    vcx.simulate_click(mark, Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-mark-0").is_some());
+    let _ = fs::remove_dir_all(base);
 }
 
 #[gpui::test]

@@ -375,6 +375,18 @@ fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext)
             .collect(),
         active: Some(active),
     };
+    let mut other_side = side(&[web.file("long.txt")], 0);
+    let commit = serde_json::json!("0123456789012345678901234567890123456789");
+    let pull_request = serde_json::json!({
+        "number": 7,
+        "base": "refs/remotes/origin/main",
+        "head": "refs/heads/web",
+    });
+    for committed in [commit, pull_request] {
+        let resource = web.file("one.txt");
+        let tab = serde_json::json!({"kind": "diff", "resource": resource, "commit": committed});
+        other_side.tabs.push(serde_json::from_value(tab).unwrap());
+    }
     let saved = SavedEditorTabs {
         active_side: side(
             &[
@@ -384,7 +396,7 @@ fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext)
             ],
             2,
         ),
-        other_side: Some(side(&[web.file("long.txt")], 0)),
+        other_side: Some(other_side),
         right_is_active: true,
     };
     rt.settings()

@@ -22,18 +22,22 @@ pub(super) fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&st
     }
 }
 
-pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
-    proposed_plan(item).is_some()
-        || matches!(
-            &item.content,
-            sage_acp_store::ItemContent::ToolCall {
-                presentation: sage_acp_store::ToolPresentation::SwitchMode {
-                    plan_markdown: Some(md),
+pub(crate) fn plan_markdown(item: &sage_acp_store::ItemProjection) -> Option<&str> {
+    match &item.content {
+        sage_acp_store::ItemContent::ToolCall {
+            presentation:
+                sage_acp_store::ToolPresentation::SwitchMode {
+                    plan_markdown: Some(plan),
                     ..
                 },
-                ..
-            } if !md.as_str().trim().is_empty()
-        )
+            ..
+        } => Some(plan.as_str().trim()).filter(|plan| !plan.is_empty()),
+        _ => proposed_plan(item),
+    }
+}
+
+pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
+    plan_markdown(item).is_some()
 }
 
 /// Returns true for Claude internal scratch plan file edits (`"Drafted plan"` / `"Updated plan"` /

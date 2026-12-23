@@ -1,6 +1,6 @@
 //! The pull request of the open branch in the side bar. Sage only reads it.
 
-use gpui::{AnyElement, Div, Hsla, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Div, Entity, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
@@ -14,9 +14,14 @@ use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
 use super::rail_git_agent_marks::agent_look;
+use super::rail_pull_request_files::PullRequestFiles;
 use super::rail_rows::{notice_text, side_bar_title};
 
-pub(super) fn render_pull_request_view(state: &WorkbenchState, palette: SagePalette) -> AnyElement {
+pub(super) fn render_pull_request_view(
+    state: &WorkbenchState,
+    files: &Entity<PullRequestFiles>,
+    palette: SagePalette,
+) -> AnyElement {
     let service = state.runtime.repo_state();
     let project = state.active_project.as_ref().map(|project| &*project.id);
     let found = project.map_or_else(Vec::new, |id| service.branch_pull_requests(id));
@@ -40,13 +45,17 @@ pub(super) fn render_pull_request_view(state: &WorkbenchState, palette: SagePale
     let button = |id: &'static str, icon, label| {
         ghost_icon_button(id, icon, label).debug_selector(move || id.to_owned())
     };
-    let refresh = state.runtime.clone();
+    let (refresh, compared) = (state.runtime.clone(), files.clone());
     let buttons = h_flex()
         .gap(px(4.0))
         .when(project.is_some(), |buttons| {
             buttons.child(
-                button("pull-request-refresh", AssetIcon::RefreshCw, "Refresh")
-                    .on_click(move |_, _, _| refresh.repo_state().refresh_branch_pull_requests()),
+                button("pull-request-refresh", AssetIcon::RefreshCw, "Refresh").on_click(
+                    move |_, _, cx| {
+                        refresh.repo_state().refresh_branch_pull_requests();
+                        compared.update(cx, |files, cx| files.read_files(cx));
+                    },
+                ),
             )
         })
         .children(shown.map(|record| {
@@ -62,14 +71,17 @@ pub(super) fn render_pull_request_view(state: &WorkbenchState, palette: SagePale
         .id("pull-request-view")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .overflow_hidden()
         .child(side_bar_title("Pull Request").child(buttons))
         .children(shown.map(|record| render_details(record, state, palette)))
         .children(notice.map(|text| notice_text(text, palette.text_muted)))
+        .when(shown.is_some(), |view| {
+            view.child(div().flex_1().min_h_0().child(files.clone()))
+        })
         .into_any_element()
 }
 
-fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
+pub(super) fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
     let is_open = |it: &&PullRequestRecord| {
         matches!(it.state, PullRequestState::Open | PullRequestState::Draft)
     };

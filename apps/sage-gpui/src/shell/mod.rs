@@ -377,6 +377,7 @@ impl Render for WorkbenchView {
             .when(shows_editor_file, |root| {
                 root.on_action(cx.listener(Self::on_save_file))
             })
+            .on_action(cx.listener(Self::on_editor_command))
             .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
                 this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))

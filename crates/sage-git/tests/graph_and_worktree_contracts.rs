@@ -2,11 +2,13 @@
 
 use std::{fs, process::Command};
 
+use sage_core::win32_path::simplified;
 use sage_domain::resource::ResourceRef;
 use sage_git::{
+    branch_diff::files_since_base,
     commit_graph::{commit_files, commit_graph},
     diff::{GitDiffScope, whole_file_diff},
-    worktrees::{add_worktree, list_worktrees, remove_worktree},
+    worktrees::{RemovedWorktree, add_worktree, list_worktrees, remove_worktree},
 };
 use sage_test_support::{
     factories::{fixture_git_stdout as git_stdout, init_fixture_git_repo, run_fixture_git as git},
@@ -169,9 +171,9 @@ fn worktrees_name_their_branch_and_state() {
     let base = TestTempDir::new("sage-git-worktrees");
     let repository = committed_repository("sage-git-worktrees-main");
     let root = repository.path().to_path_buf();
-    let agent = base.path().join("agent größe 日本");
+    let agent = simplified(&base.path().join("agent größe 日本"));
     let path = agent.to_str().unwrap();
-    let gone = base.path().join("gone");
+    let gone = simplified(&base.path().join("gone"));
     let gone_path = gone.to_str().unwrap();
     git(&root, &["worktree", "add", "-q", "-b", "agent/work", path]);
     git(&root, &["worktree", "add", "-q", "--detach", gone_path]);
@@ -217,9 +219,10 @@ fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
     let root = repository.path().to_path_buf();
     let workspace = Workspace::open("project", "root", &root).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let folder = base.path().join("größe 日本").join("work");
+    let resolved = base.path().join("größe 日本").join("work");
+    let folder = simplified(&resolved);
     let add = |branch: &str| {
-        let folder = folder.to_str().unwrap();
+        let folder = resolved.to_str().unwrap();
         runtime.block_on(add_worktree(&workspace, branch, folder))
     };
     let listed = || {
@@ -297,6 +300,34 @@ fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
     fs::write(folder.join(".git"), git_file).unwrap();
     fs::remove_dir_all(&folder).unwrap();
     remove(1).unwrap();
+    let remove_unlisted = || {
+        runtime
+            .block_on(remove_worktree(&workspace, &folder))
+            .unwrap()
+    };
+    fs::create_dir_all(folder.join("empty")).unwrap();
+    fs::write(folder.join("mine.txt"), "mine\n").unwrap();
+    assert_eq!(remove_unlisted(), RemovedWorktree::FilesStay);
+    assert!(folder.join("empty").exists());
+    fs::remove_file(folder.join("mine.txt")).unwrap();
+    assert_eq!(remove_unlisted(), RemovedWorktree::WithFolder);
+    assert!(!folder.exists());
+
+    #[cfg(windows)]
+    {
+        add("held").unwrap();
+        let mut holder = std::process::Command::new("cmd")
+            .current_dir(&folder)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        refused(1, "Another program is using");
+        assert!(folder.join("readme.txt").exists());
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        remove(1).unwrap();
+    }
 
     let deep = root.join("x".repeat(120)).join("y".repeat(120));
     fs::create_dir_all(&deep).unwrap();
@@ -365,4 +396,48 @@ fn a_commit_shows_its_own_changes_and_a_merge_what_it_brought() {
     assert!(missing.is_err());
     let option = runtime.block_on(commit_files(&workspace, "--output=x"));
     assert!(option.is_err());
+}
+
+#[test]
+fn a_branch_shows_what_it_changed_since_it_left_its_base() {
+    let repository = committed_repository("sage-git-since-base");
+    let root = repository.path().to_path_buf();
+    git(&root, &["switch", "-q", "-c", "side"]);
+    fs::write(root.join("side.txt"), "side\n").unwrap();
+    git(&root, &["mv", "readme.txt", "guide.txt"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "side"]);
+    git(&root, &["switch", "-q", "main"]);
+    fs::write(root.join("later.txt"), "later\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "later"]);
+    fs::write(root.join("open.txt"), "not committed\n").unwrap();
+
+    let workspace = Workspace::open("project", "root", &root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listed = files_since_base(&workspace, "refs/heads/main", "refs/heads/side");
+    let (files, is_cut) = runtime.block_on(listed).unwrap();
+    assert!(!is_cut);
+    let shown = files.iter().map(|file| {
+        let scope = Some(GitDiffScope::SinceBase {
+            base: "refs/heads/main".into(),
+            head: "refs/heads/side".into(),
+        });
+        let diff = whole_file_diff(&workspace, &file.resource, scope);
+        let hunks = runtime.block_on(diff).unwrap().hunks;
+        let path = file.resource.relative_path.as_str();
+        (
+            path,
+            file.worktree_status.as_str(),
+            file.additions,
+            hunks.len(),
+        )
+    });
+    let expected = [
+        ("guide.txt", "renamed", Some(0), 0),
+        ("side.txt", "added", Some(1), 1),
+    ];
+    assert_eq!(shown.collect::<Vec<_>>(), expected);
+    let option = files_since_base(&workspace, "--output=x", "refs/heads/side");
+    assert!(runtime.block_on(option).is_err());
 }

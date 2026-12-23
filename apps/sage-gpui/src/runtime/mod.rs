@@ -24,7 +24,7 @@ pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
 };
 pub use self::turn_ops::build_command_prompt;
-pub use self::worktrees::{ProjectWorktree, WorktreeUsers};
+pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
 mod model_discovery;
@@ -34,6 +34,7 @@ mod passwords;
 mod preferences;
 mod quota_and_activity;
 mod repo_state;
+mod sent_pictures;
 mod session_lifecycle;
 mod slash_catalog;
 mod turn_access;
@@ -46,6 +47,7 @@ mod worktrees;
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
 pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
+pub use self::sent_pictures::Picture;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
@@ -175,6 +177,7 @@ pub(super) struct RuntimeInner {
     pub tokio: tokio::runtime::Handle,
     _tokio_rt: BackgroundTokioRuntime,
     attachment_names: attachment_names::ProfileAttachmentNames,
+    sent_originals: sent_pictures::SentOriginals,
     pub database: Database,
     pub settings: SettingsStore,
     pub repo_state: sage_repo_state::RepoStateService,
@@ -287,6 +290,7 @@ impl BackendRuntime {
             tokio: tokio_handle,
             _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
             attachment_names: Default::default(),
+            sent_originals: Default::default(),
             database,
             settings,
             repo_state,
@@ -391,14 +395,6 @@ impl BackendRuntime {
 
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
         self.inner.tokio.clone()
-    }
-
-    pub fn synced_acp_project_id(&self) -> Option<String> {
-        self.inner
-            .last_acp_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {

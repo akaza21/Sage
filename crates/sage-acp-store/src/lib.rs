@@ -140,6 +140,7 @@ pub use store::projection_decode::decode_payload;
 pub use store::projection_delta::{
     ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
 };
+pub use store::prompt_images::{SentPicture, pictures_sent_with_message};
 pub use store::prompt_metadata::{PromptMetadata, load_prompt_metadata};
 pub use store::queries::{
     ChatStatus, TurnStatus, background_output_session_and_activity, background_output_tool_payload,

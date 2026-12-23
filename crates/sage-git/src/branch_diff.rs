@@ -1,17 +1,45 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
+use sage_core::error::{AppError, AppResult};
 use sage_domain::repository::FileChange;
+use sage_domain::resource::ResourceRef;
 use sage_workspace::Workspace;
 use serde::{Deserialize, Serialize};
 
-use crate::branch_diff_parse::{collect_diff_entries, parse_oid_output, valid_ref_arg};
+use crate::branch_diff_parse::{
+    collect_diff_entries, collect_tracked_entries, parse_oid_output, valid_ref_arg,
+};
 use crate::parse::MAX_CHANGES;
 use crate::{RepositoryBoundary, repository_boundary, repository_diff_base, run_git};
 
 pub const MAX_BRANCH_DIFF_FILES_PER_ROOT: usize = MAX_CHANGES;
 pub const MAX_BRANCH_DIFF_ROOTS: usize = 32;
 const MAX_FOR_EACH_REF_BYTES: usize = 16 * 1024;
+
+/// What `head` changed since it left `base`, as one argument for `git diff`.
+pub(crate) fn since_base(base: &str, head: &str) -> AppResult<String> {
+    if !valid_ref_arg(base) || !valid_ref_arg(head) {
+        return Err(AppError::InvalidRequest("this is not a branch name".into()));
+    }
+    Ok(format!("{base}...{head}"))
+}
+
+/// The committed files that `head` changed since it left `base`, and whether some are left out.
+pub async fn files_since_base(
+    workspace: &Workspace,
+    base: &str,
+    head: &str,
+) -> AppResult<(Vec<FileChange>, bool)> {
+    let resource_of = |path: &str| {
+        Some(ResourceRef {
+            root_id: workspace.root_id().into(),
+            relative_path: path.into(),
+        })
+    };
+    let listed = collect_tracked_entries(workspace, &since_base(base, head)?, resource_of).await?;
+    Ok((listed.changes, listed.truncated))
+}
 
 pub struct BranchDiffTarget {
     pub root_id: String,

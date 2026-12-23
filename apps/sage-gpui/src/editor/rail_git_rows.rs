@@ -15,6 +15,7 @@ use crate::state::{GitStatusTone, git_status_badge_for_field};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
 
+use super::git_rules::ExclusiveSequence;
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::GitRailState;
 use super::rail_git_tree::{
@@ -47,6 +48,7 @@ pub(super) struct ChangeRows<'a> {
     pub(super) git: &'a GitRailState,
     pub(super) root_id: &'a str,
     pub(super) group: ChangeGroup,
+    pub(super) sequence: Option<ExclusiveSequence>,
     pub(super) view_mode: ScmViewMode,
     pub(super) filter_active: bool,
     pub(super) active_res: Option<&'a ResourceRef>,
@@ -276,11 +278,15 @@ impl ChangeRows<'_> {
             .gap(px(2.0))
             .map(|actions| {
                 if selected {
-                    actions.bg(p.row_selected).children(buttons)
+                    actions
+                        .bg(p.row_selected)
+                        .children(buttons.map(IntoElement::into_any_element))
                 } else {
                     actions
                         .group_hover(group.clone(), |actions| actions.bg(p.row_hover))
-                        .children(buttons.map(|button| reveal(button, &group, p)))
+                        .children(
+                            buttons.map(|button| reveal(button, &group, p).into_any_element()),
+                        )
                 }
             });
         let row = row.child(actions);

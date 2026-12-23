@@ -19,7 +19,7 @@ const MENU_ID: &str = "editor-file-ctx";
 const MENU_WIDTH: f32 = 260.0;
 
 #[derive(Clone, Copy)]
-enum ClosedTabs {
+pub(super) enum ClosedTabs {
     Others,
     ToTheRight,
     Saved,
@@ -333,7 +333,7 @@ impl EditorView {
         Some(groups)
     }
 
-    fn close_tabs_like(
+    pub(super) fn close_tabs_like(
         &mut self,
         which: ClosedTabs,
         at: EditorSideAt,

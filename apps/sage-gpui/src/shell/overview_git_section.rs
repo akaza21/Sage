@@ -86,11 +86,9 @@ pub(super) fn render_git_section(
                     format!("{n} {}", if n == 1 { "branch" } else { "branches" }),
                     palette,
                 ))
-            }),
+            })
+            .children((model.scope_message.clone()).map(|message| note(message, palette))),
     );
-    if let Some(message) = &model.scope_message {
-        sec = sec.child(note(message.clone(), palette));
-    }
     if model.repos.len() > 1 {
         for repo in &model.repos {
             sec = sec.child(repo_line(repo, palette));

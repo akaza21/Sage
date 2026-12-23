@@ -41,11 +41,10 @@ pub(super) async fn run_admitted(
             return Err(AppError::UnsafeRepositoryConfig(msg.to_owned()));
         }
         let res = tokio::select! {
-            found = Box::pin(credential_helpers::discover_host_helpers()) => found,
+            found = Box::pin(credential_helpers::discover_host_helpers(root)) => found,
             () = cancellation::cancelled() => return Err(cancellation::error()),
         };
-        let err = res.as_ref().err().copied();
-        (Some(res.unwrap_or_default()), err)
+        (Some(res.settings), res.failure)
     } else {
         (None, None)
     };
@@ -59,6 +58,10 @@ pub(super) async fn run_admitted(
     if policy.mutation {
         containment::await_mutation_admission(&registry, policy.admission_timeout).await?;
     }
+    let _turn = tokio::select! {
+        turn = super::turns::turn(root, args, &policy) => turn,
+        () = cancellation::cancelled() => return Err(cancellation::error()),
+    };
     let reaper_lease = tokio::select! {
         result = containment::reserve_reaper_owner_with_priority(Arc::clone(&registry), policy.admission_timeout, policy.high_priority) => result?,
         () = cancellation::cancelled() => return Err(cancellation::error()),

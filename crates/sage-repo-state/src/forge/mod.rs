@@ -17,7 +17,8 @@ use std::{
 };
 
 pub use classify::{ForgeError, ForgeStatus, MAX_ERROR_BYTES};
-pub use gh_process::{GhConfig, macos_gh_fallback_dirs, resolve_gh_program_with_fallbacks};
+pub use gh_process::GhConfig;
+pub use sage_git::gh_program::{macos_gh_fallback_dirs, resolve_gh_program_with_fallbacks};
 pub use url::{
     GITHUB_HOST, PrKey, RemoteIdentity, is_known_non_github_host, is_valid_host, is_valid_slug,
     parse_pr_url, parse_remote_url,

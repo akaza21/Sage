@@ -173,7 +173,7 @@ impl ThreadsPage {
             )
             .children(unread_dot(
                 &thread.row.thread.thread_id,
-                thread.row.unread && details.status,
+                thread.shows_unread() && details.status,
                 &palette,
             ))
             .children(

@@ -22,6 +22,7 @@ use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
 use super::rail_outline::{JumpToLine, Outline};
 use super::rail_pull_request::render_pull_request_view;
+use super::rail_pull_request_files::PullRequestFiles;
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_timeline::Timeline;
@@ -54,6 +55,7 @@ pub(super) struct EditorRail {
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     shows_pull_request: bool,
+    pull_request_files: Entity<PullRequestFiles>,
     last_git_rev: u64,
     last_settings_rev: u64,
     /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
@@ -103,6 +105,7 @@ impl EditorRail {
         });
         let outline = cx.new(|_| Outline::new(state.clone()));
         let timeline = cx.new(|_| Timeline::new(state.clone()));
+        let pull_request_files = cx.new(|_| PullRequestFiles::new(state.clone()));
         let outline_sub = cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
             cx.emit(EditorRailEvent::JumpToLine(*line));
         });
@@ -121,6 +124,7 @@ impl EditorRail {
             live_width: None,
             last_mode: initial_mode,
             shows_pull_request: false,
+            pull_request_files,
             last_git_rev: initial_git_rev,
             last_settings_rev: initial_settings_rev,
             revealed_resource: None,
@@ -206,6 +210,10 @@ impl EditorRail {
         if std::mem::replace(&mut self.shows_pull_request, shows_pull_request) != shows_pull_request
         {
             self.state.read(cx).sync_branch_pull_requests();
+        }
+        if shows_pull_request {
+            self.pull_request_files
+                .update(cx, |files, cx| files.follow_branch(cx));
         }
         let (pid, mode, git_rev, settings_rev, active) = {
             let st = self.state.read(cx);
@@ -304,7 +312,9 @@ impl Render for EditorRail {
                 self.search.render(width, project, palette, window, cx)
             }
             EditorRailTab::Git => self.git.render(self, palette, window, cx),
-            EditorRailTab::PullRequest => render_pull_request_view(self.state.read(cx), palette),
+            EditorRailTab::PullRequest => {
+                render_pull_request_view(self.state.read(cx), &self.pull_request_files, palette)
+            }
         });
         let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()

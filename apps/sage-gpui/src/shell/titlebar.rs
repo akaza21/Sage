@@ -20,8 +20,8 @@ use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
 use super::notch::{Notch, NotchRoom, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    chat_button, chrome_icon_btn, history_buttons, render_mode_toggle, render_recording_sign,
-    render_window_controls, right_side_icon, sidebar_button, svg_chrome_btn,
+    SHRINKS_BEFORE_THE_PROJECT, chat_button, chrome_icon_btn, history_buttons, render_mode_toggle,
+    render_recording_sign, render_window_controls, right_side_icon, sidebar_button, svg_chrome_btn,
 };
 
 const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
@@ -150,7 +150,6 @@ fn render_left(
                     .children(project.map(|project| {
                         h_flex()
                             .min_w_0()
-                            .flex_shrink(8.0)
                             .gap(px(7.0))
                             .child(div().min_w_0().max_w(px(160.0)).truncate().child(project))
                             .child(div().text_color(palette.text_dim).child("/"))
@@ -159,6 +158,7 @@ fn render_left(
                         div()
                             .debug_selector(|| "titlebar-thread-name".to_owned())
                             .min_w(px(48.0))
+                            .flex_shrink(SHRINKS_BEFORE_THE_PROJECT)
                             .truncate()
                             .when(!is_split, |name| name.text_color(palette.text_primary))
                             .child(name),

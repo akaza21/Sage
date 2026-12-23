@@ -3,13 +3,9 @@
 //! an environment allowlist, a hard timeout and bounded stdout/stderr.
 //! Token values are read only to be redacted from captured output.
 
-use std::{
-    ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
-};
+use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
+use sage_git::gh_program::find_gh;
 use sage_process::process_tree::ProcessTree;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -96,40 +92,6 @@ impl GhConfig {
     }
 }
 
-/// Ordered macOS/Unix fallback directories for locating `gh` from minimal `.app` `PATH`.
-pub fn macos_gh_fallback_dirs(home: Option<&Path>) -> Vec<PathBuf> {
-    let mut dirs = ["/opt/homebrew/bin", "/usr/local/bin"]
-        .map(PathBuf::from)
-        .to_vec();
-    if let Some(h) = home.filter(|p| !p.as_os_str().is_empty()) {
-        dirs.push(h.join(".local/bin"));
-    }
-    dirs.push(PathBuf::from("/opt/local/bin"));
-    dirs
-}
-
-/// Resolves bare `"gh"` from `path_var`, then `fallback_dirs`; explicit paths pass through.
-pub fn resolve_gh_program_with_fallbacks(
-    program: &Path,
-    path_var: Option<&OsStr>,
-    fallback_dirs: &[PathBuf],
-    is_file: impl Fn(&Path) -> bool,
-) -> PathBuf {
-    if program != Path::new("gh") {
-        return program.to_path_buf();
-    }
-    path_var
-        .into_iter()
-        .flat_map(std::env::split_paths)
-        .filter(|d| {
-            !d.as_os_str().is_empty() && (d.is_absolute() || d.to_string_lossy().starts_with('/'))
-        })
-        .chain(fallback_dirs.iter().cloned())
-        .map(|dir| dir.join("gh"))
-        .find(|candidate| is_file(candidate))
-        .unwrap_or_else(|| program.to_path_buf())
-}
-
 /// Runs `gh <args>` once. Arguments are passed as argv, never through a shell.
 pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOutput, ForgeError> {
     let env = config.environment();
@@ -138,21 +100,11 @@ pub(crate) async fn run_gh(config: &GhConfig, args: &[OsString]) -> Result<GhOut
         .filter(|(name, _)| TOKEN_VARS.contains(&name.as_str()))
         .filter_map(|(_, value)| value.to_str().map(str::to_owned))
         .collect();
-    #[cfg(unix)]
-    let program = resolve_gh_program_with_fallbacks(
-        &config.program,
-        env.iter()
-            .find(|(k, _)| k == "PATH")
-            .map(|(_, v)| v.as_os_str()),
-        &macos_gh_fallback_dirs(
-            env.iter()
-                .find(|(k, _)| k == "HOME")
-                .map(|(_, v)| Path::new(v)),
-        ),
-        Path::is_file,
-    );
-    #[cfg(not(unix))]
-    let program = config.program.clone();
+    let variable = |name: &str| {
+        let found = env.iter().find(|(known, _)| known == name);
+        found.map(|(_, value)| value.as_os_str())
+    };
+    let program = find_gh(&config.program, variable("PATH"), variable("HOME"));
     let mut command = tokio::process::Command::new(&program);
     command
         .args(args)

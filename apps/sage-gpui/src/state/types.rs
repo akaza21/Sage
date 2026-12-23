@@ -1,11 +1,13 @@
 //! Public state types and bounded-capacity constants for `WorkbenchState`.
 
+use std::path::PathBuf;
+
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
-use sage_workbench_store::EditorPlace;
+use sage_workbench_store::{CommittedChange, EditorPlace};
 
 use crate::runtime::VoiceProgressDto;
 
@@ -242,6 +244,28 @@ pub enum EditorRailTab {
     PullRequest,
 }
 
+/// What a Diff tab shows instead of the changes in the working tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Comparison {
+    Committed(CommittedChange),
+    File(PathBuf),
+}
+
+impl Comparison {
+    pub(crate) fn scope(&self) -> GitDiffScope {
+        match self {
+            Self::Committed(CommittedChange::Commit(oid)) => GitDiffScope::Commit(oid.clone()),
+            Self::Committed(CommittedChange::PullRequest { base, head, .. }) => {
+                GitDiffScope::SinceBase {
+                    base: base.clone(),
+                    head: head.clone(),
+                }
+            }
+            Self::File(original) => GitDiffScope::File(original.clone()),
+        }
+    }
+}
+
 /// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorTabKind {
@@ -253,7 +277,7 @@ pub enum EditorTabKind {
     Diff {
         project_id: String,
         resource: ResourceRef,
-        scope: Option<GitDiffScope>,
+        compared: Option<Comparison>,
     },
     Review {
         project_id: String,

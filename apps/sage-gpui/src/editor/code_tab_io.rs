@@ -38,7 +38,7 @@ impl CodeDocument {
                 .spawn(async move {
                     let doc = runtime
                         .open_editor_document(&pid, &resource)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| e.public_message())?;
                     let (baseline, line_ending) = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)
@@ -274,6 +274,7 @@ impl CodeDocument {
                         st.push_toast(format!("Saved {name}"), false);
                     }
                     if should_close {
+                        st.remember_closed_tab(&tab_id);
                         st.close_editor_tab(&tab_id, cx);
                     } else {
                         cx.notify();
@@ -372,8 +373,10 @@ impl CodeDocument {
                 view.dirty = false;
                 view.sync_tab_dirty(false, cx);
                 let tab_id = view.tab_id.clone();
-                view.state
-                    .update(cx, |st, cx| st.close_editor_tab(&tab_id, cx));
+                view.state.update(cx, |st, cx| {
+                    st.remember_closed_tab(&tab_id);
+                    st.close_editor_tab(&tab_id, cx);
+                });
             });
         }));
     }

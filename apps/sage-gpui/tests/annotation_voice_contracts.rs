@@ -2,7 +2,7 @@
 //!
 //! Contracts locked in:
 //! 1. `VoiceTarget::Annotation` routing vs `VoiceTarget::Composer` isolation: wire-key round-trip,
-//!    Settings -> Voice deep-link when models are missing, live interim + multi-utterance final
+//!    Settings, Voice deep-link when models are missing, live interim + multi-utterance final
 //!    transcript streaming into `AnnotationComposerView` with zero leakage to `composer_drafts`,
 //!    flush-on-stop fallback, and clean `Cancel` discard.
 //! 2. Structured annotation Markdown feedback formatting (`compose_annotations_feedback`) with
@@ -72,7 +72,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
             .insert(cid.clone(), "Existing composer draft".into());
     });
 
-    // 2. Missing voice models deep-links directly to Settings -> Voice with helpful toast.
+    // 2. Missing voice models deep-links directly to Settings, Voice with helpful toast.
     state.update(cx, |s, cx| {
         s.start_annotation_voice_dictation("art-1".into(), cx);
         assert_eq!(s.requested_settings_section, Some(SettingsSection::Voice));
@@ -80,7 +80,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
         assert!(
             s.toasts
                 .last()
-                .is_some_and(|t| !t.is_error && t.message.contains("Settings -> Voice"))
+                .is_some_and(|t| !t.is_error && t.message.contains("Settings, Voice"))
         );
         s.overlay = None;
         cx.notify();

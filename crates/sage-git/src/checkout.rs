@@ -9,19 +9,6 @@ use sage_workspace::Workspace;
 const MAX_GIT_CHECKOUT_OUTPUT_BYTES: usize = 64 * 1024;
 
 pub async fn checkout_listed_local_branch(workspace: &Workspace, requested: &str) -> AppResult<()> {
-    checkout_listed_local_branch_with_policy(
-        workspace,
-        requested,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
-    )
-    .await
-}
-
-pub(crate) async fn checkout_listed_local_branch_with_policy(
-    workspace: &Workspace,
-    requested: &str,
-    process_policy: crate::GitProcessPolicy,
-) -> AppResult<()> {
     if !matches!(
         crate::workspace::repository_boundary(workspace).await?,
         crate::RepositoryBoundary::Exact
@@ -49,13 +36,22 @@ pub(crate) async fn checkout_listed_local_branch_with_policy(
             "Git checkout requires an exact listed local branch".into(),
         ));
     }
+    let args = ["switch", "--no-guess", "-q", "--", requested];
+    switch(workspace, &args, requested).await
+}
+
+pub(crate) async fn switch(workspace: &Workspace, args: &[&str], onto: &str) -> AppResult<()> {
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
-        &["switch", "--no-guess", "-q", "--", requested],
+        args,
         MAX_GIT_CHECKOUT_OUTPUT_BYTES,
-        process_policy,
+        crate::GitProcessPolicy::mutation(budget::UNTIL_DONE),
     )
     .await?;
-    crate::ensure_success(&output)?;
-    Ok(())
+    if String::from_utf8_lossy(&output.stderr).contains("would be overwritten by checkout") {
+        return Err(AppError::InvalidRequest(format!(
+            "Your changes don't fit on “{onto}”. Commit or stash them, then switch"
+        )));
+    }
+    crate::ensure_success(&output)
 }

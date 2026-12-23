@@ -285,8 +285,9 @@ impl EditorView {
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = match &tab.kind {
                     EditorTabKind::Diff {
-                        scope: Some(scope), ..
-                    } => Some(scope.clone()),
+                        compared: Some(compared),
+                        ..
+                    } => Some(compared.scope()),
                     _ => scope.and_then(|(_, scope)| scope),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {

@@ -6,131 +6,35 @@ mod subagent_ctx;
 #[path = "subagent_parts.rs"]
 mod subagent_parts;
 pub(super) use subagent_ctx::{SubagentRenderCtx, SubagentToolRowInput, render_subagent_tool_item};
-pub(super) use subagent_parts::{
-    open_as_chat_button, render_mark_stack, render_sagerun_header_bar,
-};
+pub(super) use subagent_parts::{open_as_chat_button, render_mark_stack};
 
 use std::borrow::Cow;
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    div, hsla, prelude::FluentBuilder as _, px, transparent_black,
+    div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
-use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{Status, status_mark, subagent_status_text};
 
-/// Renders the unified 9-state / stalled status chip shared across R1 rows, R5 Overview,
-/// and Sage-run transcript headers.
-pub(crate) fn render_subagent_status_chip(
-    id: impl Into<SharedString>,
-    ui_state: SubagentUiState,
-    state_reason: Option<&str>,
-    stalled: bool,
-    duration_tag: Option<&str>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let amber = hsla(0.11, 0.85, if palette.is_dark { 0.64 } else { 0.42 }, 1.0);
-    let amber_bg = hsla(0.11, 0.85, if palette.is_dark { 0.50 } else { 0.46 }, 0.14);
-    let (label, fg, bg, dot_color, struck) = if stalled && ui_state.is_active() {
-        (
-            "No output for 2m".to_owned(),
-            amber,
-            amber_bg,
-            Some(amber),
-            false,
-        )
-    } else {
-        match ui_state {
-            SubagentUiState::Queued | SubagentUiState::Starting | SubagentUiState::Running => (
-                ui_state.label().to_owned(),
-                palette.accent_text,
-                palette.accent.opacity(0.14),
-                Some(palette.accent),
-                false,
-            ),
-            SubagentUiState::WaitingApproval
-            | SubagentUiState::WaitingInput
-            | SubagentUiState::WaitingSpawnApproval => (
-                ui_state.label().to_owned(),
-                amber,
-                amber_bg,
-                Some(amber),
-                false,
-            ),
-            SubagentUiState::Completed => (
-                duration_tag
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| ui_state.label().to_owned()),
-                palette.text_dim,
-                palette.fill_soft,
-                None,
-                false,
-            ),
-            SubagentUiState::Failed => (
-                ui_state.label().to_owned(),
-                palette.danger,
-                palette.danger.opacity(0.14),
-                None,
-                false,
-            ),
-            SubagentUiState::Orphaned => (
-                ui_state.label().to_owned(),
-                palette.text_dim,
-                palette.fill_soft,
-                None,
-                true,
-            ),
-            _ => (
-                ui_state.label().to_owned(),
-                palette.text_muted,
-                palette.fill_soft,
-                None,
-                false,
-            ),
-        }
-    };
-    let chip_id_str: SharedString = id.into();
-    let spin_id = SharedString::from(format!("{chip_id_str}-spin"));
-    let show_spinner = ui_state == SubagentUiState::Running && !stalled;
-    let tip = state_reason
-        .filter(|r| !r.trim().is_empty())
-        .map(|r| format!("{label}: {r}"));
-    h_flex()
-        .id(chip_id_str)
-        .flex_shrink_0()
-        .h(px(18.0))
-        .px(px(6.0))
-        .gap(px(4.0))
-        .items_center()
-        .rounded(px(5.0))
-        .bg(bg)
-        .when_some(tip, |el, t| {
-            el.tooltip(move |w, cx| Tooltip::new(t.clone()).build(w, cx))
-        })
-        .when(show_spinner, |el| {
-            el.child(render_spinner(spin_id, SpinnerSize::Xs, fg, true))
-        })
-        .when(!show_spinner, |el| {
-            el.when_some(dot_color, |inner, c| {
-                inner.child(div().size(px(5.5)).rounded_full().flex_shrink_0().bg(c))
-            })
-        })
-        .child(
-            div()
-                .text_size(px(10.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .when(struck, |d| d.line_through())
-                .child(label),
-        )
-        .into_any_element()
+pub(crate) fn subagent_tooltip(
+    identity: &SubagentIdentity,
+    state: SubagentUiState,
+    reason: Option<&str>,
+    duration: Option<&str>,
+) -> String {
+    let mut tooltip = identity.tooltip_for_state(state);
+    let reason = reason.filter(|reason| !reason.trim().is_empty());
+    for detail in reason.into_iter().chain(duration) {
+        tooltip.extend([" · ", detail]);
+    }
+    tooltip
 }
 
 pub(super) struct SubagentRowProps<'a> {
@@ -200,15 +104,6 @@ impl<'a> SubagentRowProps<'a> {
             state => subagent_status_text(state),
         }
     }
-
-    fn tooltip(&self) -> String {
-        let mut tooltip = self.identity.tooltip_for_state(self.ui_state);
-        let reason = self.state_reason.filter(|reason| !reason.trim().is_empty());
-        for detail in reason.into_iter().chain(self.duration_tag.as_deref()) {
-            tooltip.extend([" · ", detail]);
-        }
-        tooltip
-    }
 }
 
 /// Renders an inline clickable subagent delegation row (`PR-16b` R1) and F1 spawn approval card.
@@ -232,7 +127,12 @@ pub(super) fn render_subagent_row(
     let open_reason = props.state_reason.map(str::to_owned);
     let open_stalled = props.stalled;
     let dbg_id = props.id.clone();
-    let tooltip_text = props.tooltip();
+    let tooltip_text = subagent_tooltip(
+        &props.identity,
+        props.ui_state,
+        props.state_reason,
+        props.duration_tag.as_deref(),
+    );
     let model_badge = (!props.is_followup && !known.is_narrow)
         .then(|| props.identity.model_display_name.clone())
         .flatten();

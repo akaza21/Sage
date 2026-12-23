@@ -10,6 +10,7 @@ use super::git_rules::is_safe_discard;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail_git_questions::{Question, Resolution};
 
 impl GitRailState {
     pub(super) fn change_files(
@@ -47,6 +48,43 @@ impl GitRailState {
                     .map_err(|err| err.public_message())
             },
             EditorRail::say_left_out,
+            cx,
+        );
+    }
+
+    pub(super) fn resolve_conflict(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        resolution: Resolution,
+        confirmed: bool,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.confirm_discard = None;
+        self.question = None;
+        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        let (file, action) = (resolution.file.clone(), resolution.action);
+        if self.busy || refuse_if_dirty(state, &pid, &file, "resolving its conflict", cx) {
+            return;
+        }
+        let meta = GitWorkMeta {
+            success_toast: None,
+            err_prefix: "Could not resolve the conflict",
+        };
+        self.spawn_git_work_then(
+            meta,
+            move || {
+                runtime
+                    .git_resolve_conflict(&pid, &file, action, confirmed)
+                    .map_err(|err| err.public_message())
+            },
+            move |rail, is_done, cx| {
+                if !is_done {
+                    let root_id = resolution.file.root_id.clone();
+                    rail.git.ask(root_id, Question::Resolve(resolution), cx);
+                }
+            },
             cx,
         );
     }
@@ -91,7 +129,7 @@ impl GitRailState {
                 new.iter().try_for_each(|file| {
                     runtime
                         .trash_workspace_resource(&pid, file, false)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.public_message())
                 })?;
                 Ok(left_out)
             },

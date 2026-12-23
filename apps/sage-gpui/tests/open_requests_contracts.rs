@@ -115,7 +115,8 @@ fn seed_item(
                origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
                payload_digest,revision,created_at,updated_at,terminal_at)
              SELECT ?1,project_id,id,?3,?4,1,?8,'primary',json_extract(?6,'$.kind'),?5,
-               IIF(?5='started','waitingForApproval',NULL),?1,?6,length(CAST(?6 AS BLOB)),?7,0,
+               CASE WHEN ?5='started' THEN 'waitingForApproval'
+                 WHEN json_extract(?6,'$.kind')='toolCall' THEN 'failed' END,?1,?6,length(CAST(?6 AS BLOB)),?7,0,
                ?8,?8,IIF(?5='started',NULL,?8) FROM chats WHERE id=?2",
         (
             &id,
@@ -1248,6 +1249,30 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_refused_subagent_is_one_of_the_actions_and_not_a_subagent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let (rt, project_id) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let refused = r#"{"kind":"toolCall","payload":{"category":"mcp","label":"sage_spawn_subthread","inputSummary":"{\"title\":\"Count\"}","outputSummary":"{\"error\":{\"message\":\"Four are running.\"}}"}}"#;
+    let item_id = seed_item(&rt, &chat, &ids, "completed", refused, 14);
+    let changed = BackendEvent::ProjectionChanged {
+        project_id,
+        chat_id: chat,
+    };
+    (now.state).update(now.cx, |s, cx| s.handle_backend_event(changed, cx));
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let turn = &ids[1];
+    let row: &'static str = format!("sub-tool-primary-{item_id}").leak();
+    now.click("turn-work-hdr:closed:Worked · 2 actions");
+    now.settle(1_000);
+    assert!(now.shows(row));
+    assert!(!now.shows(format!("subagents-primary-{turn}").leak()));
+}
+
+#[gpui::test]
 fn a_thread_and_its_side_thread_wait_on_now_as_one(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, _) = finished_chat(&mut now, "Fixed");
@@ -1345,6 +1370,20 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
         now.state.read_with(now.cx, mode),
         WorkbenchWindowMode::Editor
     );
+    now.state.update(now.cx, |s, cx| {
+        let file = ResourceRef {
+            root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+            relative_path: "src/login.rs".into(),
+        };
+        s.open_file_tab(file, cx);
+    });
+    now.settle(0);
+    now.click("editor-original-request");
+    now.settle(0);
+    assert!(now.shows("original-request"));
+    now.click("original-request-close");
+    now.settle(0);
+    assert!(!now.shows("original-request"));
 
     now.state.update(now.cx, |s, cx| {
         s.set_done(&chat, true, cx);
@@ -1362,11 +1401,29 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     install_every_agent(&mut now);
     let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
     let folders = [temp_dir("chosen"), temp_dir("other")];
-    let [chosen, other] =
-        (folders.each_ref()).map(|dir| runtime.create_project(dir).unwrap().project.unwrap().id);
+    let file = "mentioned.rs";
+    for dir in &folders {
+        std::fs::write(dir.join(file), "").unwrap();
+    }
+    let create = |dir: &PathBuf| runtime.create_project(dir).unwrap().project.unwrap().id;
+    let chosen = create(&folders[0]);
+    let shared = runtime.add_project_root(&chosen, &folders[1]).unwrap();
+    let shared = format!("{}:{file}", shared.roots[1].name);
+    let other = create(&folders[1]);
     now.state.update(now.cx, |s, cx| {
+        s.reload_bootstrap();
+        assert_eq!(s.active_project.as_ref().unwrap().id, other);
         s.choose_new_thread_project(Some(&chosen), cx);
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    now.cx.simulate_input(&format!(" @{shared}"));
+    now.settle(0);
+    now.cx.simulate_keystrokes("tab");
+    now.settle(0);
+    now.state.update(now.cx, |s, cx| {
+        let mentioned = format!("an idea @{shared} ");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
     now.settle(1_500);
@@ -3548,11 +3605,16 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
         rows.any(|row| row.thread.thread_id == chat)
     });
     assert!(listed);
+    now.state.update(now.cx, |s, cx| s.toggle_sidebar(cx));
+    now.settle(350);
+    assert!(now.shows("surface-rail-now-count"));
     now.settle(350);
     now.click("now-card-open");
     now.settle(0);
     let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
-    assert_eq!(open, Some(chat));
+    assert_eq!(open.as_ref(), Some(&chat));
+    let status = now.state.read_with(now.cx, |s, _| s.thread_status(&chat));
+    assert_eq!(status, Some(Status::Failed), "Inbox on Threads lists it");
 }
 
 #[test]
@@ -3565,7 +3627,8 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {
             let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
@@ -3587,7 +3650,7 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         .iter()
         .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
         .collect();
-    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+    assert_eq!(edits, [(first.as_str(), late), (second.as_str(), middle)]);
 
     let git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");

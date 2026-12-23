@@ -876,6 +876,18 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
     });
     draw_settle(vcx);
     assert_eq!(draft(vcx).as_deref(), Some("why this? @src/sample.rs "));
+    let shared = ws.base.join("shared folder");
+    std::fs::create_dir_all(&shared).unwrap();
+    ws.state.update(vcx, |s, cx| {
+        let project = s.active_project.as_ref().unwrap().id.clone();
+        let project = s.runtime.add_project_root(&project, &shared).unwrap();
+        let mut file = file.clone();
+        file.root_id = project.roots[1].id.clone();
+        s.active_project = Some(project);
+        s.add_file_to_editor_chat(&file, cx);
+    });
+    let both = "why this? @src/sample.rs @\"shared folder:src/sample.rs\" ";
+    assert_eq!(draft(vcx).as_deref(), Some(both));
     assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
 
     vcx.simulate_resize(size(px(800.0), px(720.0)));

@@ -9,6 +9,8 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 use similar::TextDiff;
 
+use crate::mermaid::{detect_mermaid_kind, is_supported_mermaid_header};
+
 pub use super::header_model::{
     ArtifactFocusResolution, RightPaneTabSpec, RightPaneToolbarTooltips, build_right_pane_tabs,
     resolve_artifact_update_focus, right_pane_toolbar_tooltips,
@@ -358,6 +360,23 @@ pub fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
         ("audio", _) | (_, "audio" | "mp3" | "wav" | "ogg" | "flac") => AssetIcon::Volume2,
         _ => AssetIcon::FileText,
     }
+}
+
+pub(super) fn plan_title(plan: &str, turn_num: usize) -> String {
+    let heading = plan.lines().find(|line| line.starts_with('#'));
+    match heading.map(|line| line.trim_start_matches('#').trim()) {
+        Some(title) if !title.is_empty() => title.to_owned(),
+        _ => format!("Turn {turn_num} Plan"),
+    }
+}
+
+pub(super) fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
+    let label = if is_supported_mermaid_header(src) {
+        detect_mermaid_kind(src).unwrap_or("Mermaid")
+    } else {
+        "Mermaid"
+    };
+    format!("Turn {turn_num} {label}")
 }
 
 pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {

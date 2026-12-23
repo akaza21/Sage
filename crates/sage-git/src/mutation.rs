@@ -16,7 +16,7 @@ pub async fn mutate_file(
     resource: &ResourceRef,
     action: GitFileMutationAction,
 ) -> AppResult<()> {
-    mutate_file_with_timeout(workspace, resource, action, budget::MUTATION).await
+    mutate_file_with_timeout(workspace, resource, action, budget::mutation(action)).await
 }
 
 pub(crate) async fn mutate_file_with_timeout(
@@ -54,16 +54,12 @@ pub async fn mutate_file_with_process_policy(
         .ok_or_else(|| AppError::InvalidRequest("resource is not a current Git change".into()))?;
     if matches!(
         action,
-        GitFileMutationAction::KeepOurs | GitFileMutationAction::KeepTheirs
+        GitFileMutationAction::KeepOurs
+            | GitFileMutationAction::KeepTheirs
+            | GitFileMutationAction::MarkResolved
     ) {
-        return crate::conflict::resolve_conflicted_file(
-            workspace,
-            resource,
-            change,
-            action,
-            process_policy,
-        )
-        .await;
+        return crate::conflict::resolve_conflicted_file(workspace, change, action, process_policy)
+            .await;
     }
     let paths = mutation_paths(workspace, change, action)?;
     if action == GitFileMutationAction::Stage {
@@ -123,7 +119,9 @@ pub(crate) fn mutation_paths(
                 ));
             }
         }
-        GitFileMutationAction::KeepOurs | GitFileMutationAction::KeepTheirs => {
+        GitFileMutationAction::KeepOurs
+        | GitFileMutationAction::KeepTheirs
+        | GitFileMutationAction::MarkResolved => {
             return Err(AppError::InvalidRequest(
                 "conflicted files require the later conflict workflow".into(),
             ));

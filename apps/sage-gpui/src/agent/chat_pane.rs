@@ -32,7 +32,7 @@ mod message_as_answer;
 mod pane_ops;
 mod pending_turn;
 mod pinned_request;
-mod plan_card;
+pub(crate) mod plan_card;
 mod proposed_plan;
 mod question_card;
 mod request_answers;
@@ -112,7 +112,7 @@ use self::shimmer::shimmer_phase_now;
 pub use self::subagent_project::{
     ProjectedChildTranscript, SUBAGENT_PAGE_TURNS, project_child_transcript_chunks,
 };
-pub(crate) use self::subagent_row::render_subagent_status_chip;
+pub(crate) use self::subagent_row::subagent_tooltip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
 pub(crate) use self::summary_box::{Summary, SummaryBox};
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};

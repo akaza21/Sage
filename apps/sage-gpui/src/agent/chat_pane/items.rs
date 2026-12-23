@@ -13,7 +13,7 @@ use super::annotations::ScopedAnnotationMarks;
 use super::format::format_relative_clock;
 use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
 use super::turn_actions::{TurnMessageActions, fork_turn_button, retry_turn_button};
-use crate::state::WorkbenchState;
+use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
@@ -58,7 +58,7 @@ pub(super) struct AssistantMdProps<'a> {
     pub session_id: &'a str,
     pub text: &'a str,
     pub completed_at: i64,
-    pub retry_prompt: Option<&'a str>,
+    pub retry_prompt: Option<(&'a str, &'a str)>,
     pub chat_id: Option<&'a str>,
     pub actions: TurnMessageActions,
     pub hl: FindHighlight<'a>,
@@ -78,17 +78,20 @@ pub(super) fn render_assistant_footer(
         props.text.to_owned(),
         st.clone(),
     );
-    let retry = props.retry_prompt.zip(props.chat_id).map(|(p, cid)| {
-        retry_turn_button(
-            format!("retry-a-{}-{}", props.slot_tag, props.item_id),
-            p.to_owned(),
-            cid.to_owned(),
-            props.session_id.to_owned(),
-            props.turn_id.to_owned(),
-            props.actions.retry_uses_rewind,
-            st.clone(),
-        )
-    });
+    let retry = props
+        .retry_prompt
+        .zip(props.chat_id)
+        .map(|((message, text), cid)| {
+            retry_turn_button(
+                format!("retry-a-{}-{}", props.slot_tag, props.item_id),
+                SentPrompt::new(message, text),
+                cid.to_owned(),
+                props.session_id.to_owned(),
+                props.turn_id.to_owned(),
+                props.actions.retry_uses_rewind,
+                st.clone(),
+            )
+        });
     let fork = (props.actions.can_fork || props.actions.fork_disabled_reason.is_some())
         .then_some(props.chat_id)
         .flatten()

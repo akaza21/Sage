@@ -408,3 +408,35 @@ fn malformed_unknown_foreign_and_unsupported_inputs_are_deterministic() {
         Err(AdapterError::LaunchNotAdmitted)
     ));
 }
+
+#[test]
+fn an_earlier_answer_is_forked_when_pi_kept_fewer_messages_than_sage() {
+    use crate::test_support::{answer, deliver, saved_chat};
+    use sage_acp_core::HarnessAdapter as _;
+    use sage_acp_protocol::contract::SageTurnId;
+    use sage_acp_protocol::session_control::{ConversationTarget, SessionControl};
+    use sha2::{Digest as _, Sha256};
+
+    let forked = |texts: &[&str]| {
+        let mut chat = saved_chat();
+        let target = ConversationTarget {
+            turn_id: SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            native_turn_id: None,
+            inclusive_native_turn_id: None,
+            following_messages: 3,
+            prompt_digest: Some(Sha256::digest("second").into()),
+        };
+        let fork = chat
+            .runtime
+            .session_control(&SessionControl::ForkAt { target })
+            .unwrap();
+        let ask = deliver(&mut chat.runtime, fork);
+        let messages: Vec<_> = (texts.iter().enumerate())
+            .map(|(at, text)| json!({"entryId": format!("e{at}"), "text": text}))
+            .collect();
+        answer(&mut chat, &ask, json!({"messages": messages})).map(|next| next["entryId"].clone())
+    };
+    assert_eq!(forked(&["first", "second", "third"]), Some(json!("e1")));
+    assert_eq!(forked(&["second", "second", "third"]), None);
+    assert_eq!(forked(&["second", "a", "b", "c", "d"]), None);
+}
