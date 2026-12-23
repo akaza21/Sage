@@ -17,7 +17,8 @@ use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_search_results::{FoundMatch, ResultScope, SearchFileGroup, SearchRow, position};
 
-const TEXT_BEFORE_MATCH_CHARS: usize = 8;
+const MIN_TEXT_BEFORE_MATCH: usize = 8;
+const MAX_TEXT_BEFORE_MATCH: usize = 26;
 
 type Cx<'a> = Context<'a, EditorRail>;
 
@@ -25,6 +26,7 @@ impl SearchState {
     pub(super) fn render_row(
         &self,
         row: SearchRow,
+        before_match: usize,
         palette: SagePalette,
         cx: &mut Cx,
     ) -> Option<AnyElement> {
@@ -35,7 +37,13 @@ impl SearchState {
             }
             SearchRow::Match(file, found) => {
                 let group = self.results.groups.get(file)?;
-                Some(self.render_match_row(group, group.matches.get(found)?, palette, cx))
+                Some(self.render_match_row(
+                    group,
+                    group.matches.get(found)?,
+                    before_match,
+                    palette,
+                    cx,
+                ))
             }
         }
     }
@@ -112,6 +120,7 @@ impl SearchState {
         &self,
         group: &SearchFileGroup,
         found: &FoundMatch,
+        before_match: usize,
         palette: SagePalette,
         cx: &mut Cx,
     ) -> AnyElement {
@@ -141,13 +150,11 @@ impl SearchState {
                 }
                 cx.notify();
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(match_text(found, palette)),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(match_text(
+                found,
+                before_match,
+                palette,
+            )))
             .children(self.row_actions(&scope, "Replace", cx))
             .into_any_element()
     }
@@ -248,10 +255,11 @@ fn row_button(action: &str, row: &str, icon: AssetIcon, label: &'static str) -> 
     .size(px(18.0))
 }
 
-fn match_text(found: &FoundMatch, palette: SagePalette) -> StyledText {
+fn match_text(found: &FoundMatch, before_match: usize, palette: SagePalette) -> StyledText {
+    let before_match = before_match.clamp(MIN_TEXT_BEFORE_MATCH, MAX_TEXT_BEFORE_MATCH);
     let (preview, marked) = (&found.hit.preview, &found.hit.preview_match);
     let before = preview[..marked.start].trim_start();
-    let cut = before.char_indices().rev().nth(TEXT_BEFORE_MATCH_CHARS);
+    let cut = before.char_indices().rev().nth(before_match);
     let mut text = match cut {
         Some((at, dropped)) => format!("…{}", &before[at + dropped.len_utf8()..]),
         None => before.to_owned(),

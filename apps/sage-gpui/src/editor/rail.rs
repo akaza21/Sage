@@ -198,9 +198,11 @@ impl Render for EditorRail {
             render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
         let view = (!collapsed).then(|| match active_tab {
             EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
-            EditorRailTab::Search => self
-                .search
-                .render(palette, project_id.as_deref(), window, cx),
+            EditorRailTab::Search => {
+                let project = project_id.as_deref();
+                self.search
+                    .render(effective_rail_w, project, palette, window, cx)
+            }
             EditorRailTab::Git => self.git.render(self, palette, cx),
         });
         h_flex()
