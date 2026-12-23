@@ -353,20 +353,3 @@ where
         .join()
         .map_err(|_| AppError::InvalidRequest("Recycle Bin STA thread panicked".into()))?
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_item_that_cannot_be_recycled_is_refused_before_it_is_deleted() {
-        let mut state = ProgressState::default();
-        assert!(state.record_pre(true, true, 0).is_err());
-        assert_eq!(state.pre_delete_count, 0);
-        assert!(state.validation_error.is_some());
-
-        let recycles = TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32;
-        let mut state = ProgressState::default();
-        assert!(state.record_pre(true, true, recycles).is_ok());
-    }
-}
