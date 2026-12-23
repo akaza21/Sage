@@ -8,6 +8,9 @@ use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn try_steer_queued_entry(&mut self, chat_id: &str, queue_id: u64) {
+        if !self.has_live_turn(chat_id) {
+            return;
+        }
         let Some(project_id) = self.project_id_for_chat(chat_id) else {
             return;
         };

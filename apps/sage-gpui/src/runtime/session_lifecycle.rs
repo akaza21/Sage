@@ -106,6 +106,12 @@ pub fn plan_session_reuse(
     }
 }
 
+pub(super) fn plan_page_session_reuse(page: &AcpChatPage, binding_id: &str) -> SessionReusePlan {
+    let current = page.current_session_id.as_ref();
+    let mut sessions = page.sessions.as_slice().iter();
+    plan_session_reuse(sessions.find(|s| Some(&s.id) == current), binding_id)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ModelSelection {
     Current,

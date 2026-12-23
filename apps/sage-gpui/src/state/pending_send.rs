@@ -49,6 +49,11 @@ pub fn pending_turn_reconciled(pending: &PendingSendTurn, page: &AcpChatPage) ->
     newest_id.is_some() && newest_id != pending.baseline_latest_turn_id.as_deref()
 }
 
+fn turns_before_send(page: &AcpChatPage) -> (usize, Option<String>) {
+    let turns = page.turns.as_slice();
+    (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
+}
+
 pub(super) fn image_previews_from_attachments(
     attachments: &[ComposerAttachment],
 ) -> Vec<PendingSendImagePreview> {
@@ -122,11 +127,10 @@ impl WorkbenchState {
         } else {
             snap.raw_draft.clone()
         };
-        let (baseline_turn_count, baseline_latest_turn_id) =
-            self.chat_pages.get(chat_key).map_or((0, None), |loaded| {
-                let turns = loaded.page.turns.as_slice();
-                (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
-            });
+        let (baseline_turn_count, baseline_latest_turn_id) = self
+            .chat_pages
+            .get(chat_key)
+            .map_or((0, None), |loaded| turns_before_send(&loaded.page));
         PendingSendTurn {
             prompt_text: prompt.to_owned(),
             display_text,
@@ -170,7 +174,12 @@ impl WorkbenchState {
             return false;
         };
         let send_ended = !self.runtime.is_send_in_flight(chat_id);
-        if let Some(pending) = self.pending_send_turns.get(chat_id) {
+        if let Some(pending) = self.pending_send_turns.get_mut(chat_id) {
+            if self.runtime.holds_sends(chat_id) {
+                (pending.baseline_turn_count, pending.baseline_latest_turn_id) =
+                    turns_before_send(&loaded.page);
+                return false;
+            }
             if pending_turn_reconciled(pending, &loaded.page) {
                 self.pending_send_turns.remove(chat_id);
                 if send_ended {
@@ -184,7 +193,9 @@ impl WorkbenchState {
     }
 
     pub(super) fn discard_pending_send(&mut self, chat_id: &str) {
-        self.runtime.cancel_pending_send(chat_id);
+        if self.runtime.is_send_in_flight(chat_id) {
+            self.runtime.cancel_pending_send(chat_id);
+        }
         self.pending_sends.remove(chat_id);
         self.pending_send_turns.remove(chat_id);
     }
@@ -193,11 +204,7 @@ impl WorkbenchState {
     pub fn cancel_active_send_or_turn(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         let has_pending = self.pending_send_turns.contains_key(chat_key)
             || self.pending_sends.contains_key(chat_key);
-        let has_running = self
-            .chat_pages
-            .get(chat_key)
-            .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-        if has_pending && !has_running {
+        if has_pending && !self.has_live_turn(chat_key) {
             self.runtime.cancel_pending_send(chat_key);
             let pending = self.pending_send_turns.remove(chat_key);
             let fallback_prompt = pending
