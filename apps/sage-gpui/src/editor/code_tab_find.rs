@@ -67,6 +67,10 @@ impl CodeTabView {
         if self.find_matches.is_empty() || self.active_match_idx >= self.find_matches.len() {
             self.active_match_idx = 0;
         }
+        self.mark_matches(cx);
+    }
+
+    fn mark_matches(&self, cx: &mut Context<Self>) {
         let palette = self.state.read(cx).palette();
         let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
         self.match_decorations.set(decs, cx);
@@ -102,9 +106,7 @@ impl CodeTabView {
         let pos = byte_offset_to_position(&content, target_start);
         self.editor
             .update(cx, |ed, cx| ed.set_cursor_position(pos, window, cx));
-        let palette = self.state.read(cx).palette();
-        let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
-        self.match_decorations.set(decs, cx);
+        self.mark_matches(cx);
         cx.notify();
     }
 
@@ -121,10 +123,15 @@ impl CodeTabView {
             && content.is_char_boundary(range.start)
             && content.is_char_boundary(range.end)
         {
+            let replaced_to = range.start + replacement.len();
             content.replace_range(range, &replacement);
             self.editor
                 .update(cx, |ed, cx| ed.replace_all(content, window, cx));
             self.recompute_matches(cx);
+            let mut matches = self.find_matches.iter();
+            let next = matches.position(|found| found.start >= replaced_to);
+            self.active_match_idx = next.unwrap_or(0);
+            self.mark_matches(cx);
             cx.notify();
         }
     }

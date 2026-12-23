@@ -23,7 +23,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Replace in the Editor no longer changes the wrong text when the file changed after the matches were found.
+- Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 
 ## [0.1.0] - Initial Architecture Milestone
 

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -567,7 +567,7 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
 }
 
 #[gpui::test]
-fn replace_never_uses_matches_of_older_text(cx: &mut TestAppContext) {
+fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "replace", &[("pets.txt", "cat dog cat\n")]);
     let pets = ResourceRef {
@@ -599,10 +599,14 @@ fn replace_never_uses_matches_of_older_text(cx: &mut TestAppContext) {
     settle(&mut vcx);
 
     vcx.simulate_keystrokes("up home z");
-    click(&mut vcx, "code-replace-one");
-    assert_eq!(read_active_editor_text(&mut vcx), "za cat, a cat\n");
-    click(&mut vcx, "code-replace-one");
-    assert_eq!(read_active_editor_text(&mut vcx), "za , a cat\n");
+    let button = vcx.debug_bounds("code-replace-one").unwrap();
+    let replacement = button.center() - point(button.size.width, px(0.0));
+    vcx.simulate_click(replacement, Modifiers::default());
+    vcx.simulate_keystrokes("c a t s");
+    for text in ["za cat, a cat\n", "za cats, a cat\n", "za cats, a cats\n"] {
+        click(&mut vcx, "code-replace-one");
+        assert_eq!(read_active_editor_text(&mut vcx), text);
+    }
 
     let _ = fs::remove_dir_all(&base);
 }
