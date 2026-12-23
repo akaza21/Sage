@@ -121,13 +121,12 @@ fn collaboration_subagents(
         return;
     };
     let operation = operation.as_ref().map(|operation| operation.as_str());
-    let name = receiver_labels.as_slice().first().unwrap_or(label).as_str();
     let keys = match agent_key {
         Some(key) => std::slice::from_ref(key),
         None => agent_keys.as_slice(),
     };
     seen.insert(item.id.as_str().to_owned());
-    for key in keys {
+    for (position, key) in keys.iter().enumerate() {
         let state = agent_states
             .as_slice()
             .iter()
@@ -166,8 +165,15 @@ fn collaboration_subagents(
             child.is_bound = true;
             subagent.item_id = item.id.as_str().to_owned();
         }
-        if subagent.label == UNNAMED && operation != Some(name) {
-            subagent.label = name.to_owned();
+        let name = receiver_labels
+            .as_slice()
+            .get(position)
+            .or(agent_key.as_ref().map(|_| label))
+            .filter(|name| !name.as_str().is_empty());
+        if let Some(name) = name
+            && subagent.label == UNNAMED
+        {
+            name.as_str().clone_into(&mut subagent.label);
         }
         if let Some(state) = state
             && child.reported.is_none_or(|reported| reported < age)

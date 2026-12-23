@@ -616,14 +616,15 @@ fn user_prompt_projection_and_newest_first_is_latest_contracts() {
 fn codex_steps_become_one_named_subagent_per_child_with_its_newest_state() {
     let text = |value: &str| SafeText::new("t", value).unwrap();
     let step = |ord: u64, name: &str, operation: &str, activity: Option<&str>, states: &[_]| {
-        let states: Vec<(&str, &str)> = states.to_vec();
-        let keys = states.iter().map(|(child, _)| lbl(child)).collect();
-        let states = states.iter().map(|(child, s)| (lbl(child), text(s)));
+        let states: Vec<(&str, &str, &str)> = states.to_vec();
+        let keys = states.iter().map(|(child, _, _)| lbl(child)).collect();
+        let names = states.iter().map(|(_, name, _)| lbl(name)).collect();
+        let states = states.iter().map(|(child, _, s)| (lbl(child), text(s)));
         let content = IC::Collaboration {
             activity_id: None,
             label: lbl(name),
             summary: SafeText::new("s", "").unwrap(),
-            receiver_labels: BoundedVec::default(),
+            receiver_labels: BoundedVec::new("n", names).unwrap(),
             operation: Some(SafeText::new("o", operation).unwrap()),
             agent_key: activity.map(lbl),
             agent_keys: BoundedVec::new("k", keys).unwrap(),
@@ -637,14 +638,15 @@ fn codex_steps_become_one_named_subagent_per_child_with_its_newest_state() {
         step.updated_at = ord as i64;
         step
     };
+    let spawned = |child| [(child, "", "pendingInit")];
     let first = vec![
-        step(1, "spawnAgent", "spawnAgent", None, &[("a", "pendingInit")]),
+        step(1, "spawnAgent", "spawnAgent", None, &spawned("a")),
         step(2, "read_notes", "started", Some("a"), &[]),
-        step(3, "spawnAgent", "spawnAgent", None, &[("b", "pendingInit")]),
+        step(3, "spawnAgent", "spawnAgent", None, &spawned("b")),
         step(4, "listAgents", "listAgents", None, &[]),
         step(5, "check_links", "started", Some("c"), &[]),
     ];
-    let waited = [("a", "completed"), ("b", "errored")];
+    let waited = [("a", "read_notes", "completed"), ("b", "", "errored")];
     let second = vec![step(6, "wait", "wait", None, &waited)];
     let shown = |turns: &[&[ItemProjection]]| -> Vec<_> {
         transcript_subagents(turns.iter().copied(), Default::default())
