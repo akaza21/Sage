@@ -8,7 +8,8 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ANSWER_HOLD, PermissionTarget, SurfacePage, WorkbenchState, open_request_attention,
+    ANSWER_HOLD, ActiveOverlay, PermissionTarget, SurfacePage, WorkbenchState,
+    open_request_attention,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
@@ -511,6 +512,30 @@ impl NotchBench<'_> {
         self.vcx.simulate_keystrokes(chord);
     }
 
+    fn end_first_request(&mut self) {
+        self.rt
+            .database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "UPDATE server_requests SET state='cancelled',resolved_at=99
+                 WHERE id=(SELECT id FROM server_requests WHERE state='received'
+                           ORDER BY created_at LIMIT 1)",
+                [],
+            )
+            .unwrap();
+        self.state.update(self.vcx, |s, cx| {
+            s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn draft(&mut self, chat: usize) -> String {
+        let chat = &self.chats[chat];
+        self.state
+            .read_with(self.vcx, |s, _| s.restored_drafts[chat].clone())
+    }
+
     fn held(&mut self) -> usize {
         self.state
             .read_with(self.vcx, |s, _| s.open_requests.held().len())
@@ -601,4 +626,87 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.play(Duration::from_secs(6));
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.size(), (280, 28));
+}
+
+#[gpui::test]
+fn a_command_that_does_not_fit_is_only_allowed_after_showing_all(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let long = format!("npm test {}", "--verbose ".repeat(12));
+    for (chat, command) in ["npm test\\nrm -rf dist", &long].into_iter().enumerate() {
+        bench.ask(chat, &PERMISSION.replace("npm test", command));
+        bench.play(SETTLED);
+        assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());
+        assert!(bench.vcx.debug_bounds("notch-answer-1").is_some());
+        bench.click("notch-details");
+        bench.play(SETTLED);
+        assert!(bench.vcx.debug_bounds("notch-choice-0").is_some());
+        bench.press("escape");
+        bench.play(SETTLED);
+    }
+}
+
+#[gpui::test]
+fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.overlay = Some(overlay);
+            cx.notify();
+        });
+        bench.play(SETTLED);
+        bench.press(label("cmd-i", "ctrl-i"));
+        bench.play(SETTLED);
+        bench.press("1");
+        bench.play(SETTLED);
+        assert_eq!(bench.held(), 0);
+        assert!(bench.vcx.debug_bounds("notch-choice-0").is_none());
+    }
+}
+
+#[gpui::test]
+fn a_request_that_ends_while_replying_never_answers_the_next(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, PERMISSION);
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.click("notch-reply");
+    bench.press("u s e");
+    bench.end_first_request();
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.draft(0), "use");
+}
+
+#[gpui::test]
+fn a_request_that_ends_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, PERMISSION);
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.press(label("cmd-2", "ctrl-2"));
+    bench.play(SETTLED);
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
+    bench.end_first_request();
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+}
+
+#[gpui::test]
+fn a_reply_put_aside_returns_to_the_chat_when_its_request_ends(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.click("notch-reply");
+    bench.press("u s e escape");
+    bench.play(SETTLED);
+    bench.end_first_request();
+    assert_eq!(bench.draft(0), "use");
 }

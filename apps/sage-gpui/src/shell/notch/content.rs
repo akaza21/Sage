@@ -133,7 +133,7 @@ impl Notch {
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),
-                self.render_arrived(layer.seq, card, width, palette, cx),
+                self.render_arrived(layer.seq, card, width, palette, window, cx),
             ],
             (Mode::Open, Some(card)) => {
                 let mut rows = vec![self.render_header(layer, card, width, palette, cx)];
@@ -152,7 +152,7 @@ impl Notch {
     }
 
     fn render_rest(&self, room: NotchRoom, palette: &SagePalette, cx: &mut Context<Self>) -> Div {
-        let waiting = if self.seen.on_now { 0 } else { self.count() };
+        let waiting = self.count();
         let (shortcut, opens) = if self.seen.is_editor {
             (label("Cmd+P", "Ctrl+P"), ActiveOverlay::QuickOpen)
         } else {
@@ -240,7 +240,7 @@ impl Notch {
     }
 
     fn render_answered(&self, palette: &SagePalette, cx: &mut Context<Self>) -> Div {
-        let count = if self.seen.on_now { 0 } else { self.count() };
+        let count = self.count();
         let next = text_button("notch-next", format!("Next ({count})"), palette)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_inbox(window, cx)));
         let time_left = div()

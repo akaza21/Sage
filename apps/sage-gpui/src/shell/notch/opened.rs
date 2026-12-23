@@ -174,6 +174,7 @@ impl Notch {
                     .when(seq == self.layer.seq, |pill| {
                         pill.child(
                             div()
+                                .debug_selector(|| "notch-reply".into())
                                 .flex_1()
                                 .min_w_0()
                                 .child(Input::new(&self.reply).small().appearance(false).p_0()),

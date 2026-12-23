@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use gpui::{App, Context, KeyDownEvent, Window};
+use gpui::{App, Context, Focusable as _, KeyDownEvent, Window};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::OpenRequest;
 
 use super::arrivals::Seen;
-use super::{Mode, Notch, Sent};
+use super::{KeptReply, Mode, Notch, Sent};
 use crate::requests::typed_answer;
 
 const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
@@ -40,6 +40,9 @@ impl Notch {
     }
 
     pub(in crate::shell) fn toggle_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.seen.covered {
+            return;
+        }
         match self.layer.mode {
             Mode::Open => self.close(window, cx),
             Mode::Arrived => self.show_details(window, cx),
@@ -135,7 +138,10 @@ impl Notch {
             Ok((decision, follow_up)) => {
                 self.reply
                     .update(cx, |reply, cx| reply.set_value("", window, cx));
-                self.hold(decision, follow_up, "Reply".to_owned(), window, cx);
+                if !self.hold(decision, follow_up, "Reply".to_owned(), window, cx) {
+                    self.reply
+                        .update(cx, |reply, cx| reply.set_value(text, window, cx));
+                }
             }
             Err(error) => {
                 self.reply_error = Some(error);
@@ -151,16 +157,16 @@ impl Notch {
         answer: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some((request, card)) = &self.layer.request else {
-            return;
+            return false;
         };
         let held = self.state.update(cx, |state, cx| {
             state.hold_answer(request, decision, follow_up, cx)
         });
         if !held {
             self.picked = None;
-            return;
+            return false;
         }
         self.sent = Some(Sent {
             request_id: request.request_id.as_str().to_owned(),
@@ -176,6 +182,7 @@ impl Notch {
             self.give_focus_back(window, cx);
             self.show(Mode::Answered, None, window, cx);
         }
+        true
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -195,7 +202,10 @@ impl Notch {
             return;
         };
         if let Some(text) = held.typed_text() {
-            self.kept_replies.insert(sent.request_id, text.to_owned());
+            let chat = held.request.item.chat_id.as_str().to_owned();
+            let text = text.to_owned();
+            self.kept_replies
+                .insert(sent.request_id, KeptReply { chat, text });
         }
         self.open(Some(held.request), window, cx);
     }
@@ -206,8 +216,10 @@ impl Notch {
             && !text.trim().is_empty()
             && let Some((request, _)) = &self.layer.request
         {
-            self.kept_replies
-                .insert(request.request_id.as_str().to_owned(), text.to_string());
+            let id = request.request_id.as_str().to_owned();
+            let chat = request.item.chat_id.as_str().to_owned();
+            let text = text.to_string();
+            self.kept_replies.insert(id, KeptReply { chat, text });
         }
     }
 
@@ -232,7 +244,8 @@ impl Notch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focus.is_focused(window) || event.is_held || event.keystroke.modifiers.modified() {
+        let typing = self.reply.read(cx).focus_handle(cx).is_focused(window);
+        if typing || event.is_held || event.keystroke.modifiers.modified() {
             return;
         }
         if let Ok(number @ 1..=9) = event.keystroke.key.parse::<usize>() {

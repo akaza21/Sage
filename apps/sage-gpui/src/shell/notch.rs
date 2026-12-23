@@ -46,6 +46,11 @@ struct Layer {
     text_scroll: ScrollHandle,
 }
 
+struct KeptReply {
+    chat: String,
+    text: String,
+}
+
 struct Sent {
     request_id: String,
     answer: String,
@@ -70,7 +75,7 @@ pub(crate) struct Notch {
     shrink_task: Option<Task<()>>,
     reply: Entity<InputState>,
     reply_error: Option<String>,
-    kept_replies: HashMap<String, String>,
+    kept_replies: HashMap<String, KeptReply>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
     buttons: BoundsCell,
@@ -140,7 +145,11 @@ impl Notch {
     }
 
     pub(super) fn count(&self) -> usize {
-        self.waiting.len()
+        if self.seen.on_now {
+            0
+        } else {
+            self.waiting.len()
+        }
     }
 
     fn aim(&mut self, room: NotchRoom) -> Shape {

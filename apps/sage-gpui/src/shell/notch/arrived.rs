@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Context, Div, InteractiveElement as _, ParentElement as _, Role,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-    relative,
+    Animation, AnimationExt as _, Context, Div, Font, FontWeight, InteractiveElement as _,
+    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, TextRun,
+    Window, div, font, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::content::{quiet_button, text_button, tick};
 use super::shape::is_narrow;
@@ -15,7 +16,7 @@ use crate::requests::{RequestCard, RequestChoice};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
 use crate::ui::Status;
 
-const CONTEXT_CHAR_WIDTH: f32 = 7.3;
+const MAX_LINE_BYTES: usize = 400;
 
 impl Notch {
     pub(super) fn render_header(
@@ -97,20 +98,25 @@ impl Notch {
         card: &RequestCard,
         width: f32,
         palette: &SagePalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let narrow = is_narrow(width);
+        let is_cut = is_cut(card, width, window);
         let last = card.choices.len().saturating_sub(1);
         let buttons = card
             .choices
             .iter()
             .enumerate()
             .filter(|(index, _)| *index == 0 || *index == last)
+            .filter(|(_, choice)| !is_cut || !allows(choice))
             .map(|(index, choice)| self.render_answer(seq, index, choice, card, palette, cx))
             .collect::<Vec<_>>();
-        let context = card.context.lines().collect::<Vec<_>>().join(" ");
-        let is_cut = card.context.contains('\n')
-            || context.chars().count() as f32 * CONTEXT_CHAR_WIDTH > width - 32.0;
+        let mut lines = card.context.lines();
+        let mut context = lines.next().unwrap_or_default().to_owned();
+        if lines.next().is_some() {
+            context.push_str(" …");
+        }
         let details = if is_cut {
             text_button("notch-details", "Show all", palette)
         } else {
@@ -121,6 +127,7 @@ impl Notch {
                 palette,
             )
         }
+        .debug_selector(|| "notch-details".into())
         .on_click(cx.listener(|this, _, window, cx| this.show_details(window, cx)));
         let answers = h_flex()
             .gap(px(8.0))
@@ -249,4 +256,53 @@ pub(super) fn choice_surface(
         .focus_visible(move |button| button.border_color(focus))
         .role(Role::Button)
         .aria_label(choice.label.clone())
+}
+
+fn allows(choice: &RequestChoice) -> bool {
+    matches!(
+        choice.decision,
+        PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_)
+    )
+}
+
+fn is_cut(card: &RequestCard, width: f32, window: &Window) -> bool {
+    let text_font = window.text_style().font();
+    let medium = Font {
+        weight: FontWeight::MEDIUM,
+        ..text_font.clone()
+    };
+    let context_font = if card.context_is_code {
+        font(MONO_FONT_FAMILY)
+    } else {
+        text_font
+    };
+    let room = width - 36.0;
+    let answers = [card.choices.first(), card.choices.last()]
+        .into_iter()
+        .flatten()
+        .map(|choice| line_width(&choice.label, 13.0, &medium, window) + 30.0)
+        .sum::<f32>()
+        + 80.0;
+    let question_room = if is_narrow(width) {
+        room
+    } else {
+        room - answers.min(room * 0.6) - 8.0
+    };
+    line_width(&card.question, 14.0, &medium, window) > question_room
+        || line_width(&card.context, 12.0, &context_font, window) > room
+}
+
+fn line_width(text: &str, size: f32, font: &Font, window: &Window) -> f32 {
+    if text.len() > MAX_LINE_BYTES || text.contains(['\n', '\r']) {
+        return f32::INFINITY;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        ..TextRun::default()
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.to_owned().into(), px(size), &[run], None);
+    f32::from(line.width())
 }

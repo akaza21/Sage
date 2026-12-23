@@ -5,7 +5,7 @@ use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
-use super::{FADE_OUT, Layer, Mode, Notch};
+use super::{FADE_OUT, KeptReply, Layer, Mode, Notch};
 use crate::requests::RequestCard;
 use crate::shell::titlebar_parts::editor_command_center_label;
 use crate::state::{ANSWER_HOLD, SurfacePage, WorkbenchState};
@@ -82,10 +82,11 @@ impl Notch {
             Mode::Open if self.seen.covered => self.close(window, cx),
             Mode::Open if gone => {
                 self.return_typed_reply(window, cx);
-                self.open(first, window, cx);
+                self.close(window, cx);
             }
             Mode::Open if self.layer.request.is_none() && first.is_some() => {
-                self.open(first, window, cx);
+                self.give_focus_back(window, cx);
+                self.show(Mode::Arrived, first, window, cx);
             }
             Mode::Arrived
                 if gone
@@ -123,7 +124,7 @@ impl Notch {
         }
     }
 
-    pub(super) fn find_unannounced(&mut self, cx: &App) -> Vec<String> {
+    pub(super) fn find_unannounced(&mut self, cx: &mut Context<Self>) -> Vec<String> {
         let fresh = self
             .waiting
             .iter()
@@ -136,8 +137,13 @@ impl Notch {
             .iter()
             .map(|request| request.request_id.as_str().to_owned())
             .collect();
-        self.kept_replies
-            .retain(|id, _| self.announced.contains(id));
+        let ended = |id: &String, _: &mut KeptReply| !self.announced.contains(id);
+        let unsent: Vec<_> = self.kept_replies.extract_if(ended).collect();
+        for (_, reply) in unsent {
+            self.state.update(cx, |state, cx| {
+                state.keep_unsent_text(reply.chat, reply.text, cx);
+            });
+        }
         fresh
     }
 
@@ -165,7 +171,7 @@ impl Notch {
             let hint = format!("Or reply to {title}…");
             self.reply.update(cx, |reply, cx| {
                 reply.set_placeholder(hint, window, cx);
-                reply.set_value(kept.unwrap_or_default(), window, cx);
+                reply.set_value(kept.map_or(String::new(), |kept| kept.text), window, cx);
             });
         }
         let next = Layer {
