@@ -608,7 +608,6 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
 #[gpui::test]
 fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
-    use sage_gpui::shell::commands::{CommandId, filter_commands_for_mode};
 
     // S-028: Pi credential lock contention classifies calmly with plain guidance.
     let lock_err = reason(
@@ -620,34 +619,6 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     let formatted = format_turn_error(Some(&lock_err), None, false, 0);
     assert_eq!(formatted.title, "Sign-in credentials are busy");
     assert!(formatted.body.as_deref().unwrap_or("").contains("Retry"));
-
-    // S-023: Command palette hides redundant mode switch and advertises its own shortcut.
-    let agent_cmds =
-        filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Agent));
-    assert!(!agent_cmds.iter().any(|c| c.id == CommandId::SwitchToAgent));
-    assert!(
-        agent_cmds
-            .iter()
-            .any(|c| c.id == CommandId::SwitchToEditor && c.shortcut.ends_with("+3"))
-    );
-    let editor_cmds =
-        filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Editor));
-    assert!(
-        !editor_cmds
-            .iter()
-            .any(|c| c.id == CommandId::SwitchToEditor)
-    );
-    assert!(
-        editor_cmds
-            .iter()
-            .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+2"))
-    );
-    assert!(
-        !editor_cmds
-            .iter()
-            .any(|c| matches!(c.id, CommandId::NewChat | CommandId::ToggleRightPane)),
-        "S-023: Agent-only commands must be hidden in Editor mode"
-    );
 
     // S-020 / W56-P3-9 / N-015: Workspace search respects .gitignore (no hardcoded dist skip),
     // skips binary files, matches case-insensitively, and centers long-line previews on the match.

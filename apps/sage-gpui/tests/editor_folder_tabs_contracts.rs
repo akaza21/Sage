@@ -757,6 +757,9 @@ fn messages_stay_in_the_list_until_they_are_cleared(cx: &mut TestAppContext) {
     settle(&mut vcx);
     vcx.executor().advance_clock(Duration::from_secs(11));
     settle(&mut vcx);
+    let has_unread =
+        |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.message_list.has_unread());
+    assert!(has_unread(&vcx));
     let listed = |vcx: &VisualTestContext| {
         state.read_with(vcx, |state, _| {
             (state.toasts.len(), state.message_list.messages.len())
@@ -769,6 +772,7 @@ fn messages_stay_in_the_list_until_they_are_cleared(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     settle(&mut vcx);
     assert!(vcx.debug_bounds("message-list").is_none());
+    assert!(!has_unread(&vcx));
     click("editor-status-messages", &mut vcx);
     let id = state.read_with(&vcx, |state, _| state.message_list.messages[0].id);
     click(format!("message-dismiss-{id}").leak(), &mut vcx);
@@ -795,7 +799,7 @@ fn a_moved_file_keeps_its_tabs_and_never_replaces_another(cx: &mut TestAppContex
     drag("explorer-entry-two.txt", docs, &mut vcx);
     drop_at(docs, &mut vcx);
     wait_until(&mut vcx, "the refusal", |vcx| {
-        state.read_with(vcx, |state, _| state.message_list.has_unread)
+        state.read_with(vcx, |state, _| state.message_list.has_unread())
     });
     let text = |path: &str| fs::read_to_string(api.path.join(path)).unwrap();
     assert_eq!(

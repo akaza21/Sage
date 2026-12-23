@@ -143,7 +143,11 @@ impl ExplorerState {
                         }
                     }
                     Err(error) => {
-                        let message = format!("Could not move {}: {error}", file.relative_path);
+                        let message = format!(
+                            "Could not move {}: {}",
+                            file.relative_path,
+                            error.public_message()
+                        );
                         toast(&rail.state, message, true, cx);
                     }
                 }

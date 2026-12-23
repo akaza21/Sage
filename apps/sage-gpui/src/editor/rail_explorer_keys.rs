@@ -61,7 +61,7 @@ impl ExplorerState {
                 let is_folder = row.entry.kind == "directory";
                 match key {
                     "enter" if !is_folder => {
-                        state.update(cx, |state, cx| state.open_file_tab(resource, cx));
+                        state.update(cx, |state, cx| state.open_file_to_type_in(resource, cx));
                         return true;
                     }
                     "left" if !row.expanded => {

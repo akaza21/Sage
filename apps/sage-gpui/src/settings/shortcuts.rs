@@ -20,7 +20,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+I", "Answer what needs you"),
     ("Ctrl+F", "Find in chat (Agent mode)"),
     ("Ctrl+P", "Quick Open file"),
-    ("Ctrl+Shift+P", "Command Palette"),
+    ("Ctrl+Shift+P / F1", "Command Palette"),
     ("Ctrl+Alt+O", "Toggle chat Overview"),
     ("Ctrl+` / Ctrl+J", "Toggle integrated terminal"),
     ("Ctrl+Shift+D", "Toggle voice dictation"),
@@ -45,7 +45,7 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+PageUp", "Move the tab back"),
     ("Arrows / Enter", "Move in the file tree / open"),
     (
-        "Ctrl+X, Ctrl+V",
+        "Ctrl+X / Ctrl+V",
         "Move a file to another folder (file tree)",
     ),
     ("F2 / Delete", "Rename / delete (file tree)"),

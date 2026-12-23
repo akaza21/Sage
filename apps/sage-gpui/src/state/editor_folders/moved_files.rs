@@ -5,6 +5,13 @@ use crate::state::editor_resource_ops::editor_tab_id;
 use crate::state::{EditorTabKind, WorkbenchState};
 
 impl WorkbenchState {
+    pub(crate) fn open_file_to_type_in(&mut self, file: ResourceRef, cx: &mut Context<Self>) {
+        self.open_file_tab(file, cx);
+        if let Some(tab_id) = self.active_editor_tab_id.clone() {
+            self.pick_editor_tab(self.active_editor_side(), tab_id, cx);
+        }
+    }
+
     pub fn follow_moved_file(
         &mut self,
         project_id: &str,

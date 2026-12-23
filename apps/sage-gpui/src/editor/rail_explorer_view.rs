@@ -8,6 +8,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
+use crate::shell::DismissOverlay;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -193,6 +194,17 @@ impl ExplorerState {
             .on_action(cx.listener(|this, _: &OpenToTheSide, _, cx| {
                 this.explorer.open_selected_beside(&this.state, cx);
             }))
+            .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
+                let was_cut = this.explorer.cut_file.take().is_some();
+                if this.explorer.crud_mode.is_some() {
+                    this.explorer.cancel_crud(cx);
+                    window.focus(&this.explorer.focus, cx);
+                } else if was_cut {
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &CutFile, _, cx| {
                 this.explorer.cut_selected(cx);
             }))
@@ -209,7 +221,8 @@ impl ExplorerState {
             .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| {
                 if let Some(entry) = this.explorer.selected_entry(&this.state, cx) {
                     let is_folder = entry.kind == "directory";
-                    this.explorer.request_trash(entry.resource, is_folder, cx);
+                    this.explorer
+                        .request_trash(&this.state, entry.resource, is_folder, cx);
                 }
             }))
             .on_key_down(cx.listener(|this, event, window, cx| {

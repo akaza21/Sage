@@ -170,8 +170,12 @@ impl FindWidget {
         }
     }
 
+    pub(super) fn can_replace_all(&self, cx: &App) -> bool {
+        self.open && self.replace_open && !self.query.read(cx).value().is_empty()
+    }
+
     pub(super) fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.open || !self.replace_open || self.query.read(cx).value().is_empty() {
+        if !self.can_replace_all(cx) {
             return;
         }
         let spec = self.spec(cx);

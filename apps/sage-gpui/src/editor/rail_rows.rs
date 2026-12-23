@@ -276,7 +276,8 @@ impl ExplorerState {
                 this.child(
                     ghost_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash")
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.explorer.request_trash(res_trash.clone(), is_dir, cx);
+                            this.explorer
+                                .request_trash(&this.state, res_trash.clone(), is_dir, cx);
                         })),
                 )
             })
