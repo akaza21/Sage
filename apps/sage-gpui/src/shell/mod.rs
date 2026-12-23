@@ -12,6 +12,7 @@ mod editor_menus;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
+pub(crate) mod messages;
 mod mode_actions;
 mod notch;
 mod onboarding;
@@ -299,6 +300,7 @@ impl Render for WorkbenchView {
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
+            || snap.message_list.is_open
             || snap.undo_archive.is_some()
             || snap.marked_done_count().is_some();
 

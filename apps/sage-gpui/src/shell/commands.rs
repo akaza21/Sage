@@ -85,6 +85,7 @@ pub enum CommandId {
     ToggleTheme,
     OpenSettings,
     RediscoverHarnesses,
+    ShowMessages,
     Side(SideCommand),
 }
 
@@ -186,6 +187,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::RediscoverHarnesses,
         label: "Rediscover Harnesses",
+        shortcut: "",
+    },
+    CommandSpec {
+        id: CommandId::ShowMessages,
+        label: "Show Messages",
         shortcut: "",
     },
     side_command(SideCommand::SplitRight, "Split Editor", SPLIT_KEYS),
@@ -317,6 +323,9 @@ pub(super) fn execute_command(
         CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
         CommandId::OpenSettings => {
             state.update(cx, |s, cx| s.open_settings(cx));
+        }
+        CommandId::ShowMessages => {
+            state.update(cx, |s, cx| s.show_messages(true, cx));
         }
         CommandId::Side(command) => {
             state.update(cx, |s, cx| s.run_side_command(command, cx));

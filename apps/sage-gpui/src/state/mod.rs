@@ -21,6 +21,7 @@ mod events;
 mod fork_rewind;
 mod layout;
 mod marked_done;
+mod messages;
 mod models_cache;
 mod nav_history;
 mod navigation;
@@ -83,6 +84,7 @@ pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
+pub use messages::MessageList;
 pub use navigation::prompt_open_project_folder;
 pub use new_thread::*;
 pub use open_requests::*;
@@ -222,6 +224,7 @@ pub struct WorkbenchState {
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
     pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
+    pub message_list: MessageList,
     async_refresh: AsyncRefreshState,
     pub(crate) harness_signed_in_at: HashMap<String, i64>,
     pub(crate) composer_focus_seq: u64,
@@ -383,6 +386,7 @@ impl WorkbenchState {
             voice_stop_timeout_task: None,
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
+            message_list: MessageList::default(),
             async_refresh: AsyncRefreshState::default(),
             harness_signed_in_at: HashMap::new(),
             composer_focus_seq: 0,

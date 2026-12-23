@@ -292,41 +292,6 @@ impl WorkbenchState {
         self.open_right_pane_lens(RightPaneLens::Files, cx);
     }
 
-    pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        let id = self.next_toast_id;
-        self.next_toast_id += 1;
-        if self.toasts.len() >= super::MAX_TOASTS {
-            self.toasts.remove(0);
-        }
-        self.toasts.push(super::ToastMessage {
-            id,
-            message: message.into(),
-            is_error,
-            in_progress: false,
-        });
-    }
-
-    /// Pushes a persistent progress toast that stays visible until `finish_progress_toast` (`D4`).
-    pub fn push_progress_toast(
-        &mut self,
-        message: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        let id = self.next_toast_id;
-        self.next_toast_id += 1;
-        if self.toasts.len() >= super::MAX_TOASTS {
-            self.toasts.remove(0);
-        }
-        self.toasts.push(super::ToastMessage {
-            id,
-            message: message.into(),
-            is_error: false,
-            in_progress: true,
-        });
-        cx.notify();
-        id
-    }
-
     /// Starts harness refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_harness_refresh_with_toast(
         &mut self,
@@ -334,10 +299,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.runtime.spawn_refresh_harnesses_and_caches();
-        let active_exists = self
-            .harness_refresh_toast_id
-            .is_some_and(|id| self.toasts.iter().any(|t| t.id == id && t.in_progress));
-        if !active_exists {
+        if !self.is_in_progress(self.harness_refresh_toast_id) {
             let id = self.push_progress_toast(message, cx);
             self.harness_refresh_toast_id = Some(id);
         }
@@ -346,36 +308,10 @@ impl WorkbenchState {
     /// Starts manual provider usage refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_quota_refresh_with_toast(&mut self, cx: &mut Context<Self>) {
         self.runtime.spawn_quota_probe();
-        let active_exists = self
-            .quota_refresh_toast_id
-            .is_some_and(|id| self.toasts.iter().any(|t| t.id == id && t.in_progress));
-        if !active_exists {
+        if !self.is_in_progress(self.quota_refresh_toast_id) {
             let id = self.push_progress_toast("Refreshing provider usage…", cx);
             self.quota_refresh_toast_id = Some(id);
         }
-    }
-
-    /// Completes an in-progress toast, converting it into a normal auto-dismissing toast (`D4`).
-    pub fn finish_progress_toast(
-        &mut self,
-        id: u64,
-        message: impl Into<String>,
-        is_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
-            t.message = message.into();
-            t.is_error = is_error;
-            t.in_progress = false;
-        } else {
-            self.push_toast(message, is_error);
-        }
-        cx.notify();
-    }
-
-    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.toasts.retain(|t| t.id != id);
-        cx.notify();
     }
 
     pub fn set_transcript_display(

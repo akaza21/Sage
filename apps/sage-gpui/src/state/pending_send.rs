@@ -229,8 +229,11 @@ impl WorkbenchState {
                     "Cancelled starting session.".to_owned(),
                 );
                 // Replace the error flag on the cancellation toast so it reads calmly.
-                if let Some(last) = self.toasts.last_mut()
-                    && last.message == "Cancelled starting session."
+                let listed = &mut self.message_list.messages;
+                for last in [self.toasts.last_mut(), listed.last_mut()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|last| last.message == "Cancelled starting session.")
                 {
                     last.is_error = false;
                 }

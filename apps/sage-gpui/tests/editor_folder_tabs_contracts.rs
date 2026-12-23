@@ -703,3 +703,31 @@ fn a_tab_of_a_scrolled_strip_lands_on_the_strip_under_the_pointer(cx: &mut TestA
         side(&["one.txt", "a-rather-long-name-7.txt"], true)
     );
 }
+
+#[gpui::test]
+fn messages_stay_in_the_list_until_they_are_cleared(cx: &mut TestAppContext) {
+    let (_base, _rt, _api, _web, state, mut vcx) = two_folders(cx);
+    state.update(&mut vcx, |state, cx| {
+        state.push_toast("Could not save", true);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(11));
+    settle(&mut vcx);
+    let listed = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |state, _| {
+            (state.toasts.len(), state.message_list.messages.len())
+        })
+    };
+    assert_eq!(listed(&vcx), (0, 1));
+
+    click("editor-status-messages", &mut vcx);
+    assert!(vcx.debug_bounds("message-list").is_some());
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("message-list").is_none());
+    click("editor-status-messages", &mut vcx);
+    let id = state.read_with(&vcx, |state, _| state.message_list.messages[0].id);
+    click(format!("message-dismiss-{id}").leak(), &mut vcx);
+    assert_eq!(listed(&vcx), (0, 0));
+}
