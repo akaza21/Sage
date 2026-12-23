@@ -20,6 +20,7 @@ use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point,
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{EditorRailTab, EditorTabKind, WorkbenchState};
@@ -694,7 +695,7 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
 }
 
 #[gpui::test]
-fn the_notch_opens_files_and_lines_and_the_keyboard_ends_in_the_file(cx: &mut TestAppContext) {
+fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &mut TestAppContext) {
     let files = [
         ("notes.txt", "one\ntwo\nthree\n"),
         ("other.txt", "one\ntwo\n"),
@@ -721,7 +722,7 @@ fn the_notch_opens_files_and_lines_and_the_keyboard_ends_in_the_file(cx: &mut Te
     let [go_to_file, go_to_line] = GO_TO;
     vcx.simulate_keystrokes(go_to_file);
     settle(&mut vcx);
-    vcx.simulate_input("oth:2");
+    vcx.simulate_input("oth:2:1");
     vcx.simulate_keystrokes("enter");
     wait_until(&mut vcx, "other.txt opens", |vcx| is_open(vcx, "other.txt"));
     settle(&mut vcx);
@@ -743,5 +744,65 @@ fn the_notch_opens_files_and_lines_and_the_keyboard_ends_in_the_file(cx: &mut Te
     vcx.simulate_input("Y");
     assert_eq!(read_active_editor_text(&mut vcx), "one\ntwo\nYthree\n");
 
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_input("%TWO");
+    vcx.simulate_keystrokes("down enter");
+    settle(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    wait_until(&mut vcx, "the text is found", |vcx| {
+        state.read_with(vcx, |s, _| s.overlay.is_none())
+    });
+    settle(&mut vcx);
+    vcx.simulate_input("Z");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\nZtwo\nYthree\n");
+
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
+    let cases = [
+        (
+            "a.ts",
+            "export async function load(id) {\n  const row = 1\n}\ntype Row = {}\ntest(\"it's fine\", () => {",
+            vec![
+                ("load", "function", 1, 0),
+                ("row", "const", 2, 1),
+                ("Row", "type", 4, 0),
+                ("it's fine", "test", 5, 0),
+            ],
+        ),
+        (
+            "a.rs",
+            "impl<T> Read for Page<T> {\n    pub(crate) const fn new() -> Self {\n        let x = 1;\n    }\n}\nstatic mut LAST: u8 = 0;",
+            vec![
+                ("Read for Page<T>", "impl", 1, 0),
+                ("new", "function", 2, 1),
+                ("LAST", "static", 6, 0),
+            ],
+        ),
+        (
+            "a.go",
+            "func (s *Store) Get(id int) {",
+            vec![("Get", "function", 1, 0)],
+        ),
+        (
+            "a.md",
+            "# Top\n```\n# not a heading\n```\n### Deep\n## Next",
+            vec![
+                ("Top", "heading", 1, 0),
+                ("Deep", "heading", 5, 1),
+                ("Next", "heading", 6, 1),
+            ],
+        ),
+    ];
+    for (path, text, expected) in cases {
+        let symbols = document_symbols(text, path);
+        let found: Vec<_> = symbols
+            .iter()
+            .map(|symbol| (&*symbol.name, symbol.kind, symbol.line, symbol.depth))
+            .collect();
+        assert_eq!(found, expected, "{path}");
+    }
 }

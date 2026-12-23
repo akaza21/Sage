@@ -12,6 +12,7 @@ use sage_domain::editor::FileDiff;
 use sage_workbench_store::{EditorSettings, EditorValue};
 
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
+use crate::state::ActiveOverlay;
 use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
@@ -92,7 +93,9 @@ pub(super) fn render_toolbar(
                             "Go to Line (Cmd+G)",
                             "Go to Line (Ctrl+G)",
                         ))
-                        .on_click(cx.listener(|this, _, _, cx| this.go_to_line_in_notch(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_in_notch(ActiveOverlay::GoToLine, cx)
+                        })),
                 )
                 .child({
                     let btn = Button::new(("code-save", eid))

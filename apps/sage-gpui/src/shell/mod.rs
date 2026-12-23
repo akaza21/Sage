@@ -212,7 +212,15 @@ impl WorkbenchView {
         let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let titlebar_buttons = BoundsCell::default();
-        let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
+        let notch = cx.new(|cx| {
+            Notch::new(
+                state.clone(),
+                editor_view.clone(),
+                titlebar_buttons.clone(),
+                window,
+                cx,
+            )
+        });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();

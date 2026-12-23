@@ -25,7 +25,7 @@ impl EditorView {
 
     /// Outline jump: moves the File tab's cursor to `line`; from a Diff tab (no cursor), opens
     /// the resource's File tab at `line`.
-    pub(super) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+    pub(crate) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         let st = self.state.read(cx);
         let active = st.active_editor_tab_id.as_deref();
         let diff_target = st

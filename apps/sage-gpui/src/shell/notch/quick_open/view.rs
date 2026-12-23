@@ -7,8 +7,10 @@ use gpui_component::input::{Input, MoveDown, MoveUp};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use super::quick_open::QuickOpen;
-use super::quick_open_entries::{Entry, EntryIcon};
+use gpui_kit_assets::IconName as AssetIcon;
+
+use super::QuickOpen;
+use super::entries::{Entry, EntryIcon};
 use crate::file_icons::render_file_icon;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
@@ -66,6 +68,15 @@ impl QuickOpen {
                 .size(px(14.0))
                 .children(status.map(|status| status.icon(palette)))
                 .into_any_element(),
+            EntryIcon::Symbol { is_type } => Icon::new(if *is_type {
+                AssetIcon::Box
+            } else {
+                AssetIcon::Braces
+            })
+            .size(px(14.0))
+            .flex_shrink_0()
+            .text_color(palette.text_secondary)
+            .into_any_element(),
         });
         let keys = entry.shortcut.split('+').filter(|key| !key.is_empty());
         let mark = entry.mark.as_ref();
@@ -75,7 +86,8 @@ impl QuickOpen {
             .debug_selector(move || format!("quick-open-{index}"))
             .w_full()
             .h(px(24.0))
-            .px(px(8.0))
+            .pl(px(8.0 + 14.0 * entry.indent as f32))
+            .pr(px(8.0))
             .gap(px(7.0))
             .rounded(px(4.0))
             .text_size(px(13.0))
@@ -93,7 +105,7 @@ impl QuickOpen {
                 palette,
             )))
             .child(small(entry.detail.clone()).flex_1())
-            .children(entry.group.map(|group| {
+            .children(entry.group.clone().map(|group| {
                 div()
                     .flex_shrink_0()
                     .text_size(px(11.0))
@@ -123,7 +135,7 @@ impl QuickOpen {
     fn render_note(&self, palette: &SagePalette) -> Option<AnyElement> {
         let note = match self.note {
             Some(note) => note,
-            None if self.is_listing && self.entries.is_empty() => "Looking for files…",
+            None if self.is_listing && self.entries.is_empty() => "Searching…",
             None if self.entries.is_empty() => "No matching results",
             None => return None,
         };
