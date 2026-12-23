@@ -76,7 +76,7 @@ pub(super) fn render_turn(
         .collect();
 
     let mut col = v_flex().gap(px(12.0)).w_full();
-    let mut first_prompt_text: Option<&str> = None;
+    let mut first_prompt: Option<(&str, &str)> = None;
 
     for (pidx, pid) in vm.prompt_item_ids.iter().enumerate() {
         let Some(&(idx, item)) = by_id.get(pid.as_str()) else {
@@ -89,9 +89,7 @@ pub(super) fn render_turn(
         if text.as_str().is_empty() {
             continue;
         }
-        if first_prompt_text.is_none() {
-            first_prompt_text = Some(text.as_str());
-        }
+        first_prompt.get_or_insert((pid.as_str(), text.as_str()));
         if ctx.hide_user_bubble {
             continue;
         }
@@ -215,7 +213,7 @@ pub(super) fn render_turn(
     {
         let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
         let retry_prompt = (!ctx.read_only && !ctx.chat_running && vm.terminal)
-            .then_some(first_prompt_text)
+            .then_some(first_prompt)
             .flatten();
         col = col.child(render_final_md(
             pane_ref,
@@ -303,7 +301,7 @@ pub(super) fn render_turn(
                 session_id: turn.session_id.as_str(),
                 formatted: &formatted,
                 details_expanded: pane_ref.expanded_turns.contains(&err_key),
-                retry_prompt: first_prompt_text,
+                retry_prompt: first_prompt,
                 chat_id: ctx.chat_id,
                 can_retry: !ctx.read_only && ctx.is_latest_turn && !ctx.chat_running && retryable,
                 auth_recovered: ctx.auth_recovered,

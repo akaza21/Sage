@@ -64,7 +64,7 @@ use sage_gpui::runtime::{
     AttachmentNameStore, BackendEvent, BackendRuntime, MAX_REMEMBERED_IMAGE_NAMES,
     SendPromptRequest,
 };
-use sage_gpui::state::{LoadedChat, PermissionTarget};
+use sage_gpui::state::{LoadedChat, PermissionTarget, SentPrompt};
 use sage_gpui::theme::apply_sage_theme;
 use sage_ui_model::ChatViewModelCache;
 use sage_workbench_store::UiTheme;
@@ -4683,7 +4683,7 @@ fn a_plan_cut_off_by_a_restart_is_retried_as_a_plan(cx: &mut TestAppContext) {
         assert_eq!(s.composer_plan_modes.get(DRAFT_CHAT_KEY), Some(&true));
         assert_eq!(s.effective_access_mode_for(&chat, false), M::WorkspaceWrite);
         let (session, turn) = (cut_off.session_id.as_str(), cut_off.id.as_str());
-        let prompt = "add a file".to_owned();
+        let prompt = sent_prompt(&cut_off, "add a file");
         s.retry_turn(chat.clone(), session.into(), turn.into(), prompt, cx);
     });
     settle(vcx);
@@ -4692,6 +4692,17 @@ fn a_plan_cut_off_by_a_restart_is_retried_as_a_plan(cx: &mut TestAppContext) {
     assert_eq!(sent[2]["collaborationMode"]["mode"], "plan", "{sent:?}");
     assert_eq!(sent[2]["sandboxPolicy"]["type"], "readOnly");
     let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+fn sent_prompt(turn: &TurnProjection, text: &str) -> SentPrompt {
+    let mut messages = turn.items.as_slice().iter().filter_map(|item| {
+        let sent = match &item.content {
+            ItemContent::UserPrompt { text } | ItemContent::Text { text, .. } => text.as_str(),
+            _ => return None,
+        };
+        (sent == text).then(|| SentPrompt::new(item.id.as_str(), text))
+    });
+    messages.next().unwrap()
 }
 
 fn noisy_picture(side: u32) -> Vec<u8> {
@@ -4721,7 +4732,7 @@ fn retry_sends_the_same_picture_or_says_that_it_is_gone(cx: &mut TestAppContext)
         (sent.len(), last.unwrap_or_default().to_owned())
     };
     let mut known = 1;
-    for (side, restarts, is_sent) in [(8, true, true), (800, false, true), (800, true, false)] {
+    for (side, restarts, is_sent) in [(8, true, true), (768, false, true), (800, true, false)] {
         let mut rt = codex.open_runtime();
         let mut shutdown = ShutdownRuntime(rt.clone());
         let mut prompt = codex_prompt(&project, &chat, Some("high"), "like this");
@@ -4741,14 +4752,9 @@ fn retry_sends_the_same_picture_or_says_that_it_is_gone(cx: &mut TestAppContext)
         let (state, vcx) = show_chat(cx, rt.clone(), page, false);
         std::thread::sleep(Duration::from_millis(1100));
         state.update(vcx, |s, cx| {
+            let prompt = sent_prompt(&turn, "like this");
             let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
-            s.retry_turn(
-                chat.clone(),
-                session.into(),
-                turn.into(),
-                "like this".into(),
-                cx,
-            );
+            s.retry_turn(chat.clone(), session.into(), turn.into(), prompt, cx);
         });
         settle(vcx);
         if is_sent {
@@ -4793,6 +4799,30 @@ fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agen
     let declined = log.find(r#""decision":"decline""#).expect("declined");
     assert!(declined < log.find("count them instead").unwrap(), "{log}");
     assert!(log.contains("data:image/png;base64,"), "{log}");
+
+    codex.stop_agent(&rt, &project, &chat);
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    settle(vcx);
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let turn = page.turns.as_slice()[0].clone();
+    let [first, second] =
+        ["list the files", "count them instead"].map(|text| sent_prompt(&turn, text));
+    let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
+    let of_first = rt.pictures_sent_with_message(session, &first.message_id);
+    assert!(of_first.unwrap().is_empty());
+    state.update(vcx, |s, cx| {
+        s.retry_turn(chat.clone(), session.into(), turn.into(), second, cx);
+    });
+    settle(vcx);
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let retried = codex.sent_turns().last().unwrap()["input"].clone();
+    assert!(
+        retried[1]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png")
+    );
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

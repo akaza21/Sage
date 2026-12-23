@@ -10,6 +10,21 @@ use crate::runtime::Picture;
 
 const IGNORE_RETRY_MS: i64 = 1000;
 
+#[derive(Debug, Clone)]
+pub struct SentPrompt {
+    pub message_id: String,
+    pub text: String,
+}
+
+impl SentPrompt {
+    pub fn new(message_id: &str, text: &str) -> Self {
+        Self {
+            message_id: message_id.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+}
+
 fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
     let loaded = state.chat_pages.get(chat_id)?;
     let turn = loaded
@@ -90,7 +105,7 @@ impl WorkbenchState {
         session_id: String,
         turn_id: String,
         restore_files: bool,
-        resend_prompt: Option<String>,
+        resend_prompt: Option<SentPrompt>,
         cx: &mut Context<Self>,
     ) {
         if (resend_prompt.is_some() && self.just_ended(&chat_id))
@@ -109,7 +124,9 @@ impl WorkbenchState {
             .is_none()
             .then(|| turn_user_prompt_text(self, &chat_id, &turn_id))
             .flatten();
-        let resends = resend_prompt.is_some();
+        let resent_message = resend_prompt
+            .as_ref()
+            .map(|prompt| prompt.message_id.clone());
         let rt = self.runtime.clone();
         let pid_bg = project_id.clone();
         let cid_bg = chat_id.clone();
@@ -118,11 +135,10 @@ impl WorkbenchState {
                 .background_executor()
                 .spawn(async move {
                     let ran_as = rt.turn_access(&session_id, &turn_id)?;
-                    let pictures = if resends {
-                        rt.pictures_sent_with_turn(&session_id, &turn_id)?
-                    } else {
-                        Vec::new()
-                    };
+                    let pictures = resent_message
+                        .map(|message| rt.pictures_sent_with_message(&session_id, &message))
+                        .transpose()?
+                        .unwrap_or_default();
                     rt.rewind_chat_to_turn(&pid_bg, &cid_bg, &session_id, &turn_id, restore_files)
                         .map(|(summary, page)| (summary, page, ran_as, pictures))
                 })
@@ -135,7 +151,7 @@ impl WorkbenchState {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
                         s.reload_pinned_request(&chat_id, cx);
-                        if let Some(prompt) = resend_prompt {
+                        if let Some(SentPrompt { text: prompt, .. }) = resend_prompt {
                             s.repeat_with_access_of(&chat_id, ran_as, |s| {
                                 if !s.resend_from_box(&chat_id, &prompt, cx) {
                                     s.send_after_rewind(chat_id.clone(), prompt, pictures, cx);
@@ -214,18 +230,19 @@ impl WorkbenchState {
         chat_id: String,
         session_id: String,
         turn_id: String,
-        prompt: String,
+        prompt: SentPrompt,
         cx: &mut Context<Self>,
     ) {
         if self.just_ended(&chat_id) || !self.fork_rewind_in_flight.insert(chat_id.clone()) {
             return;
         }
+        let SentPrompt { message_id, text } = prompt;
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let sent = cx
                 .background_executor()
                 .spawn(async move {
-                    let pictures = rt.pictures_sent_with_turn(&session_id, &turn_id)?;
+                    let pictures = rt.pictures_sent_with_message(&session_id, &message_id)?;
                     rt.turn_access(&session_id, &turn_id)
                         .map(|ran_as| (ran_as, pictures))
                 })
@@ -234,7 +251,7 @@ impl WorkbenchState {
                 s.fork_rewind_in_flight.remove(&chat_id);
                 match sent {
                     Ok((ran_as, pictures)) => s.repeat_with_access_of(&chat_id, ran_as, |s| {
-                        s.retry_sent_prompt(chat_id.clone(), prompt, pictures, cx);
+                        s.retry_sent_prompt(chat_id.clone(), text, pictures, cx);
                     }),
                     Err(err) => s.push_toast(err.public_message().to_owned(), true),
                 }

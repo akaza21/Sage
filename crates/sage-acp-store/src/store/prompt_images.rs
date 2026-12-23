@@ -80,17 +80,26 @@ pub struct SentPicture {
     pub may_be_reduced: bool,
 }
 
-pub fn pictures_sent_with_turn(
+pub fn pictures_sent_with_message(
     database: &Database,
     session_id: &str,
-    turn_id: &str,
+    message_id: &str,
 ) -> Result<Vec<SentPicture>, StoreError> {
     let connection = database.connection();
     let mut statement = connection.prepare(
-        "SELECT payload_json FROM items WHERE session_id=?1 AND turn_id=?2
-         AND origin='primary' AND kind='image' AND external_item_id IS NULL ORDER BY ordinal",
+        "SELECT i.payload_json FROM items message JOIN items i
+           ON i.session_id=message.session_id AND i.turn_id=message.turn_id
+           AND i.ordinal>message.ordinal
+         WHERE message.session_id=?1 AND message.id=?2 AND i.origin='primary' AND i.kind='image'
+           AND json_extract(i.payload_json,'$.payload.source')='user'
+           AND NOT EXISTS(SELECT 1 FROM items next WHERE next.session_id=message.session_id
+             AND next.turn_id=message.turn_id AND next.origin='primary' AND next.kind='text'
+             AND next.ordinal>message.ordinal AND next.ordinal<i.ordinal
+             AND (json_extract(next.payload_json,'$.kind')='userPrompt'
+               OR json_extract(next.payload_json,'$.payload.role')='user'))
+         ORDER BY i.ordinal",
     )?;
-    let payloads = statement.query_map(params![session_id, turn_id], |row| row.get(0))?;
+    let payloads = statement.query_map(params![session_id, message_id], |row| row.get(0))?;
     let corrupt = || StoreError::Corrupt("user image");
     payloads
         .map(|payload: rusqlite::Result<String>| {

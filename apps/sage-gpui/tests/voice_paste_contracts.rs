@@ -502,7 +502,8 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         cx.notify();
     });
     vcx.run_until_parked();
-    for (resend, refused) in [(Some("Fix this".into()), 0), (None, 1)] {
+    for (resend, refused) in [(true, 0), (false, 1)] {
+        let resend = resend.then(|| sage_gpui::state::SentPrompt::new("gone", "Fix this"));
         state.update(vcx, |s, cx| {
             s.toasts.clear();
             let (chat, session, turn) = ("stopped".into(), "gone".into(), "stopped".into());

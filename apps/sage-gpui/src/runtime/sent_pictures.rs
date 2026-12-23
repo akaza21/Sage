@@ -21,7 +21,7 @@ impl SentOriginals {
             return;
         };
         for image in images.0.iter() {
-            let Some((_, copy)) = image.preview().filter(|(_, copy)| *copy != image.bytes) else {
+            let Some((_, copy)) = image.preview() else {
                 continue;
             };
             let key = content_hash_hex(copy);
@@ -43,10 +43,10 @@ impl SentOriginals {
 }
 
 impl BackendRuntime {
-    pub fn pictures_sent_with_turn(
+    pub fn pictures_sent_with_message(
         &self,
         session_id: &str,
-        turn_id: &str,
+        message_id: &str,
     ) -> AppResult<Vec<Picture>> {
         let gone = || {
             AppError::InvalidRequest(
@@ -55,7 +55,7 @@ impl BackendRuntime {
                     .into(),
             )
         };
-        sage_acp_store::pictures_sent_with_turn(&self.inner.database, session_id, turn_id)
+        sage_acp_store::pictures_sent_with_message(&self.inner.database, session_id, message_id)
             .map_err(|_| gone())?
             .into_iter()
             .map(|sent| {
