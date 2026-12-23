@@ -164,7 +164,7 @@ impl CodexProcessTransport {
         )
         .unwrap_or(u64::MAX);
         spec.absolute_cleanup_deadline = Some(policy.cleanup_end);
-        let lease = TreeCapacityPool::global()
+        let lease = TreeCapacityPool::single()
             .try_acquire(spec.limits.descendants)
             .map_err(map_launch)?;
         let tree = PlatformSupervisor::launch(&spec, lease)

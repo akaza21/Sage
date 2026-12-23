@@ -50,7 +50,7 @@ fn shell_spec(script: &str) -> LaunchSpec {
 #[test]
 fn cooperative_supervisor_streams_one_frame_and_releases_its_lease_at_root_exit() {
     let spec = shell_spec("printf '{\"id\":1}\\n'");
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
     let (_, mut stdout, control) = tree.into_parts();
     assert_eq!(
@@ -71,7 +71,7 @@ fn cooperative_supervisor_terminates_the_admitted_root_before_releasing_capacity
     // Keep the sleeper in the admitted root PID: a shell child can inherit
     // stderr and hold its drain open after the shell itself has been killed.
     let spec = shell_spec("exec sleep 5");
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
     let (_, _, control) = tree.into_parts();
     assert_eq!(pool.usage(), (1, spec.limits.descendants));
@@ -87,7 +87,7 @@ fn an_agent_is_watched_for_as_long_as_it_runs() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     let mut spec = shell_spec("exec sleep 0.5");
     spec.deadlines.terminate_ms = 100;
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
     let (_, _, control) = tree.into_parts();
     assert!(matches!(
@@ -101,7 +101,7 @@ fn an_agent_is_watched_for_as_long_as_it_runs() {
 fn a_process_that_keeps_the_agents_output_open_does_not_keep_the_agent_from_closing() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     let spec = shell_spec("sleep 5 & echo '{}'; exec sleep 5");
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
     let (_, mut stdout, control) = tree.into_parts();
     stdout.read_frame().unwrap();
@@ -118,7 +118,7 @@ fn a_process_that_keeps_the_agents_output_open_does_not_keep_the_agent_from_clos
 fn cooperative_supervisor_rejects_artifact_drift_before_spawn_and_releases_capacity() {
     let mut spec = shell_spec("exit 0");
     spec.artifact.sha256[0] ^= 0xff;
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let failure = match launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()) {
         Ok(_) => panic!("artifact drift must fail before spawn"),
         Err(failure) => failure,

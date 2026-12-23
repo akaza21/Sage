@@ -278,6 +278,30 @@ fn lru_eviction_skips_non_resumable_conversations_and_uses_the_oldest_resumable_
 }
 
 #[test]
+fn making_room_keeps_a_runtime_with_a_running_background_command() {
+    let service = service();
+    let runs_command = |index| {
+        let engine = engine::IdleEngine {
+            runs_command: true,
+            ..Default::default()
+        };
+        let lease = occupied_lane_with(&service, index, true, true, engine);
+        service.database.connection().execute("UPDATE agent_sessions SET capabilities_json=json_set(capabilities_json,'$.nativeBackgroundTerminals',json('true')) WHERE chat_id=?1", [owner(&format!("idle-{index}"), 1).chat_id.as_str()]).unwrap();
+        lease
+    };
+    let mut leases = vec![runs_command(0)];
+    leases.extend((1..LIVE_RUNTIME_LANES).map(|index| idle_lane(&service, index, true)));
+    let (lane, _claim) = service
+        .claim_activation_lane(&owner("new", 1), activation_deadline())
+        .unwrap();
+    assert!(Arc::ptr_eq(&lane.runtime, &service.lanes[1].runtime));
+    let (same, _claim) = service
+        .claim_activation_lane(&owner("idle-0", 1), activation_deadline())
+        .unwrap();
+    assert!(Arc::ptr_eq(&same.runtime, &service.lanes[0].runtime));
+}
+
+#[test]
 fn non_resumable_idle_conversations_report_capacity_instead_of_losing_context() {
     let service = service();
     let _leases: Vec<_> = (0..LIVE_RUNTIME_LANES)
@@ -482,6 +506,7 @@ fn send_on_a_failing_session(failure: SessionFailure) -> CodexSessionError {
         answering: Some(Arc::clone(&pending)),
         prepares: Some(turn.clone()),
         process_gone: matches!(failure, SessionFailure::ProcessGoneBeforeWrite),
+        runs_command: false,
     };
     let lease = occupied_lane_with(&service, 0, true, false, engine);
     service.database.connection().execute("INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at) VALUES(?1,'project-lanes',?2,?3,1,0,'unsent','queued','notWritten',1,1)", rusqlite::params![turn.as_str(),owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
