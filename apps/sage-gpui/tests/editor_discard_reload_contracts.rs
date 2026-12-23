@@ -828,6 +828,47 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn search_results_as_a_tree_can_be_folded_and_left_out_by_folder(cx: &mut TestAppContext) {
+    let files = [
+        ("app/src/a.txt", "foo\n"),
+        ("app/src/deep/b.txt", "foo\n"),
+        ("app-old.txt", "foo\n"),
+    ];
+    let (base, _, _rt, _, root_id, _, mut vcx) = setup_repo_workbench(cx, "tree", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let [src, deep] = ["app/src/", "app/src/deep/"]
+        .map(|folder| &*format!("search-folder-{root_id}:{folder}").leak());
+    let [a, b, old] = files.map(|(file, _)| &*format!("search-file-{root_id}:{file}").leak());
+    wait_until(&mut vcx, "the results", |vcx| {
+        vcx.debug_bounds(old).is_some()
+    });
+    let shown = |vcx: &mut VisualTestContext| {
+        let mut rows = [src, deep, b, a, old].map(|row| (vcx.debug_bounds(row), row));
+        rows.sort_by_key(|(bounds, _)| bounds.map(|bounds| bounds.top()));
+        let shown = rows.into_iter().filter(|(bounds, _)| bounds.is_some());
+        shown.map(|(_, row)| row).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&mut vcx), [old, a, b]);
+
+    click(&mut vcx, "search-view");
+    assert_eq!(shown(&mut vcx), [src, deep, b, a, old]);
+    click(&mut vcx, deep);
+    assert_eq!(shown(&mut vcx), [src, deep, a, old]);
+    click(&mut vcx, "search-collapse");
+    assert_eq!(shown(&mut vcx), [src, old]);
+    click(&mut vcx, src);
+    click(&mut vcx, format!("dismiss-{src}").leak());
+    assert_eq!(shown(&mut vcx), [old]);
+    click(&mut vcx, "search-view");
+    assert_eq!(shown(&mut vcx), [old]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_undone(
     cx: &mut TestAppContext,
 ) {

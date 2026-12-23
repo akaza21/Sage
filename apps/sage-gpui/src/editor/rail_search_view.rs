@@ -83,8 +83,8 @@ impl SearchState {
                                 let search = &rail.search;
                                 range
                                     .filter_map(|index| search.results.rows.get(index).copied())
-                                    .filter_map(|row| {
-                                        search.render_row(row, before_match, palette, cx)
+                                    .filter_map(|(depth, row)| {
+                                        search.render_row(row, depth, before_match, palette, cx)
                                     })
                                     .map(|row| div().w_full().px(px(6.0)).child(row))
                                     .collect::<Vec<_>>()
@@ -102,6 +102,11 @@ impl SearchState {
     fn render_header(&self, cx: &mut Cx) -> impl IntoElement + use<> {
         let id = cx.entity_id();
         let none = self.results.rows.is_empty();
+        let (view_icon, view_label) = if self.results.as_tree {
+            (IconName::List, "View as List")
+        } else {
+            (IconName::ListTree, "View as Tree")
+        };
         let buttons = h_flex()
             .gap(px(4.0))
             .child(
@@ -120,6 +125,14 @@ impl SearchState {
                         }
                         rail.search.clear();
                         rail.search.focus_input(window, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                find_button("search-view", id, view_icon, view_label)
+                    .disabled(none)
+                    .on_click(cx.listener(|rail, _, _, cx| {
+                        rail.search.results.toggle_tree();
                         cx.notify();
                     })),
             )

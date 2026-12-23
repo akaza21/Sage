@@ -118,7 +118,7 @@ impl SearchState {
     }
 
     fn set_results(&mut self, hits: Vec<SearchHit>, flags: [bool; 2], err: Option<String>) {
-        self.results = SearchResults::new(hits);
+        self.results = SearchResults::new(hits, self.results.as_tree);
         self.selected = None;
         [self.truncated, self.capped] = flags;
         self.error = err;
