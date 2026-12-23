@@ -186,10 +186,13 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
 fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-files-only");
-    let (service, events) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let (service, events) = service(
+        &runtime,
+        HashMap::from([("files-only".into(), root.clone())]),
+    );
     let counts = GitCommandCounts::observe(&root);
     service.refresh_git_on_file_changes(false);
-    service.watch_project(Some("p"));
+    service.watch_project(Some("files-only"));
     let write_until = |seen: fn(&RepoStateEvent) -> bool| {
         (0..200).any(|round| {
             std::fs::write(root.join("readme.txt"), format!("{round}\n")).unwrap();
