@@ -362,7 +362,40 @@ pub fn settle_lost_children(
     Ok(())
 }
 
-pub(in crate::store) fn settle_lost_item(
+pub(in crate::store) fn settle_ended_turn(
+    connection: &Connection,
+    items: &mut [ItemProjection],
+    runs: &impl Fn(&RuntimeOwner) -> bool,
+) -> Result<(), StoreError> {
+    for item in items {
+        project_settled_children(connection, item)?;
+        settle_lost_item(item, &|owner| {
+            runs(owner) && is_current_runtime(connection, owner).unwrap_or(false)
+        })?;
+    }
+    Ok(())
+}
+
+fn is_current_runtime(
+    connection: &Connection,
+    owner: &RuntimeOwner,
+) -> Result<bool, rusqlite::Error> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_session_heads h
+           JOIN session_runtime_epochs e ON e.session_id=h.session_id
+           WHERE h.project_id=?1 AND h.chat_id=?2 AND h.session_id=?3 AND e.runtime_epoch=?4
+             AND e.state IN ('starting','running','terminating'))",
+        params![
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+        ],
+        |row| row.get(0),
+    )
+}
+
+fn settle_lost_item(
     item: &mut ItemProjection,
     runs: &impl Fn(&RuntimeOwner) -> bool,
 ) -> Result<(), StoreError> {

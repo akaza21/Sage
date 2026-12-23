@@ -7,12 +7,8 @@ use sage_db::database::Database;
 use serde_json::json;
 
 use super::{
-    StoreError,
-    child_transcript::{project_settled_children, settled::settle_lost_item},
-    history::load_project_roots,
-    item_rows, legacy_welcome,
-    projection_decode::decode_item,
-    queries,
+    StoreError, child_transcript::settled::settle_ended_turn, history::load_project_roots,
+    item_rows, legacy_welcome, projection_decode::decode_item, queries,
 };
 use crate::projection::{ItemContent, ItemProjection, TextRole};
 
@@ -335,10 +331,7 @@ fn load_outcome(
         }
         let mut items = readable_items(work_items.query(scope)?, roots, |_| true, remaining)?;
         if ended {
-            for item in &mut items {
-                project_settled_children(connection, item)?;
-                settle_lost_item(item, runs)?;
-            }
+            settle_ended_turn(connection, &mut items, runs)?;
         }
         remaining -= items.len();
         if !items.is_empty() {

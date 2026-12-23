@@ -262,27 +262,33 @@ fn a_child_that_outlives_its_turn_counts_as_work_until_it_ends() {
     };
     let works =
         || runs_background_work(&db, proj.as_str(), chat.as_str(), session.as_str()).unwrap();
-    assert!(works());
+    let now = sage_core::time::now_millis();
+    let report = |turn: &ExternalId, state, at| {
+        let mut conn = db.write_connection().unwrap();
+        let tx = conn.transaction().unwrap();
+        assert!(persist_turn_status_in(&tx, &owner, &child_ext, turn, state, at).unwrap());
+        tx.commit().unwrap();
+    };
     assert_eq!(shown(true), "running");
     assert_eq!(shown(false), "unknown");
+    assert!(!works(), "it has been silent for years");
 
-    let mut conn = db.write_connection().unwrap();
-    let tx = conn.transaction().unwrap();
-    assert!(
-        persist_turn_status_in(
-            &tx,
-            &owner,
-            &child_ext,
-            &child_turn,
-            TurnState::Completed,
-            20,
-        )
-        .expect("non-Codex Completed status commits without Conflict")
-    );
-    tx.commit().unwrap();
-    drop(conn);
+    report(&child_turn, TurnState::Completed, now);
     assert!(!works());
     assert_eq!(shown(true), "completed");
+    let next_turn = ExternalId::new("childTurnId", "ag-subagent-1:next").unwrap();
+    report(&next_turn, TurnState::Running, now);
+    assert!(works());
+    assert_eq!(shown(true), "running");
+    db.write_connection()
+        .unwrap()
+        .execute(
+            "UPDATE session_runtime_epochs SET state='exited',terminal_at=?1",
+            [now],
+        )
+        .unwrap();
+    assert!(!works());
+    assert_eq!(shown(true), "unknown", "its agent has died");
 
     assert_eq!(
         child_thread_parent_id(
