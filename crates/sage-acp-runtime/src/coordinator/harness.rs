@@ -17,6 +17,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         use sage_acp_protocol::access_mode::SessionAccessMode;
         if mode.is_none()
             || matches!(mode, Some(HarnessTurnAuthority::SessionMode(mode)) if self.authority.harness_turn_mode(owner) != Some(mode))
+            || matches!(mode, Some(HarnessTurnAuthority::ApprovedChangeFrom(mode)) if self.authority.harness_turn_mode(owner) != Some(mode) || self.authority.access_chosen_since_message(owner))
             || matches!(mode, Some(HarnessTurnAuthority::Access(access)) if access != SessionAccessMode::ReadOnly && self.authority.harness_turn_access(owner) != Some(access))
         {
             return Err(prepare_failure(CoordinatorError::Intent));

@@ -21,7 +21,7 @@ use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
     invalid_request as invalid, plan_session_reuse,
 };
-use super::turn_access::{keep_chat_access_choice, record_turn_access};
+use super::turn_access::{keep_chat_access_choice, record_delivery, record_turn_access};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
 
@@ -296,6 +296,7 @@ impl BackendRuntime {
                     tracing::warn!(stage, raw_error = ?e, "ACP turn dispatch failed");
                     AppError::InvalidRequest(e.error.user_message())
                 })?;
+            record_delivery(self, req);
             Ok(())
         };
         // Route `/goal <objective>` (or `/goal pause` / `/goal clear`) through native `mutate_goal`

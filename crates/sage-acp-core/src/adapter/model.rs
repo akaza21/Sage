@@ -4,6 +4,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessTurnAuthority {
     SessionMode(&'static str),
+    ApprovedChangeFrom(&'static str),
     /// Only user questions; adoption grants no model or tool authority.
     Questions,
     /// Runs under this access, which the harness keeps from the last prompt
@@ -194,6 +195,9 @@ pub trait HarnessAdapter {
     /// cancel cannot address it yet: hold the cancel and send it once the
     /// Turn binds. False when the harness has nothing to hold it for.
     fn defer_cancel(&mut self) -> bool {
+        false
+    }
+    fn cancel_unfinished(&self) -> bool {
         false
     }
     /// Deadline of retained requests that have not opened a visible card yet.

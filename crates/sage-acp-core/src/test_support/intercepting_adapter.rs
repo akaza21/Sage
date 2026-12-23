@@ -121,6 +121,9 @@ impl<A: HarnessAdapter> HarnessAdapter for InterceptingAdapter<A> {
     fn defer_cancel(&mut self) -> bool {
         self.inner.defer_cancel()
     }
+    fn cancel_unfinished(&self) -> bool {
+        self.inner.cancel_unfinished()
+    }
     fn next_request_deadline(&self) -> Option<std::time::Instant> {
         self.inner.next_request_deadline()
     }

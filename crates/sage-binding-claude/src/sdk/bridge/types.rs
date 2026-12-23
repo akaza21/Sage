@@ -257,6 +257,13 @@ pub(in crate::sdk) enum BridgeEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sdk) enum SteerState {
+    Waiting,
+    Read,
+    Dropped,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::sdk) struct Inbound {
     pub(in crate::sdk) events: Vec<BridgeEvent>,
@@ -265,7 +272,7 @@ pub(in crate::sdk) struct Inbound {
     pub(in crate::sdk) native: Option<sage_acp_core::NativeRpcReply>,
     pub(in crate::sdk) usage: Option<super::usage::UsageReply>,
     pub(in crate::sdk) children: Vec<BridgeChildEvent>,
-    pub(in crate::sdk) steers: Vec<(String, bool)>,
+    pub(in crate::sdk) steers: Vec<(String, SteerState)>,
     pub(in crate::sdk) started: bool,
 }
 

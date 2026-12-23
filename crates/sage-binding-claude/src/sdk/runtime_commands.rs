@@ -185,6 +185,7 @@ impl ClaudeSdkRuntime {
         self.translator.begin_prompt(&client_request_id);
         let prev_mode = self.selected_mode;
         self.selected_mode = Some(native_mode);
+        self.sanctioned_mode = None;
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Operation)?;
         active.turn = Some(ActiveTurn {
             client_request_id,
@@ -192,7 +193,6 @@ impl ClaudeSdkRuntime {
             client_message_id,
             cancel_written: false,
             native_mode,
-            sanctioned_mode: None,
         });
         let token = EgressToken::request(id);
         self.push_inflight(token.clone(), sent, InflightOutcome::Prompt { prev_mode });

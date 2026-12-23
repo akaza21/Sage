@@ -225,14 +225,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 }
                 continue;
             }
-            if let AdapterEvent::SteerResponse {
-                request_id,
-                accepted,
-            } = &event
-                && self.pending_steer_request == Some(*request_id)
-            {
-                self.steer_response = Some(*accepted);
-            }
+            self.note_steer_response(&event);
             if let AdapterEvent::FilePair {
                 id,
                 external_item_id,

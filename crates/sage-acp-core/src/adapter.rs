@@ -235,6 +235,9 @@ pub enum AdapterEvent {
         state: sage_acp_protocol::lifecycle::ServerRequestState,
     },
     Acknowledged,
+    SteerWaiting {
+        request_id: u64,
+    },
     SteerResponse {
         request_id: u64,
         accepted: bool,

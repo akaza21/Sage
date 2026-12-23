@@ -642,7 +642,7 @@ fn antigravity_service_launch_flag_and_mode_switch_recycle_boundary() {
 
     let prepare_args = |mode: SessionAccessMode| -> (bool, Vec<String>) {
         service.set_harness_turn_access(Arc::new(move |_| {
-            Some((mode, session_mode(ANTIGRAVITY_BINDING_ID, mode)))
+            Some((mode, session_mode(ANTIGRAVITY_BINDING_ID, mode), false))
         }));
         let admitted = service.resolve_session_binding(&binding_id).unwrap();
         let digest = admitted.identity().artifact_digest.to_owned();

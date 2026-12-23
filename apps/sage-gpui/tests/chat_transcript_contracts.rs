@@ -3053,7 +3053,6 @@ const root = {root_js};
 const logPath = path.join(root, 'rpc.jsonl');
 const modePath = path.join(root, 'mode.txt');
 const seqPath = path.join(root, 'seq.txt');
-const effortPath = path.join(root, 'effort.txt');
 const writerPath = (thread) => path.join(root, `${{thread}}.writer`);
 const heldElsewhere = (thread) => {{
   if (!fs.existsSync(writerPath(thread))) return false;
@@ -3086,7 +3085,7 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'account/read') {{
     send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
   }} else if (msg.method === 'model/list') {{
-    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, supportedReasoningEfforts: [{{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }});
+    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }});
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
   }} else if (msg.method === 'thread/start') {{
@@ -3116,12 +3115,10 @@ rl.on('line', (line) => {{
     }} else if (mode === 'signed_out' && tid.startsWith('thr-fork-')) {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
-      const reasoningEffort = fs.existsSync(effortPath) ? fs.readFileSync(effortPath, 'utf8') : null;
-      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }};
+      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort: null }} }};
       setTimeout(() => send(reply), mode === 'slow_resume' ? 700 : 0);
     }}
   }} else if (msg.method === 'turn/start') {{
-    if (msg.params?.effort) fs.writeFileSync(effortPath, msg.params.effort);
     const n = nextSeq();
     const tid = msg.params?.threadId ?? 'thr-parent';
     const turnId = `turn-${{n}}`;
@@ -3133,6 +3130,9 @@ rl.on('line', (line) => {{
     }}
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+  }} else if (msg.method === 'turn/interrupt') {{
+    send({{ id: msg.id, result: {{}} }});
+    send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: 'interrupted' }} }} }});
   }} else if (msg.method === 'turn/steer') {{
     send({{ id: msg.id, result: {{ turnId: msg.params.expectedTurnId }} }});
   }} else {{
@@ -3288,16 +3288,12 @@ rl.on('line', (line) => {{
         }
     }
 
-    fn sent_messages(&self) -> Vec<String> {
+    fn sent_turns(&self) -> Vec<serde_json::Value> {
         self.rpc_log()
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|rpc| rpc["method"] == "turn/start")
-            .filter_map(|rpc| {
-                rpc["params"]["input"][0]["text"]
-                    .as_str()
-                    .map(str::to_owned)
-            })
+            .map(|rpc| rpc["params"].clone())
             .collect()
     }
 
@@ -3472,7 +3468,7 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
         .unwrap();
     codex.wait_turn_complete(&rt, &project, &chat, 1);
     codex.stop_agent(&rt, &project, &chat);
-    std::fs::write(codex.mode_file(), "ok").unwrap();
+    std::fs::write(codex.mode_file(), "no_levels").unwrap();
 
     send(M::WorkspaceWrite, Some("high"));
     let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
@@ -3488,8 +3484,11 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
     rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::FullAccess)
         .unwrap();
     assert_eq!(follow_up(), M::FullAccess);
-    send(M::ReadOnly, None);
+    codex.stop_agent(&rt, &project, &chat);
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    send(M::ReadOnly, Some("high"));
     codex.wait_turn_complete(&rt, &project, &chat, 3);
+    assert_eq!(codex.sent_turns()[2]["effort"], "high");
     assert_eq!(follow_up(), M::ReadOnly);
     let _ = std::fs::remove_dir_all(&codex.base);
 }
@@ -3593,7 +3592,12 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert!(page.session_notices.is_empty());
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "third"));
         codex.wait_turn_complete(&rt, &project, &chat, 3);
-        let sent = codex.sent_messages();
+        let turns = codex.sent_turns();
+        assert!(turns.iter().all(|turn| turn["effort"] == "high"));
+        let sent: Vec<&str> = turns
+            .iter()
+            .filter_map(|turn| turn["input"][0]["text"].as_str())
+            .collect();
         assert!(
             sent[2].contains("\nAssistant: half an")
                 && !sent[2].contains("User: ")
@@ -3605,6 +3609,38 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert!(matches!(shown, ItemContent::Text { text, .. } if text.as_str() == "second"));
         let _ = std::fs::remove_dir_all(&codex.base);
     }
+}
+
+#[test]
+fn after_stop_codex_gets_no_message_it_already_has() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.start_unfinished_turn(&rt, &project, &chat);
+    codex.send_during_the_turn(&rt, &project, &chat, "also this");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let turn = &page.turns.as_slice()[0];
+    let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
+    rt.cancel_turn(&project, &chat, session, turn, "codex-app-server")
+        .unwrap();
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while current_session(&rt, &project, &chat).state
+        != sage_acp_protocol::lifecycle::SessionState::Ready
+    {
+        assert!(Instant::now() < deadline, "the turn stopped");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    for (completed, text) in [(2, "second"), (3, "third")] {
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
+        codex.wait_turn_complete(&rt, &project, &chat, completed);
+    }
+    let turns = codex.sent_turns();
+    assert_eq!(turns[2]["input"][0]["text"], "second");
+    assert_eq!(turns[3]["input"][0]["text"], "third");
+    let _ = std::fs::remove_dir_all(&codex.base);
 }
 
 #[test]
@@ -3950,7 +3986,7 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
         duration_ms: Some(3_000),
         estimated_tokens: None,
     };
-    let contents = vec![
+    let contents = [
         says(TextRole::User, "first request"),
         thought(),
         says(TextRole::Assistant, "first answer"),

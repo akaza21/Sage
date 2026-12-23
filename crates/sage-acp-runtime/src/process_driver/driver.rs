@@ -227,6 +227,10 @@ where
         self.cancel(intent, DispatchSource::Cancel).await
     }
 
+    pub(crate) fn cancel_unfinished(&self) -> bool {
+        self.pump.cancel_unfinished()
+    }
+
     pub(crate) fn dispatch_steer(
         &mut self,
         prompt: sage_acp_core::Prompt,

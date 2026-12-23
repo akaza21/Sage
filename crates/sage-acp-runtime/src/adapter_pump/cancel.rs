@@ -96,6 +96,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         self.enqueue(egress)
     }
 
+    pub(crate) fn cancel_unfinished(&self) -> bool {
+        self.adapter.cancel_unfinished()
+    }
+
     fn validate_cancel_owner(
         &self,
         session_id: &SageAgentSessionId,
