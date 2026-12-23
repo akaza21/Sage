@@ -4,7 +4,7 @@ use sage_domain::resource::ResourceRef;
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-use super::rail::{EditorRail, project_and_runtime};
+use super::rail::{EditorRail, EditorRailEvent, MovedFile, project_and_runtime};
 use super::rail_explorer::{ExplorerState, FolderLanding};
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::tab_drag::EditorDrag;
@@ -17,6 +17,25 @@ pub(super) fn folder_of(file: &ResourceRef) -> ResourceRef {
             .rsplit_once('/')
             .map_or("", |(parent, _)| parent)
             .to_owned(),
+    }
+}
+
+impl EditorRail {
+    pub(super) fn file_moved(
+        &mut self,
+        project_id: &str,
+        from: &ResourceRef,
+        to: &ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(EditorRailEvent::FileMoved(MovedFile {
+            project_id: project_id.to_owned(),
+            from: from.clone(),
+            to: to.clone(),
+        }));
+        self.state.update(cx, |state, cx| {
+            state.follow_moved_file(project_id, from, to, cx);
+        });
     }
 }
 
@@ -129,9 +148,7 @@ impl ExplorerState {
                 rail.explorer.crud_task = None;
                 match moved {
                     Ok(target) => {
-                        rail.state.update(cx, |state, cx| {
-                            state.follow_moved_file(&project_id, &file, &target, cx);
-                        });
+                        rail.file_moved(&project_id, &file, &target, cx);
                         if rail.explorer.tree.project_id() == Some(project_id.as_str()) {
                             rail.explorer.reveal(&rail.state, &target, cx);
                             rail.explorer.selected_resource = Some(target);

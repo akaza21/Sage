@@ -88,27 +88,26 @@ impl ExplorerState {
         }
         self.crud_task = Some(cx.spawn(async move |rail, cx| {
             let (folder, project) = (res.clone(), project_id.clone());
-            let listing = cx
+            let checked = cx
                 .background_executor()
-                .spawn(async move {
-                    runtime.list_directory(&project, &folder.root_id, &folder.relative_path)
-                })
+                .spawn(async move { runtime.check_folder_can_be_trashed(&project, &folder) })
                 .await;
             let _ = rail.update(cx, |rail, cx| {
                 if rail.explorer.tree.project_id() != Some(project_id.as_str()) {
                     return;
                 }
-                let path = &res.relative_path;
-                let refusal = match listing {
-                    Ok(listing) if listing.entries.is_empty() => {
-                        rail.explorer.confirm_trash = Some((res, is_dir));
-                        cx.notify();
-                        return;
-                    }
-                    Ok(_) => format!("{path} is not empty. Only empty folders can be deleted."),
-                    Err(error) => format!("Could not delete {path}: {}", error.public_message()),
-                };
-                toast(&rail.state, refusal, true, cx);
+                if let Err(error) = checked {
+                    let (path, error) = (&res.relative_path, error.public_message());
+                    toast(
+                        &rail.state,
+                        format!("Could not delete {path}: {error}"),
+                        true,
+                        cx,
+                    );
+                    return;
+                }
+                rail.explorer.confirm_trash = Some((res, is_dir));
+                cx.notify();
             });
         }));
     }
@@ -170,6 +169,9 @@ impl ExplorerState {
             let _ = this.update(cx, |rail, cx| {
                 rail.explorer.crud_busy = false;
                 rail.explorer.crud_task = None;
+                if let (Some(src), Ok((res, _))) = (&renamed_from, &outcome) {
+                    rail.file_moved(&expected_pid, src, res, cx);
+                }
                 if rail.explorer.tree.project_id() != Some(expected_pid.as_str()) {
                     return;
                 }
@@ -179,9 +181,6 @@ impl ExplorerState {
                         rail.explorer.reveal(&rail.state, &res, cx);
                         rail.state.update(cx, |st, cx| {
                             st.push_toast(msg, false);
-                            if let Some(src) = renamed_from {
-                                st.follow_moved_file(&expected_pid, &src, &res, cx);
-                            }
                             if !is_folder {
                                 st.open_file_to_type_in(res.clone(), cx);
                             }

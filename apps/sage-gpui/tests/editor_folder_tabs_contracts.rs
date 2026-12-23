@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, PlatformInput, Point, TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
 use sage_domain::editor::BufferSnapshotRequest;
@@ -835,4 +835,68 @@ fn a_moved_file_keeps_its_tabs_and_never_replaces_another(cx: &mut TestAppContex
         2
     );
     assert!(!paths.contains(&"one.txt".to_owned()));
+}
+
+#[gpui::test(iterations = 8)]
+fn text_typed_and_saved_while_its_file_moves_goes_along(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    fs::create_dir_all(api.path.join("docs")).unwrap();
+    fs::create_dir_all(api.path.join("hollow/.git")).unwrap();
+    open(&state, api.file("one.txt"), &mut vcx);
+    let hollow = "explorer-entry-hollow";
+    wait_until(&mut vcx, hollow, |vcx| vcx.debug_bounds(hollow).is_some());
+    click(hollow, &mut vcx);
+    vcx.simulate_keystrokes("delete");
+    wait_until(&mut vcx, "the refusal", |vcx| {
+        state.read_with(vcx, |state, _| state.message_list.has_unread())
+    });
+    assert!(vcx.debug_bounds("explorer-trash-question").is_none());
+
+    let docs = vcx.debug_bounds("explorer-entry-docs").unwrap().center();
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap().center();
+    drag("explorer-entry-one.txt", docs, &mut vcx);
+    vcx.update(|window, cx| {
+        let mut mouse = |position, is_down| {
+            let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+            let event = if is_down {
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                })
+            } else {
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                })
+            };
+            window.dispatch_event(event, cx);
+            window.draw(cx).clear(cx);
+        };
+        mouse(docs, false);
+        mouse(body, true);
+        mouse(body, false);
+        let save: &str = format!("{MOD}-s").leak();
+        for key in ["q", save, "z"] {
+            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+            window.draw(cx).clear(cx);
+        }
+    });
+    let read = |path: &str| fs::read_to_string(api.path.join(path)).unwrap_or_default();
+    wait_until(&mut vcx, "the first save in the new folder", |_| {
+        read("docs/one.txt").contains('q')
+    });
+    vcx.simulate_keystrokes("k");
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the later text in the new folder", |vcx| {
+        read("docs/one.txt").contains("qzk")
+            && state.read_with(vcx, |state, _| state.unsaved_files().count) == 0
+    });
+    assert!(!api.path.join("one.txt").exists());
+    let stored = rt.database().unsaved_editor_files(&api.project_id);
+    assert!(stored.unwrap().is_empty());
 }

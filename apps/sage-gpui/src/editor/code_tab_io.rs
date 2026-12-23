@@ -3,6 +3,7 @@
 
 use gpui::Context;
 use sage_domain::editor::{EditorDocument, EditorSaveResult};
+use sage_domain::resource::ResourceRef;
 
 use crate::state::EditorTabKind;
 
@@ -142,6 +143,7 @@ impl CodeDocument {
         let line_ending = self.doc_line_ending.clone();
         let next_revision = self.doc_revision + 1;
         let resource = self.resource.clone();
+        let saved_to = resource.clone();
         self.saving = true;
         self.save_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
@@ -172,11 +174,28 @@ impl CodeDocument {
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
+                let is_saved = matches!(&outcome, Ok(saved) if saved.outcome != "conflict");
+                if view.resource != saved_to && !is_saved {
+                    view.forget_stored_text(saved_to, cx);
+                    view.save(close_after, cx);
+                    return;
+                }
                 view.apply_save_outcome(outcome, saved_edit_seq, close_after, cx);
                 cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    pub(super) fn forget_stored_text(&self, resource: ResourceRef, cx: &mut Context<Self>) {
+        let (pid, runtime) = self.project_and_runtime(cx);
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(err) = runtime.discard_unsaved_text(&pid, &resource) {
+                    tracing::warn!(%err, "failed to forget the unsaved text of a moved file");
+                }
+            })
+            .detach();
     }
 
     fn apply_save_outcome(

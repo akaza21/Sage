@@ -20,9 +20,16 @@ use crate::file_actions::FileMenu;
 
 pub(super) enum EditorRailEvent {
     OpenFileMenu(FileMenu),
+    FileMoved(MovedFile),
     JumpToLine(usize),
     JumpToMatch(SearchJumpTarget),
     OpenScopedDiff(ResourceRef, Option<GitDiffScope>),
+}
+
+pub(super) struct MovedFile {
+    pub(super) project_id: String,
+    pub(super) from: ResourceRef,
+    pub(super) to: ResourceRef,
 }
 
 pub(super) struct EditorRail {

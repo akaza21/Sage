@@ -43,6 +43,7 @@ mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
 
+pub(crate) use editor_resource_ops::editor_tab_id;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 

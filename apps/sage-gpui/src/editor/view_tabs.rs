@@ -1,7 +1,7 @@
 use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
 
 use crate::settings::EditorSettingsTab;
-use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide};
+use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -9,6 +9,7 @@ use super::code_document::CodeDocument;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path};
+use super::rail::MovedFile;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
@@ -100,6 +101,40 @@ impl EditorView {
         });
         self.code_tabs.insert(key, (view.clone(), events));
         Some(view)
+    }
+
+    pub(super) fn keep_unsaved_view_of_moved_file(
+        &mut self,
+        moved: &MovedFile,
+        cx: &mut Context<Self>,
+    ) {
+        let MovedFile {
+            project_id,
+            from,
+            to,
+        } = moved;
+        let old_id = editor_tab_id("file", project_id, from).0;
+        let new_id = editor_tab_id("file", project_id, to).0;
+        let state = self.state.read(cx);
+        if state.every_editor_tab().any(|tab| tab.id == old_id) {
+            return;
+        }
+        let is_unsaved = state.has_dirty_editor_tab(project_id, to);
+        self.code_tabs.retain(|(_, id), _| *id != new_id);
+        if !is_unsaved {
+            return;
+        }
+        if let Some(document) = self.document_of(&old_id, cx) {
+            document.update(cx, |document, cx| {
+                document.follow_moved_file(new_id.clone(), to.clone(), cx);
+            });
+        }
+        for at in [EditorSideAt::Left, EditorSideAt::Right] {
+            if let Some((view, events)) = self.code_tabs.remove(&(at, old_id.clone())) {
+                view.update(cx, |view, cx| view.follow_moved_file(project_id, to, cx));
+                self.code_tabs.insert((at, new_id.clone()), (view, events));
+            }
+        }
     }
 
     pub(super) fn side_body(

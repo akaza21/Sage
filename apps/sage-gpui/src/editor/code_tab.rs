@@ -13,6 +13,8 @@ use gpui_component::input::{
 };
 use gpui_component::v_flex;
 
+use sage_domain::resource::ResourceRef;
+
 use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
 
 use super::code_document::{CodeDocument, DocumentEvent};
@@ -225,6 +227,20 @@ impl CodeTabView {
                 state_sub,
             ],
         }
+    }
+
+    pub(super) fn follow_moved_file(
+        &mut self,
+        project_id: &str,
+        to: &ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        self.language = infer_language(&to.relative_path);
+        self.editor
+            .update(cx, |editor, cx| editor.set_highlighter(self.language, cx));
+        let state = self.state.clone();
+        self.path_bar = cx.new(|_| PathBar::new(state, project_id.to_owned(), to.clone()));
+        cx.notify();
     }
 
     pub(super) const fn language(&self) -> &'static str {
