@@ -88,7 +88,7 @@
 | Full access | run | run | run |
 
 - **In every mode** `read`, `grep`, `find` and `ls` run unasked, and Pi's edit tools write only inside the workspace and never to protected paths. A question from a user's own extension is always shown.
-- **Don't ask again:** an approval of a command or an extension tool can stand for exactly the same request (same tool and arguments) until the session's process ends. Edits do not offer it. One turn can ask at most 32 times; requests that run unasked do not count.
+- **Don't ask again:** an approval of a command or an extension tool can stand for exactly the same request (same tool and arguments) until the session's process ends. Edits do not offer it, and Read-only neither offers nor uses it. One turn can ask at most 32 times; requests that run unasked do not count.
 
 ---
 
