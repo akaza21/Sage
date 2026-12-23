@@ -143,11 +143,14 @@ impl ComposerView {
                 resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
             (key, s.next_attachment_id())
         });
+        let runtime = self.state.read(cx).runtime.clone();
         let st = self.state.clone();
         cx.spawn(async move |_, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { attachment_from_clipboard_image(attach_id, &clip_img) })
+                .spawn(
+                    async move { attachment_from_clipboard_image(attach_id, &clip_img, &runtime) },
+                )
                 .await;
             cx.update(|cx| {
                 st.update(cx, |s, cx| match res {
@@ -183,13 +186,14 @@ impl ComposerView {
                 .map(|path| (key.clone(), s.next_attachment_id(), path))
                 .collect()
         });
+        let runtime = self.state.read(cx).runtime.clone();
         let st = self.state.clone();
         cx.spawn(async move |_, cx| {
             let loaded = cx
                 .background_executor()
                 .spawn(async move {
                     jobs.into_iter()
-                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path)))
+                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path, &runtime)))
                         .collect::<Vec<_>>()
                 })
                 .await;

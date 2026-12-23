@@ -51,16 +51,18 @@ use sage_gpui::agent::selectable_md::{
     find_case_insensitive_ranges, parse_plan_checklist_markdown, preprocess_chat_markdown,
 };
 use sage_gpui::agent::transcript_format::{
-    AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES, PlanProceedGate,
-    build_plan_proceed_prompt, clamp_prompt_preview, resolve_harness_switch_access_mode,
-    should_show_plan_proceed,
+    AttachmentNameCache, PlanProceedGate, build_plan_proceed_prompt, clamp_prompt_preview,
+    resolve_harness_switch_access_mode, should_show_plan_proceed,
 };
 use sage_gpui::agent::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     UserBubbleSegment, chat_text_view_style, code_block_corner_colors,
     count_user_bubble_find_matches, parse_user_bubble_segments,
 };
-use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
+use sage_gpui::runtime::{
+    AttachmentNameStore, BackendEvent, BackendRuntime, MAX_REMEMBERED_IMAGE_NAMES,
+    SendPromptRequest,
+};
 use sage_gpui::state::LoadedChat;
 use sage_gpui::theme::apply_sage_theme;
 use sage_ui_model::ChatViewModelCache;
