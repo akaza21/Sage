@@ -4,6 +4,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
+use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -467,33 +468,44 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(result(cx).as_deref(), Some(shown), "{chat} changed");
     }
-    state.update(cx, |s, cx| s.set_done(&root, true, cx));
-    for done in [true, false] {
-        if !done {
-            rt.database()
-                .write_connection()
-                .unwrap()
-                .execute(
-                    "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
-                       client_intent_id,state,delivery_state,revision,created_at,updated_at,
-                       terminal_at)
-                     SELECT ?1,project_id,chat_id,session_id,1,2,?1,'completed','correlated',1,
-                       ?2,?2,?2 FROM turns WHERE id=?3",
-                    (Uuid::new_v4().to_string(), i64::MAX, &fork_ids[1]),
-                )
-                .unwrap();
-        }
+    let finish = |[_, turn]: &[String; 2], ordinal: i64, started_at: i64| {
+        rt.database()
+            .write_connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+                   client_intent_id,state,delivery_state,revision,created_at,updated_at,
+                   terminal_at)
+                 SELECT ?1,project_id,chat_id,session_id,1,?2,?1,'completed','correlated',1,
+                   ?3,?4,?4 FROM turns WHERE id=?5",
+                (
+                    Uuid::new_v4().to_string(),
+                    ordinal,
+                    started_at,
+                    started_at.max(now_millis() + 1),
+                    turn,
+                ),
+            )
+            .unwrap();
+    };
+    for (chat, ids, ordinal, started_at, stays_done) in [
+        (&root, &root_ids, 2, 70, true),
+        (&fork, &fork_ids, 2, 70, false),
+        (&root, &root_ids, 3, i64::MAX, false),
+    ] {
+        state.update(cx, |s, cx| s.set_done(&root, true, cx));
+        finish(ids, ordinal, started_at);
         cx.executor().advance_clock(Duration::from_secs(1));
         state.update(cx, |s, cx| {
-            s.handle_backend_event(changed(&fork), cx);
+            s.handle_backend_event(changed(chat), cx);
             s.ensure_thread_list(cx);
         });
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         state.update(cx, |s, _| {
-            assert_eq!(s.done_chat_ids.contains(&root), done);
-            assert_eq!(s.runtime.done_chat_ids().contains(&root), done);
+            assert_eq!(s.done_chat_ids.contains(&root), stays_done);
+            assert_eq!(s.runtime.done_chat_ids().contains(&root), stays_done);
         });
     }
     for dir in [profile, repo] {

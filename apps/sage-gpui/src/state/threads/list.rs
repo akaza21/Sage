@@ -339,8 +339,14 @@ fn load_page(
 fn newest_result(member: &ThreadMember) -> Option<(&str, i64)> {
     let turn = member.status.latest_turn.as_ref()?;
     let result = matches!(turn.state, TurnState::Completed | TurnState::Failed);
+    let is_main = member.status.chat_id.as_str() == member.thread_id;
+    let at = if is_main {
+        Some(turn.created_at)
+    } else {
+        turn.terminal_at
+    };
     (result && !member.subagent)
-        .then_some(turn.terminal_at)?
+        .then_some(at)?
         .map(|at| (member.thread_id.as_str(), at))
 }
 
