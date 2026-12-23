@@ -77,11 +77,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says that Git is still working, and Sage asks before it quits meanwhile.
+- Fetch, pull, push and clone work when the GitHub command line tool (`gh auth setup-git`) signs Git in, and a helper for one host no longer turns off the others.
 - Text you typed in the Editor and did not save is still there when Sage crashes or is stopped from outside. The file opens with it, marked as not saved.
 - The cursor stays in the open file when you come back to Editor from Surface or Agent, and `Ctrl/Cmd+S` saves the open file from anywhere in Editor.
 - Removing a project works right after an agent answered in it. Before, Sage asked to try again until the agent's program had ended.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
+- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says that Git is still working, and Sage asks before it quits meanwhile.
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
@@ -118,6 +119,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Pi chat can be forked from an earlier answer after a message was refused. When that is not possible, Sage says why.
 - When the chosen model no longer exists, the chat says so instead of a general start error.
 - A file or folder behind a link that leads outside the project says so when it is opened, moved to the trash, or changed in Git.
+- A picture sent while Codex, Claude, or Pi is working reaches the agent and shows under its message. Before, only the text was sent.
+- Retry sends the pictures of a message again, also with "Undo to this point". When Sage only has a smaller copy of a picture left, it says so and sends nothing.
+- A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 

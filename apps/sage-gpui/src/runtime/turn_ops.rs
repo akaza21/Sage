@@ -75,6 +75,7 @@ pub(super) fn build_session_prompt(
                 "Attached images exceed this harness's prompt frame size limit.".into(),
             ));
         }
+        inner.sent_originals.keep(&images);
         prompt.images = images;
     }
     let tokens: Vec<String> = sage_acp_service::mention_tokens(prompt_text)

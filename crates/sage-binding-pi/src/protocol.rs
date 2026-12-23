@@ -29,6 +29,7 @@ pub enum Operation {
     },
     Steer {
         message: String,
+        images: Vec<serde_json::Value>,
     },
     ClearQueue,
     Abort,

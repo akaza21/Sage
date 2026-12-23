@@ -133,6 +133,16 @@ impl SdkBridge {
     }
 }
 
+pub(super) fn image_blocks(prompt: &Prompt) -> impl Iterator<Item = Value> + '_ {
+    prompt.images.0.iter().map(|image| {
+        let encoded = STANDARD.encode(&image.bytes);
+        let media_type = sniff(&encoded)
+            .filter(|mime| mime.starts_with("image/"))
+            .unwrap_or_else(|| image.media_type.as_str());
+        base64_block("image", media_type, &encoded)
+    })
+}
+
 pub(super) fn prompt_content(
     prompt: &Prompt,
     capabilities: Option<&CapabilitySnapshotV1>,
@@ -155,13 +165,7 @@ pub(super) fn prompt_content(
     let mut content = Vec::with_capacity(1 + prompt.images.0.len() + prompt.resources.0.len());
     content.push(json!({"type": "text", "text": prompt.as_str()}));
 
-    for image in prompt.images.0.iter() {
-        let encoded = STANDARD.encode(&image.bytes);
-        let media_type = sniff(&encoded)
-            .filter(|mime| mime.starts_with("image/"))
-            .unwrap_or_else(|| image.media_type.as_str());
-        content.push(base64_block("image", media_type, &encoded));
-    }
+    content.extend(image_blocks(prompt));
 
     for resource in prompt.resources.0.iter() {
         let mut uri = url::Url::parse("sage-attachment:///").expect("static URI");

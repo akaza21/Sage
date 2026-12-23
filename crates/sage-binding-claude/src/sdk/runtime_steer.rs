@@ -41,9 +41,8 @@ impl Steering {
         bridge: &mut SdkBridge,
         prompt: &sage_acp_core::Prompt,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let text = prompt.resources.inline(prompt.as_str());
         let (sdk, uuid) = bridge
-            .steer(&text)
+            .steer(prompt)
             .map_err(|_| AdapterRuntimeError::Operation)?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
