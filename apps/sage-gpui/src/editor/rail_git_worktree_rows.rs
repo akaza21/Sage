@@ -17,7 +17,7 @@ use crate::file_actions::{FileMenu, MenuTarget};
 use crate::runtime::ProjectWorktree;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, panel_icon_button};
+use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, first_click, panel_icon_button};
 
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::GitRailState;
@@ -82,9 +82,11 @@ impl GitRailState {
         let more = panel_icon_button(format!("{id}-more"), IconName::Ellipsis, "Worktree Actions")
             .debug_selector(|| "scm-worktree-more".to_owned())
             .disabled(self.busy)
-            .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                from_button(event.position(), cx);
-            }));
+            .on_click(first_click(cx.listener(
+                move |_, event: &ClickEvent, _, cx| {
+                    from_button(event.position(), cx);
+                },
+            )));
         let opened = shown.clone();
         let selector = format!("scm-worktree-{name}");
         row_shell(id.clone(), 40.0, p)
@@ -92,7 +94,9 @@ impl GitRailState {
             .labeled(label)
             .when(worktree.is_open_here, |row| row.bg(p.row_selected))
             .when(!worktree.is_open_here, |row| {
-                row.on_click(cx.listener(move |rail, _, _, cx| rail.open_worktree(&opened, cx)))
+                row.on_click(first_click(cx.listener(move |rail, _, _, cx| {
+                    rail.open_worktree(&opened, cx);
+                })))
             })
             .on_mouse_down(
                 MouseButton::Right,
@@ -127,10 +131,10 @@ impl GitRailState {
             .debug_selector(|| "scm-worktree-create".to_owned())
             .labeled("Create Worktree…")
             .text_color(p.accent_text)
-            .on_click(cx.listener(move |rail, _, window, cx| {
+            .on_click(first_click(cx.listener(move |rail, _, window, cx| {
                 rail.git
                     .ask_to_create_worktree(root_id.clone(), "", window, cx);
-            }))
+            })))
             .child(Icon::new(IconName::Plus).size(px(14.0)).flex_shrink_0())
             .child("Create Worktree…")
             .into_any_element()
@@ -147,7 +151,9 @@ impl GitRailState {
         row_shell(format!("scm-worktree-retry-{root_id}").into(), 40.0, p)
             .labeled(format!("Try again. {why}"))
             .text_color(p.danger)
-            .on_click(cx.listener(|rail, _, _, cx| rail.git.load_worktrees(&rail.state, cx)))
+            .on_click(first_click(cx.listener(|rail, _, _, cx| {
+                rail.git.load_worktrees(&rail.state, cx);
+            })))
             .child(row_icon(Icon::new(AssetIcon::RefreshCw), p))
             .child(div().min_w_0().truncate().child(why.to_owned()))
             .into_any_element()

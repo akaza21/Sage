@@ -12,12 +12,14 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::EditorValue;
 
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 use super::git_rules::{Transport, current_local_branch, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_git_graph::CommitGraph;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
@@ -37,6 +39,7 @@ pub(super) struct GitWorkMeta {
 }
 
 pub(super) struct GitRailState {
+    pub(super) graph: Entity<CommitGraph>,
     pub(super) commit_boxes: HashMap<String, CommitBox>,
     pub(super) repositories_open: bool,
     pub(super) changes_open: bool,
@@ -49,6 +52,7 @@ pub(super) struct GitRailState {
     pub(super) filter_open: bool,
     pub(super) filter_input: Entity<InputState>,
     _filter_sub: Subscription,
+    pub(super) default_view_mode: Option<EditorValue>,
     pub(super) view_mode_override: Option<ScmViewMode>,
     pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
     pub(super) branch_input: Entity<InputState>,
@@ -72,7 +76,12 @@ pub(super) struct GitRailState {
 }
 
 impl GitRailState {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
+    pub(super) fn new(
+        state: &Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) -> Self {
+        let rail = cx.weak_entity();
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         let _filter_sub = cx.subscribe_in(&filter_input, window, |_, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -91,6 +100,7 @@ impl GitRailState {
             }
         });
         Self {
+            graph: cx.new(|cx| CommitGraph::new(rail, state.clone(), cx)),
             commit_boxes: HashMap::new(),
             repositories_open: true,
             changes_open: true,
@@ -103,6 +113,7 @@ impl GitRailState {
             filter_open: false,
             filter_input,
             _filter_sub,
+            default_view_mode: None,
             view_mode_override: None,
             folder_collapse_overrides: HashMap::new(),
             branch_input,

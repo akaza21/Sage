@@ -82,6 +82,10 @@ impl CodeOptions {
     }
 }
 
+pub(super) fn shows_side_by_side(settings: &EditorSettings) -> bool {
+    settings.get("diffEditor.renderSideBySide") == Some(&EditorValue::Bool(true))
+}
+
 fn installed_font(choice: &str, cx: &App) -> Option<&'static str> {
     static INSTALLED: OnceLock<Vec<String>> = OnceLock::new();
     let (_, family) = CHOSEN_FONTS.iter().find(|(key, _)| *key == choice)?;

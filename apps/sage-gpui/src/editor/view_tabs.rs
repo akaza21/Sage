@@ -1,13 +1,15 @@
 use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 
-use crate::settings::EditorSettingsTab;
+use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
 
 use super::EditorView;
 use super::code_document::CodeDocument;
+use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::code_tab_bar::language_name;
 use super::diff_tab::DiffTabView;
@@ -155,7 +157,8 @@ impl EditorView {
         window: &Window,
         cx: &App,
     ) -> bool {
-        let mut split_mode = false;
+        let settings = &self.state.read(cx).editor_settings;
+        let mut split_mode = shows_side_by_side(settings);
         if let Some(view) = self.diff_tabs.get(key).cloned() {
             let left = view.read(cx);
             split_mode = left.split_mode;
@@ -257,6 +260,7 @@ impl EditorView {
             EditorTabKind::Diff {
                 project_id,
                 resource,
+                ..
             }
             | EditorTabKind::Review {
                 project_id,
@@ -264,7 +268,12 @@ impl EditorView {
             } => {
                 let split_mode = self.show_reviewed_file(&key, resource, window, cx);
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
-                let scope = scope.and_then(|(_, scope)| scope);
+                let scope = match &tab.kind {
+                    EditorTabKind::Diff {
+                        commit: Some(oid), ..
+                    } => Some(GitDiffScope::Commit(oid.clone())),
+                    _ => scope.and_then(|(_, scope)| scope),
+                };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
                     let (id, project_id) = (tab.id.clone(), project_id.clone());
                     let resource = resource.clone();
@@ -290,7 +299,7 @@ impl EditorView {
             EditorTabKind::Settings => {
                 let view = self
                     .settings_tab
-                    .get_or_insert_with(|| cx.new(|cx| EditorSettingsTab::new(state, cx)));
+                    .get_or_insert_with(|| cx.new(|cx| EditorOptions::in_tab(state, window, cx)));
                 (view.clone().into_any_element(), ActiveTabMeta::default())
             }
         }

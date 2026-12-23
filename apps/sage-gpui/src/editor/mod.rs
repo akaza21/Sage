@@ -49,6 +49,10 @@ mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;
 mod rail_git_discard;
+mod rail_git_graph;
+mod rail_git_graph_lanes;
+mod rail_git_graph_rows;
+mod rail_git_graph_view;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
@@ -92,7 +96,7 @@ use gpui::{Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Win
 use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
-use crate::settings::EditorSettingsTab;
+use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -131,7 +135,7 @@ pub struct EditorView {
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
     review_chat: Option<String>,
-    settings_tab: Option<Entity<EditorSettingsTab>>,
+    settings_tab: Option<Entity<EditorOptions>>,
     closing_tabs: Option<ClosingTabs>,
     question_focus: FocusHandle,
     pub(super) hovered_tab: Option<SideTab>,
@@ -181,7 +185,7 @@ impl EditorView {
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
                 let res = resource.clone();
-                let sc = *scope;
+                let sc = scope.clone();
                 let state = this.state.read(cx);
                 let at = state.active_editor_side();
                 let pid = state.active_project.as_ref().map(|p| p.id.clone());

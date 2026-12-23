@@ -59,6 +59,27 @@ pub fn switch_track(id: impl Into<SharedString>, on: bool, palette: SagePalette)
         )
 }
 
+pub fn check_mark(on: bool, palette: SagePalette) -> Div {
+    let tone = if on {
+        palette.accent
+    } else {
+        palette.hairline_strong
+    };
+    div()
+        .size(px(14.0))
+        .flex_shrink_0()
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(tone)
+        .when(on, |mark| {
+            mark.bg(palette.accent).child(
+                Icon::new(IconName::Check)
+                    .size(px(12.0))
+                    .text_color(palette.text_inverse),
+            )
+        })
+}
+
 /// Hairline track that groups `segment_pill`s.
 pub fn segmented_bar(palette: SagePalette) -> Div {
     h_flex()

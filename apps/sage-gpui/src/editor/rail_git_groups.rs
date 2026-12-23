@@ -5,6 +5,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::EditorValue;
 
 use crate::theme::SagePalette;
 
@@ -54,10 +55,15 @@ impl GitRailState {
             label.unwrap_or(&root.root_id).clone()
         };
         let changes: Vec<&FileChange> = roots.iter().flat_map(|root| &root.changes).collect();
-        let view_mode = resolve_scm_view_mode(self.view_mode_override, &changes);
+        let default_mode = match &self.default_view_mode {
+            Some(EditorValue::Text("tree")) => Some(ScmViewMode::Tree),
+            Some(EditorValue::Text("list")) => Some(ScmViewMode::Flat),
+            _ => None,
+        };
+        let view_mode = resolve_scm_view_mode(self.view_mode_override.or(default_mode), &changes);
         let filter = self.filter_input.read(cx).value().trim().to_owned();
 
-        let mut body = v_flex().flex_1().min_h_0().pb_2();
+        let mut body = v_flex().flex_grow(3.0).flex_basis(px(0.0)).min_h_0().pb_2();
         if roots.is_empty() {
             body = body.child(note(
                 "No Git repository detected in the active project.",
@@ -114,6 +120,7 @@ impl GitRailState {
                 })
                 .child(body.overflow_y_scrollbar().id("rail-git-scroll"))
             })
+            .child(self.graph.clone())
             .into_any_element()
     }
 

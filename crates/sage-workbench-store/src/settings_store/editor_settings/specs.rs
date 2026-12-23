@@ -153,6 +153,23 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         default: SettingValue::Bool(true),
     },
     SettingSpec {
+        key: "diffEditor.renderSideBySide",
+        kind: SettingKind::Bool,
+        default: SettingValue::Bool(false),
+    },
+    SettingSpec {
+        key: "breadcrumbs.enabled",
+        kind: SettingKind::Bool,
+        default: SettingValue::Bool(true),
+    },
+    SettingSpec {
+        key: "scm.defaultViewMode",
+        kind: SettingKind::Choice {
+            choices: &["auto", "list", "tree"],
+        },
+        default: SettingValue::Text("auto"),
+    },
+    SettingSpec {
         key: "terminal.fontSize",
         kind: SettingKind::Int {
             min: 11,

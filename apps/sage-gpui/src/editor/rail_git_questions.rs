@@ -121,12 +121,12 @@ impl GitRailState {
             return;
         }
         self.focus_before_question = window.focused(cx);
-        let input = match self.question {
+        let field = match self.question {
             Some((_, Question::Stash)) => &self.stash_message,
             Some((_, Question::CreateWorktree)) => &self.worktrees.branch,
             _ => return window.focus(&self.question_focus, cx),
         };
-        input.update(cx, |input, cx| input.focus(window, cx));
+        field.update(cx, |field, cx| field.focus(window, cx));
     }
 
     fn return_focus(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {

@@ -20,8 +20,8 @@ const EDGE_HEIGHT: f32 = 10.0;
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct ContextMenuItem {
-    id: &'static str,
-    label: &'static str,
+    id: SharedString,
+    label: SharedString,
     keys: SharedString,
     enabled: bool,
     run: Command,
@@ -29,13 +29,13 @@ pub struct ContextMenuItem {
 
 impl ContextMenuItem {
     pub fn new(
-        id: &'static str,
-        label: &'static str,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
         run: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            id,
-            label,
+            id: id.into(),
+            label: label.into(),
             keys: SharedString::default(),
             enabled: true,
             run: Rc::new(run),
@@ -145,7 +145,7 @@ impl ContextMenu<'_> {
                     if item.enabled {
                         commands.push(command.clone());
                     }
-                    MenuRow::new(item.id, item.label)
+                    MenuRow::new(item.id.clone(), item.label.clone())
                         .disabled(!item.enabled)
                         .when(!item.keys.is_empty(), |row| row.shortcut(item.keys))
                         .build_compact(&palette)
