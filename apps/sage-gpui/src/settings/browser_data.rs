@@ -162,7 +162,7 @@ pub(super) fn render_browser_privacy_section(
                         "browser-clear-chk-cookies",
                         "Cookies and site data",
                         if all_time {
-                            "Signs you out of sites and clears cookies, cache, and storage for visited origins."
+                            "Signs you out of all sites. Clears all cookies, and the stored data of the sites in your history."
                         } else {
                             "Only available when Time range is set to All time (Chromium CDP cookies carry no timestamp)."
                         },

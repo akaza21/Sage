@@ -69,7 +69,10 @@ pub(super) enum SelectionIntent {
     /// `Ctrl+C` / `Cmd+C`: copy the selection to the OS clipboard.
     Copy,
     /// Pointer release at this window position: offer the annotate popover there.
-    Annotate(gpui::Point<gpui::Pixels>),
+    Annotate {
+        anchor: gpui::Point<gpui::Pixels>,
+        press: u64,
+    },
 }
 
 pub(super) enum WorkerCommand {
@@ -192,7 +195,7 @@ pub(super) struct WorkerBatch {
     pub comment_pick: Option<(u64, Result<super::comment::CommentPickResult, String>)>,
     pub nav_history: Option<super::context_menu::NavHistoryMenu>,
     pub page_context_hit: Option<((f32, f32), super::context_menu::PageContextHit)>,
-    pub sandbox_selection: Option<(SelectionIntent, String)>,
+    pub sandbox_selections: Vec<(SelectionIntent, String)>,
     pub console_events: Vec<(String, String)>,
     pub downloads_rev: Option<u64>,
     pub new_tab_urls: Vec<String>,

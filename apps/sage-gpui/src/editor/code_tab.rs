@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
-    TabSize,
+    Rope, TabSize,
 };
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
@@ -90,6 +90,7 @@ pub(super) struct CodeTabView {
     pub(super) find_open: bool,
     pub(super) goto_open: bool,
     pub(super) find_matches: Vec<Range<usize>>,
+    pub(super) matched_text: Rope,
     pub(super) active_match_idx: usize,
     pub(super) saved_content: String,
     pub(super) doc_base: Option<DocumentVersion>,
@@ -247,6 +248,7 @@ impl CodeTabView {
             find_open: false,
             goto_open: false,
             find_matches: Vec::new(),
+            matched_text: Rope::new(),
             active_match_idx: 0,
             saved_content: String::new(),
             doc_base: None,
@@ -370,6 +372,9 @@ impl Render for CodeTabView {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));
             self.apply_gutter_decorations(cx);
+            if self.find_open {
+                self.recompute_matches(cx);
+            }
         }
         if !self.loading
             && self.load_error.is_none()

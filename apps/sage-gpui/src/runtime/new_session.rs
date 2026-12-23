@@ -162,16 +162,35 @@ impl BackendRuntime {
                 return;
             }
         }
+        self.warn_in_chat(req, owner, |harness| {
+            format!(
+                "{harness} started a new conversation in this chat and does not remember the messages before it."
+            )
+        });
+    }
+
+    pub(super) fn warn_effort_not_applied(&self, req: &SendPromptRequest, owner: &RuntimeOwner) {
+        let effort = req.effort.as_deref().unwrap_or_default().trim();
+        self.warn_in_chat(req, owner, |harness| {
+            format!(
+                "{harness} reported no thinking levels for this chat, so \"{effort}\" did not apply and it used its own default."
+            )
+        });
+    }
+
+    fn warn_in_chat(
+        &self,
+        req: &SendPromptRequest,
+        owner: &RuntimeOwner,
+        text: impl FnOnce(&str) -> String,
+    ) {
         let harness = self
             .harness_definitions()
             .into_iter()
             .find(|h| h.binding_id.as_deref() == Some(&req.binding_id))
             .map_or_else(|| "The agent".to_owned(), |h| h.name);
-        let text = format!(
-            "{harness} started a new conversation in this chat and does not remember the messages before it."
-        );
-        if let Err(error) = self.inner.acp.warn_in_chat(owner, text) {
-            tracing::warn!(?error, "new conversation notice was not recorded");
+        if let Err(error) = self.inner.acp.warn_in_chat(owner, text(&harness)) {
+            tracing::warn!(?error, "chat notice was not recorded");
         }
     }
 }

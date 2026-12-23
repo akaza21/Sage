@@ -376,6 +376,7 @@ impl WorkbenchState {
             };
             return self.dispatch_unsent(unsent, project_id, DraftArrival::ActiveDraft, cx);
         };
+        self.seed_chat_selection_from_page(&chat_id);
         let sel = self.selection_for_chat(&chat_id);
         let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
         let Some(project_id) = self.project_id_for_chat(&chat_id) else {

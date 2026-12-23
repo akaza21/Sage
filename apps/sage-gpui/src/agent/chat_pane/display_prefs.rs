@@ -15,6 +15,7 @@ use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
 
 use super::ChatPane;
 use super::format::{ToolFamily, ToolRunGroup, format_work_duration, is_mcp_tool_label};
+use super::tool_wording::tool_preview_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -140,7 +141,7 @@ fn distinct_subagent_count(items: &[&ItemProjection]) -> usize {
     keys.len()
 }
 
-pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
+pub fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
     let gated = |it: &&ItemProjection| it.tool_state == Some(ToolState::WaitingForApproval);
     if group.items.iter().any(gated) {
         return "Waiting for approval".into();
@@ -164,6 +165,22 @@ pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> Strin
                 format!("Running {} tools…", group.items.len())
             }
         };
+    }
+    let declined = |it: &&&ItemProjection| it.tool_state == Some(ToolState::Declined);
+    let refused = group.items.iter().filter(declined).count();
+    if refused == group.items.len() {
+        return format!("{refused} requests declined");
+    }
+    if refused > 0 {
+        let items = group
+            .items
+            .iter()
+            .filter(|it| !declined(it))
+            .copied()
+            .collect();
+        let family = group.family;
+        let done = group_summary_label(&ToolRunGroup { family, items }, false);
+        return format!("{done}, {refused} declined");
     }
     if group.family == ToolFamily::Subagents {
         return group
@@ -253,25 +270,20 @@ pub fn latest_working_item_preview(
         .rev()
         .filter(|item| is_working_item_visible(item, prefs))
         .find_map(|item| {
+            let tool_line;
             let raw = match &item.content {
-                ItemContent::ToolCall { presentation, .. } => match presentation {
-                    ToolPresentation::Read { label, .. }
-                    | ToolPresentation::Edit { label, .. }
-                    | ToolPresentation::Create { label, .. }
-                    | ToolPresentation::Delete { label, .. }
-                    | ToolPresentation::Move { label, .. }
-                    | ToolPresentation::List { label, .. }
-                    | ToolPresentation::Search { label, .. }
-                    | ToolPresentation::Execute { label, .. }
-                    | ToolPresentation::Fetch { label, .. }
-                    | ToolPresentation::WebSearch { label, .. }
-                    | ToolPresentation::ImageView { label, .. }
-                    | ToolPresentation::Think { label }
-                    | ToolPresentation::SwitchMode { label, .. }
-                    | ToolPresentation::Mcp { label, .. }
-                    | ToolPresentation::Subagent { label, .. }
-                    | ToolPresentation::Other { label, .. } => label.as_str(),
-                },
+                ItemContent::ToolCall {
+                    presentation,
+                    input_summary,
+                    ..
+                } => {
+                    tool_line = tool_preview_line(
+                        presentation,
+                        item.tool_state,
+                        input_summary.as_ref().map(|s| s.as_str()),
+                    );
+                    tool_line.as_str()
+                }
                 ItemContent::ThoughtSummary { summary, .. } => {
                     let t = summary.as_str().trim();
                     if t.is_empty() {

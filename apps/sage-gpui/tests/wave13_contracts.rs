@@ -23,14 +23,17 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
-    SageProjectId, SageTurnId,
+    BoundedVec, ClientIntentId, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
+    SageChatId, SageItemId, SageProjectId, SageTurnId,
 };
+use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue};
 use sage_acp_store::{
-    ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection, TurnStatus,
-    TurnTerminalReasonProjection, load_chat_status,
+    ItemContent, ItemOrigin, ItemProjection, StartSessionCommand, TextRole, TurnProjection,
+    TurnStatus, TurnTerminalReasonProjection, load_chat_status, record_session_config_choice,
+    start_session,
 };
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::project::AgentRailChat;
@@ -588,4 +591,93 @@ fn s104_s105_newer_page_error_and_exited_background_terminals_kept_until_cap() {
             .any(|(id, _, _, ended)| *id == 4 && *ended),
         "newer exited background tab must remain open"
     );
+}
+
+#[gpui::test]
+fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mut TestAppContext) {
+    use SessionAccessMode::{Ask, Auto, Plan};
+    let guard = TempDirGuard::new("saved-choices");
+    let rt = guard.open_runtime();
+    let repo = guard.0.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let mut claude = rt.harness_definitions();
+    claude.retain(|h| h.binding_id.as_deref() == Some("claude-code-sdk"));
+    claude[0].install_state = "unavailable".into();
+    claude[0].access_modes = sage_acp_core::admitted_modes("claude-code-sdk", true, Ok(()));
+    let [(used, session), (fork, _)] = [(); 2].map(|()| {
+        let chat = rt.create_chat(&pid).unwrap();
+        let page = rt.load_chat_page(&pid, &chat).unwrap();
+        let connection = &mut rt.database().write_connection().unwrap();
+        let command = StartSessionCommand {
+            project_id: page.project_id,
+            chat_id: page.chat_id,
+            expected_projection_revision: page.projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
+            binding_digest: "a".repeat(64),
+            harness_version: None,
+            model_id: None,
+            now_millis: 100,
+        };
+        let session = start_session(connection, command).unwrap().session_id;
+        for (id, value) in [("model", "changed"), ("effort", "high")] {
+            let choice = ConfigMutation::Option {
+                config_id: ConfigId::new("configId", id).unwrap(),
+                value: ConfigValue::Select {
+                    value: ConfigId::new("value", value).unwrap(),
+                },
+            };
+            record_session_config_choice(connection, &session, &choice, 100).unwrap();
+        }
+        (chat, session.as_str().to_owned())
+    });
+    let comes_back = |chat: &String, mode, cx: &mut TestAppContext| {
+        let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+        for page_loaded in [false, true] {
+            state.update(cx, |s, cx| {
+                s.harnesses = claude.clone();
+                s.active_chat_id = None;
+                s.chat_selections.clear();
+                s.select_chat(chat.clone(), cx);
+                assert!(s.queue_prompt(chat, "next".into(), cx));
+                let sent = s.queued_prompts_for(chat).last().unwrap();
+                assert_eq!(s.effective_access_mode_for(chat, false), sent.access_mode);
+                assert_eq!(sent.access_mode, mode, "page loaded {page_loaded}");
+                assert_eq!(sent.model_id.as_deref(), Some("changed"));
+                assert_eq!(sent.effort.as_deref(), Some("high"));
+                s.flush_pending_chat_loads(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    let write = |sql: String| {
+        let connection = rt.database().write_connection().unwrap();
+        connection.execute_batch(&sql).unwrap();
+    };
+    let digest = "a".repeat(64);
+    write(format!(
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
+           VALUES('{pid}','{used}','{session}',1,'exited','{digest}',100,100,'expected');
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+           VALUES('turn-used','{pid}','{used}','{session}',1,0,'intent-used','completed','correlated',1,100,100,100);"
+    ));
+    comes_back(&fork, Auto, cx);
+    write(format!(
+        "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+           VALUES('{pid}','{fork}','{pid}','{used}','{session}','turn-used','nativeFork',100);"
+    ));
+    comes_back(&fork, Ask, cx);
+    comes_back(&used, Ask, cx);
+    write(format!(
+        "DELETE FROM chat_session_heads WHERE session_id='{session}';
+         UPDATE agent_sessions SET state='closing' WHERE id='{session}';
+         UPDATE agent_sessions SET state='failed',terminal_at=updated_at WHERE id='{session}';"
+    ));
+    comes_back(&used, Ask, cx);
+    let settings = rt.settings();
+    settings.set_chat_access(&session, Auto, 300).unwrap();
+    comes_back(&used, Auto, cx);
+    rt.set_chat_access_mode(&pid, &used, None, Plan).unwrap();
+    comes_back(&used, Plan, cx);
 }

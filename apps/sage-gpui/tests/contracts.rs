@@ -611,6 +611,9 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
             (root, view.terminal_focus_handle(cx), first_control)
         })
         .expect("handles");
+    let composer_focus = window
+        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
+        .expect("composer focus");
 
     // 1. Escape from QuickOpen restores prior focus (never overwrites with root).
     window
@@ -654,7 +657,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check settings escape restored terminal");
 
-    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on root.
+    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on the message box.
     state.update(&mut vcx, |s, cx| {
         s.overlay = Some(ActiveOverlay::CommandPalette);
         cx.notify();
@@ -669,7 +672,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
     window
         .update(&mut vcx, |_, window, cx| {
-            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+            assert_eq!(window.focused(cx), Some(composer_focus.clone()));
         })
         .expect("check closed-under-overlay terminal does not regain focus");
 
@@ -824,9 +827,6 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         cx.notify();
     });
     vcx.run_until_parked();
-    let composer_focus = window
-        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
-        .expect("composer focus");
     window
         .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
         .expect("focus composer");

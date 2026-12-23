@@ -13,8 +13,8 @@ use super::subagent_row::{SubagentRenderCtx, SubagentToolRowInput, render_subage
 use super::tool_extra::render_think_row;
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
-    effective_search_query, effective_shell_command_and_input, render_edit_row,
-    render_image_view_row, render_read_row, render_search_row,
+    effective_search_query, effective_shell_command_and_input, render_file_tool_row,
+    render_search_row,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -118,50 +118,18 @@ pub(super) fn render_tool_item(
                 palette,
             )
         }
-        ToolPresentation::Read {
-            label, resources, ..
-        }
-        | ToolPresentation::List {
-            label, resources, ..
-        } => {
-            let prefix = if matches!(presentation, ToolPresentation::List { .. }) {
-                "list"
-            } else {
-                "read"
-            };
-            render_read_row(
-                format!("{prefix}-{slot_tag}-{item_id}"),
-                label.as_str(),
-                resources.as_slice(),
-                &env,
-            )
-        }
-        ToolPresentation::Edit {
-            label, resources, ..
-        }
-        | ToolPresentation::Create {
-            label, resources, ..
-        }
-        | ToolPresentation::Delete {
-            label, resources, ..
-        }
-        | ToolPresentation::Move {
-            label, resources, ..
-        } => {
-            let (prefix, verbs) = match presentation {
-                ToolPresentation::Create { .. } => ("create", ("Created", "Creating")),
-                ToolPresentation::Delete { .. } => ("del", ("Deleted", "Deleting")),
-                ToolPresentation::Move { .. } => ("mov", ("Moved", "Moving")),
-                _ => ("edit", ("Edited", "Editing")),
-            };
-            render_edit_row(
-                format!("{prefix}-{slot_tag}-{item_id}"),
-                verbs,
-                label.as_str(),
-                resources.as_slice(),
-                &env,
-            )
-        }
+        ToolPresentation::Read { resources, .. }
+        | ToolPresentation::List { resources, .. }
+        | ToolPresentation::Edit { resources, .. }
+        | ToolPresentation::Create { resources, .. }
+        | ToolPresentation::Delete { resources, .. }
+        | ToolPresentation::Move { resources, .. }
+        | ToolPresentation::ImageView { resources, .. } => render_file_tool_row(
+            format!("file-{slot_tag}-{item_id}"),
+            presentation,
+            resources.as_slice(),
+            &env,
+        ),
         ToolPresentation::Search {
             label,
             query_summary,
@@ -216,12 +184,6 @@ pub(super) fn render_tool_item(
                 .or_else(|| input_summary.filter(|s| !s.trim().is_empty()))
                 .unwrap_or(label.as_str()),
             output_summary,
-            &env,
-        ),
-        ToolPresentation::ImageView { label, resources } => render_image_view_row(
-            format!("img-{slot_tag}-{item_id}"),
-            label.as_str(),
-            resources.as_slice(),
             &env,
         ),
         ToolPresentation::Think { label } => render_think_row(

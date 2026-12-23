@@ -86,20 +86,20 @@ fn lowering_chat_access_mode_immediately_governs_harness_started_turns_and_curso
         Some((SessionAccessMode::FullAccess, Some("bypassPermissions")))
     );
 
-    rt.set_chat_access_mode(&project_id, &chat_id, None, SessionAccessMode::ReadOnly)
-        .expect("lower to read-only");
-    assert_eq!(
-        rt.resolve_harness_turn_access(&owner),
-        Some((SessionAccessMode::ReadOnly, None))
-    );
-
-    // Also prove live settings.db reads win even if updated directly without touching the registry.
     rt.settings()
         .set_chat_access(session_id.as_str(), SessionAccessMode::Ask, 200)
         .expect("persist ask");
     assert_eq!(
         rt.resolve_harness_turn_access(&owner),
-        Some((SessionAccessMode::Ask, Some("default")))
+        Some((SessionAccessMode::Ask, Some("default"))),
+        "a stricter saved choice limits the turn at once"
+    );
+
+    rt.set_chat_access_mode(&project_id, &chat_id, None, SessionAccessMode::ReadOnly)
+        .expect("lower to read-only");
+    assert_eq!(
+        rt.resolve_harness_turn_access(&owner),
+        Some((SessionAccessMode::ReadOnly, None))
     );
 
     let _ = fs::remove_dir_all(profile);

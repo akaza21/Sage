@@ -347,6 +347,7 @@ fn the_whole_draft_returns_when_a_send_fails_before_or_after_its_turn_appears(
     let chats = [false, true].map(|appears| (runtime.create_chat(&pid).unwrap(), appears));
     let shown = runtime.create_chat(&pid).expect("create chat");
 
+    let held_send = runtime.harnesses().lock_rediscovery();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.harnesses = vec![stub_available_harness()];
@@ -417,6 +418,7 @@ fn the_whole_draft_returns_when_a_send_fails_before_or_after_its_turn_appears(
         }
     });
 
+    drop(held_send);
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }

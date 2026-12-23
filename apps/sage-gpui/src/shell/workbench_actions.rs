@@ -325,6 +325,19 @@ impl WorkbenchView {
         });
     }
 
+    fn restore_focus_before_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self
+            .focus_before_terminal
+            .take()
+            .filter(|handle| *handle != self.focus_handle && handle.is_rendered(window));
+        if let Some(handle) = before {
+            window.focus(&handle, cx);
+        } else {
+            window.blur(cx);
+            self.restore_focus_after_popover(window, cx);
+        }
+    }
+
     pub(super) fn sync_focus_transitions(
         &mut self,
         tr: FocusTransition,
@@ -349,6 +362,13 @@ impl WorkbenchView {
         let settings_toggled = self.was_settings_open != settings_open;
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
+        }
+        if !self.was_terminal_open && terminal_open {
+            self.focus_before_terminal = if self.last_overlay.is_some() {
+                self.saved_focus.clone()
+            } else {
+                window.focused(cx)
+            };
         }
         if overlay_opened {
             self.notch
@@ -378,7 +398,7 @@ impl WorkbenchView {
             self.focus_saved_or_root(saved, terminal_open, window, cx);
         } else if terminal_closed {
             if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
-                window.focus(&self.focus_handle, cx);
+                self.restore_focus_before_terminal(window, cx);
             }
         } else if find_closed && overlay.is_none() {
             window.focus(&self.focus_handle, cx);
@@ -398,15 +418,17 @@ impl WorkbenchView {
     }
 
     fn focus_saved_or_root(
-        &self,
+        &mut self,
         saved: Option<FocusHandle>,
         terminal_open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = saved
-            .filter(|h| terminal_open || !self.terminal_dock.read(cx).is_focus_handle(h))
-            .unwrap_or_else(|| self.focus_handle.clone());
-        window.focus(&target, cx);
+        let target = saved.unwrap_or_else(|| self.focus_handle.clone());
+        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target) {
+            self.restore_focus_before_terminal(window, cx);
+        } else {
+            window.focus(&target, cx);
+        }
     }
 }

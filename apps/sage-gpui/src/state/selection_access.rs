@@ -2,24 +2,34 @@
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_store::{ChatSession, StoreError};
 
 use super::{DRAFT_CHAT_KEY, WorkbenchState, is_unsent_key};
+
+fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
+    let binding = sage_acp_service::canonical_access_binding_key(binding);
+    sage_acp_core::session_mode(binding, SessionAccessMode::Ask).map(|_| SessionAccessMode::Ask)
+}
 
 impl WorkbenchState {
     pub(super) fn persisted_access_mode_for(
         &self,
-        session_id: Option<&str>,
+        session: Result<Option<&ChatSession>, &StoreError>,
+        binding: &str,
         chat_id: &str,
     ) -> Option<SessionAccessMode> {
-        session_id
-            .and_then(|sid| self.runtime.settings().chat_access(sid).ok().flatten())
+        let Ok(session) = session else {
+            return asks_when_forgotten(binding);
+        };
+        self.runtime
+            .settings()
+            .newest_chat_access(chat_id, session.map_or(&[], |s| &s.chat_session_ids))
+            .ok()
+            .flatten()
             .or_else(|| {
-                self.runtime
-                    .settings()
-                    .chat_draft_access(chat_id)
-                    .ok()
-                    .flatten()
-                    .map(|c| c.mode)
+                session
+                    .filter(|s| s.chat_is_used)
+                    .and_then(|_| asks_when_forgotten(binding))
             })
     }
 

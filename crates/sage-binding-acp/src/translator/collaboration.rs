@@ -202,15 +202,7 @@ impl StandardAcpTranslator {
         };
         let current = track.state;
         let parsed_state = parse_tool_state(update.get("status"), current)?;
-        let next = if matches!(
-            current,
-            ToolState::InProgress | ToolState::WaitingForApproval
-        ) && parsed_state == ToolState::Pending
-        {
-            ToolState::WaitingForApproval
-        } else {
-            parsed_state
-        };
+        let next = self.reported_state(id.as_str(), current, parsed_state);
         if current.is_terminal() {
             return Ok(Some(vec![if next != current {
                 AdapterEvent::IgnoredLate
