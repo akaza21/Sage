@@ -1974,7 +1974,7 @@ fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut
     vcx.simulate_keystrokes(CHORDS.2);
     wait_until(&mut vcx, "refused but kept", is_stored_unsaved);
     vcx.simulate_input("x");
-    vcx.simulate_keystrokes(&format!("backspace backspace x {}", CHORDS.2));
+    vcx.simulate_keystrokes(&format!("left backspace {}", CHORDS.2));
     wait_until(&mut vcx, "saved after a refusal", |_| {
         fs::read(repo.join("single")).unwrap().contains(&b'x')
     });
