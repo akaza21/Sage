@@ -1244,11 +1244,13 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
     assert_eq!(encode_keystroke(&ctrl_w), Some(vec![0x17]));
 
     let profile = std::env::temp_dir().join(format!("sage-w57-ctrlw-{}", uuid::Uuid::new_v4()));
-    let repo = profile.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
+    let repos = ["repo-0", "repo-1"].map(|name| profile.join(name));
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let _guard = ShutdownGuard(runtime.clone(), profile);
-    let project = runtime.create_project(&repo).unwrap().project.unwrap();
+    let projects = repos.map(|repo| {
+        std::fs::create_dir_all(&repo).unwrap();
+        runtime.create_project(&repo).unwrap().project.unwrap()
+    });
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Editor;
@@ -1280,42 +1282,48 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
         "Ctrl+W outside the Terminal closes the Editor tab"
     );
 
-    state.update(&mut vcx, |s, cx| {
-        s.active_project = Some(project);
-        s.terminal_open = true;
-        cx.notify();
-    });
-    let reopen = |vcx: &mut VisualTestContext| {
-        for open in [false, true] {
-            state.update(vcx, |s, cx| {
-                s.terminal_open = open;
-                cx.notify();
-            });
-            vcx.update(|w, cx| w.draw(cx).clear(cx));
-        }
-    };
-    reopen(&mut vcx);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while runtime.terminals().active_session_count().unwrap() != 1
-        || vcx.debug_bounds("term-tab-close-1").is_none()
-    {
-        assert!(std::time::Instant::now() < deadline, "shell never spawned");
-        vcx.run_until_parked();
+    let show = |vcx: &mut VisualTestContext, open: bool| {
+        state.update(vcx, |s, cx| {
+            s.terminal_open = open;
+            cx.notify();
+        });
         vcx.update(|w, cx| w.draw(cx).clear(cx));
-        std::thread::sleep(Duration::from_millis(25));
+    };
+    let moved_on =
+        |vcx: &mut VisualTestContext| vcx.update(|w, cx| w.focused(cx) == Some(root_focus.clone()));
+    for (project, reopened) in projects.into_iter().zip([false, true]) {
+        show(&mut vcx, false);
+        state.update(&mut vcx, |s, cx| {
+            s.active_project = Some(project);
+            cx.notify();
+        });
+        show(&mut vcx, true);
+        if reopened {
+            show(&mut vcx, false);
+            show(&mut vcx, true);
+        }
+        assert!(
+            !moved_on(&mut vcx),
+            "the Terminal takes focus while its shell starts (reopened: {reopened})"
+        );
+        vcx.update(|w, cx| root_focus.focus(w, cx));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while runtime.terminals().active_session_count().unwrap() != 1 + usize::from(reopened)
+            || vcx.debug_bounds("term-starting-state").is_some()
+        {
+            assert!(std::time::Instant::now() < deadline, "shell never spawned");
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            moved_on(&mut vcx),
+            "a shell that is ready leaves the focus where the person moved it (reopened: {reopened})"
+        );
     }
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(
-        vcx.update(|w, cx| w.focused(cx).is_some_and(|f| f != root_focus)),
-        "a shell takes focus when the Terminal was closed and opened while it started"
-    );
-    vcx.update(|w, cx| root_focus.focus(w, cx));
-    reopen(&mut vcx);
-    assert!(
-        vcx.update(|w, cx| w.focused(cx).is_some_and(|f| f != root_focus)),
-        "live shell takes focus"
-    );
+    show(&mut vcx, false);
+    show(&mut vcx, true);
+    assert!(!moved_on(&mut vcx), "live shell takes focus");
     assert!(
         vcx.update(|w, cx| w.dispatch_keystroke(ctrl_w, cx)),
         "the focused Terminal consumes Ctrl+W and writes \\x17 to its PTY"

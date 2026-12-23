@@ -107,7 +107,6 @@ pub struct TerminalDock {
     pub(super) rename_input: Entity<InputState>,
     pub(super) pending_rename_focus: bool,
     pub(super) pending_focus: bool,
-    pub(super) focus_epoch: u64,
     pub(super) terminal_focused: bool,
     pub(super) last_osc52_write: Option<Instant>,
     pub(super) other_projects_menu_open: bool,
@@ -200,7 +199,6 @@ impl TerminalDock {
                 .sync_project(active_pid.as_deref())
                 .is_some();
             if project_switched {
-                this.focus_epoch = this.focus_epoch.wrapping_add(1);
                 this.pending_focus = false;
                 this.status = None;
                 this.other_projects_menu_open = false;
@@ -245,7 +243,6 @@ impl TerminalDock {
                 }
             }
             if !visible && this.was_visible {
-                this.focus_epoch = this.focus_epoch.wrapping_add(1);
                 this.pending_focus = false;
                 this.context_menu_pos = None;
                 this.other_projects_menu_open = false;
@@ -312,7 +309,6 @@ impl TerminalDock {
             rename_input,
             pending_rename_focus: false,
             pending_focus: false,
-            focus_epoch: 0,
             terminal_focused: false,
             last_osc52_write: None,
             other_projects_menu_open: false,
@@ -378,12 +374,12 @@ impl Render for TerminalDock {
             window.defer(cx, move |window, cx| {
                 input.update(cx, |s, cx| s.focus(window, cx));
             });
-        } else if self.pending_focus && !self.active_shell_is_starting() {
+        } else if self.pending_focus {
             self.pending_focus = false;
             if self.state.read(cx).overlay.is_none()
                 && !self.find_open
                 && self.renaming_tab.is_none()
-                && self.active_tab().is_some_and(|t| !t.ended)
+                && (self.active_shell_is_starting() || self.active_tab().is_some_and(|t| !t.ended))
             {
                 let handle = self.focus_handle.clone();
                 window.defer(cx, move |window, cx| window.focus(&handle, cx));

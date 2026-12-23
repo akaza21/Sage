@@ -548,3 +548,29 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         "editor Settings tab beside 420px rail + 340px review drawer must wrap to 1 col >= 120px: {wide_rail_cards:?}"
     );
 }
+
+#[gpui::test]
+fn a_terminal_opened_from_the_command_palette_takes_the_focus(cx: &mut TestAppContext) {
+    let bench = open_bench(cx, 1280.0);
+    for mode in [WorkbenchWindowMode::Agent, WorkbenchWindowMode::Editor] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.set_window_mode(mode, cx);
+            s.overlay = Some(ActiveOverlay::CommandPalette);
+            cx.notify();
+        });
+        settle(bench.vcx);
+        bench.vcx.simulate_input("Toggle Terminal");
+        settle(bench.vcx);
+        bench.vcx.simulate_keystrokes("enter");
+        settle(bench.vcx);
+        assert_eq!(bench.state.read_with(bench.vcx, |s, _| s.overlay), None);
+        assert!(
+            bench.vcx.update(|w, _| w
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("Terminal"))),
+            "{mode:?}"
+        );
+    }
+    bench.rt.terminals().shutdown().unwrap();
+}
