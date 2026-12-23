@@ -628,3 +628,56 @@ fn dragging_a_tab_moves_it_and_a_drop_nowhere_changes_nothing(cx: &mut TestAppCo
         [side(&["one.txt", "long.txt", "two.txt"], true)]
     );
 }
+
+#[gpui::test]
+fn a_file_opens_on_the_other_side_from_search_menu_and_tree(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    wait_until(&mut vcx, "the file tree", |vcx| {
+        vcx.debug_bounds("explorer-entry-two.txt").is_some()
+    });
+
+    press("p", &mut vcx);
+    vcx.simulate_input("two");
+    press("enter", &mut vcx);
+    wait_until(&mut vcx, "the found file", |vcx| {
+        sides(&state, vcx) == [side(&["one.txt"], false), side(&["two.txt"], true)]
+    });
+    vcx.simulate_keystrokes("q");
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the letter in the found file", |_| {
+        fs::read_to_string(api.path.join("two.txt"))
+            .unwrap()
+            .contains('q')
+    });
+
+    let row = vcx
+        .debug_bounds("explorer-entry-long.txt")
+        .unwrap()
+        .center();
+    vcx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    settle(&mut vcx);
+    click("file-ctx-open-beside", &mut vcx);
+    let with_long = [
+        side(&["one.txt", "long.txt"], true),
+        side(&["two.txt"], false),
+    ];
+    assert_eq!(sides(&state, &vcx), with_long);
+
+    let before_two = vcx.debug_bounds("editor-tab-right-0").unwrap();
+    let before_two = point(before_two.left() + px(4.0), before_two.center().y);
+    drag("explorer-entry-one.txt", before_two, &mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    drop_at(before_two, &mut vcx);
+    assert_eq!(sides(&state, &vcx), with_long);
+    drag("explorer-entry-one.txt", before_two, &mut vcx);
+    drop_at(before_two, &mut vcx);
+    assert_eq!(
+        sides(&state, &vcx),
+        [
+            side(&["one.txt", "long.txt"], false),
+            side(&["one.txt", "two.txt"], true)
+        ]
+    );
+}

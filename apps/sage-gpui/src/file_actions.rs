@@ -115,6 +115,7 @@ pub struct FileContextMenuTarget {
     pub project_id: String,
     pub resource: ResourceRef,
     pub is_dir: bool,
+    pub in_tree: bool,
     pub position: Point<Pixels>,
 }
 
@@ -134,8 +135,13 @@ pub fn render_file_context_menu(
     let container_origin = host_bounds.get().map_or((0.0, 0.0), |b| {
         (f32::from(b.origin.x), f32::from(b.origin.y))
     });
-    let menu_w = 200.0;
-    let menu_h = if target.is_dir { 34.0 } else { 58.0 };
+    let opens_beside = target.in_tree && !target.is_dir;
+    let menu_w = if opens_beside { 250.0 } else { 200.0 };
+    let menu_h = match (target.is_dir, opens_beside) {
+        (true, _) => 34.0,
+        (_, false) => 58.0,
+        (_, true) => 82.0,
+    };
     let pos = clamp_popover_rect(PopoverPlacement {
         anchor: PopoverAnchor::Cursor(f32::from(target.position.x), f32::from(target.position.y)),
         width: menu_w,
@@ -151,6 +157,26 @@ pub fn render_file_context_menu(
     });
 
     let mut card = context_menu_surface(palette).w(px(menu_w));
+    if opens_beside {
+        let (state, file, close) = (state.clone(), target.resource.clone(), on_close.clone());
+        card = card.child(
+            MenuRow::new(format!("{menu_id}-open-beside"), "Open to the Side")
+                .shortcut(crate::platform::label("Cmd+Enter", "Ctrl+Enter"))
+                .icon(IconName::PanelRight)
+                .build_compact(palette)
+                .debug_selector(|| "file-ctx-open-beside".to_owned())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    PopoverDismissRegistry::unregister(menu_id, cx);
+                    close(cx);
+                    state.update(cx, |state, cx| {
+                        state.open_on_other_side(cx, |state, cx| {
+                            state.open_file_tab(file.clone(), cx);
+                        });
+                    });
+                }),
+        );
+    }
     if !target.is_dir {
         let st = state.clone();
         let pid = target.project_id.clone();

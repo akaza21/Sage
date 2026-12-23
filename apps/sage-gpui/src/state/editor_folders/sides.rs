@@ -1,5 +1,4 @@
 use gpui::Context;
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{EditorSide, FolderTabs, close_tab_in};
 use crate::state::{EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
@@ -45,18 +44,6 @@ pub enum TabLanding {
     NewSide(EditorSideAt),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SideCommand {
-    SplitRight,
-    MoveTabRight,
-    MoveTabLeft,
-    MoveTabForward,
-    MoveTabBack,
-    FocusOther,
-    EvenWidths,
-    Join,
-}
-
 pub(super) fn drop_empty_side(
     tabs: &mut Vec<EditorTab>,
     active_tab_id: &mut Option<String>,
@@ -76,7 +63,7 @@ pub(super) fn drop_empty_side(
     *right_is_active = false;
 }
 
-fn exists_once(tab: &EditorTab) -> bool {
+pub(super) fn exists_once(tab: &EditorTab) -> bool {
     matches!(tab.kind, EditorTabKind::Settings)
 }
 
@@ -235,7 +222,7 @@ impl WorkbenchState {
         }
     }
 
-    fn swap_editor_sides(&mut self) {
+    pub(super) fn swap_editor_sides(&mut self) {
         let folders = &mut self.editor_folders;
         if let Some(other) = &mut folders.other_side {
             std::mem::swap(&mut self.editor_tabs, &mut other.tabs);
@@ -271,79 +258,16 @@ impl WorkbenchState {
         self.select_editor_tab(tab_id, cx);
     }
 
-    fn finish_side_change(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_side_change(&mut self, cx: &mut Context<Self>) {
         self.drop_empty_editor_side();
         self.editor_folders.focus_requests += 1;
         self.save_editor_tabs_soon(cx);
         cx.notify();
     }
 
-    pub fn can_run_side_command(&self, command: SideCommand) -> bool {
-        let tabs = &self.editor_tabs;
-        let index = self.active_tab_index();
-        let two = self.has_two_editor_sides();
-        let right = self.editor_folders.right_is_active;
-        self.window_mode == WorkbenchWindowMode::Editor
-            && match command {
-                SideCommand::SplitRight => {
-                    !two && index.is_some_and(|i| tabs.len() > 1 || !exists_once(&tabs[i]))
-                }
-                SideCommand::MoveTabRight => index.is_some() && !right && (two || tabs.len() > 1),
-                SideCommand::MoveTabLeft => index.is_some() && (right || !two && tabs.len() > 1),
-                SideCommand::MoveTabForward => index.is_some_and(|i| i + 1 < tabs.len()),
-                SideCommand::MoveTabBack => index.is_some_and(|i| i > 0),
-                SideCommand::FocusOther | SideCommand::EvenWidths | SideCommand::Join => two,
-            }
-    }
-
-    fn active_tab_index(&self) -> Option<usize> {
+    pub(super) fn active_tab_index(&self) -> Option<usize> {
         let active = self.active_editor_tab_id.as_deref()?;
         self.editor_tabs.iter().position(|tab| tab.id == active)
-    }
-
-    pub fn run_side_command(&mut self, command: SideCommand, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_editor_tab_id.clone() else {
-            return;
-        };
-        if !self.can_run_side_command(command) {
-            return;
-        }
-        let from = self.active_editor_side();
-        let index = self.active_tab_index().unwrap_or_default();
-        let two = self.has_two_editor_sides();
-        let toward = |at| match two {
-            true => TabLanding::Side(at),
-            false => TabLanding::NewSide(at),
-        };
-        let (landing, copy) = match command {
-            SideCommand::SplitRight => (TabLanding::NewSide(EditorSideAt::Right), true),
-            SideCommand::MoveTabRight => (toward(EditorSideAt::Right), false),
-            SideCommand::MoveTabLeft => (toward(EditorSideAt::Left), false),
-            SideCommand::MoveTabForward => (
-                TabLanding::Strip {
-                    at: from,
-                    index: index + 2,
-                },
-                false,
-            ),
-            SideCommand::MoveTabBack => (
-                TabLanding::Strip {
-                    at: from,
-                    index: index - 1,
-                },
-                false,
-            ),
-            SideCommand::FocusOther => {
-                self.swap_editor_sides();
-                return self.finish_side_change(cx);
-            }
-            SideCommand::EvenWidths => {
-                self.editor_folders.left_share = EVEN_SHARE;
-                return cx.notify();
-            }
-            SideCommand::Join => return self.join_editor_sides(cx),
-        };
-        self.move_editor_tab(from, &tab_id, landing, copy, cx);
     }
 
     pub fn move_editor_tab(
@@ -405,19 +329,62 @@ impl WorkbenchState {
                     let active = &mut self.active_editor_tab_id;
                     close_tab_in(&mut self.editor_tabs, active, tab_id);
                 }
-                let stays = EditorSide {
-                    tabs: std::mem::replace(&mut self.editor_tabs, vec![tab]),
-                    active_tab_id: self.active_editor_tab_id.replace(tab_id.to_owned()),
-                };
-                self.editor_folders.other_side = Some(stays);
-                self.editor_folders.right_is_active = at == EditorSideAt::Right;
-                self.editor_folders.left_share = EVEN_SHARE;
+                self.open_empty_side(at);
+                self.editor_tabs = vec![tab];
+                self.active_editor_tab_id = Some(tab_id.to_owned());
                 self.finish_side_change(cx);
             }
         }
     }
 
-    fn join_editor_sides(&mut self, cx: &mut Context<Self>) {
+    fn open_empty_side(&mut self, at: EditorSideAt) {
+        self.editor_folders.other_side = Some(EditorSide {
+            tabs: std::mem::take(&mut self.editor_tabs),
+            active_tab_id: self.active_editor_tab_id.take(),
+        });
+        self.editor_folders.right_is_active = at == EditorSideAt::Right;
+        self.editor_folders.left_share = EVEN_SHARE;
+    }
+
+    pub fn open_on_other_side(
+        &mut self,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        let landing = if self.has_two_editor_sides() {
+            TabLanding::Side(self.active_editor_side().other())
+        } else {
+            TabLanding::NewSide(EditorSideAt::Right)
+        };
+        self.open_where_dropped(landing, cx, open);
+    }
+
+    pub fn open_where_dropped(
+        &mut self,
+        landing: TabLanding,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        match landing {
+            TabLanding::NewSide(at) if !self.has_two_editor_sides() => {
+                if !self.editor_tabs.is_empty() {
+                    self.open_empty_side(at);
+                }
+            }
+            TabLanding::NewSide(at) | TabLanding::Side(at) | TabLanding::Strip { at, .. } => {
+                self.use_editor_side(at, cx);
+            }
+        }
+        open(self, cx);
+        if let TabLanding::Strip { at, .. } = landing
+            && let Some(tab_id) = self.active_editor_tab_id.clone()
+        {
+            self.move_editor_tab(at, &tab_id, landing, false, cx);
+        }
+        self.finish_side_change(cx);
+    }
+
+    pub(super) fn join_editor_sides(&mut self, cx: &mut Context<Self>) {
         let mut tabs: Vec<EditorTab> = Vec::new();
         for side in self.shown_editor_sides() {
             for tab in side.tabs {

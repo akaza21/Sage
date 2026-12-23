@@ -193,10 +193,11 @@ impl EditorView {
                     MouseButton::Right,
                     cx.listener(move |view, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        view.tab_context_menu = Some(FileContextMenuTarget {
+                        view.file_menu = Some(FileContextMenuTarget {
                             project_id: project_id.clone(),
                             resource: resource.clone(),
                             is_dir: false,
+                            in_tree: false,
                             position: ev.position,
                         });
                         cx.notify();
@@ -331,12 +332,12 @@ impl EditorView {
     }
 }
 
-pub(super) fn render_tab_context_menu(
+pub(super) fn render_file_menu(
     view: &EditorView,
     window: &Window,
     cx: &mut Context<EditorView>,
 ) -> Option<AnyElement> {
-    let target = view.tab_context_menu.clone()?;
+    let target = view.file_menu.clone()?;
     let ent = cx.entity();
     Some(render_file_context_menu(
         EDITOR_TAB_CTX_MENU_ID,
@@ -346,7 +347,7 @@ pub(super) fn render_tab_context_menu(
         window,
         move |cx| {
             ent.update(cx, |this, cx| {
-                if this.tab_context_menu.take().is_some() {
+                if this.file_menu.take().is_some() {
                     cx.notify();
                 }
             });

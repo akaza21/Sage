@@ -81,6 +81,7 @@ use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
+pub(crate) use self::rail_explorer::OpenToTheSide;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
@@ -88,7 +89,7 @@ pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_views_of_moved_tabs};
 use self::status_bar::render_status_bar;
 pub use self::status_bar::welcome_modified_files;
-use self::tab_strip::render_tab_context_menu;
+use self::tab_strip::render_file_menu;
 
 const DEFAULT_EDITOR_TERMINAL_HEIGHT: f32 = 240.0;
 const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
@@ -118,10 +119,9 @@ pub struct EditorView {
     side_focus: [FocusHandle; 2],
     keyboard_side: EditorSideAt,
     is_side_width_dragged: bool,
-    is_tab_dragged: bool,
     tab_landing: Option<TabLanding>,
     focus_requests: u64,
-    pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
+    pub(super) file_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
@@ -144,6 +144,10 @@ impl EditorView {
             cx.notify();
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
+            EditorRailEvent::OpenFileMenu(target) => {
+                this.file_menu = Some(target.clone());
+                cx.notify();
+            }
             EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
@@ -180,21 +184,15 @@ impl EditorView {
             side_focus: [cx.focus_handle(), cx.focus_handle()],
             keyboard_side: EditorSideAt::Left,
             is_side_width_dragged: false,
-            is_tab_dragged: false,
             tab_landing: None,
             focus_requests: 0,
-            tab_context_menu: None,
+            file_menu: None,
             root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
             drag_rail_width: None,
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
-            _subs: vec![
-                state_sub,
-                rail_sub,
-                bounds_sub,
-                Self::cancel_tab_drag_on_escape(cx),
-            ],
+            _subs: vec![state_sub, rail_sub, bounds_sub],
         }
     }
 
@@ -365,7 +363,7 @@ impl Render for EditorView {
             })
             .when_some(status, |this, bar| this.child(bar));
 
-        let tab_ctx_menu = render_tab_context_menu(self, window, cx);
+        let tab_ctx_menu = render_file_menu(self, window, cx);
         let viewport_w = f32::from(window.viewport_size().width);
         let can_drag_rail =
             !sidebar_collapsed && viewport_w >= if is_docked { 880.0 } else { 520.0 };
