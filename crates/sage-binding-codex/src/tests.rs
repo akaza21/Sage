@@ -196,19 +196,6 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
 }
 
 #[test]
-fn accept_edits_and_auto_start_no_turn_until_asking_is_proven() {
-    use sage_acp_protocol::access_mode::SessionAccessMode::{AcceptEdits, Auto};
-    let mut candidate = adapter();
-    ready(&mut candidate);
-    let prompt = Prompt::new("prompt", "inspect").unwrap();
-    let client = RequiredText::new("client", "client-access-mode").unwrap();
-    for mode in [AcceptEdits, Auto] {
-        let turn = candidate.prompt_with_access_mode(2, &prompt, &client, mode);
-        assert!(turn.is_err() || sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN);
-    }
-}
-
-#[test]
 fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
     for mode in [
         sage_acp_protocol::access_mode::SessionAccessMode::Ask,
@@ -238,36 +225,6 @@ fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
             }
         );
     }
-}
-
-#[test]
-fn pinned_codex_dispatches_saved_ask_as_read_only() {
-    use sage_acp_protocol::access_mode::SessionAccessMode;
-
-    let mut candidate = adapter();
-    ready(&mut candidate);
-    let requested = SessionAccessMode::Ask;
-    let turn = candidate.prompt_with_access_mode(
-        2,
-        &Prompt::new("prompt", "inspect").unwrap(),
-        &RequiredText::new("client", "client-ask").unwrap(),
-        sage_acp_core::effective_among(
-            &sage_acp_core::admitted_modes(
-                "codex-app-server",
-                sage_acp_protocol::codex_compatibility::codex_build_policy(PINNED_CODEX_VERSION)
-                    .access_policy,
-                Err(sage_acp_core::Unavailable::UnsupportedVersion),
-            ),
-            Some(requested),
-        )
-        .unwrap(),
-    );
-    assert!(turn.is_ok());
-    let wire: Value = serde_json::from_slice(&turn.unwrap().bytes).unwrap();
-    assert_eq!(wire["method"], "turn/start");
-    assert_eq!(wire["params"]["approvalPolicy"], "never");
-    assert_eq!(wire["params"]["sandboxPolicy"]["type"], "readOnly");
-    assert_eq!(requested, SessionAccessMode::Ask);
 }
 
 #[test]

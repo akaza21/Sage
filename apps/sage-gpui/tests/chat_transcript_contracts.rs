@@ -4367,6 +4367,37 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
 }
 
 #[gpui::test]
+fn a_chat_that_was_planning_still_plans_after_a_restart(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+        state.update(vcx, |s, _| s.set_plan_mode(&chat, true));
+        (project, chat)
+    };
+
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+    settle(vcx);
+    vcx.simulate_input("add a file");
+    vcx.simulate_keystrokes("enter");
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let sent = codex.sent_turns();
+    assert_eq!(sent[1]["collaborationMode"]["mode"], "plan", "{sent:?}");
+    assert_eq!(sent[1]["sandboxPolicy"]["type"], "readOnly");
+
+    state.update(vcx, |s, _| s.set_plan_mode(&chat, false));
+    assert!(rt.settings().planning_chat_ids().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
 fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -4455,7 +4486,7 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
         diagnostic: false,
         text: sage_acp_protocol::contract::RequiredText::new(
             "notice",
-            sage_acp_core::CODEX_REFUSES_EDITS,
+            sage_acp_core::CODEX_REFUSES_EDITS_START,
         )
         .unwrap(),
         source: None,

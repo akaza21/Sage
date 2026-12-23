@@ -191,7 +191,7 @@ impl WorkbenchState {
         }
         let prompt = format!("Implement this plan:\n\n{plan}");
         if self.send_again(chat_id.clone(), prompt, false, cx) {
-            self.composer_plan_modes.remove(&chat_id);
+            self.set_plan_mode(&chat_id, false);
         }
     }
 

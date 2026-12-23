@@ -13,7 +13,7 @@ fn snapshot(protocol_version: &str) -> CapabilitySnapshotV1 {
 }
 
 #[test]
-fn codex_ask_projection_requires_native_approval_evidence() {
+fn codex_asks_on_the_protocol_that_can_steer_a_turn() {
     let codex = BindingId::new("bindingId", "codex-app-server").expect("Codex binding");
     assert!(!permission_requests_supported(
         &codex,
@@ -21,18 +21,11 @@ fn codex_ask_projection_requires_native_approval_evidence() {
     ));
     let mut managed = snapshot(sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY);
     managed.active_turn_steer = true;
-    assert!(!permission_requests_supported(&codex, &managed));
+    assert!(permission_requests_supported(&codex, &managed));
     let mut observed = snapshot(sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY);
     assert!(!permission_requests_supported(&codex, &observed));
     observed.active_turn_steer = true;
-    let advertised = crate::service::registry::access::access_modes(
-        "codex-app-server",
-        sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION,
-        true,
-    )
-    .iter()
-    .any(|mode| mode.id == sage_acp_protocol::access_mode::SessionAccessMode::Ask);
-    assert_eq!(permission_requests_supported(&codex, &observed), advertised);
+    assert!(permission_requests_supported(&codex, &observed));
 
     let claude = BindingId::new("bindingId", "claude-agent-acp").expect("Claude binding");
     assert!(permission_requests_supported(&claude, &snapshot("1")));

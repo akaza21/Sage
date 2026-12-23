@@ -70,6 +70,7 @@ impl WorkbenchState {
         if models.is_empty() {
             return;
         }
+        self.harnesses = self.runtime.harness_definitions();
         self.cache_harness_models(harness_id.clone(), models.clone());
         let active_key = self
             .active_chat_id

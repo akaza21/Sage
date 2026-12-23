@@ -241,6 +241,23 @@ impl WorkbenchState {
         }
     }
 
+    pub fn set_plan_mode(&mut self, chat_key: &str, on: bool) {
+        let was_on = if on {
+            self.composer_plan_modes.insert(chat_key.to_owned(), true)
+        } else {
+            self.composer_plan_modes.remove(chat_key)
+        };
+        if chat_key != DRAFT_CHAT_KEY
+            && was_on.unwrap_or(false) != on
+            && let Err(err) = self.runtime.settings().set_chat_planning(chat_key, on)
+        {
+            self.push_toast(
+                format!("Couldn't save Plan mode for this chat: {err}"),
+                true,
+            );
+        }
+    }
+
     pub fn codex_refuses_edits_in(&self, chat_key: &str) -> bool {
         let plan_mode = self.composer_plan_modes.get(chat_key) == Some(&true);
         let mode = self.effective_access_mode_for(chat_key, plan_mode);

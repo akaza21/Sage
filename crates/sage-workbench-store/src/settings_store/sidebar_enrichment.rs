@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-const MAX_DONE_CHATS: usize = 500;
+const MAX_MARKED_CHATS: usize = 500;
+const DONE_CHATS: &str = "done_chats";
+const PLANNING_CHATS: &str = "planning_chats";
 const DEFAULT_DONE_TRAY_HEIGHT: f32 = 148.0;
 
 const fn default_true() -> bool {
@@ -175,6 +177,10 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                done_tray_height REAL NOT NULL DEFAULT 148.0
              ) STRICT;
              CREATE TABLE IF NOT EXISTS done_chats (
+               chat_id TEXT PRIMARY KEY,
+               marked_at_ms INTEGER NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS planning_chats (
                chat_id TEXT PRIMARY KEY,
                marked_at_ms INTEGER NOT NULL
              ) STRICT;",
@@ -367,15 +373,33 @@ impl SettingsStore {
     }
 
     pub fn done_chat_ids(&self) -> AppResult<HashSet<String>> {
+        self.marked_chats(DONE_CHATS)
+    }
+
+    pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
+        self.mark_chat(DONE_CHATS, chat_id, done)
+    }
+
+    pub fn planning_chat_ids(&self) -> AppResult<HashSet<String>> {
+        self.marked_chats(PLANNING_CHATS)
+    }
+
+    pub fn set_chat_planning(&self, chat_id: &str, planning: bool) -> AppResult<()> {
+        self.mark_chat(PLANNING_CHATS, chat_id, planning)
+    }
+
+    fn marked_chats(&self, table: &str) -> AppResult<HashSet<String>> {
         let connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut stmt = connection
-            .prepare("SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1")
+            .prepare(&format!(
+                "SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1"
+            ))
             .db()?;
         let rows = stmt
-            .query_map(params![MAX_DONE_CHATS as i64], |r| r.get::<_, String>(0))
+            .query_map(params![MAX_MARKED_CHATS as i64], |r| r.get::<_, String>(0))
             .db()?;
         let mut out = HashSet::new();
         for id in rows {
@@ -384,7 +408,7 @@ impl SettingsStore {
         Ok(out)
     }
 
-    pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
+    fn mark_chat(&self, table: &str, chat_id: &str, marked: bool) -> AppResult<()> {
         let chat_id = chat_id.trim();
         if chat_id.is_empty() || chat_id.len() > 256 {
             return Ok(());
@@ -393,25 +417,29 @@ impl SettingsStore {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if done {
+        if marked {
             let now = sage_core::time::now_millis();
             connection
                 .execute(
-                    "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
-                     ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms",
+                    &format!(
+                        "INSERT INTO {table}(chat_id, marked_at_ms) VALUES (?1, ?2)
+                     ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms"
+                    ),
                     params![chat_id, now],
                 )
                 .db()?;
             let _ = connection.execute(
-                "DELETE FROM done_chats WHERE chat_id NOT IN (
-                   SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
-                 )",
-                params![MAX_DONE_CHATS as i64],
+                &format!(
+                    "DELETE FROM {table} WHERE chat_id NOT IN (
+                   SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1
+                 )"
+                ),
+                params![MAX_MARKED_CHATS as i64],
             );
         } else {
             connection
                 .execute(
-                    "DELETE FROM done_chats WHERE chat_id = ?1",
+                    &format!("DELETE FROM {table} WHERE chat_id = ?1"),
                     params![chat_id],
                 )
                 .db()?;

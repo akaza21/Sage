@@ -249,6 +249,8 @@ impl WorkbenchState {
         let sidebar_enrichment = runtime.sidebar_enrichment();
         let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
+        let planning = settings.planning_chat_ids().unwrap_or_default();
+        let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
@@ -290,7 +292,7 @@ impl WorkbenchState {
             pinned_apps_rev: 0,
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
-            composer_plan_modes: HashMap::new(),
+            composer_plan_modes,
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,

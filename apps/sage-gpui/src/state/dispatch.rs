@@ -155,10 +155,8 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> String {
         if from_draft {
-            if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                && plan
-            {
-                self.composer_plan_modes.insert(chat_id.clone(), true);
+            if self.composer_plan_modes.remove(DRAFT_CHAT_KEY) == Some(true) {
+                self.set_plan_mode(&chat_id, true);
             }
             if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
                 && !draft.is_empty()
