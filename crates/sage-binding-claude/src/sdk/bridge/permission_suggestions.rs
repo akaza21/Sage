@@ -81,10 +81,6 @@ pub(super) fn always_options(rules: &[Value], accepts_edits: bool) -> Vec<Permis
         .collect()
 }
 
-fn saves_beyond_this_person(rule: &Value) -> bool {
-    rule["destination"] == "projectSettings" || rule["destination"] == "userSettings"
-}
-
 pub(super) fn admitted_suggestions(rules: &[Value]) -> Vec<Value> {
     rules
         .iter()
@@ -105,7 +101,7 @@ pub(super) fn permission_response_payload(
         Some(ALLOW_EDITS) => {
             let mut rules = suggestions.unwrap_or_else(|| json!([]));
             if let Some(rules) = rules.as_array_mut() {
-                rules.retain(|rule| !saves_beyond_this_person(rule));
+                rules.retain(|rule| rule["destination"] == SESSION);
             }
             json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
         }

@@ -352,6 +352,25 @@ fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_proj
 }
 
 #[test]
+fn accepting_edits_for_this_turn_saves_no_rule_of_a_mixed_suggestion() {
+    let session = json!([
+        {"type":"addDirectories","directories":["/tmp"],"destination":"session"},
+        {"type":"setMode","mode":"acceptEdits","destination":"session"}
+    ]);
+    let mut suggestions = session.clone();
+    suggestions.as_array_mut().unwrap().insert(
+        0,
+        json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch a.txt"}],
+            "behavior":"allow","destination":"localSettings"}),
+    );
+    let mut runtime = ready();
+    let (request_id, _) = bash_card(&mut runtime, suggestions);
+    let decision = PermissionDecision::ALLOW_ALWAYS;
+    let sdk = body(&resolve(&mut runtime, &request_id, decision));
+    assert_eq!(sdk["response"]["response"]["updatedPermissions"], session);
+}
+
+#[test]
 fn a_rule_claude_would_save_can_be_allowed_for_this_session_only() {
     let mut rule = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
         "behavior":"allow","destination":"userSettings"});
