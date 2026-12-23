@@ -13,18 +13,11 @@ use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_project_resource};
 use super::rail_rows::section_header;
-
-const MAX_OUTLINE_SYMBOLS: usize = 300;
-
-struct OutlineSymbol {
-    kind: &'static str,
-    label: String,
-    line: usize,
-}
+use super::symbols::{DocumentSymbol, document_symbols};
 
 pub(super) struct OutlineState {
     outline_key: Option<(String, String, String, u64)>,
-    symbols: Vec<OutlineSymbol>,
+    symbols: Vec<DocumentSymbol>,
     loading: bool,
     outline_task: Option<Task<()>>,
 }
@@ -92,7 +85,7 @@ impl OutlineState {
                     runtime
                         .read_text_file(&pid, &res)
                         .ok()
-                        .map(|file| extract_outline_symbols(&file.content, &res.relative_path))
+                        .map(|file| document_symbols(&file.content, &res.relative_path))
                         .unwrap_or_default()
                 })
                 .await;
@@ -171,7 +164,7 @@ impl OutlineState {
                                     .text_xs()
                                     .text_color(palette.text_primary)
                                     .truncate()
-                                    .child(sym.label.clone()),
+                                    .child(sym.name.clone()),
                             ),
                     )
                     .child(
@@ -199,89 +192,4 @@ impl OutlineState {
             .child(body)
             .into_any_element()
     }
-}
-
-fn extract_outline_symbols(content: &str, relative_path: &str) -> Vec<OutlineSymbol> {
-    const CODE_PATTERNS: &[(&str, &str)] = &[
-        ("pub(crate) fn ", "fn"),
-        ("pub(super) fn ", "fn"),
-        ("pub async fn ", "fn"),
-        ("pub fn ", "fn"),
-        ("async fn ", "fn"),
-        ("fn ", "fn"),
-        ("pub struct ", "struct"),
-        ("struct ", "struct"),
-        ("pub enum ", "enum"),
-        ("enum ", "enum"),
-        ("pub trait ", "trait"),
-        ("trait ", "trait"),
-        ("impl ", "impl"),
-        ("export async function ", "fn"),
-        ("export function ", "fn"),
-        ("export class ", "class"),
-        ("export ", "export"),
-        ("async function ", "fn"),
-        ("function ", "fn"),
-        ("class ", "class"),
-        ("async def ", "def"),
-        ("def ", "def"),
-    ];
-    const MD_PATTERNS: &[(&str, &str)] = &[
-        ("###### ", "h6"),
-        ("##### ", "h5"),
-        ("#### ", "h4"),
-        ("### ", "h3"),
-        ("## ", "h2"),
-        ("# ", "h1"),
-    ];
-    let is_markdown = std::path::Path::new(relative_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("md")
-                || ext.eq_ignore_ascii_case("mdx")
-                || ext.eq_ignore_ascii_case("markdown")
-        });
-    let patterns = if is_markdown {
-        MD_PATTERNS
-    } else {
-        CODE_PATTERNS
-    };
-    let mut out = Vec::new();
-    let mut in_fence = false;
-    for (idx, line) in content.lines().enumerate() {
-        if out.len() >= MAX_OUTLINE_SYMBOLS {
-            break;
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        if let Some((prefix, kind)) = patterns.iter().find(|(p, _)| trimmed.starts_with(p)) {
-            let raw = trimmed[prefix.len()..].trim();
-            let label: String = if kind.starts_with('h') {
-                raw.trim_end_matches('#').trim().chars().take(64).collect()
-            } else {
-                raw.split(['{', '(', ';', ':'])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .chars()
-                    .take(64)
-                    .collect()
-            };
-            if !label.is_empty() {
-                out.push(OutlineSymbol {
-                    kind,
-                    label,
-                    line: idx + 1,
-                });
-            }
-        }
-    }
-    out
 }

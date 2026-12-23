@@ -49,6 +49,7 @@ mod review_popover;
 mod side_actions;
 mod sides;
 mod status_bar;
+pub mod symbols;
 mod tab_drag;
 mod tab_strip;
 mod view_tabs;
@@ -57,8 +58,10 @@ mod w8_editor_tests;
 
 use std::collections::HashMap;
 
-use gpui::{Context, DragMoveEvent, Entity, FocusHandle, Subscription, Window, div, prelude::*};
-use gpui_component::{h_flex, v_flex};
+use gpui::{
+    App, Context, DragMoveEvent, Entity, FocusHandle, Subscription, Window, div, prelude::*,
+};
+use gpui_component::{Rope, h_flex, v_flex};
 use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
 use sage_git::diff::GitDiffScope;
 use sage_ui_model::EditorChatPopoverMode;
@@ -92,6 +95,12 @@ const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
 
 #[derive(Clone, Copy)]
 struct TerminalHeightDrag;
+
+pub(crate) struct ActiveCode {
+    pub(crate) text: Rope,
+    pub(crate) path: String,
+    pub(crate) cursor: (usize, usize),
+}
 
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,
@@ -136,10 +145,7 @@ impl EditorView {
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
             EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
-            EditorRailEvent::JumpToMatch(target) => {
-                this.pending_jump = Some(target.clone());
-                cx.notify();
-            }
+            EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
                 let res = resource.clone();
                 let sc = *scope;
@@ -190,6 +196,21 @@ impl EditorView {
                 Self::cancel_tab_drag_on_escape(cx),
             ],
         }
+    }
+
+    pub(crate) fn active_code(&self, cx: &App) -> Option<ActiveCode> {
+        let view = self.active_code_view(cx)?;
+        let code = view.read(cx);
+        Some(ActiveCode {
+            text: code.editor.read(cx).text().clone(),
+            path: code.document.read(cx).resource.relative_path.clone(),
+            cursor: code.cursor_line_col(),
+        })
+    }
+
+    pub(crate) fn jump_to_match(&mut self, target: SearchJumpTarget, cx: &mut Context<Self>) {
+        self.pending_jump = Some(target);
+        cx.notify();
     }
 
     pub(crate) fn close_active_tab(&mut self, cx: &mut Context<Self>) {

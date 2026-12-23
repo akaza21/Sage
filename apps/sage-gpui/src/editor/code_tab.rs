@@ -36,6 +36,7 @@ actions!(
         FindPrevious,
         ReplaceAllInFile,
         GoToLine,
+        GoToSymbol,
         SaveFile,
         CloseFindBar
     ]
@@ -77,6 +78,11 @@ fn ensure_code_editor_keybindings(cx: &mut App) {
         KeyBinding::new(
             crate::shell::platform_chord("cmd-g", "ctrl-g"),
             GoToLine,
+            ctx,
+        ),
+        KeyBinding::new(
+            crate::shell::platform_chord("cmd-shift-o", "ctrl-shift-o"),
+            GoToSymbol,
             ctx,
         ),
         KeyBinding::new(
@@ -242,12 +248,16 @@ impl CodeTabView {
     }
 
     fn on_go_to_line(&mut self, _: &GoToLine, _: &mut Window, cx: &mut Context<Self>) {
-        self.go_to_line_in_notch(cx);
+        self.open_in_notch(ActiveOverlay::GoToLine, cx);
     }
 
-    pub(super) fn go_to_line_in_notch(&self, cx: &mut Context<Self>) {
+    fn on_go_to_symbol(&mut self, _: &GoToSymbol, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_in_notch(ActiveOverlay::GoToSymbol, cx);
+    }
+
+    pub(super) fn open_in_notch(&self, search: ActiveOverlay, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.overlay = Some(ActiveOverlay::GoToLine);
+            state.overlay = Some(search);
             cx.notify();
         });
     }
@@ -316,6 +326,7 @@ impl Render for CodeTabView {
             .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::on_replace_all))
             .on_action(cx.listener(Self::on_go_to_line))
+            .on_action(cx.listener(Self::on_go_to_symbol))
             .on_action(cx.listener(Self::on_save_file))
             .on_action(cx.listener(Self::on_close_find_bar))
             .capture_action(cx.listener(Self::undo_in_last_edited_view))

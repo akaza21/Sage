@@ -279,6 +279,7 @@ pub enum ActiveOverlay {
     QuickOpen,
     CommandPalette,
     GoToLine,
+    GoToSymbol,
     ChatSearch,
     Onboarding,
     ConfirmQuit,

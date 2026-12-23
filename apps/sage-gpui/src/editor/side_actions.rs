@@ -8,7 +8,7 @@ use crate::popover::{
     clamp_popover_rect, render_anchored_popover,
 };
 use crate::shell::{COMMANDS, CommandId};
-use crate::state::{EditorTabKind, ShownEditorSide, SideCommand};
+use crate::state::{ActiveOverlay, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
 
@@ -177,7 +177,7 @@ impl EditorView {
         let file_commands: [(&str, &str, bool, FileCommand); 4] = [
             ("Find & Replace", "Ctrl+F", true, CodeTabView::toggle_find),
             ("Go to Line", "Ctrl+G", true, |view, _, cx| {
-                view.go_to_line_in_notch(cx);
+                view.open_in_notch(ActiveOverlay::GoToLine, cx);
             }),
             ("Save", "Ctrl+S", can_save, |view, _, cx| {
                 view.document

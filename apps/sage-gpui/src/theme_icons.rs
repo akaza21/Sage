@@ -19,6 +19,8 @@ gpui_kit_assets::icon_assets!(
         Archive,
         ArrowUpRight,
         Bot,
+        Box,
+        Braces,
         Brain,
         ChevronsDownUp,
         CircleAlert,

@@ -38,7 +38,7 @@ impl EditorView {
             .map(|(view, _)| view.read(cx).document.clone())
     }
 
-    pub(super) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+    pub(crate) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         let st = self.state.read(cx);
         let active = st.active_editor_tab_id.as_deref();
         let diff_target = st

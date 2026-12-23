@@ -1,0 +1,236 @@
+use std::ops::Range;
+
+use gpui::SharedString;
+use gpui_component::RopeExt as _;
+use sage_domain::resource::ResourceRef;
+use sage_ui_model::HarnessMark;
+use sage_workspace::path_index::query::Ranked;
+
+use crate::editor::ActiveCode;
+use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions, group_search_hits};
+use crate::editor::symbols::DocumentSymbol;
+use crate::platform::label;
+use crate::runtime::SearchHit;
+use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
+use crate::shell::commands::{CommandId, filter_commands_for_mode};
+use crate::shell::notch::search::Row;
+use crate::state::WorkbenchState;
+use crate::ui::Status;
+
+pub(super) const MAX_ROWS: usize = 200;
+const MATCHES_PER_FILE: usize = 4;
+
+#[derive(Clone, Default)]
+pub(super) struct Entry {
+    pub(super) icon: Option<EntryIcon>,
+    pub(super) label: String,
+    pub(super) matches: Vec<Range<usize>>,
+    pub(super) detail: String,
+    pub(super) indent: usize,
+    pub(super) group: Option<SharedString>,
+    pub(super) mark: Option<HarnessMark>,
+    pub(super) shortcut: &'static str,
+    pub(super) run: Option<Run>,
+}
+
+#[derive(Clone)]
+pub(super) enum EntryIcon {
+    File,
+    Status(Option<Status>),
+    Symbol { is_type: bool },
+}
+
+#[derive(Clone)]
+pub(super) enum Run {
+    OpenFile(ResourceRef, Option<usize>),
+    OpenMatch(ResourceRef, SearchJumpTarget),
+    OpenThread { project: String, chat: String },
+    Command(CommandId),
+    GoToLine(usize),
+    Type(&'static str),
+}
+
+impl Entry {
+    pub(super) fn file(file: Ranked, line: Option<usize>, state: &WorkbenchState) -> Self {
+        let start = file.relative_path.rfind('/').map_or(0, |slash| slash + 1);
+        let mut at = 0;
+        let mut matches: Vec<Range<usize>> = Vec::new();
+        for (byte, letter) in file.relative_path.char_indices() {
+            if byte >= start && file.positions.binary_search(&at).is_ok() {
+                let found = byte - start..byte - start + letter.len_utf8();
+                match matches.last_mut() {
+                    Some(last) if last.end == found.start => last.end = found.end,
+                    _ => matches.push(found),
+                }
+            }
+            at += letter.len_utf16() as u32;
+        }
+        let resource = ResourceRef {
+            root_id: file.root_id,
+            relative_path: file.relative_path,
+        };
+        let shown = state.disambiguated_resource_path(&resource);
+        let folder = shown.rsplit_once('/').map_or("", |(folder, _)| folder);
+        Self {
+            icon: Some(EntryIcon::File),
+            label: resource.relative_path[start..].to_owned(),
+            matches,
+            detail: folder.to_owned(),
+            run: Some(Run::OpenFile(resource, line)),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn thread(thread: Row) -> Self {
+        Self {
+            icon: Some(EntryIcon::Status(thread.status)),
+            matches: thread.title_matches,
+            detail: thread.hit.project_name,
+            mark: thread.mark,
+            run: Some(Run::OpenThread {
+                project: thread.hit.project_id,
+                chat: thread.hit.chat_id,
+            }),
+            label: thread.hit.title,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn commands(query: &str, state: &WorkbenchState) -> Vec<Self> {
+        filter_commands_for_mode(query, Some(state.window_mode))
+            .into_iter()
+            .map(|command| Self {
+                label: command.label.to_owned(),
+                matches: find_case_insensitive_match_ranges(command.label, query),
+                shortcut: command.shortcut,
+                run: Some(Run::Command(command.id)),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    pub(super) fn line(typed: &str, code: Option<ActiveCode>) -> Self {
+        let Some(code) = code else {
+            return Self {
+                label: "Open a file in the Editor first to go to a line.".to_owned(),
+                ..Default::default()
+            };
+        };
+        let last = code.text.lines_len();
+        let line = typed.parse().ok().filter(|line| *line > 0);
+        let line = line.map(|line: usize| line.min(last));
+        let (at, column) = code.cursor;
+        Self {
+            label: line.map_or_else(
+                || {
+                    format!(
+                        "Current Line: {at}, Character: {column}. Type a line number between 1 and {last} to navigate to."
+                    )
+                },
+                |line| format!("Go to line {line}."),
+            ),
+            run: line.map(Run::GoToLine),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn symbols(symbols: Vec<DocumentSymbol>, query: &str) -> Vec<Self> {
+        let group = format!("symbols ({})", symbols.len());
+        let wanted = query.to_lowercase();
+        let mut entries: Vec<_> = symbols
+            .into_iter()
+            .filter(|symbol| symbol.name.to_lowercase().contains(&wanted))
+            .take(MAX_ROWS)
+            .map(|symbol| Self {
+                icon: Some(EntryIcon::Symbol {
+                    is_type: symbol.is_type(),
+                }),
+                matches: find_case_insensitive_match_ranges(&symbol.name, query),
+                detail: symbol.kind.to_owned(),
+                indent: if query.is_empty() { symbol.depth } else { 0 },
+                run: Some(Run::GoToLine(symbol.line)),
+                label: symbol.name,
+                ..Default::default()
+            })
+            .collect();
+        if let Some(first) = entries.first_mut() {
+            first.group = Some(group.into());
+        }
+        entries
+    }
+
+    pub(super) fn text_matches(hits: &[SearchHit], query: &str) -> Vec<Self> {
+        let query = SearchQueryOptions {
+            query: query.to_owned(),
+            case_sensitive: false,
+            whole_word: false,
+            use_regex: false,
+        };
+        let row = |hit: SearchHit| {
+            let label = hit.preview.trim();
+            Self {
+                matches: find_case_insensitive_match_ranges(label, &query.query),
+                label: label.to_owned(),
+                run: Some(Run::OpenMatch(
+                    hit.resource,
+                    SearchJumpTarget {
+                        line: hit.line_number,
+                        query: Some(query.clone()),
+                    },
+                )),
+                ..Default::default()
+            }
+        };
+        let mut entries = Vec::new();
+        for file in group_search_hits(hits) {
+            let first = entries.len();
+            entries.extend(file.matches.into_iter().take(MATCHES_PER_FILE).map(row));
+            entries[first].group = Some(file.resource.relative_path.into());
+            if entries.len() >= MAX_ROWS {
+                break;
+            }
+        }
+        entries
+    }
+
+    pub(super) fn help() -> Vec<Self> {
+        [
+            ("…", "Go to file", "", label("Cmd+P", "Ctrl+P")),
+            (
+                ">",
+                "Show and run commands",
+                ">",
+                label("Cmd+Shift+P", "Ctrl+Shift+P"),
+            ),
+            (":", "Go to line", ":", label("Cmd+G", "Ctrl+G")),
+            (
+                "@",
+                "Go to symbol",
+                "@",
+                label("Cmd+Shift+O", "Ctrl+Shift+O"),
+            ),
+            ("%", "Search the text of all files", "%", ""),
+        ]
+        .map(|(typed, detail, prefix, shortcut)| Self {
+            label: typed.to_owned(),
+            detail: detail.to_owned(),
+            shortcut,
+            run: Some(Run::Type(prefix)),
+            ..Default::default()
+        })
+        .into()
+    }
+}
+
+pub(super) fn split_line(text: &str) -> (&str, Option<usize>) {
+    let Some((name, place)) = text.split_once(':') else {
+        return (text, None);
+    };
+    match place.split(':').next().map(str::trim) {
+        Some("") => (name, None),
+        line => match line.and_then(|line| line.parse().ok()) {
+            Some(line) => (name, Some(line)),
+            None => (text, None),
+        },
+    }
+}

@@ -44,6 +44,7 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("F3 / Shift+F3", "Next / previous match"),
     ("Ctrl+Alt+Enter", "Replace all matches"),
     ("Ctrl+G", "Go to line"),
+    ("Ctrl+Shift+O", "Go to symbol"),
     ("Ctrl+S", "Save active file"),
     ("Escape", "Close Find bar"),
 ];

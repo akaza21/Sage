@@ -4,8 +4,6 @@ mod arrived;
 mod content;
 mod opened;
 mod quick_open;
-mod quick_open_entries;
-mod quick_open_view;
 mod search;
 mod shape;
 
@@ -28,6 +26,7 @@ use self::quick_open::QuickOpen;
 use self::search::Search;
 pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
+use crate::editor::EditorView;
 use crate::popover::BoundsCell;
 use crate::requests::RequestCard;
 use crate::state::{ActiveOverlay, WorkbenchState};
@@ -101,13 +100,14 @@ pub(crate) struct Notch {
 impl Notch {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
+        editor: Entity<EditorView>,
         buttons: BoundsCell,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let reply = cx.new(|cx| InputState::new(window, cx));
         let search = Search::new(window, cx);
-        let quick_open = cx.new(|cx| QuickOpen::new(state.clone(), window, cx));
+        let quick_open = cx.new(|cx| QuickOpen::new(state.clone(), editor, window, cx));
         let search_focus = search.input.focus_handle(cx);
         let subscriptions =
             [
@@ -313,13 +313,14 @@ impl Render for Notch {
                 },
             );
         let is_searching = matches!(mode, Mode::Search | Mode::QuickOpen);
-        let behind = div().absolute().inset_0().occlude().on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
+        let behind = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.end_search(cx);
-            }),
-        );
+            }));
         div()
             .absolute()
             .inset_0()

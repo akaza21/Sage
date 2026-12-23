@@ -1,35 +1,40 @@
-use std::collections::BTreeMap;
+mod entries;
+mod files;
+mod view;
+
+use std::time::Duration;
 
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, ScrollHandle, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use sage_acp_protocol::contract::SageChatId;
-use sage_core::error::AppResult;
-use sage_workspace::path_index::query::Outcome;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_workspace::search::SearchControl;
 
-use super::quick_open_entries::{Entry, Run, split_line};
-use super::search::{Rails, Row};
-use crate::runtime::{FileQuery, next_file_search};
+use self::entries::{Entry, MAX_ROWS, Run};
+use super::search::Rails;
+use crate::editor::symbols::document_symbols;
+use crate::editor::{ActiveCode, EditorView};
+use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
 use crate::shell::commands::execute_command;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
-const MAX_FILES: usize = 12;
-const FILES_AFTER_RECENT: usize = 4;
-const MAX_THREADS: usize = 5;
-const MAX_RECENT_THREADS: usize = 3;
+const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
 pub(super) struct QuickOpen {
-    pub(super) state: Entity<WorkbenchState>,
-    pub(super) input: Entity<InputState>,
-    pub(super) entries: Vec<Entry>,
-    pub(super) picked: usize,
-    pub(super) scroll: ScrollHandle,
-    pub(super) note: Option<&'static str>,
-    pub(super) is_listing: bool,
+    state: Entity<WorkbenchState>,
+    editor: Entity<EditorView>,
+    input: Entity<InputState>,
+    entries: Vec<Entry>,
+    picked: usize,
+    scroll: ScrollHandle,
+    note: Option<&'static str>,
+    is_listing: bool,
     session: u64,
+    typed: String,
     files: Vec<Entry>,
+    text_search: SearchControl,
     chats: ChatSearchState,
     rails: Rails,
     task: Option<Task<()>>,
@@ -40,6 +45,7 @@ pub(super) struct QuickOpen {
 impl QuickOpen {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
+        editor: Entity<EditorView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,7 +58,9 @@ impl QuickOpen {
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::PressEnter { .. } => this.enter(window, cx),
-                    InputEvent::Change => this.find(window, cx),
+                    InputEvent::Change if *this.typed != *this.input.read(cx).value() => {
+                        this.find(window, cx);
+                    }
                     _ => {}
                 },
             ),
@@ -65,6 +73,7 @@ impl QuickOpen {
         ];
         Self {
             state,
+            editor,
             input,
             entries: Vec::new(),
             picked: 0,
@@ -72,7 +81,9 @@ impl QuickOpen {
             note: None,
             is_listing: false,
             session: 0,
+            typed: String::new(),
             files: Vec::new(),
+            text_search: SearchControl::default(),
             chats: ChatSearchState::new(),
             rails: Rails::new(),
             task: None,
@@ -89,6 +100,7 @@ impl QuickOpen {
     ) {
         self.session = next_file_search();
         self.files.clear();
+        self.entries.clear();
         self.rails.clear();
         self.retype(prefix_of(overlay), window, cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -107,6 +119,7 @@ impl QuickOpen {
 
     pub(super) fn close(&mut self) {
         self.task = None;
+        self.text_search.cancel();
         self.enter_when_found = false;
     }
 
@@ -127,136 +140,103 @@ impl QuickOpen {
         });
         self.close();
         (self.note, self.is_listing) = (None, false);
+        let prefix = prefix_in(&text);
+        if prefix_in(&std::mem::replace(&mut self.typed, text.clone())) != prefix {
+            self.files.clear();
+            self.entries.clear();
+        }
         let rest = text.get(1..).unwrap_or_default();
-        match text.chars().next() {
+        match prefix {
             Some('>') => self.entries = Entry::commands(rest.trim(), self.state.read(cx)),
-            Some(':') => self.entries = vec![Entry::line(rest.trim(), self.state.read(cx))],
+            Some(':') => self.entries = vec![Entry::line(rest.trim(), self.active_code(cx))],
             Some('?') => self.entries = Entry::help(),
+            Some('@') => self.find_symbols(rest.trim().to_owned(), window, cx),
+            Some('%') => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
         }
         self.pick(0, cx);
     }
 
-    fn find_files(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let (name, line) = split_line(text);
-        let name = name.trim().to_owned();
-        let state = self.state.read(cx);
-        let runtime = state.runtime.clone();
-        let containers = state.all_chat_containers().cloned().collect();
-        self.chats
-            .begin_refresh(runtime.clone(), containers, name.clone());
-        let project = state.active_project.as_ref().map(|it| it.id.clone());
-        let recent = state.recent_editor_files();
-        let limit = if name.is_empty() {
-            MAX_FILES.min(recent.len() + FILES_AFTER_RECENT)
-        } else {
-            MAX_FILES
+    fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
+        let in_editor = self.state.read(cx).window_mode == WorkbenchWindowMode::Editor;
+        in_editor.then(|| self.editor.read(cx).active_code(cx))?
+    }
+
+    fn find_symbols(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(code) = self.active_code(cx) else {
+            self.note = Some("Open a file in the Editor first to see its symbols.");
+            return;
         };
-        let group = match (name.is_empty(), recent.is_empty()) {
-            (false, _) => "file results",
-            (true, false) => "recently opened",
-            (true, true) => "files",
-        };
-        let query = FileQuery {
-            text: name,
-            limit,
-            generation: next_file_search(),
-            session: self.session,
-            recent,
-        };
-        if project.is_none() {
-            self.files.clear();
-            self.note = Some("Open a project folder first to search files.");
-        }
-        self.is_listing = project.is_some();
-        let chats = self.list_files_and_threads(cx);
+        self.is_listing = true;
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let statuses = cx.background_spawn({
-                let runtime = runtime.clone();
-                async move { runtime.load_rail_statuses(chats) }
-            });
-            if let Some(project) = project {
-                let found = cx
-                    .background_spawn(async move { runtime.find_files(&project, &query) })
-                    .await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.is_listing = false;
-                    this.show_files(found, line, group, cx);
-                    if std::mem::take(&mut this.enter_when_found) {
-                        this.enter(window, cx);
-                    }
-                });
-            }
-            let rails = statuses.await;
-            let _ = this.update(cx, |this, cx| {
-                this.rails.extend(rails);
-                this.list_files_and_threads(cx);
+            let found = cx
+                .background_spawn(async move {
+                    let symbols = document_symbols(&code.text.to_string(), &code.path);
+                    Entry::symbols(symbols, &query)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.entries = found;
+                this.pick(0, cx);
+                this.finish_listing(window, cx);
             });
         }));
     }
 
-    fn show_files(
-        &mut self,
-        found: AppResult<Outcome>,
-        line: Option<usize>,
-        group: &'static str,
-        cx: &mut Context<Self>,
-    ) {
-        match found {
-            Ok(Outcome::Ready {
-                results, truncated, ..
-            }) => {
-                let state = self.state.read(cx);
-                let files = results.into_iter().enumerate();
-                self.files = files
-                    .map(|(at, file)| Entry {
-                        group: (at == 0).then_some(group),
-                        ..Entry::file(file, line, state)
-                    })
-                    .collect();
-                self.note =
-                    truncated.then_some("This project has more files than Sage can list here.");
-            }
-            Ok(Outcome::Superseded) => return,
-            Err(_) => {
-                self.files.clear();
-                self.note = Some("The files of this project could not be read.");
-            }
-        }
-        self.list_files_and_threads(cx);
-    }
-
-    fn list_files_and_threads(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> BTreeMap<String, Vec<SageChatId>> {
-        let query = self.chats.query();
-        let limit = if query.is_empty() {
-            MAX_RECENT_THREADS
-        } else {
-            MAX_THREADS
+    fn find_text(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let runtime = state.runtime.clone();
+        let project = state.active_project.as_ref().map(|it| it.id.clone());
+        let (Some(project), false) = (project, query.trim().is_empty()) else {
+            self.entries.clear();
+            self.note = Some("Type to search the text of every file in the open project.");
+            return;
         };
-        let hits = self.chats.results();
-        let hits = &hits[..hits.len().min(limit)];
-        let threads = Row::all(hits, query, &self.rails, self.state.read(cx));
-        let chats = Row::without_status(&threads, &self.rails);
-        let threads = threads.into_iter().enumerate().map(|(at, thread)| Entry {
-            group: (at == 0).then_some("threads"),
-            ..Entry::thread(thread)
-        });
-        self.entries = self.files.iter().cloned().chain(threads).collect();
-        self.picked = self.picked.min(self.entries.len().saturating_sub(1));
-        cx.notify();
-        chats
+        self.is_listing = true;
+        let control = SearchControl::default();
+        self.text_search = control.clone();
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let found = cx
+                .background_spawn(async move {
+                    let options = Default::default();
+                    let found = runtime.search_workspace(&project, &query, &options, &control);
+                    found.map(|(hits, cut)| (Entry::text_matches(&hits, &query), cut))
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                (this.entries, this.note) = match found {
+                    Ok((entries, cut)) => {
+                        let cut = cut || entries.len() >= MAX_ROWS;
+                        let note = "There are more results. Type more to narrow the search.";
+                        (entries, cut.then_some(note))
+                    }
+                    Err(_) => (
+                        Vec::new(),
+                        Some("The files of this project could not be searched."),
+                    ),
+                };
+                this.pick(0, cx);
+                this.finish_listing(window, cx);
+            });
+        }));
     }
 
-    pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_listing = false;
+        if std::mem::take(&mut self.enter_when_found) {
+            self.enter(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.picked = index;
         self.scroll.scroll_to_item(index);
         cx.notify();
     }
 
-    pub(super) fn move_pick(&mut self, down: bool, cx: &mut Context<Self>) {
+    fn move_pick(&mut self, down: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let count = self.entries.len();
         if count > 0 {
@@ -266,14 +246,15 @@ impl QuickOpen {
     }
 
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_listing && self.picked < self.files.len().max(1) {
+        let replaces_all = self.typed.starts_with(['@', '%']);
+        if self.is_listing && (replaces_all || self.picked < self.files.len().max(1)) {
             self.enter_when_found = true;
         } else {
             self.run(self.picked, window, cx);
         }
     }
 
-    pub(super) fn run(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(run) = self.entries.get(index).and_then(|entry| entry.run.clone()) else {
             return;
         };
@@ -283,22 +264,31 @@ impl QuickOpen {
         self.state.update(cx, |state, cx| {
             state.overlay = None;
             match &run {
+                Run::OpenMatch(file, _) => state.open_file_in_editor(file.clone(), cx),
                 Run::OpenFile(file, line) => {
                     state.open_file_in_editor_at_line(file.clone(), *line, cx);
-                    state
-                        .editor_pending_line
-                        .get_or_insert((file.clone(), None));
+                    if state.active_editor_file().is_some_and(|(_, it)| it == file) {
+                        state
+                            .editor_pending_line
+                            .get_or_insert((file.clone(), None));
+                    }
                 }
                 Run::OpenThread { project, chat } => {
                     state.open_chat_in_agent(project, chat.clone(), cx);
                 }
-                Run::GoToLine(line) => state.go_to_line_in_active_file(*line, cx),
-                Run::Command(_) | Run::Type(_) => {}
+                Run::GoToLine(_) | Run::Command(_) | Run::Type(_) => {}
             }
             cx.notify();
         });
-        if let Run::Command(command) = run {
-            execute_command(command, &self.state, window, cx);
+        match run {
+            Run::Command(command) => execute_command(command, &self.state, window, cx),
+            Run::GoToLine(line) => self
+                .editor
+                .update(cx, |editor, cx| editor.jump_to_line(line, cx)),
+            Run::OpenMatch(_, target) => self
+                .editor
+                .update(cx, |editor, cx| editor.jump_to_match(target, cx)),
+            _ => {}
         }
     }
 }
@@ -307,14 +297,20 @@ fn prefix_of(overlay: ActiveOverlay) -> &'static str {
     match overlay {
         ActiveOverlay::CommandPalette => ">",
         ActiveOverlay::GoToLine => ":",
+        ActiveOverlay::GoToSymbol => "@",
         _ => "",
     }
+}
+
+fn prefix_in(text: &str) -> Option<char> {
+    text.chars().next().filter(|first| ">:?@%".contains(*first))
 }
 
 fn overlay_of(text: &str) -> ActiveOverlay {
     match text.chars().next() {
         Some('>') => ActiveOverlay::CommandPalette,
         Some(':') => ActiveOverlay::GoToLine,
+        Some('@') => ActiveOverlay::GoToSymbol,
         _ => ActiveOverlay::QuickOpen,
     }
 }
