@@ -1,8 +1,27 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::Context;
 
-use super::{MAX_TOASTS, ToastMessage, WorkbenchState};
+use super::{MAX_TOASTS, WorkbenchState};
 
 const MAX_MESSAGES: usize = 50;
+
+#[derive(Debug, Clone)]
+pub enum MessageAction {
+    Cancel(Arc<AtomicBool>),
+    OpenFolder(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub struct ToastMessage {
+    pub id: u64,
+    pub message: String,
+    pub is_error: bool,
+    pub in_progress: bool,
+    pub action: Option<MessageAction>,
+}
 
 #[derive(Default)]
 pub struct MessageList {
@@ -31,6 +50,7 @@ impl WorkbenchState {
             message,
             is_error,
             in_progress,
+            action: None,
         };
         let messages = &mut self.message_list.messages;
         if messages.len() >= MAX_MESSAGES {
@@ -73,26 +93,67 @@ impl WorkbenchState {
         message: impl Into<String>,
         is_error: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> u64 {
+        cx.notify();
         let message = message.into();
         let was_shown = self.toasts.iter().any(|toast| toast.id == id);
         if was_shown || self.message_list.is_open && self.is_in_progress(Some(id)) {
-            let listed = self.message_list.messages.iter_mut();
-            for toast in listed
-                .chain(&mut self.toasts)
-                .filter(|toast| toast.id == id)
-            {
+            self.change_message(id, |toast| {
                 toast.message.clone_from(&message);
                 toast.is_error = is_error;
                 toast.in_progress = false;
-            }
+                toast.action = None;
+            });
+            id
         } else {
             self.message_list
                 .messages
                 .retain(|message| message.id != id);
-            self.push_toast(message, is_error);
+            self.add_message(message, is_error, false)
         }
+    }
+
+    fn change_message(&mut self, id: u64, change: impl Fn(&mut ToastMessage)) {
+        let listed = self.message_list.messages.iter_mut();
+        listed
+            .chain(&mut self.toasts)
+            .filter(|message| message.id == id)
+            .for_each(change);
+    }
+
+    pub(in crate::state) fn set_message_action(&mut self, id: u64, action: MessageAction) {
+        self.change_message(id, |message| message.action = Some(action.clone()));
+    }
+
+    pub(in crate::state) fn show_progress(
+        &mut self,
+        id: u64,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_message(id, |message| {
+            if message.action.is_some() {
+                message.message.clone_from(&text);
+            }
+        });
         cx.notify();
+    }
+
+    pub fn run_message_action(&mut self, id: u64, action: &MessageAction, cx: &mut Context<Self>) {
+        match action {
+            MessageAction::Cancel(cancelled) => {
+                cancelled.store(true, Ordering::Release);
+                self.change_message(id, |message| {
+                    message.action = None;
+                    "Cancelling…".clone_into(&mut message.message);
+                });
+                cx.notify();
+            }
+            MessageAction::OpenFolder(folder) => {
+                self.forget_message(id, cx);
+                self.open_new_folder(folder, cx);
+            }
+        }
     }
 
     pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -103,7 +164,7 @@ impl WorkbenchState {
     pub fn forget_message(&mut self, id: u64, cx: &mut Context<Self>) {
         self.message_list
             .messages
-            .retain(|message| message.id != id);
+            .retain(|message| message.id != id || message.in_progress);
         self.dismiss_toast(id, cx);
     }
 

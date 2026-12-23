@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use gpui::{AppContext as _, TestAppContext};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
@@ -96,11 +97,14 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
     let save_res = runtime
         .save_editor_document(
             &project.id,
-            &resource,
-            doc.base,
-            doc.line_ending,
-            doc.buffer.revision + 1,
-            "fn main() { /* stale local edit */ }\n".into(),
+            BufferSnapshotRequest {
+                resource: resource.clone(),
+                base: doc.base,
+                line_ending: doc.line_ending,
+                encoding: doc.encoding,
+                content: "fn main() { /* stale local edit */ }\n".into(),
+                revision: doc.buffer.revision + 1,
+            },
         )
         .expect("save returns conflict result");
     assert_eq!(save_res.outcome, "conflict");
@@ -134,11 +138,14 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
         runtime
             .save_editor_document(
                 &other_project.id,
-                &resource,
-                reloaded.base.clone(),
-                reloaded.line_ending.clone(),
-                reloaded.buffer.revision + 1,
-                "blocked".into(),
+                BufferSnapshotRequest {
+                    resource: resource.clone(),
+                    base: reloaded.base.clone(),
+                    line_ending: reloaded.line_ending.clone(),
+                    encoding: reloaded.encoding,
+                    content: "blocked".into(),
+                    revision: reloaded.buffer.revision + 1,
+                },
             )
             .is_err()
     );

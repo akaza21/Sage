@@ -11,6 +11,7 @@ mod command_list;
 mod commands;
 mod editor_menus;
 mod keybindings;
+mod keyboard_place;
 mod lightbox;
 mod lightbox_thumbs;
 pub(crate) mod messages;
@@ -63,12 +64,12 @@ pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub use self::keybindings::{
-    CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
-    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
-    ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode, SwitchToEditorMode,
-    SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar,
-    ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
+    CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack,
+    NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar,
+    OpenProjectFolder, OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText,
+    SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode,
+    SwitchToEditorMode, SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
@@ -103,6 +104,7 @@ pub struct WorkbenchView {
     pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
     pub(super) was_settings_open: bool,
     pub(super) focus_before_terminal: Option<FocusHandle>,
+    left_editor_at: Option<keyboard_place::EditorPlace>,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -187,16 +189,7 @@ impl WorkbenchView {
                 )
             };
             crate::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
-            if this.last_tray_turn_sig != tray_turn_sig {
-                this.last_tray_turn_sig = tray_turn_sig;
-                let active = state.read(cx).active_turn_count();
-                if active != this.last_tray_active_turns {
-                    this.last_tray_active_turns = active;
-                    if let Some(tray) = cx.try_global::<tray::TrayController>() {
-                        tray.0.update_active_turns(active);
-                    }
-                }
-            }
+            this.show_active_turns_in_tray(tray_turn_sig, cx);
             if overview_chat.is_some()
                 && (this.last_overview_chat_id != overview_chat
                     || this.last_overview_proj_rev != proj_rev)
@@ -240,6 +233,7 @@ impl WorkbenchView {
         });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let root_focus_sub = cx.on_focus(&focus_handle, window, Self::give_keyboard_to_editor);
         state.update(cx, |s, cx| {
             s.root_focus_handle = Some(focus_handle.clone());
             s.keep_unsent_work(cx);
@@ -269,6 +263,7 @@ impl WorkbenchView {
             focus_before_settings: None,
             was_settings_open,
             focus_before_terminal: None,
+            left_editor_at: None,
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,
@@ -289,6 +284,7 @@ impl WorkbenchView {
                 appearance_sub,
                 focus_sub,
                 keys_sub,
+                root_focus_sub,
                 state_sub,
                 quit_persist_sub,
             ],
@@ -302,6 +298,7 @@ impl Render for WorkbenchView {
         let snap = self.state.read(cx);
         let palette = snap.palette();
         let mode = snap.window_mode;
+        let shows_editor_file = snap.shows_editor_file();
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
@@ -367,9 +364,8 @@ impl Render for WorkbenchView {
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_output_command))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_show_welcome))
-            .on_action(cx.listener(|this, _: &ToggleTheme, w, cx| {
-                titlebar::toggle_theme(&this.state, w, cx)
-            }))
+            .on_action(cx.listener(Self::on_clone_repository))
+            .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(|this, _: &NavigateBack, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_back(cx))
             }))
@@ -378,6 +374,9 @@ impl Render for WorkbenchView {
             }))
             .on_action(cx.listener(Self::on_close_editor_tab))
             .on_action(cx.listener(Self::on_switch_branch))
+            .when(shows_editor_file, |root| {
+                root.on_action(cx.listener(Self::on_save_file))
+            })
             .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
                 this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))

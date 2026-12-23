@@ -3,6 +3,7 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 use sage_workbench_store::EditorPlace;
 
@@ -238,6 +239,7 @@ pub enum EditorRailTab {
     Explorer,
     Search,
     Git,
+    PullRequest,
 }
 
 /// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.
@@ -251,7 +253,7 @@ pub enum EditorTabKind {
     Diff {
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        scope: Option<GitDiffScope>,
     },
     Review {
         project_id: String,
@@ -300,23 +302,23 @@ pub enum ActiveOverlay {
     QuickAccess,
     Branches,
     FileOption(FileOption),
+    CloneRepository,
     ChatSearch,
     Onboarding,
     ConfirmQuit,
 }
 
 impl ActiveOverlay {
+    pub fn keeps_its_list(self) -> bool {
+        matches!(
+            self,
+            Self::Branches | Self::FileOption(_) | Self::CloneRepository
+        )
+    }
+
     pub fn is_in_notch(self) -> bool {
         !matches!(self, Self::Onboarding | Self::ConfirmQuit)
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct ToastMessage {
-    pub id: u64,
-    pub message: String,
-    pub is_error: bool,
-    pub in_progress: bool,
 }
 
 /// Cached ACP projection + `sage-ui-model` view-model for a visible chat (bounded to visible panes).

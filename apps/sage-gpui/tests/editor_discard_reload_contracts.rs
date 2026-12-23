@@ -1909,8 +1909,8 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
 }
 
 #[gpui::test]
-fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppContext) {
-    let (base, repo, _, _, root_id, state, mut vcx) = setup_repo_workbench(
+fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut TestAppContext) {
+    let (base, repo, _, project_id, root_id, state, mut vcx) = setup_repo_workbench(
         cx,
         "file-options",
         &[("notes", "one\ntwo\n"), ("single", "a")],
@@ -1969,6 +1969,56 @@ fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppC
             .unwrap()
             .contains("\r\n")
     });
+
+    vcx.simulate_input("é");
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let western = fs::read(repo.join("single")).unwrap();
+    assert!(western.contains(&0xe9) && !western.contains(&0xc3));
+    let is_stored_unsaved = |vcx: &mut VisualTestContext| {
+        let runtime = state.read_with(vcx, |s, _| s.runtime.clone());
+        let opened = runtime.open_editor_document(&project_id, &file("single"));
+        opened.unwrap().dirty
+    };
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "refused but kept", is_stored_unsaved);
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes(&format!("left backspace {}", CHORDS.2));
+    wait_until(&mut vcx, "saved after a refusal", |_| {
+        fs::read(repo.join("single")).unwrap().contains(&b'x')
+    });
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "refused again", is_stored_unsaved);
+    vcx.simulate_keystrokes("backspace");
+    wait_until(&mut vcx, "forgotten once removed", |vcx| {
+        !is_stored_unsaved(vcx)
+    });
+    vcx.simulate_input("終");
+    pick(&mut vcx, "editor-status-encoding", "utf-16");
+    assert!(
+        fs::read(repo.join("single"))
+            .unwrap()
+            .starts_with(b"\xff\xfe")
+    );
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let is_told = state.read_with(&vcx, |s, _| {
+        s.toasts.iter().any(|t| t.message.contains("終"))
+    });
+    assert!(is_told);
+
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    pick(&mut vcx, "editor-status-encoding", "utf-8 with bom");
+    wait_until(
+        &mut vcx,
+        "saved in the encoding chosen during a save",
+        |_| {
+            fs::read(repo.join("single"))
+                .unwrap()
+                .starts_with(b"\xef\xbb\xbf")
+        },
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
