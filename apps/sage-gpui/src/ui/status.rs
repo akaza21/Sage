@@ -85,8 +85,35 @@ pub fn status_mark(id: impl Into<ElementId>, status: Status, palette: &SagePalet
         .into_any_element()
 }
 
+pub fn subagent_status_text(state: SubagentUiState) -> &'static str {
+    match state {
+        SubagentUiState::Completed => "Done",
+        SubagentUiState::Queued => "Waiting",
+        state if state.is_waiting() => "Needs input",
+        state => state.label(),
+    }
+}
+
+pub fn subagent_status_label(
+    id: impl Into<ElementId>,
+    state: SubagentUiState,
+    palette: &SagePalette,
+) -> Div {
+    let text = subagent_status_text(state);
+    labelled_status(id, Status::of_subagent(state), text, palette)
+}
+
 pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
-    let (label, _, color) = status.look(palette);
+    labelled_status(id, status, status.look(palette).0, palette)
+}
+
+fn labelled_status(
+    id: impl Into<ElementId>,
+    status: Status,
+    label: &'static str,
+    palette: &SagePalette,
+) -> Div {
+    let (_, _, color) = status.look(palette);
     let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
     h_flex()
         .flex_shrink_0()

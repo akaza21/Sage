@@ -42,7 +42,7 @@ pub(super) fn render_turn_subagents(
     }
     let slot_tag = pane_ref.slot.tag();
     let known = &pane_ref.subagent_ctx;
-    let rows: Vec<_> = subagents
+    let mut rows: Vec<_> = subagents
         .iter()
         .map(|subagent| {
             let child_id = subagent.child_thread_id.as_deref();
@@ -82,6 +82,7 @@ pub(super) fn render_turn_subagents(
                 is_followup: false,
                 workspace_mode: None,
                 access_mode: None,
+                has_stop_column: false,
             };
             match child_id.and_then(|id| known.find_delegated(id)) {
                 Some(view) => row.with_delegated(view),
@@ -89,6 +90,10 @@ pub(super) fn render_turn_subagents(
             }
         })
         .collect();
+    let has_stop_column = rows.iter().any(SubagentRowProps::can_stop);
+    for row in &mut rows {
+        row.has_stop_column = has_stop_column;
+    }
 
     let has = |wanted: fn(SubagentUiState) -> bool| rows.iter().any(|row| wanted(row.ui_state));
     let key = format!("{slot_tag}-{turn_id}-subagents");

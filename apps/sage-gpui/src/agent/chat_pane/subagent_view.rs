@@ -361,6 +361,8 @@ pub(super) fn render_subagent_transcript_view(
             |wrap| wrap.child(render_sagerun_header_bar(view, &pane_ref.state, palette)),
         )
         .child(scroll)
-        .when(in_center, |wrap| wrap.child(read_only_footer(palette)))
+        .when(in_center, |wrap| {
+            wrap.child(read_only_footer(view, palette))
+        })
         .into_any_element()
 }

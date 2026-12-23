@@ -12,6 +12,7 @@ use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
+use super::draft::compute_chat_pane_width;
 use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
@@ -82,6 +83,12 @@ pub(super) fn sync_render_lifecycle(
     pane_ref
         .subagent_ctx
         .refresh(pane_ref.state.read(cx), sync.chat_id, sync.revision);
+    let viewport_width = f32::from(window.viewport_size().width);
+    let pane_width = pane_ref
+        .resize_anchor
+        .measured_width_px()
+        .unwrap_or_else(|| compute_chat_pane_width(pane_ref.state.read(cx), viewport_width).1);
+    pane_ref.subagent_ctx.is_narrow = pane_width < 560.0;
     pane_ref.dismiss_composer_if_scrolled_out(cx);
     pane_ref.sync_pending_approval_state(sync.chat_id, window, cx);
     if sync.show_find {

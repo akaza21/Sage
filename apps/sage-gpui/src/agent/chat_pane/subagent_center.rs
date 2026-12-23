@@ -4,11 +4,12 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_ui_model::SubagentOrigin;
 
 use super::subagent_row::open_as_chat_button;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Status, outlined_button, status_label};
+use crate::ui::{outlined_button, subagent_status_label};
 
 pub(super) fn subagent_heading(
     view: &SubagentTranscriptView,
@@ -35,11 +36,7 @@ pub(super) fn subagent_heading(
     v_flex()
         .debug_selector(|| "subagent-heading".into())
         .items_start()
-        .child(status_label(
-            status_id,
-            Status::of_subagent(view.ui_state),
-            palette,
-        ))
+        .child(subagent_status_label(status_id, view.ui_state, palette))
         .child(
             div()
                 .mt(px(14.0))
@@ -85,7 +82,8 @@ pub(super) fn subagent_actions(
         .into_any_element()
 }
 
-pub(super) fn read_only_footer(palette: &SagePalette) -> AnyElement {
+pub(super) fn read_only_footer(view: &SubagentTranscriptView, palette: &SagePalette) -> AnyElement {
+    let is_asking = view.ui_state.is_waiting() && view.identity.origin == SubagentOrigin::SageRun;
     h_flex()
         .flex_shrink_0()
         .h(px(48.0))
@@ -95,6 +93,10 @@ pub(super) fn read_only_footer(palette: &SagePalette) -> AnyElement {
         .border_color(palette.hairline)
         .text_size(px(12.0))
         .text_color(palette.text_muted)
-        .child("Read-only activity · Send instructions in the parent chat")
+        .child(if is_asking {
+            "This subagent needs an answer · Use Open as chat to reply"
+        } else {
+            "Read-only activity · Send instructions in the parent chat"
+        })
         .into_any_element()
 }

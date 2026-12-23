@@ -14,8 +14,8 @@ use std::borrow::Cow;
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    hsla, prelude::FluentBuilder as _, px, transparent_black,
+    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    div, hsla, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
@@ -24,7 +24,7 @@ use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Status, status_mark};
+use crate::ui::{Status, status_mark, subagent_status_text};
 
 /// Renders the unified 9-state / stalled status chip shared across R1 rows, R5 Overview,
 /// and Sage-run transcript headers.
@@ -148,7 +148,10 @@ pub(super) struct SubagentRowProps<'a> {
     pub is_followup: bool,
     pub workspace_mode: Option<&'a str>,
     pub access_mode: Option<&'a str>,
+    pub has_stop_column: bool,
 }
+
+const STOP_WIDTH: Pixels = px(34.0);
 
 pub(super) fn is_follow_up(label: &str) -> bool {
     label.starts_with("Sent follow-up to")
@@ -173,13 +176,28 @@ impl<'a> SubagentRowProps<'a> {
         }
     }
 
+    fn can_open(&self) -> bool {
+        self.parent_chat_id.is_some() && self.child_thread_id.is_some()
+    }
+
+    fn needs_spawn_approval(&self) -> bool {
+        self.identity.origin == SubagentOrigin::SageRun
+            && self.ui_state == SubagentUiState::WaitingSpawnApproval
+            && self.can_open()
+    }
+
+    pub(super) fn can_stop(&self) -> bool {
+        self.identity.origin == SubagentOrigin::SageRun
+            && self.ui_state.is_active()
+            && !self.needs_spawn_approval()
+            && !self.is_followup
+            && self.can_open()
+    }
+
     fn status_text(&self) -> &'static str {
         match self.ui_state {
             state if self.stalled && state.is_active() => "No output for 2m",
-            SubagentUiState::Completed => "Done",
-            SubagentUiState::Queued => "Waiting",
-            state if state.is_waiting() => "Needs input",
-            state => state.label(),
+            state => subagent_status_text(state),
         }
     }
 
@@ -202,15 +220,9 @@ pub(super) fn render_subagent_row(
     palette: &SagePalette,
 ) -> AnyElement {
     let hover = palette.row_hover;
-    let clickable = props.parent_chat_id.is_some() && props.child_thread_id.is_some();
-    let needs_spawn_approval = props.identity.origin == SubagentOrigin::SageRun
-        && props.ui_state == SubagentUiState::WaitingSpawnApproval
-        && clickable;
-    let can_cancel = props.identity.origin == SubagentOrigin::SageRun
-        && props.ui_state.is_active()
-        && !needs_spawn_approval
-        && !props.is_followup
-        && clickable;
+    let clickable = props.can_open();
+    let needs_spawn_approval = props.needs_spawn_approval();
+    let can_cancel = props.can_stop();
     let st = state.clone();
     let pid = props.parent_chat_id.map(str::to_owned);
     let iid = props.item_id.to_owned();
@@ -222,7 +234,7 @@ pub(super) fn render_subagent_row(
     let open_stalled = props.stalled;
     let dbg_id = props.id.clone();
     let tooltip_text = props.tooltip();
-    let model_badge = (!props.is_followup)
+    let model_badge = (!props.is_followup && !known.is_narrow)
         .then(|| props.identity.model_display_name.clone())
         .flatten();
 
@@ -327,7 +339,7 @@ pub(super) fn render_subagent_row(
                     .child(model),
             )
         })
-        .when(!props.is_followup, |r| {
+        .when(!props.is_followup && !known.is_narrow, |r| {
             r.child(
                 div()
                     .w(px(110.0))
@@ -337,7 +349,9 @@ pub(super) fn render_subagent_row(
                     .text_color(palette.text_muted)
                     .child(known.computer.clone()),
             )
-            .child(
+        })
+        .when(!props.is_followup, |r| {
+            r.child(
                 div()
                     .min_w(px(72.0))
                     .flex_shrink_0()
@@ -351,8 +365,8 @@ pub(super) fn render_subagent_row(
             r.child(
                 h_flex()
                     .id(cancel_id)
+                    .w(STOP_WIDTH)
                     .h(px(19.0))
-                    .px(px(5.0))
                     .rounded(px(5.0))
                     .bg(palette.fill_soft)
                     .items_center()
@@ -377,6 +391,9 @@ pub(super) fn render_subagent_row(
                     })
                     .child("Stop"),
             )
+        })
+        .when(props.has_stop_column && !can_cancel, |r| {
+            r.child(div().w(STOP_WIDTH).flex_shrink_0())
         })
         .when(clickable, |r| {
             r.child(

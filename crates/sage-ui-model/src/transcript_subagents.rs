@@ -1,9 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sage_acp_protocol::contract::SageActivityId;
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 
 use crate::{SubagentOrigin, SubagentUiState};
+
+const UNNAMED: &str = "Subagent";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptSubagent {
@@ -43,10 +45,14 @@ pub fn transcript_subagents<'a>(
     mut seen: HashSet<String>,
 ) -> Vec<TranscriptSubagent> {
     let mut subagents = Vec::new();
+    let mut children = HashMap::new();
     for turn_items in turns {
         for item in turn_items {
             let subagent = match &item.content {
-                ItemContent::Collaboration { .. } => collaboration_subagent(item, &mut seen),
+                ItemContent::Collaboration { .. } => {
+                    collaboration_subagents(item, &mut seen, &mut children, &mut subagents);
+                    None
+                }
                 ItemContent::ToolCall {
                     presentation:
                         ToolPresentation::Subagent {
@@ -85,50 +91,100 @@ pub fn transcript_subagents<'a>(
     subagents
 }
 
-fn collaboration_subagent(
+type ReportAge = (bool, i64, u64);
+
+struct KnownChild {
+    index: usize,
+    is_bound: bool,
+    reported: Option<ReportAge>,
+}
+
+fn collaboration_subagents(
     item: &ItemProjection,
     seen: &mut HashSet<String>,
-) -> Option<TranscriptSubagent> {
+    children: &mut HashMap<String, KnownChild>,
+    subagents: &mut Vec<TranscriptSubagent>,
+) {
     let ItemContent::Collaboration {
         label,
         receiver_labels,
+        operation,
         agent_key,
         agent_keys,
         agent_states,
+        current_agents,
         model,
         reasoning_effort,
         ..
     } = &item.content
     else {
-        return None;
+        return;
     };
-    let child = agent_key
-        .as_ref()
-        .or_else(|| agent_keys.as_slice().first())
-        .map(|key| key.as_str());
-    if child.is_some_and(|id| !seen.insert(id.to_owned())) {
-        return None;
-    }
+    let operation = operation.as_ref().map(|operation| operation.as_str());
+    let name = receiver_labels.as_slice().first().unwrap_or(label).as_str();
+    let keys = match agent_key {
+        Some(key) => std::slice::from_ref(key),
+        None => agent_keys.as_slice(),
+    };
     seen.insert(item.id.as_str().to_owned());
-    let states = agent_states.as_slice();
-    let reported = states
-        .iter()
-        .find(|(key, _)| Some(key.as_str()) == child)
-        .or_else(|| states.first())
-        .map(|(_, state)| state.as_str());
-    let label = receiver_labels
-        .as_slice()
-        .first()
-        .map_or(label.as_str(), |receiver| receiver.as_str());
-    Some(TranscriptSubagent {
-        child_thread_id: child.map(str::to_owned),
-        state: SubagentUiState::from_native(reported, item.tool_state, Some(item.lifecycle)),
-        model: model.as_ref().map(|model| model.as_str().to_owned()),
-        effort: reasoning_effort
-            .as_ref()
-            .map(|effort| effort.as_str().to_owned()),
-        ..TranscriptSubagent::from_item(item, label)
-    })
+    for key in keys {
+        let state = agent_states
+            .as_slice()
+            .iter()
+            .find(|(child, _)| child == key)
+            .map(|(_, state)| state.as_str())
+            .or(match operation {
+                Some("started" | "interacted") => Some("running"),
+                Some("completed" | "interrupted") => operation,
+                _ => None,
+            });
+        let state = (state.is_some() || agent_key.is_some())
+            .then(|| SubagentUiState::from_native(state, item.tool_state, Some(item.lifecycle)));
+        let age = (current_agents.contains(key), item.updated_at, item.ordinal);
+        if !children.contains_key(key.as_str()) {
+            if !seen.insert(key.as_str().to_owned()) {
+                continue;
+            }
+            let index = subagents.len();
+            subagents.push(TranscriptSubagent {
+                child_thread_id: Some(key.as_str().to_owned()),
+                state: SubagentUiState::Unknown,
+                ..TranscriptSubagent::from_item(item, UNNAMED)
+            });
+            let child = KnownChild {
+                index,
+                is_bound: false,
+                reported: None,
+            };
+            children.insert(key.as_str().to_owned(), child);
+        }
+        let Some(child) = children.get_mut(key.as_str()) else {
+            continue;
+        };
+        let subagent = &mut subagents[child.index];
+        if agent_key.is_some() && !child.is_bound {
+            child.is_bound = true;
+            subagent.item_id = item.id.as_str().to_owned();
+        }
+        if subagent.label == UNNAMED && operation != Some(name) {
+            subagent.label = name.to_owned();
+        }
+        if let Some(state) = state
+            && child.reported.is_none_or(|reported| reported < age)
+        {
+            child.reported = Some(age);
+            subagent.state = state;
+            subagent.updated_at = item.updated_at;
+            subagent.terminal_at = item.terminal_at;
+        }
+        subagent.created_at = subagent.created_at.min(item.created_at);
+        if subagent.model.is_none() {
+            subagent.model = model.as_ref().map(|model| model.as_str().to_owned());
+            subagent.effort = reasoning_effort
+                .as_ref()
+                .map(|effort| effort.as_str().to_owned());
+        }
+    }
 }
 
 fn tool_subagent(

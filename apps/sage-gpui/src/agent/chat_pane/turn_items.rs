@@ -257,6 +257,7 @@ pub(super) fn render_working_item(
                     is_followup: false,
                     workspace_mode: None,
                     access_mode: None,
+                    has_stop_column: false,
                 },
                 &pane_ref.subagent_ctx,
                 &pane_ref.state,

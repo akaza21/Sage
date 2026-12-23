@@ -35,6 +35,7 @@ pub(in super::super) struct SubagentRenderCtx {
     delegated: Vec<sage_acp_service::SubthreadView>,
     harnesses: Vec<CachedHarnessEntry>,
     pub(super) computer: String,
+    pub(in super::super) is_narrow: bool,
 }
 
 impl SubagentRenderCtx {
@@ -274,6 +275,7 @@ pub(in super::super) fn render_subagent_tool_item(
             is_followup: is_follow_up(input.label),
             workspace_mode: None,
             access_mode: None,
+            has_stop_column: false,
         };
         let props = match delegated {
             Some(view) => props.with_delegated(view),
@@ -340,6 +342,7 @@ pub(in super::super) fn render_subagent_tool_item(
             is_followup: false,
             workspace_mode: None,
             access_mode: None,
+            has_stop_column: false,
         },
         input.subagent_ctx,
         state,
