@@ -3376,6 +3376,7 @@ fn step_0_to_100_selections_git_status_and_persisted_prefs_contract(cx: &mut Tes
         })
         .expect("save defaults");
 
+    runtime.shutdown_background_workers();
     let reopened = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
     assert!(reopened.settings().onboarding_completed().unwrap());
     let view = reopened.settings().agent_rail_view().unwrap();
