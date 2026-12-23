@@ -21,8 +21,8 @@ use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, Mo
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{
-    CommandId, clean_search_snippet_markdown, display_chat_title, filter_commands,
-    find_case_insensitive_match_ranges, search_chats_full_text,
+    clean_search_snippet_markdown, display_chat_title, find_case_insensitive_match_ranges,
+    search_chats_full_text,
 };
 use sage_gpui::state::{
     AgentRightPaneMode, WorkbenchState, resolve_agent_right_pane_mode,
@@ -148,28 +148,6 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
     let ranges = find_case_insensitive_match_ranges(&cleaned, "LOAD_CHAT_PAGE");
     assert_eq!(ranges.len(), 1);
     assert_eq!(&cleaned[ranges[0].clone()], "load_chat_page");
-
-    // S-24 / S-023: Command Palette uses distinct canonical mode shortcuts and covers core actions.
-    let (surface_chord, agent_chord, editor_chord) = if cfg!(target_os = "macos") {
-        ("Cmd+1", "Cmd+2", "Cmd+3")
-    } else {
-        ("Ctrl+1", "Ctrl+2", "Ctrl+3")
-    };
-    let all_cmds = filter_commands("");
-    assert!(all_cmds.len() >= 12);
-    for (id, want) in [
-        (CommandId::SwitchToSurface, surface_chord),
-        (CommandId::SwitchToAgent, agent_chord),
-        (CommandId::SwitchToEditor, editor_chord),
-    ] {
-        let spec = all_cmds.iter().find(|c| c.id == id).expect("mode cmd");
-        assert_eq!(spec.shortcut, want);
-    }
-    let new_chat = all_cmds
-        .iter()
-        .find(|c| c.id == CommandId::NewChat)
-        .expect("new chat cmd");
-    assert!(!new_chat.shortcut.is_empty());
 
     // S-52: unified default harness resolver falls back consistently to first installed available
     // harness when configured is unavailable/disabled, and preserves model on Make Default.

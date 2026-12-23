@@ -132,6 +132,7 @@ impl Notch {
         match (layer.mode, request) {
             (Mode::Rest, _) => vec![self.render_rest(room, palette, cx)],
             (Mode::Search, _) => self.render_search(layer, width, palette, window, cx),
+            (Mode::QuickOpen, _) => vec![div().child(self.quick_open.clone())],
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),

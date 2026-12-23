@@ -3,14 +3,17 @@
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, active_tab_resource};
-use super::rail_explorer::ExplorerState;
-use super::rail_rows::{notice_text, render_no_folder_empty_state, render_tree_row};
+use super::rail_explorer::{ExplorerState, OpenToTheSide};
+use super::rail_rows::{
+    notice_text, pane_header, render_no_folder_empty_state, render_tree_row, side_bar_title,
+};
 use crate::ui::ghost_icon_button;
 
 impl ExplorerState {
@@ -41,41 +44,46 @@ impl ExplorerState {
         }
         let total_rows: usize = sections.iter().map(|(_, r)| r.len()).sum();
 
-        let header = h_flex()
-            .h(px(44.0))
-            .px_3()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(palette.hairline)
+        let folder_name = st
+            .active_project
+            .as_ref()
+            .filter(|_| has_user_project)
+            .map_or_else(|| "No Folder Opened".to_owned(), |p| p.name.clone());
+        let files_header = h_flex()
+            .pr_1()
             .child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_muted)
-                    .child("EXPLORER"),
+                pane_header("rail-pane-files", folder_name, self.files_open, palette)
+                    .flex_1()
+                    .min_w_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.explorer.files_open = !this.explorer.files_open;
+                        cx.notify();
+                    })),
             )
             .child(
                 h_flex()
                     .gap_0p5()
                     .when(has_user_project, |bar| {
                         bar.child(
-                            ghost_icon_button("exp-new-file", IconName::Plus, "New File").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.explorer.start_new_file(&this.state, cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            ghost_icon_button("exp-new-folder", IconName::Folder, "New Folder")
+                            ghost_icon_button("exp-new-file", AssetIcon::FilePlus, "New File")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.explorer.start_new_folder(&this.state, cx);
+                                    this.explorer.start_new_file(&this.state, cx);
                                 })),
                         )
                         .child(
                             ghost_icon_button(
+                                "exp-new-folder",
+                                AssetIcon::FolderPlus,
+                                "New Folder",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.explorer.start_new_folder(&this.state, cx);
+                            })),
+                        )
+                        .child(
+                            ghost_icon_button(
                                 "exp-collapse-all",
-                                IconName::ChevronUp,
+                                AssetIcon::ChevronsDownUp,
                                 "Collapse All Folders",
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -152,12 +160,26 @@ impl ExplorerState {
             .into_any_element()
         };
 
+        let files_open = self.files_open;
+        let outline = has_user_project.then(|| rail.outline.render(palette, cx));
         v_flex()
+            .track_focus(&self.focus)
+            .key_context("FileTree")
+            .on_action(cx.listener(|this, _: &OpenToTheSide, _, cx| {
+                this.explorer.open_selected_beside(&this.state, cx);
+            }))
             .flex_1()
             .min_h_0()
-            .child(header)
-            .when_some(crud_banner, |d, b| d.child(b))
-            .child(body)
+            .child(side_bar_title("Explorer"))
+            .child(
+                v_flex()
+                    .min_h_0()
+                    .when(files_open, |pane| pane.flex_grow(3.0).flex_basis(px(0.0)))
+                    .child(files_header)
+                    .when_some(crud_banner, |pane, banner| pane.child(banner))
+                    .when(files_open, |pane| pane.child(body)),
+            )
+            .children(outline)
             .into_any_element()
     }
 }

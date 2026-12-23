@@ -4,9 +4,7 @@ use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Wind
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
-use super::keybindings::{
-    DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar, ToggleWindowMode,
-};
+use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -192,23 +190,6 @@ impl WorkbenchView {
                 let next = !s.right_pane_open;
                 s.set_right_pane(next, false, cx);
             }
-        });
-    }
-
-    pub(super) fn on_toggle_mode(
-        &mut self,
-        _: &ToggleWindowMode,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| {
-            let next = match s.window_mode {
-                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Surface | WorkbenchWindowMode::Editor => {
-                    WorkbenchWindowMode::Agent
-                }
-            };
-            s.set_window_mode(next, cx);
         });
     }
 

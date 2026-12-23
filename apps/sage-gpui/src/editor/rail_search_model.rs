@@ -44,61 +44,52 @@ pub fn split_file_name_and_dir(relative_path: &str) -> (&str, &str) {
     }
 }
 
-/// Finds the match at the 1-based character `column` of `line`, or the first one when the
-/// line has changed since.
-pub fn find_match_byte_range(
-    line: &str,
-    opts: &SearchQueryOptions,
-    column: u32,
-) -> Option<Range<usize>> {
-    let matches = Replacer::new(&opts.replacing_with(""))
-        .ok()?
-        .matches(line, MAX_SEARCH_MATCHES);
-    let start = line
-        .char_indices()
-        .nth(column.saturating_sub(1) as usize)
-        .map(|(byte, _)| byte);
+fn match_near(matcher: &Replacer, line: &str, column: usize) -> Option<Range<usize>> {
+    let start = line.char_indices().nth(column).map(|(byte, _)| byte);
+    let matches = matcher.matches(line, MAX_SEARCH_MATCHES);
     let exact = matches.iter().find(|found| Some(found.start) == start);
     exact.or(matches.first()).cloned()
 }
 
 /// Resolves a jump target inside full document `content` into `(zero_based_line, zero_based_col,
-/// optional_document_byte_range)` for cursor placement and editor highlight decoration.
+/// optional_document_byte_range)` for cursor placement and editor highlight decoration. The
+/// nearest line with the query wins, because unsaved edits move the lines of a saved result.
 pub fn resolve_jump_in_document(
     content: &str,
     target: &SearchJumpTarget,
 ) -> (usize, usize, Option<Range<usize>>) {
-    let target_line_idx = target.line.saturating_sub(1);
-    let mut line_start = 0usize;
-    let mut found_line: Option<(usize, usize)> = None;
-
-    for (idx, segment) in content.split_inclusive('\n').enumerate() {
-        if idx == target_line_idx {
-            let trimmed_len = segment
-                .strip_suffix('\n')
-                .map_or(segment, |s| s.strip_suffix('\r').unwrap_or(s))
-                .len();
-            found_line = Some((line_start, line_start + trimmed_len));
-            break;
+    let wanted = target.line.saturating_sub(1);
+    let mut end = 0;
+    let lines: Vec<Range<usize>> = content
+        .split_inclusive('\n')
+        .map(|segment| {
+            let start = end;
+            end += segment.len();
+            let text = segment.strip_suffix('\n').unwrap_or(segment);
+            start..start + text.strip_suffix('\r').unwrap_or(text).len()
+        })
+        .collect();
+    let found = target.found.as_ref();
+    let matcher = found.and_then(|(query, column)| {
+        let matcher = Replacer::new(&query.replacing_with("")).ok()?;
+        Some((matcher, column.saturating_sub(1) as usize))
+    });
+    if let Some((matcher, column)) = matcher {
+        let last = lines.len().saturating_sub(1);
+        let near = wanted.min(last);
+        let nearest = (0..=last).flat_map(|away| [near.checked_sub(away), Some(near + away)]);
+        for index in nearest.flatten() {
+            let Some(line) = lines.get(index) else {
+                continue;
+            };
+            let text = &content[line.clone()];
+            if let Some(found) = match_near(&matcher, text, column) {
+                let column = text[..found.start].chars().count();
+                let found = line.start + found.start..line.start + found.end;
+                return (index, column, Some(found));
+            }
         }
-        line_start += segment.len();
     }
-
-    let Some((start, end)) = found_line else {
-        return (target_line_idx, 0, None);
-    };
-    let line_text = &content[start..end];
-    if let Some((opts, column)) = &target.found
-        && let Some(rel) = find_match_byte_range(line_text, opts, *column)
-    {
-        let col = line_text[..rel.start].chars().count();
-        return (
-            target_line_idx,
-            col,
-            Some((start + rel.start)..(start + rel.end)),
-        );
-    }
-
-    let fallback_range = (start < end).then_some(start..end);
-    (target_line_idx, 0, fallback_range)
+    let line = lines.get(wanted).filter(|line| !line.is_empty());
+    (wanted, 0, line.cloned())
 }

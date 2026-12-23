@@ -1,14 +1,10 @@
 use std::time::Duration;
 
-use gpui::{
-    App, Context, Entity, Global, KeyBinding, Subscription, Task, UniformListScrollHandle, Window,
-    actions, prelude::*,
-};
+use gpui::{Context, Entity, Subscription, Task, UniformListScrollHandle, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use sage_workspace::search::SearchControl;
 
 use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
-use crate::shell::platform_chord;
 use crate::state::WorkbenchState;
 
 use super::rail::EditorRail;
@@ -21,24 +17,6 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 /// How often the live match count repaints while a search runs.
 const PROGRESS_TICK: Duration = Duration::from_millis(100);
 
-actions!(sage_search, [SearchInFiles]);
-
-struct SearchKeybindingsRegistered;
-
-impl Global for SearchKeybindingsRegistered {}
-
-fn ensure_search_keybindings(cx: &mut App) {
-    if cx.has_global::<SearchKeybindingsRegistered>() {
-        return;
-    }
-    cx.set_global(SearchKeybindingsRegistered);
-    cx.bind_keys([KeyBinding::new(
-        platform_chord("cmd-shift-f", "ctrl-shift-f"),
-        SearchInFiles,
-        Some("Workbench"),
-    )]);
-}
-
 type Cx<'a> = Context<'a, EditorRail>;
 type State = Entity<WorkbenchState>;
 
@@ -50,6 +28,7 @@ pub(super) struct SearchState {
     pub(super) active_query: Option<SearchQueryOptions>,
     pub(super) results: SearchResults,
     pub(super) selected: Option<ResultScope>,
+    pub(super) hovered: Option<ResultScope>,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) truncated: bool,
     pub(super) capped: bool,
@@ -65,7 +44,6 @@ pub(super) struct SearchState {
 
 impl SearchState {
     pub(super) fn new(window: &mut Window, cx: &mut Cx) -> Self {
-        ensure_search_keybindings(cx);
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let filters = SearchFilters::new(window, cx);
         let inputs = [
@@ -87,6 +65,7 @@ impl SearchState {
             active_query: None,
             results: SearchResults::default(),
             selected: None,
+            hovered: None,
             scroll: UniformListScrollHandle::new(),
             truncated: false,
             capped: false,

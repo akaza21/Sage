@@ -16,7 +16,7 @@ use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_search_results::{ResultScope, SearchFileGroup, SearchRow, position};
 
-const TEXT_BEFORE_MATCH_CHARS: usize = 26;
+const TEXT_BEFORE_MATCH_CHARS: usize = 8;
 
 type Cx<'a> = Context<'a, EditorRail>;
 
@@ -90,7 +90,7 @@ impl SearchState {
                     .text_color(palette.text_muted)
                     .child(group.dir_path.clone()),
             )
-            .child(self.row_actions(&scope, cx))
+            .children(self.row_actions(&scope, cx))
             .child(
                 div()
                     .flex_shrink_0()
@@ -146,20 +146,19 @@ impl SearchState {
                     .truncate()
                     .child(match_text(hit, palette)),
             )
-            .child(self.row_actions(&scope, cx))
+            .children(self.row_actions(&scope, cx))
             .into_any_element()
     }
 
     fn row_shell(&self, scope: &ResultScope, palette: SagePalette, cx: &mut Cx) -> Stateful<Div> {
         let name = scope.name();
-        let dismissed = scope.clone();
+        let (dismissed, hovered) = (scope.clone(), scope.clone());
         h_flex()
             .id(name.clone())
             .debug_selector({
                 let name = name.clone();
                 move || name
             })
-            .group(name)
             .tab_index(0)
             .w_full()
             .h(px(22.0))
@@ -174,6 +173,15 @@ impl SearchState {
                 row.bg(palette.row_selected)
             })
             .hover(move |row| row.bg(palette.row_hover))
+            .on_hover(cx.listener(move |rail, is_over: &bool, _, cx| {
+                let over = &mut rail.search.hovered;
+                if *is_over {
+                    *over = Some(hovered.clone());
+                } else {
+                    over.take_if(|row| *row == hovered);
+                }
+                cx.notify();
+            }))
             .focus_visible(move |row| row.border_color(palette.accent))
             .on_key_down(cx.listener(move |rail, event: &KeyDownEvent, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "delete" | "backspace") {
@@ -183,25 +191,22 @@ impl SearchState {
             }))
     }
 
-    fn row_actions(&self, scope: &ResultScope, cx: &mut Cx) -> Div {
+    fn row_actions(&self, scope: &ResultScope, cx: &mut Cx) -> Option<Div> {
+        let shown = [&self.selected, &self.hovered].contains(&&Some(scope.clone()));
+        if !shown {
+            return None;
+        }
         let name = scope.name();
         let dismissed = scope.clone();
-        h_flex()
-            .flex_shrink_0()
-            .gap(px(2.0))
-            .when(self.selected.as_ref() != Some(scope), |actions| {
-                actions
-                    .invisible()
-                    .group_hover(name.clone(), |actions| actions.visible())
-            })
-            .child(
-                row_button("dismiss", &name, AssetIcon::X, "Dismiss (Delete)").on_click(
-                    cx.listener(move |rail, _, _, cx| {
-                        cx.stop_propagation();
-                        rail.dismiss_results(&dismissed, cx);
-                    }),
-                ),
-            )
+        let actions = h_flex().flex_shrink_0().gap(px(2.0)).child(
+            row_button("dismiss", &name, AssetIcon::X, "Dismiss (Delete)").on_click(cx.listener(
+                move |rail, _, _, cx| {
+                    cx.stop_propagation();
+                    rail.dismiss_results(&dismissed, cx);
+                },
+            )),
+        );
+        Some(actions)
     }
 }
 

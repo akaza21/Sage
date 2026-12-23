@@ -6,14 +6,11 @@ use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState};
 impl WorkbenchState {
     pub(super) fn new_thread_target(&self) -> String {
         let agent = self.chat_selections.get(NEW_THREAD_KEY);
+        let own_agent = self.new_thread.own_selection.as_ref();
         json!({
             "project": self.new_thread_choice().map(|id| json!({ "id": id })),
-            "agent": agent.map(|chosen| json!({
-                "harness": chosen.harness_id,
-                "model": chosen.model_id,
-                "effort": chosen.effort,
-                "access": chosen.access_mode,
-            })),
+            "agent": agent.map(write_agent),
+            "own_agent": own_agent.map(write_agent),
         })
         .to_string()
     }
@@ -40,16 +37,28 @@ impl WorkbenchState {
         if let Some(project) = saved["project"].as_object() {
             self.new_thread.chosen_project = Some(project.get("id").and_then(text));
         }
-        let agent = &saved["agent"];
-        if agent.is_object() {
-            let chosen = ChatComposerSelection {
-                harness_id: text(&agent["harness"]),
-                model_id: text(&agent["model"]),
-                effort: text(&agent["effort"]),
-                access_mode: serde_json::from_value(agent["access"].clone()).unwrap_or_default(),
-            };
+        if let Some(agent) = read_agent(&saved["agent"]) {
             self.chat_selections
-                .insert(NEW_THREAD_KEY.to_owned(), chosen);
+                .insert(NEW_THREAD_KEY.to_owned(), agent);
         }
+        self.new_thread.own_selection = read_agent(&saved["own_agent"]);
     }
+}
+
+fn write_agent(chosen: &ChatComposerSelection) -> Value {
+    json!({
+        "harness": chosen.harness_id,
+        "model": chosen.model_id,
+        "effort": chosen.effort,
+        "access": chosen.access_mode,
+    })
+}
+
+fn read_agent(saved: &Value) -> Option<ChatComposerSelection> {
+    saved.is_object().then(|| ChatComposerSelection {
+        harness_id: text(&saved["harness"]),
+        model_id: text(&saved["model"]),
+        effort: text(&saved["effort"]),
+        access_mode: serde_json::from_value(saved["access"].clone()).unwrap_or_default(),
+    })
 }

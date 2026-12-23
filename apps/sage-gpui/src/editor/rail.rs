@@ -1,5 +1,4 @@
-//! Editor Mode left chrome: `48px` Activity Rail (`Explorer`, `Search`, `Git` with
-//! dirty count badge, `Outline`) + collapsible sidebar panel on `#161615` tray.
+//! Editor left card: the activity bar and the side bar view it opens.
 
 use gpui::{App, Context, Entity, EventEmitter, Subscription, Window, prelude::*, px};
 use gpui_component::input::InputEvent;
@@ -8,13 +7,11 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
+use crate::file_actions::FileContextMenuTarget;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
-use super::rail_activity::{
-    ACTIVITY_RAIL_WIDTH_PX, ActivityRailCallbacks, RailTooltipAnchor, render_activity_rail,
-    render_rail_tooltip,
-};
+use super::rail_activity::{ACTIVITY_BAR_WIDTH_PX, render_activity_bar};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
 use super::rail_outline::OutlineState;
@@ -22,6 +19,7 @@ use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 
 pub(super) enum EditorRailEvent {
+    OpenFileMenu(FileContextMenuTarget),
     JumpToLine(usize),
     JumpToMatch(SearchJumpTarget),
     OpenScopedDiff(ResourceRef, Option<GitDiffScope>),
@@ -39,7 +37,6 @@ pub(super) struct EditorRail {
     /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
     revealed_resource: Option<ResourceRef>,
     was_search_visible: bool,
-    pub(super) hovered_rail_tip: Option<(RailTooltipAnchor, &'static str)>,
     _subs: Vec<Subscription>,
 }
 
@@ -95,7 +92,6 @@ impl EditorRail {
             last_git_rev: initial_git_rev,
             revealed_resource: None,
             was_search_visible: false,
-            hovered_rail_tip: None,
             _subs: vec![explorer_crud_sub, branch_sub, state_sub],
         };
         this.sync_project_and_outline(cx);
@@ -107,6 +103,14 @@ impl EditorRail {
             self.live_width = width;
             cx.notify();
         }
+    }
+
+    pub(super) fn toggle_view(&mut self, view: EditorRailTab, cx: &mut Context<Self>) {
+        self.state.update(cx, |st, cx| {
+            st.sidebar_collapsed = st.editor_rail_tab == view && !st.sidebar_collapsed;
+            st.editor_rail_tab = view;
+            cx.notify();
+        });
     }
 
     fn sync_project_and_outline(&mut self, cx: &mut Context<Self>) {
@@ -122,9 +126,6 @@ impl EditorRail {
         let in_editor = mode == WorkbenchWindowMode::Editor;
         let entered_editor = in_editor && self.last_mode != WorkbenchWindowMode::Editor;
         let repo_changed = git_rev != self.last_git_rev;
-        if mode != self.last_mode {
-            self.hovered_rail_tip = None;
-        }
         self.last_mode = mode;
         self.last_git_rev = git_rev;
         let reveal = in_editor && active.is_some() && active != self.revealed_resource;
@@ -183,7 +184,7 @@ impl Render for EditorRail {
 
         let viewport_w = f32::from(window.viewport_size().width);
         let docked_reserve = if is_docked { 360.0 } else { 0.0 };
-        let base_max = (viewport_w - ACTIVITY_RAIL_WIDTH_PX - docked_reserve - 240.0).max(200.0);
+        let base_max = (viewport_w - ACTIVITY_BAR_WIDTH_PX - docked_reserve - 240.0).max(200.0);
         // S-035: keep the Editor side panel compact on narrow viewports so editor text stays readable.
         let max_rail = if viewport_w <= 1040.0 {
             base_max.min((viewport_w * 0.28).max(200.0))
@@ -192,79 +193,32 @@ impl Render for EditorRail {
         };
         let effective_rail_w = rail_width.min(max_rail);
 
-        let rail_ent = cx.entity();
-        let hover_ent = rail_ent.clone();
-        let tab_ent = rail_ent.clone();
-        let settings_ent = rail_ent;
-        let activity = render_activity_rail(
-            active_tab,
-            collapsed,
-            dirty_count,
-            palette,
-            ActivityRailCallbacks {
-                on_hover_tip: std::rc::Rc::new(move |anchor, tip, hovered, cx| {
-                    hover_ent.update(cx, |this, cx| {
-                        if hovered {
-                            this.hovered_rail_tip = Some((anchor, tip));
-                        } else if this.hovered_rail_tip.is_some_and(|(a, _)| a == anchor) {
-                            this.hovered_rail_tip = None;
-                        }
-                        cx.notify();
-                    });
-                }),
-                on_select_tab: std::rc::Rc::new(move |tab, cx| {
-                    tab_ent.update(cx, |this, cx| {
-                        this.hovered_rail_tip = None;
-                        this.state.update(cx, |st, cx| {
-                            if st.editor_rail_tab == tab && !st.sidebar_collapsed {
-                                st.sidebar_collapsed = true;
-                            } else {
-                                st.editor_rail_tab = tab;
-                                st.sidebar_collapsed = false;
-                            }
-                            cx.notify();
-                        });
-                        if tab == EditorRailTab::Outline {
-                            this.outline.refresh_if_needed(&this.state, true, cx);
-                        }
-                    });
-                }),
-                on_open_settings: Box::new(move |cx| {
-                    settings_ent.update(cx, |this, cx| {
-                        this.hovered_rail_tip = None;
-                        this.state.update(cx, |s, cx| s.open_settings(cx));
-                    });
-                }),
-            },
-        );
-        let rail_tooltip = render_rail_tooltip(self.hovered_rail_tip, palette);
-        let mut root = h_flex()
-            .relative()
+        let activity_bar =
+            render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
+        let view = (!collapsed).then(|| match active_tab {
+            EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
+            EditorRailTab::Search => self.search.render(palette, window, cx),
+            EditorRailTab::Git => self.git.render(self, palette, cx),
+        });
+        h_flex()
             .h_full()
             .flex_shrink_0()
-            .bg(palette.window)
             .overflow_hidden()
-            .child(activity)
-            .when_some(rail_tooltip, |el, tip| el.child(tip));
-
-        if !collapsed {
-            let panel = match active_tab {
-                EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
-                EditorRailTab::Search => self.search.render(palette, cx),
-                EditorRailTab::Git => self.git.render(self, palette, cx),
-                EditorRailTab::Outline => self.outline.render(palette, cx),
-            };
-            root = root.child(
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(palette.hairline)
+            .bg(palette.card)
+            .child(activity_bar)
+            .children(view.map(|view| {
                 v_flex()
                     .w(px(effective_rail_w))
                     .h_full()
                     .flex_shrink_0()
-                    .bg(palette.window)
                     .overflow_hidden()
-                    .child(panel),
-            );
-        }
-        root
+                    .border_l_1()
+                    .border_color(palette.hairline)
+                    .child(view)
+            }))
     }
 }
 
@@ -278,9 +232,7 @@ pub(super) fn project_and_runtime(
 }
 
 pub(super) fn active_tab_project_resource(st: &WorkbenchState) -> Option<(String, ResourceRef)> {
-    let active_id = st.active_editor_tab_id.as_deref()?;
-    let tab = st.editor_tabs.iter().find(|t| t.id == active_id)?;
-    let (pid, resource) = tab.kind.project_resource()?;
+    let (pid, resource) = st.active_editor_file()?;
     Some((pid.to_owned(), resource.clone()))
 }
 

@@ -1,6 +1,6 @@
 //! Source Control top chrome: header with Tree/Flat toggle, pinned filter input, and cap banner.
 
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -12,6 +12,7 @@ use crate::theme::SagePalette;
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
+use super::rail_rows::side_bar_title;
 use crate::ui::Labeled as _;
 
 pub(super) fn render_scm_header(
@@ -26,21 +27,7 @@ pub(super) fn render_scm_header(
         "Switch to Folder Tree"
     };
 
-    h_flex()
-        .h(px(44.0))
-        .px_3()
-        .items_center()
-        .justify_between()
-        .border_b_1()
-        .border_color(palette.hairline)
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_muted)
-                .truncate()
-                .child(header_title),
-        )
+    side_bar_title(header_title)
         .child(
             h_flex()
                 .gap(px(2.0))

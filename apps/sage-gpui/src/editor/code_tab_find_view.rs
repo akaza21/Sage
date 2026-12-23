@@ -1,4 +1,4 @@
-use gpui::{Context, Div, Entity, EntityId, Window, div, prelude::*, px};
+use gpui::{App, Context, Div, Entity, EntityId, Focusable as _, Window, div, prelude::*, px};
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -16,9 +16,17 @@ pub(super) const MODES: [(&str, IconName, &str); 3] = [
     ("code-find-regex", IconName::Regex, "Use Regular Expression"),
 ];
 
-pub(super) fn field(input: &Entity<InputState>, invalid: bool, palette: SagePalette) -> Div {
+pub(super) fn field(
+    input: &Entity<InputState>,
+    invalid: bool,
+    palette: SagePalette,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let border = if invalid {
         palette.danger
+    } else if input.focus_handle(cx).is_focused(window) {
+        palette.accent
     } else {
         palette.hairline_strong
     };
@@ -85,7 +93,12 @@ impl FindWidget {
         }
     }
 
-    fn render_find_row(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
+    fn render_find_row(
+        &self,
+        palette: SagePalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = cx.entity_id();
         let none = self.matches.is_empty();
         let failed = none && !self.query.read(cx).value().is_empty();
@@ -98,7 +111,7 @@ impl FindWidget {
             });
         h_flex()
             .gap(px(3.0))
-            .child(field(&self.query, self.error.is_some(), palette).children(modes))
+            .child(field(&self.query, self.error.is_some(), palette, window, cx).children(modes))
             .child(
                 h_flex()
                     .w(px(TRAILING_WIDTH))
@@ -144,12 +157,17 @@ impl FindWidget {
             )
     }
 
-    fn render_replace_row(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
+    fn render_replace_row(
+        &self,
+        palette: SagePalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = cx.entity_id();
         let none = self.matches.is_empty();
         h_flex()
             .gap(px(3.0))
-            .child(field(&self.replacement, false, palette))
+            .child(field(&self.replacement, false, palette, window, cx))
             .child(
                 h_flex()
                     .w(px(TRAILING_WIDTH))
@@ -182,7 +200,7 @@ impl FindWidget {
 }
 
 impl Render for FindWidget {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_open() {
             return div();
         }
@@ -226,9 +244,9 @@ impl Render for FindWidget {
                     .flex_1()
                     .min_w_0()
                     .gap(px(3.0))
-                    .child(self.render_find_row(palette, cx))
+                    .child(self.render_find_row(palette, window, cx))
                     .when(self.replace_open, |rows| {
-                        rows.child(self.render_replace_row(palette, cx))
+                        rows.child(self.render_replace_row(palette, window, cx))
                     })
                     .children(self.error.clone().map(|error| {
                         div()

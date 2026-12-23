@@ -5,7 +5,7 @@ use gpui::{App, Entity, FocusHandle, Styled as _, Window, prelude::FluentBuilder
 use gpui_component::{Icon, IconName};
 
 use crate::platform::TargetPlatform;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, UnsavedFiles, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ButtonTone, Dialog};
 
@@ -24,21 +24,19 @@ pub enum CloseAction {
 
 /// Platform-aware close policy: when `has_system_tray` is `false` (macOS/Linux where no native
 /// tray icon exists), window close never returns a no-op `HideToTray`; it confirms when turns are
-/// active and quits cleanly otherwise.
+/// active or files are unsaved, and quits cleanly otherwise.
 pub fn decide_window_close_for_platform(
     active_turns: usize,
+    unsaved_files: usize,
     keep_in_tray_pref: bool,
     explicit_quit: bool,
     has_system_tray: bool,
 ) -> CloseAction {
-    if explicit_quit || !has_system_tray {
-        if active_turns == 0 {
-            CloseAction::QuitNow
-        } else {
-            CloseAction::ConfirmQuit { active_turns }
-        }
-    } else if active_turns > 0 || keep_in_tray_pref {
+    let can_hide = has_system_tray && !explicit_quit;
+    if can_hide && (active_turns > 0 || keep_in_tray_pref) {
         CloseAction::HideToTray { active_turns }
+    } else if active_turns > 0 || unsaved_files > 0 {
+        CloseAction::ConfirmQuit { active_turns }
     } else {
         CloseAction::QuitNow
     }
@@ -120,13 +118,19 @@ pub fn handle_window_should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let (active_turns, keep_in_tray, runtime) = {
+    let (active_turns, unsaved_files, keep_in_tray, runtime) = {
         let s = state.read(cx);
-        (s.active_turn_count(), s.keep_in_tray, s.runtime.clone())
+        (
+            s.active_turn_count(),
+            s.unsaved_files().count,
+            s.keep_in_tray,
+            s.runtime.clone(),
+        )
     };
     super::window_placement::persist_window_placement(&runtime, window, None);
     match decide_window_close_for_platform(
         active_turns,
+        unsaved_files,
         keep_in_tray,
         false,
         TargetPlatform::CURRENT.has_system_tray(),
@@ -152,13 +156,19 @@ pub fn handle_window_should_close(
 
 /// Handles explicit quit requests (`Ctrl+Q` / tray `"Quit Sage"`).
 pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
-    let (active_turns, keep_in_tray, runtime) = {
+    let (active_turns, unsaved_files, keep_in_tray, runtime) = {
         let s = state.read(cx);
-        (s.active_turn_count(), s.keep_in_tray, s.runtime.clone())
+        (
+            s.active_turn_count(),
+            s.unsaved_files().count,
+            s.keep_in_tray,
+            s.runtime.clone(),
+        )
     };
     super::window_placement::persist_window_placement(&runtime, window, None);
     match decide_window_close_for_platform(
         active_turns,
+        unsaved_files,
         keep_in_tray,
         true,
         TargetPlatform::CURRENT.has_system_tray(),
@@ -178,23 +188,78 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
     }
 }
 
+pub(super) fn quit_once_everything_is_saved(
+    state: &Entity<WorkbenchState>,
+    window: &Window,
+    cx: &mut App,
+) {
+    let s = state.read(cx);
+    if s.overlay == Some(ActiveOverlay::ConfirmQuit)
+        && s.confirm_quit_active_turns == 0
+        && s.active_turn_count() == 0
+        && s.unsaved_files().count == 0
+    {
+        state.update(cx, |s, _| s.overlay = None);
+        quit(window, cx);
+    }
+}
+
+/// Title and detail of the quit question.
+pub fn confirm_quit_text(
+    active_turns: usize,
+    unsaved: &UnsavedFiles,
+    has_tray: bool,
+) -> (String, String) {
+    let files = match unsaved.count {
+        1 => "1 file is not saved".to_owned(),
+        n => format!("{n} files are not saved"),
+    };
+    let lost = format!(
+        "Quitting loses the changes in {}.",
+        unsaved.folders.join(", ")
+    );
+    let tray = "You can keep Sage running in the system tray instead.";
+    if active_turns == 0 {
+        return (
+            files,
+            if has_tray {
+                format!("{lost} {tray}")
+            } else {
+                lost
+            },
+        );
+    }
+    let title = match active_turns {
+        1 => "1 agent is still working".to_owned(),
+        n => format!("{n} agents are still working"),
+    };
+    let mut detail = vec![if has_tray {
+        "Closing Sage completely will stop active turns.".to_owned()
+    } else {
+        "Closing Sage will stop active turns.".to_owned()
+    }];
+    if unsaved.count > 0 {
+        detail.push(format!("{files}. {lost}"));
+    }
+    if has_tray {
+        detail.push(tray.to_owned());
+    }
+    (title, detail.join(" "))
+}
+
 pub(crate) fn render_confirm_quit_modal(
     state: &Entity<WorkbenchState>,
     active_turns: usize,
+    unsaved: &UnsavedFiles,
     focus: FocusHandle,
     palette: SagePalette,
 ) -> Dialog {
-    let count = active_turns.max(1);
-    let title = if count == 1 {
-        "1 agent is still working".to_owned()
-    } else {
-        format!("{count} agents are still working")
-    };
     let has_tray = TargetPlatform::CURRENT.has_system_tray();
-    let detail = if has_tray {
-        "Closing Sage completely will stop active turns. You can keep Sage running in the system tray instead."
+    let (title, detail) = confirm_quit_text(active_turns, unsaved, has_tray);
+    let quit_label = if active_turns == 0 {
+        "Quit without saving"
     } else {
-        "Closing Sage will stop active turns."
+        "Stop & quit"
     };
     let cancel_state = state.clone();
     let quit_state = state.clone();
@@ -226,7 +291,7 @@ pub(crate) fn render_confirm_quit_modal(
     })
     .button(
         "confirm-quit-stop",
-        "Stop & quit",
+        quit_label,
         ButtonTone::Danger,
         move |window, cx| {
             quit_state.update(cx, |s, _| s.overlay = None);

@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, uniform_list};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
@@ -7,6 +7,7 @@ use crate::theme::SagePalette;
 
 use super::code_tab_find_view::{MODES, field, find_button, mode_button};
 use super::rail::EditorRail;
+use super::rail_rows::side_bar_title;
 use super::rail_search::SearchState;
 use super::rail_search_filters::status_label;
 use super::rail_search_results::ResultScope;
@@ -14,7 +15,7 @@ use super::rail_search_results::ResultScope;
 type Cx<'a> = Context<'a, EditorRail>;
 
 impl SearchState {
-    pub(super) fn render(&self, palette: SagePalette, cx: &mut Cx) -> AnyElement {
+    pub(super) fn render(&self, palette: SagePalette, window: &Window, cx: &mut Cx) -> AnyElement {
         let details_open = self.filters.details_open;
         let count = self.results.count(&ResultScope::All);
         let status = status_label(
@@ -34,10 +35,10 @@ impl SearchState {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(self.render_header(palette, cx))
-            .child(self.render_fields(palette, cx))
+            .child(self.render_header(cx))
+            .child(self.render_fields(palette, window, cx))
             .when(details_open, |panel| {
-                panel.child(self.filters.render_details(palette, cx))
+                panel.child(self.filters.render_details(palette, window, cx))
             })
             .child(
                 div()
@@ -74,23 +75,11 @@ impl SearchState {
             .into_any_element()
     }
 
-    fn render_header(&self, palette: SagePalette, cx: &mut Cx) -> impl IntoElement + use<> {
+    fn render_header(&self, cx: &mut Cx) -> impl IntoElement + use<> {
         let id = cx.entity_id();
         let none = self.results.rows.is_empty();
-        h_flex()
-            .flex_shrink_0()
-            .h(px(35.0))
-            .pl(px(14.0))
-            .pr(px(8.0))
+        let buttons = h_flex()
             .gap(px(4.0))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_primary)
-                    .child("Search"),
-            )
             .child(
                 find_button("search-refresh", id, IconName::RefreshCw, "Refresh")
                     .disabled(!self.ran)
@@ -122,10 +111,16 @@ impl SearchState {
                     rail.search.results.collapse_all();
                     cx.notify();
                 })),
-            )
+            );
+        side_bar_title("Search").child(buttons)
     }
 
-    fn render_fields(&self, palette: SagePalette, cx: &mut Cx) -> impl IntoElement + use<> {
+    fn render_fields(
+        &self,
+        palette: SagePalette,
+        window: &Window,
+        cx: &mut Cx,
+    ) -> impl IntoElement + use<> {
         let id = cx.entity_id();
         let details_open = self.filters.details_open;
         let names = ["search-case", "search-word", "search-regex"];
@@ -139,7 +134,14 @@ impl SearchState {
                         cx.listener(move |rail, _, _, cx| rail.toggle_search_mode(index, cx)),
                     )
                 });
-        let query = field(&self.search_input, self.error.is_some(), palette).children(modes);
+        let query = field(
+            &self.search_input,
+            self.error.is_some(),
+            palette,
+            window,
+            cx,
+        )
+        .children(modes);
         h_flex()
             .flex_shrink_0()
             .items_stretch()

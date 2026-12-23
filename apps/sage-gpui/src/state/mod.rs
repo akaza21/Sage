@@ -14,6 +14,7 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
+mod editor_folders;
 mod editor_resource_ops;
 mod editor_tabs;
 mod events;
@@ -54,8 +55,8 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
-    AgentPanelPreferences, DevicePreferences, EditorSettings, EditorValue, PullRequestRecord,
-    SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
+    AgentPanelPreferences, DevicePreferences, EditorSettings, PullRequestRecord, SidebarEnrichment,
+    TranscriptDisplayPrefs, UiTheme,
 };
 
 use crate::runtime::BackendRuntime;
@@ -75,6 +76,9 @@ pub use composer::{
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
+pub use editor_folders::{
+    EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
+};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
@@ -89,6 +93,7 @@ pub use subagent_ops::SubagentTranscriptRequest;
 pub use threads::*;
 pub use types::*;
 pub use voice_ops::*;
+use workbench_extras::status_bar_enabled;
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -143,6 +148,7 @@ pub struct WorkbenchState {
     pub repositories: ProjectRepositoryStatus,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
+    editor_folders: editor_folders::EditorFolders,
     pub editor_rail_tab: EditorRailTab,
     pub editor_review: EditorReviewState,
     pub sidebar_collapsed: bool,
@@ -165,7 +171,7 @@ pub struct WorkbenchState {
     pub(super) right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
-    pub editor_pending_line: Option<(ResourceRef, usize)>,
+    pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
     pub(crate) overview_artifacts: OverviewArtifactsState,
@@ -199,6 +205,7 @@ pub struct WorkbenchState {
     pub nav_cursor: usize,
     pub(super) nav_replaying: bool,
     pub terminal_open: bool,
+    pub editor_panel_fills_center: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
     pub confirm_quit_active_turns: usize,
@@ -246,10 +253,6 @@ impl WorkbenchState {
         let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
-        let show_editor_status_bar = !matches!(
-            editor_settings.get("editor.statusBar"),
-            Some(EditorValue::Bool(false))
-        );
         let (.., sidebar_show_branches) = settings
             .sidebar_inbox_prefs()
             .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
@@ -312,6 +315,7 @@ impl WorkbenchState {
             repositories: repo_state_ops::empty_repo_status(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
+            editor_folders: Default::default(),
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
             sidebar_collapsed: false,
@@ -354,15 +358,16 @@ impl WorkbenchState {
             rail_revision: 0,
             git_revision: 0,
             editor_save_revision: 0,
+            show_editor_status_bar: status_bar_enabled(&editor_settings),
             editor_settings,
             browser_prefs,
             editor_settings_revision: 0,
-            show_editor_status_bar,
             active_file_line_col: (1, 1),
             nav_history: Vec::new(),
             nav_cursor: 0,
             nav_replaying: false,
             terminal_open: false,
+            editor_panel_fills_center: false,
             pending_terminal_command: None,
             overlay: None,
             confirm_quit_active_turns: 0,

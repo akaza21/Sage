@@ -1,7 +1,5 @@
 //! Editor page (persisted typography, indentation, display, files & terminal preferences).
 
-use std::collections::BTreeMap;
-
 use gpui::{Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, px};
 use gpui_component::v_flex;
 use sage_workbench_store::{EditorSettings, EditorValue};
@@ -16,7 +14,6 @@ use super::ui::{
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::toast;
 
 /// Code-editing options, shown on Settings' Editor page and in Editor's own Settings tab.
 pub(super) struct EditorOptions {
@@ -42,26 +39,8 @@ impl EditorOptions {
     }
 
     fn save(&mut self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
-        let patch = BTreeMap::from([(key.to_owned(), value)]);
-        let saved = self
-            .state
-            .read(cx)
-            .runtime
-            .settings()
-            .set_editor_settings(&patch);
-        match saved {
-            Ok(updated) => self.state.update(cx, |s, cx| {
-                s.editor_settings = updated;
-                s.editor_settings_revision = s.editor_settings_revision.wrapping_add(1);
-                cx.notify();
-            }),
-            Err(err) => toast(
-                &self.state,
-                format!("Editor setting failed: {err}"),
-                true,
-                cx,
-            ),
-        }
+        self.state
+            .update(cx, |s, cx| s.save_editor_setting(key, value, cx));
     }
 }
 

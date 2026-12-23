@@ -10,7 +10,7 @@ use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::state::{EditorRailTab, PendingTerminalCommand, RightPaneLens, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, PendingTerminalCommand, RightPaneLens, WorkbenchState};
 use sage_gpui::{shell::WorkbenchView, terminal::TerminalDock};
 
 fn settle(vcx: &mut VisualTestContext) {
@@ -121,10 +121,8 @@ fn explorer_follows_active_diff_and_outline_jump_from_diff_opens_file(cx: &mut T
     let row = vcx.debug_bounds("explorer-entry-src/nested/deep.rs");
     assert!(row.is_some(), "explorer reveals the active diff's folder");
 
-    state.update(vcx, |s, cx| {
-        s.editor_rail_tab = EditorRailTab::Outline;
-        cx.notify();
-    });
+    let outline = vcx.debug_bounds("rail-pane-outline").expect("outline pane");
+    vcx.simulate_click(outline.center(), Modifiers::default());
     settle(vcx);
     let sym = vcx
         .debug_bounds("outline-sym-L2")
@@ -139,5 +137,73 @@ fn explorer_follows_active_diff_and_outline_jump_from_diff_opens_file(cx: &mut T
             "File tab consumed the jump line"
         );
     });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "editor-panel");
+    fs::create_dir_all(base.join("repo")).unwrap();
+    fs::write(base.join("repo/a.rs"), "fn a() {}\n").unwrap();
+    let proj = rt
+        .create_project(&base.join("repo"))
+        .unwrap()
+        .project
+        .unwrap();
+    let root_id = proj.roots[0].id.clone();
+    let file = ResourceRef {
+        root_id,
+        relative_path: "a.rs".into(),
+    };
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (Some(proj), Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    state.update(vcx, |s, cx| s.open_file_tab(file.clone(), cx));
+    settle(vcx);
+    let height = |vcx: &mut gpui::VisualTestContext| {
+        f32::from(vcx.debug_bounds("editor-panel").unwrap().size.height)
+    };
+    assert_eq!(height(vcx), 264.0);
+
+    let edge = vcx.debug_bounds("editor-panel-edge").unwrap().center();
+    let higher = edge - gpui::point(gpui::px(0.0), gpui::px(60.0));
+    vcx.simulate_mouse_down(edge, gpui::MouseButton::Left, Modifiers::default());
+    for at in [edge - gpui::point(gpui::px(0.0), gpui::px(20.0)), higher] {
+        vcx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
+    }
+    vcx.simulate_mouse_up(higher, gpui::MouseButton::Left, Modifiers::default());
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0);
+
+    let fill = vcx.debug_bounds("term-fill-center").unwrap().center();
+    vcx.simulate_click(fill, Modifiers::default());
+    settle(vcx);
+    assert!(height(vcx) > 700.0);
+    assert!(vcx.debug_bounds("editor-panel-edge").is_none());
+
+    state.update(vcx, |s, cx| s.open_file_tab(file, cx));
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0, "an opened file shows above the panel");
+
+    let fill = vcx.debug_bounds("term-fill-center").unwrap().center();
+    vcx.simulate_click(fill, Modifiers::default());
+    settle(vcx);
+    assert!(height(vcx) > 700.0);
+    state.update(vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        cx.notify();
+    });
+    settle(vcx);
+    vcx.simulate_input(":1");
+    settle(vcx);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0, "a line of the open file shows too");
+    let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
