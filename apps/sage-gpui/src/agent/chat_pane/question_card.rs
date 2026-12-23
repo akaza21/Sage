@@ -14,12 +14,11 @@ use sage_acp_protocol::permissions::PermissionDecision;
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
 use super::approval::{resolve_permission, resolve_permission_clearing};
-use super::approval_ui::{pending_question_for_chat, render_question_url_row};
+use super::approval_ui::{pending_question, pending_question_for_chat, render_question_url_row};
 use super::request_answers::{Offer, one_step_question};
 use super::request_frame::{
     RequestFrame, action_row, answer_button, answer_row, offered_answers, text_field,
 };
-use crate::agent::resolve_slot_chat_id;
 use crate::requests::tick;
 use crate::state::{PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
@@ -31,12 +30,7 @@ impl ChatPane {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let pending = {
-            let s = self.state.read(cx);
-            let chat_id = resolve_slot_chat_id(s, self.slot);
-            pending_question_for_chat(s, chat_id.as_deref())
-        };
-        let Some((req, target)) = pending else {
+        let Some((req, target)) = self.drawn_request(cx).and_then(pending_question) else {
             return false;
         };
         let pane = cx.entity();

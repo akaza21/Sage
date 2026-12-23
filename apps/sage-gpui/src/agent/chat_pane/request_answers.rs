@@ -78,10 +78,15 @@ pub(super) fn one_step_question(input: &UserInputRequest) -> Option<&UserInputQu
 }
 
 impl ChatPane {
-    fn offer(&self, cx: &App) -> Option<Offer> {
+    pub(super) fn drawn_request<'a>(&self, cx: &'a App) -> Option<&'a ItemProjection> {
         let state = self.state.read(cx);
         let chat_id = resolve_slot_chat_id(state, self.slot)?;
-        latest_pending_permission_item(state.chat_pages.get(&chat_id)?).and_then(Offer::of)
+        let open = latest_pending_permission_item(state.chat_pages.get(&chat_id)?);
+        open.filter(|item| self.last_approval_request_id.as_deref() == Some(item.id.as_str()))
+    }
+
+    fn offer(&self, cx: &App) -> Option<Offer> {
+        self.drawn_request(cx).and_then(Offer::of)
     }
 
     pub(super) fn reply_field(&self, asks_question: bool) -> Option<&Entity<InputState>> {
@@ -106,12 +111,14 @@ impl ChatPane {
             return;
         };
         let typing = by_number && !self.state.read(cx).open_requests.numbers.counts();
-        if self.answering.picked.is_some() || typing || self.too_soon_to_answer(cx) {
+        let picking = by_number && self.answering.picked.is_some();
+        if picking || typing || self.too_soon_to_answer(cx) {
             return;
         }
         self.select(index, &offer, window, cx);
         let decision = choice.decision.clone();
         if !by_number {
+            self.answering.picked = None;
             return resolve_permission(&self.state, &offer.target, decision, cx);
         }
         if offer.waits_for_enter(&decision, self.answering.summary.hides_text()) {

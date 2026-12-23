@@ -252,10 +252,6 @@ pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&Ite
     })
 }
 
-pub(super) fn latest_pending_permission(loaded: &LoadedChat) -> Option<PermissionTarget> {
-    latest_pending_permission_item(loaded).and_then(PermissionTarget::from_item)
-}
-
 fn question_title(q: &UserInputQuestion) -> &str {
     if !q.header.as_str().trim().is_empty() {
         q.header.as_str()

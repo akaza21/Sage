@@ -3297,6 +3297,32 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
 }
 
 #[gpui::test]
+fn a_click_never_answers_a_request_that_was_not_drawn_yet(cx: &mut TestAppContext) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    vcx.executor().advance_clock(Duration::from_millis(350));
+    let allow = vcx.debug_bounds("perm-opt-allow-selected").unwrap();
+    let (position, modifiers) = (allow.center(), Modifiers::none());
+    vcx.simulate_mouse_down(position, gpui::MouseButton::Left, modifiers);
+    vcx.update(|window, cx| {
+        state.update(cx, |s, _| {
+            let loaded = s.chat_pages.get_mut(&chat).unwrap();
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            ask_in_a_new_turn(&mut turns, "rm -rf everything");
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+        });
+        let release = gpui::MouseUpEvent {
+            position,
+            modifiers,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseUp(release), cx);
+    });
+    settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.toasts.is_empty()));
+}
+
+#[gpui::test]
 fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
     let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     let next_card = |vcx: &mut VisualTestContext, closed, command: &str| {

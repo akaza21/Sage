@@ -31,15 +31,19 @@ pub(super) fn pending_question_for_chat(
     chat_id
         .and_then(|id| s.chat_pages.get(id))
         .and_then(latest_pending_permission_item)
-        .and_then(|item| match &item.content {
-            ItemContent::PermissionRequest {
-                user_input: Some(req),
-                ..
-            } if !req.is_confirmation() => {
-                Some(((**req).clone(), PermissionTarget::from_item(item)?))
-            }
-            _ => None,
-        })
+        .and_then(pending_question)
+}
+
+pub(super) fn pending_question(
+    item: &ItemProjection,
+) -> Option<(UserInputRequest, PermissionTarget)> {
+    match &item.content {
+        ItemContent::PermissionRequest {
+            user_input: Some(req),
+            ..
+        } if !req.is_confirmation() => Some(((**req).clone(), PermissionTarget::from_item(item)?)),
+        _ => None,
+    }
 }
 
 pub(super) fn format_resolved_answers(
