@@ -343,6 +343,24 @@ fn each_suggested_rule_destination_is_its_own_always_allow_scope() {
 }
 
 #[test]
+fn a_rule_claude_would_save_can_be_allowed_for_this_session_only() {
+    let mut rule = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
+        "behavior":"allow","destination":"localSettings"});
+    let mut runtime = ready();
+    let (request_id, _) = bash_card(&mut runtime, json!([rule]));
+    let sdk = body(&resolve(
+        &mut runtime,
+        &request_id,
+        PermissionDecision::ALLOW_ALWAYS,
+    ));
+    rule["destination"] = "session".into();
+    assert_eq!(
+        sdk["response"]["response"]["updatedPermissions"],
+        json!([rule])
+    );
+}
+
+#[test]
 fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
     use sage_acp_protocol::permissions::DenyReason;
     let mut runtime = ready();

@@ -435,7 +435,7 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
         h_pi.name = "Pi".into();
         h_pi.access_modes = vec![
             cap(SessionAccessMode::ReadOnly, "Read-only", true),
-            cap(SessionAccessMode::Ask, "Ask each time", false),
+            cap(SessionAccessMode::Ask, "Supervised", false),
         ];
         s.harnesses = vec![h_claude, h_codex, h_pi];
         let key = s.active_chat_key();

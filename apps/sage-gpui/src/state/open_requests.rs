@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::Context;
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
@@ -51,6 +52,7 @@ pub struct PermissionTarget {
     pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub accepts_deny_reason: bool,
+    pub is_plan_approval: bool,
 }
 
 impl PermissionTarget {
@@ -59,6 +61,7 @@ impl PermissionTarget {
             request_id,
             state: ServerRequestState::Received | ServerRequestState::Asked,
             accepts_deny_reason,
+            is_plan_approval,
             ..
         } = &item.content
         else {
@@ -72,6 +75,7 @@ impl PermissionTarget {
             runtime_epoch: item.runtime_epoch,
             request_id: request_id.clone(),
             accepts_deny_reason: *accepts_deny_reason,
+            is_plan_approval: *is_plan_approval,
         })
     }
 }
@@ -128,6 +132,12 @@ impl WorkbenchState {
             return None;
         }
         cx.notify();
+        let started_in = match &decision {
+            PermissionDecision::AllowOnce => Some(SessionAccessMode::Ask),
+            PermissionDecision::AllowAlways(_) => Some(SessionAccessMode::AcceptEdits),
+            _ => None,
+        }
+        .filter(|_| target.is_plan_approval);
         let intent = PermissionDecisionIntent {
             project_id: target.project_id.clone(),
             chat_id: target.chat_id.clone(),
@@ -152,6 +162,9 @@ impl WorkbenchState {
                 if let Err(error) = result {
                     state.push_toast(format!("Permission failed: {error}"), true);
                 } else {
+                    if let Some(mode) = started_in {
+                        state.stop_planning(&chat_id, mode, cx);
+                    }
                     if state.chat_pages.contains_key(&chat_id) {
                         state.reload_chat_page(&project_id, &chat_id, cx);
                     }
@@ -167,6 +180,34 @@ impl WorkbenchState {
         Some(answer)
     }
 
+    fn stop_planning(
+        &mut self,
+        chat_id: &str,
+        started_in: SessionAccessMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_plan_mode(chat_id, false);
+        if self.effective_access_mode_for(chat_id, false) == SessionAccessMode::Plan {
+            self.select_access_mode_for_chat(chat_id, Some(started_in), cx);
+        }
+    }
+
+    pub(super) fn decline_open_requests(
+        &mut self,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<tokio::sync::oneshot::Receiver<bool>> {
+        let targets: Vec<_> = (self.chat_pages.get(chat_id).into_iter())
+            .flat_map(|loaded| loaded.page.turns.as_slice())
+            .flat_map(|turn| turn.items.as_slice())
+            .filter_map(PermissionTarget::from_item)
+            .collect();
+        targets
+            .iter()
+            .filter_map(|target| self.answer_request(target, PermissionDecision::DENY, None, cx))
+            .collect()
+    }
+
     fn send_after_answer(
         &mut self,
         project_id: &str,
@@ -180,8 +221,11 @@ impl WorkbenchState {
             .map(|loaded| loaded.view.cancellable_turn_id.is_none());
         if idle == Some(true) {
             let _ = self.dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt, false, cx);
-        } else if self.queue_prompt(chat_id, prompt, cx) && idle.is_none() {
-            self.drain_background_queued_chat(project_id, chat_id, cx);
+        } else if let Some(queue_id) = self.enqueue_prompt(chat_id, prompt, false, Vec::new(), cx) {
+            self.steer_when_declined(chat_id.to_owned(), queue_id, Vec::new(), cx);
+            if idle.is_none() {
+                self.drain_background_queued_chat(project_id, chat_id, cx);
+            }
         }
     }
 }
