@@ -7,6 +7,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use sage_domain::resource::ResourceRef;
 
+use crate::popover::PopoverDismissRegistry;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::shell::DismissOverlay;
 use crate::state::WorkbenchState;
@@ -203,6 +204,9 @@ impl ExplorerState {
                 this.explorer.open_selected_beside(&this.state, cx);
             }))
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
+                if PopoverDismissRegistry::dismiss_all(cx) {
+                    return;
+                }
                 let was_held = this.explorer.held_file.take().is_some();
                 if this.explorer.crud_mode.is_some() {
                     this.explorer.cancel_crud(cx);

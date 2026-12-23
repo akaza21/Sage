@@ -105,7 +105,7 @@ async fn load_raw_diff(
         let mut args = vec!["diff", "--no-index", "--no-ext-diff", "--no-textconv"];
         args.extend(["--no-color", &context, "--", original, &path]);
         let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
-        if output.status.code() != Some(FILES_DIFFER) {
+        if output.status.code() != Some(FILES_DIFFER) || output.stdout.is_empty() {
             ensure_success(&output)?;
         }
         return Ok(RawDiff::Unified {
