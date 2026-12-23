@@ -3,7 +3,8 @@
 use gpui::{App, Entity, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
+use crate::platform::label;
+use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
 use super::titlebar;
 
@@ -84,12 +85,31 @@ pub enum CommandId {
     ToggleTheme,
     OpenSettings,
     RediscoverHarnesses,
+    Side(SideCommand),
 }
 
 pub struct CommandSpec {
     pub id: CommandId,
     pub label: &'static str,
     pub shortcut: &'static str,
+}
+
+const SPLIT_KEYS: &str = label("Cmd+\\", "Ctrl+\\");
+const MOVE_RIGHT_KEYS: &str = label("Cmd+Alt+Right", "Ctrl+Alt+Right");
+const MOVE_LEFT_KEYS: &str = label("Cmd+Alt+Left", "Ctrl+Alt+Left");
+const TAB_FORWARD_KEYS: &str = label("Cmd+Shift+PageDown", "Ctrl+Shift+PageDown");
+const TAB_BACK_KEYS: &str = label("Cmd+Shift+PageUp", "Ctrl+Shift+PageUp");
+
+const fn side_command(
+    command: SideCommand,
+    label: &'static str,
+    shortcut: &'static str,
+) -> CommandSpec {
+    CommandSpec {
+        id: CommandId::Side(command),
+        label,
+        shortcut,
+    }
 }
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -168,6 +188,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Rediscover Harnesses",
         shortcut: "",
     },
+    side_command(SideCommand::SplitRight, "Split Editor", SPLIT_KEYS),
+    side_command(SideCommand::FocusOther, "Go to the Other Side", "F6"),
+    side_command(
+        SideCommand::MoveTabRight,
+        "Move Tab to the Right Side",
+        MOVE_RIGHT_KEYS,
+    ),
+    side_command(
+        SideCommand::MoveTabLeft,
+        "Move Tab to the Left Side",
+        MOVE_LEFT_KEYS,
+    ),
+    side_command(
+        SideCommand::MoveTabForward,
+        "Move Tab Forward",
+        TAB_FORWARD_KEYS,
+    ),
+    side_command(SideCommand::MoveTabBack, "Move Tab Back", TAB_BACK_KEYS),
+    side_command(SideCommand::EvenWidths, "Make Both Sides Equally Wide", ""),
+    side_command(SideCommand::Join, "Join Both Sides", ""),
 ];
 
 pub fn filter_commands(query: &str) -> Vec<&'static CommandSpec> {
@@ -199,6 +239,10 @@ pub fn filter_commands_for_mode(
                             | CommandId::ToggleRightPane
                             | CommandId::ToggleOverview
                             | CommandId::FindInChat
+                    )
+                    | (
+                        Some(WorkbenchWindowMode::Agent | WorkbenchWindowMode::Surface),
+                        CommandId::Side(_)
                     )
             );
             mode_ok
@@ -273,6 +317,9 @@ pub(super) fn execute_command(
         CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
         CommandId::OpenSettings => {
             state.update(cx, |s, cx| s.open_settings(cx));
+        }
+        CommandId::Side(command) => {
+            state.update(cx, |s, cx| s.run_side_command(command, cx));
         }
         CommandId::RediscoverHarnesses => {
             state.update(cx, |s, cx| {

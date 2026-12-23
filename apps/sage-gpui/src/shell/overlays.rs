@@ -55,6 +55,7 @@ impl OverlayHost {
     }
 
     fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::close_guard::quit_once_everything_is_saved(&self.state, window, cx);
         let current = self.state.read(cx).overlay;
         if current != self.last_overlay {
             self.last_overlay = current;
@@ -86,6 +87,7 @@ impl OverlayHost {
                 super::close_guard::render_confirm_quit_modal(
                     &self.state,
                     active,
+                    &s.unsaved_files(),
                     self.dialog_focus.clone(),
                     palette,
                 )

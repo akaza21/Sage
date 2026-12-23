@@ -32,7 +32,13 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
 ];
 
 pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+W", "Close active tab"),
+    ("Ctrl+W / Ctrl+F4", "Close active tab"),
+    ("Ctrl+\\", "Open the file on a second side"),
+    ("F6", "Go to the other side"),
+    ("Ctrl+Alt+Right", "Move the tab to the right side"),
+    ("Ctrl+Alt+Left", "Move the tab to the left side"),
+    ("Ctrl+Shift+PageDown", "Move the tab forward"),
+    ("Ctrl+Shift+PageUp", "Move the tab back"),
     ("Ctrl+F", "Find in active file"),
     ("Ctrl+H", "Replace in active file"),
     ("F3 / Shift+F3", "Next / previous match"),

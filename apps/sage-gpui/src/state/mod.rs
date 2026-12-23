@@ -14,6 +14,7 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
+mod editor_folders;
 mod editor_resource_ops;
 mod editor_tabs;
 mod events;
@@ -75,6 +76,9 @@ pub use composer::{
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
+pub use editor_folders::{
+    EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
+};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
@@ -143,6 +147,7 @@ pub struct WorkbenchState {
     pub repositories: ProjectRepositoryStatus,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
+    editor_folders: editor_folders::EditorFolders,
     pub editor_rail_tab: EditorRailTab,
     pub editor_review: EditorReviewState,
     pub sidebar_collapsed: bool,
@@ -312,6 +317,7 @@ impl WorkbenchState {
             repositories: repo_state_ops::empty_repo_status(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
+            editor_folders: Default::default(),
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
             sidebar_collapsed: false,

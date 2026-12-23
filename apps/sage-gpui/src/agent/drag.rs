@@ -36,7 +36,7 @@ impl AgentView {
                         .update(cx, |s, cx| s.set_agent_right_pane_width(width, cx));
                 }
             }
-            SplitterKind::EditorToolRail => {}
+            SplitterKind::EditorToolRail | SplitterKind::EditorSides => {}
         }
         cx.notify();
     }
@@ -114,7 +114,7 @@ impl AgentView {
                     cx.notify();
                 }
             }
-            SplitterKind::EditorToolRail => {}
+            SplitterKind::EditorToolRail | SplitterKind::EditorSides => {}
         }
     }
 }

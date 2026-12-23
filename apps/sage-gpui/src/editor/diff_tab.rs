@@ -14,6 +14,7 @@ use super::diff_inline::render_diff_toolbar;
 use super::diff_model::PreparedDiff;
 use super::diff_render::{DiffListChrome, render_diff_body};
 use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
+use super::path_bar::PathBar;
 use super::tab_strip::open_tab_for_project;
 use crate::ui::copy_and_toast;
 use crate::ui::toast;
@@ -25,6 +26,7 @@ pub(super) struct DiffTabView {
     pub(super) tab_id: String,
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
+    path_bar: Entity<PathBar>,
     pub(super) scope: Option<GitDiffScope>,
     diff: Option<Result<FileDiff, String>>,
     pub(super) surface: DiffSurface,
@@ -68,11 +70,14 @@ impl DiffTabView {
                 cx.notify();
             }
         });
+        let path_bar =
+            cx.new(|_| PathBar::new(state.clone(), project_id.clone(), resource.clone()));
         let mut this = Self {
             state,
             tab_id,
             project_id,
             resource,
+            path_bar,
             scope: initial_scope,
             diff: None,
             surface,
@@ -276,6 +281,7 @@ impl Render for DiffTabView {
                     this.copy_selected_row(cx);
                 }
             }))
+            .child(self.path_bar.clone())
             .child(render_diff_toolbar(self, palette, cx))
             .child(content)
     }

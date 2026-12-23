@@ -74,6 +74,7 @@ pub use self::titlebar_parts::display_chat_title;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
+use crate::editor::RunSideCommand;
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
@@ -239,6 +240,7 @@ impl WorkbenchView {
             this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
+                s.flush_editor_tabs();
             });
             async {}
         });
@@ -365,6 +367,9 @@ impl Render for WorkbenchView {
                 if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
                     this.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
                 }
+            }))
+            .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
+                this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)
