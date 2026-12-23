@@ -39,7 +39,7 @@ pub(super) struct TabParts {
 pub struct EditorOptions {
     pub(super) state: Entity<WorkbenchState>,
     defaults: EditorSettings,
-    patterns: Entity<InputState>,
+    pub(super) patterns: Entity<InputState>,
     menu: Option<(OpenMenu, Point<Pixels>)>,
     bounds: BoundsCell,
     pub(super) tab: Option<TabParts>,
@@ -181,7 +181,7 @@ impl EditorOptions {
             let value = settings.get(option.key)?;
             let is_modified = option.is_modified(&settings, &self.defaults);
             let name = GROUPS[group];
-            Some(option.render(name, value, is_modified, &self.patterns, palette, cx))
+            Some(self.render_option(option, name, value, is_modified, palette, cx))
         });
         v_flex()
             .w_full()
@@ -215,11 +215,12 @@ impl EditorOptions {
         let (id, groups) = match menu {
             OpenMenu::Choices(option) => (
                 "editor-option-choices",
-                option.choice_menu(&options, &value(option)),
+                Self::choice_menu(option, &options, &value(option)),
             ),
             OpenMenu::More(option) => (
                 "editor-option-more",
-                option.more_menu(
+                Self::more_menu(
+                    option,
                     &options,
                     &value(option),
                     json(self.defaults.get(option.key)),

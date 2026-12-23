@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, Entity, Role, SharedString, accesskit::Toggled, div,
     prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::EditorValue;
 
@@ -15,17 +15,19 @@ use crate::ui::{ContextMenuItem, check_mark, copy_and_toast, ghost_icon_button};
 
 const CONTROL_WIDTH_PX: f32 = 200.0;
 
-impl EditorOption {
+impl EditorOptions {
     pub(super) fn choice_menu(
-        &'static self,
+        option: &'static EditorOption,
         options: &Entity<EditorOptions>,
         value: &serde_json::Value,
     ) -> Vec<Vec<ContextMenuItem>> {
-        let items = self.choices().into_iter().map(|(choice, label)| {
+        let items = option.choices().into_iter().map(|(choice, label)| {
             let options = options.clone();
             let is_chosen = choice == *value;
             ContextMenuItem::new(label, label, move |_, cx| {
-                options.update(cx, |options, cx| options.save(self.key, choice.clone(), cx));
+                options.update(cx, |options, cx| {
+                    options.save(option.key, choice.clone(), cx)
+                });
             })
             .keys(if is_chosen { "✓" } else { "" })
         });
@@ -33,7 +35,7 @@ impl EditorOption {
     }
 
     pub(super) fn more_menu(
-        &'static self,
+        option: &'static EditorOption,
         options: &Entity<EditorOptions>,
         value: &serde_json::Value,
         default: Option<serde_json::Value>,
@@ -51,7 +53,7 @@ impl EditorOption {
             vec![
                 ContextMenuItem::new("option-reset", "Reset Setting", move |_, cx| {
                     let default = default.clone().unwrap_or_default();
-                    resets.update(cx, |options, cx| options.save(self.key, default, cx));
+                    resets.update(cx, |options, cx| options.save(option.key, default, cx));
                 })
                 .only_if(is_modified),
             ],
@@ -59,29 +61,29 @@ impl EditorOption {
                 copy(
                     "option-copy-id",
                     "Copy Setting ID",
-                    self.key.to_owned(),
+                    option.key.to_owned(),
                     "Copied the setting ID",
                 ),
                 copy(
                     "option-copy-json",
                     "Copy Setting as JSON",
-                    format!("\"{}\": {value}", self.key),
+                    format!("\"{}\": {value}", option.key),
                     "Copied the setting",
                 ),
             ],
         ]
     }
 
-    pub(super) fn render(
-        &'static self,
+    pub(super) fn render_option(
+        &self,
+        option: &'static EditorOption,
         group: &'static str,
         value: &EditorValue,
         is_modified: bool,
-        patterns: &Entity<InputState>,
         palette: SagePalette,
-        cx: &mut Context<EditorOptions>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = self.key;
+        let key = option.key;
         let hover_group = SharedString::from(format!("option-{key}"));
         let title = h_flex()
             .flex_wrap()
@@ -93,7 +95,7 @@ impl EditorOption {
                     .font_medium()
                     .child(format!("{group}:\u{a0}")),
             )
-            .child(div().font_semibold().child(self.title))
+            .child(div().font_semibold().child(option.title))
             .when(is_modified, |title| {
                 title.child(
                     div()
@@ -107,7 +109,7 @@ impl EditorOption {
             .text_size(px(12.5))
             .line_height(px(18.0))
             .text_color(palette.text_secondary)
-            .child(self.detail);
+            .child(option.detail);
         let row = v_flex()
             .group(hover_group.clone())
             .debug_selector(move || format!("option-{key}-{is_modified}"))
@@ -143,10 +145,10 @@ impl EditorOption {
             .group_hover(hover_group, |more| more.opacity(1.0))
             .focus_visible(|more| more.opacity(1.0))
             .on_click(cx.listener(move |options, event: &ClickEvent, _, cx| {
-                options.open_menu(OpenMenu::More(self), event.position(), cx);
+                options.open_menu(OpenMenu::More(option), event.position(), cx);
             })),
         );
-        match &self.control {
+        match &option.control {
             OptionControl::Toggle => {
                 let on = *value == EditorValue::Bool(true);
                 row.child(
@@ -154,7 +156,7 @@ impl EditorOption {
                         .id(key)
                         .debug_selector(move || format!("option-toggle-{key}"))
                         .role(Role::CheckBox)
-                        .aria_label(format!("{group}: {}", self.title))
+                        .aria_label(format!("{group}: {}", option.title))
                         .aria_toggled(if on { Toggled::True } else { Toggled::False })
                         .tab_index(0)
                         .mt(px(6.0))
@@ -172,7 +174,7 @@ impl EditorOption {
             }
             OptionControl::Patterns => row.child(detail).child(
                 option_box(palette).w_full().max_w(px(420.0)).child(
-                    Input::new(patterns)
+                    Input::new(&self.patterns)
                         .small()
                         .appearance(false)
                         .bordered(false),
@@ -180,7 +182,7 @@ impl EditorOption {
             ),
             OptionControl::Number(_) | OptionControl::Choice(_) => {
                 let chosen = serde_json::to_value(value).unwrap_or_default();
-                let choices = self.choices().into_iter();
+                let choices = option.choices().into_iter();
                 let label = choices
                     .filter(|(choice, _)| *choice == chosen)
                     .map(|(_, label)| label)
@@ -191,14 +193,14 @@ impl EditorOption {
                         .id(key)
                         .debug_selector(move || format!("option-choice-{key}"))
                         .role(Role::ComboBox)
-                        .aria_label(format!("{group}: {}, {label}", self.title))
+                        .aria_label(format!("{group}: {}, {label}", option.title))
                         .tab_index(0)
                         .w(px(CONTROL_WIDTH_PX))
                         .justify_between()
                         .cursor_pointer()
                         .focus_visible(move |select| select.border_color(palette.accent))
                         .on_click(cx.listener(move |options, event: &ClickEvent, _, cx| {
-                            options.open_menu(OpenMenu::Choices(self), event.position(), cx);
+                            options.open_menu(OpenMenu::Choices(option), event.position(), cx);
                         }))
                         .child(label)
                         .child(

@@ -247,7 +247,7 @@ const SOURCE_CONTROL: &[EditorOption] = &[
     option(
         "git.autoRefresh",
         "Auto Refresh",
-        "Follow changes that other programs make to the repository.",
+        "Read the Git status again when files change. Open files follow the disk either way.",
         TOGGLE,
     ),
 ];
