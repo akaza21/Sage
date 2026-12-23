@@ -85,7 +85,9 @@ pub(super) fn render_finished_work(
     if s.done_chat_ids.contains(thread_id) {
         return (thread_id == chat_id).then(|| render_done(chat_id, slot_tag, state, palette));
     }
-    if latest.state != TurnState::Completed {
+    if latest.state != TurnState::Completed
+        || row.and_then(|row| s.listed_thread_status(row)) != Some(Status::Review)
+    {
         return None;
     }
     let (changes, _) = collect_turn_file_changes(latest.items.as_slice());
@@ -128,7 +130,11 @@ fn render_review(
         .child(
             work_button(id, label, true, palette)
                 .child(Icon::new(AssetIcon::ArrowUpRight).size(px(13.0)))
-                .on_click(move |_, _, cx| review.open(&state, cx)),
+                .on_click(move |click, _, cx| {
+                    if click.click_count() < 2 {
+                        review.open(&state, cx);
+                    }
+                }),
         )
 }
 

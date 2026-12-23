@@ -117,9 +117,7 @@ impl WorkbenchState {
                         if let Some(page) = refreshed_page {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
-                        if s.is_request_pinned(&chat_id) {
-                            s.load_pinned_request(&chat_id, cx);
-                        }
+                        s.reload_pinned_request(&chat_id, cx);
                         if let Some(prompt) = resend_prompt {
                             let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
                         } else {
