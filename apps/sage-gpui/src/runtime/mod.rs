@@ -216,6 +216,14 @@ impl BackendRuntime {
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
+        if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+            let kept =
+                settings.keep_saved_codex_chats_read_only(&database, sage_core::time::now_millis());
+            sage_acp_core::hold_back_codex_asking(kept.is_err());
+            if let Err(error) = kept {
+                tracing::warn!(?error, "saved Codex chats were not set to Read-only");
+            }
+        }
         sage_acp_service::use_pi_bridge_profile_copy(
             sage_acp_service::pi_bridge_checkout_root(),
             profile_dir.join("pi-bridge"),

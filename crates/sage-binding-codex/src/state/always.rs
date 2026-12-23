@@ -42,6 +42,9 @@ pub(crate) fn choices(method: &str, params: &Map<String, Value>) -> Vec<CodexAlw
     if method != COMMAND {
         return Vec::new();
     }
+    if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+        return vec![CodexAlways::Session];
+    }
     let available = match params.get("availableDecisions") {
         None | Some(Value::Null) => None,
         Some(Value::Array(decisions)) => Some(decisions.as_slice()),
@@ -100,7 +103,9 @@ pub(crate) fn scopes(
                 CodexAlways::Session if method == FILE_CHANGE => {
                     "Yes, and don't ask again for these files this session".to_owned()
                 }
-                CodexAlways::Session => "Yes, and don't ask again this session".to_owned(),
+                CodexAlways::Session => {
+                    "Yes, and don't ask again for this command this session".to_owned()
+                }
                 CodexAlways::ExecPolicy(_) => {
                     "Yes, and always allow commands that start like this one".to_owned()
                 }

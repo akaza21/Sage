@@ -196,6 +196,19 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
 }
 
 #[test]
+fn accept_edits_and_auto_start_no_turn_until_asking_is_proven() {
+    use sage_acp_protocol::access_mode::SessionAccessMode::{AcceptEdits, Auto};
+    let mut candidate = adapter();
+    ready(&mut candidate);
+    let prompt = Prompt::new("prompt", "inspect").unwrap();
+    let client = RequiredText::new("client", "client-access-mode").unwrap();
+    for mode in [AcceptEdits, Auto] {
+        let turn = candidate.prompt_with_access_mode(2, &prompt, &client, mode);
+        assert!(turn.is_err() || sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN);
+    }
+}
+
+#[test]
 fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
     for mode in [
         sage_acp_protocol::access_mode::SessionAccessMode::Ask,
@@ -219,7 +232,7 @@ fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
         assert_eq!(
             wire["params"]["approvalPolicy"],
             if mode == sage_acp_protocol::access_mode::SessionAccessMode::Ask {
-                "on-request"
+                crate::turn_policy::ASK_APPROVAL
             } else {
                 "never"
             }
@@ -389,7 +402,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     adapter.feed_ok(&turn);
     let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
-        "command":"dangerous secret command","cwd":"C:\\Users\\secret"
+        "command":"dangerous --password abc123","cwd":"C:\\Users\\secret"
     }});
     let events = events(adapter.feed_ok(&request));
     let IncomingEvent::Permission {
@@ -408,11 +421,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     );
     let response: Value = serde_json::from_slice(&denial.bytes).unwrap();
     assert_eq!(response["result"]["decision"], "decline");
-    assert!(
-        !serde_json::to_string(payload)
-            .unwrap()
-            .contains("dangerous")
-    );
+    assert!(!serde_json::to_string(payload).unwrap().contains("abc123"));
     assert!(!serde_json::to_string(payload).unwrap().contains("Users"));
 
     assert_eq!(
@@ -448,45 +457,132 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     ));
 }
 
+fn approval_card(adapter: &mut CodexAdapter, id: &str, method: &str, extra: Value) -> Value {
+    let mut request = json!({"id":id,"method":method,"params":{
+        "threadId":"thread-1","turnId":"turn-1","itemId":"item-1"
+    }});
+    request["params"]
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let events = events(adapter.feed_ok(&request));
+    let IncomingEvent::Permission { payload, .. } = &events[0] else {
+        panic!("permission")
+    };
+    serde_json::to_value(payload).unwrap()["payload"].clone()
+}
+
 #[test]
-fn a_chosen_always_scope_answers_codex_with_its_own_decision() {
+fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_modes() {
     use sage_acp_protocol::{contract::SafeText, permissions::PermissionDecision};
+    const COMMAND: &str = "item/commandExecution/requestApproval";
+    const FILES: &str = "item/fileChange/requestApproval";
     let mut adapter = adapter();
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-permission");
     let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
     adapter.feed_ok(&turn);
-    let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
-        "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
-        "command":"cargo test --secret-flag","proposedExecpolicyAmendment":["cargo","test"]
-    }});
-    let events = events(adapter.feed_ok(&request));
-    let IncomingEvent::Permission { payload, .. } = &events[0] else {
-        panic!()
-    };
-    let projected = serde_json::to_value(payload).unwrap();
+
+    let listing = json!({"command":"/bin/bash -lc 'cat a.txt | head'","commandActions":[{"type":"read","command":"cat a.txt"}],
+        "networkApprovalContext":{"host":"example.com","protocol":"https"}});
+    let card = approval_card(&mut adapter, "listing", COMMAND, listing);
     assert_eq!(
-        projected["payload"]["alwaysAllowScopes"],
-        json!([
-            {"id":"session","label":"Yes, and don't ask again this session"},
-            {"id":"execpolicy","label":"Yes, and always allow commands that start like this one"}
-        ])
+        card["summary"],
+        "cat a.txt | head (network: https example.com)"
     );
-    assert!(!projected.to_string().contains("cargo"));
-    assert!(projected["payload"].get("acceptsDenyReason").is_none());
+
+    adapter.refuse_edits_for_test();
+    let script = "Remove-Item old.txt; npm install";
+    let card = approval_card(
+        &mut adapter,
+        "command",
+        COMMAND,
+        json!({
+            "command":format!("\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -Command '{script}'"),
+            "commandActions":[{"type":"unknown","command":script}],
+            "proposedExecpolicyAmendment":["npm","install"],
+            "availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["npm","install"]}},"cancel"]
+        }),
+    );
+    assert_eq!(
+        card["summary"],
+        format!("{script} (runs without a sandbox)")
+    );
+    assert_eq!(
+        card["offeredOptionKinds"],
+        json!(["allow_once", "allow_always", "reject_once"])
+    );
+    let (scope, label, decision) = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+        let label = "Yes, and don't ask again for this command this session";
+        ("session", label, json!("acceptForSession"))
+    } else {
+        let label = "Yes, and always allow commands that start like this one";
+        let rule = json!({"execpolicy_amendment":["npm","install"]});
+        (
+            "execpolicy",
+            label,
+            json!({"acceptWithExecpolicyAmendment":rule}),
+        )
+    };
+    assert_eq!(
+        card["alwaysAllowScopes"],
+        json!([{"id":scope,"label":label}])
+    );
+    let always = PermissionDecision::AllowAlways(Some(SafeText::new("scope", scope).unwrap()));
+    let (_, bytes, _) = adapter
+        .resolve_pending_permission("string:command", &always)
+        .unwrap()
+        .expect("allow reply");
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["result"]["decision"], decision);
+
+    let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
+    let card = approval_card(&mut adapter, "more-access", COMMAND, more);
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+
+    let elsewhere = json!({"command":"rm -rf data","cwd":r"\\server\share\project"});
+    let card = approval_card(&mut adapter, "hidden-folder", COMMAND, elsewhere);
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+
+    let subagent = json!({"id":"subagent","method":COMMAND,"params":{
+        "threadId":"thread-2","turnId":"turn-9","itemId":"item-9","command":"ls"
+    }});
+    let answered = events(adapter.feed_ok(&subagent));
+    let [IncomingEvent::HostToolReply { bytes }] = &answered[..] else {
+        panic!("a subagent's question is declined at once")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap(),
+        json!({"id":"subagent","result":{"decision":"decline"}})
+    );
+
+    let card = approval_card(&mut adapter, "unknown-files", FILES, json!({}));
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+    let started = json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+    "id":"item-1","type":"fileChange","status":"inProgress","changes":[
+        {"path":"C:\\elsewhere\\new.txt","kind":{"type":"add"},"diff":"hello"},
+        {"path":"C:\\elsewhere\\old.txt","kind":{"type":"update","move_path":"C:\\elsewhere\\moved.txt"},"diff":""},
+        {"path":"C:\\elsewhere\\gone.txt","kind":{"type":"delete"},"diff":""}
+    ]}}});
+    adapter.feed_ok(&started);
+    let card = approval_card(&mut adapter, "files", FILES, json!({}));
+    assert_eq!(
+        card["summary"],
+        "Create C:\\elsewhere\\new.txt\nMove C:\\elsewhere\\old.txt to C:\\elsewhere\\moved.txt\nDelete C:\\elsewhere\\gone.txt"
+    );
+    assert_eq!(
+        card["alwaysAllowScopes"],
+        json!([{"id":"session","label":"Yes, and don't ask again for these files this session"}])
+    );
     let (_, bytes, _) = adapter
         .resolve_pending_permission(
-            "string:approval-1",
-            &PermissionDecision::AllowAlways(Some(SafeText::new("scope", "execpolicy").unwrap())),
+            "string:files",
+            &PermissionDecision::AllowAlways(Some(SafeText::new("scope", "session").unwrap())),
         )
         .unwrap()
         .expect("allow reply");
     let reply: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        reply,
-        json!({"id":"approval-1","result":{"decision":{
-            "acceptWithExecpolicyAmendment":{"execpolicy_amendment":["cargo","test"]}}}})
-    );
+    assert_eq!(reply["result"], json!({"decision":"acceptForSession"}));
 }
 
 #[test]
@@ -524,7 +620,12 @@ fn command_approval_receipt_never_projects_untrusted_command_text() {
         else {
             panic!("permission")
         };
-        assert_eq!(summary.as_str(), "Run a command", "{command}");
+        assert!(
+            !["hunter2", "abc123", "user:pass", "\u{202e}"]
+                .iter()
+                .any(|private| summary.as_str().contains(private)),
+            "{command}: {summary:?}"
+        );
     }
 }
 

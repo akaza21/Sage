@@ -821,7 +821,7 @@ fn permission_request_waits_for_a_later_deny_and_never_emits_ingress_egress() {
     };
     assert_eq!(item_id.external_id.as_str(), "tool-1");
     assert_eq!(external_request_id.as_str(), "string:approval-1");
-    assert_eq!(summary.as_str(), "Run a command");
+    assert_eq!(summary.as_str(), r"secret mutation (cwd: C:\Users\private)");
     assert!(batch.egress().is_empty());
     assert!(batch.actual_bytes() <= 262_144);
 
@@ -944,7 +944,7 @@ fn codex_permissions_approval_grants_requested_profile_and_emits_turn_spend_delt
         AdapterEvent::PermissionRequest {
             payload: NormalizedPayload::PermissionRequest { summary, .. },
             ..
-        } if summary.as_str().contains("network") && summary.as_str().contains("filesystem write")
+        } if summary.as_str() == "Use the network\nWrite C:\\fixture"
     ));
     let allow = runtime
         .command(resolve(
