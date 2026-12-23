@@ -13,8 +13,8 @@ mod status;
 mod toast;
 
 pub use controls::{
-    SegmentSize, action_button, divider, inline_pill, section_header, segment_pill, segmented_bar,
-    status_badge, switch_control, switch_track,
+    SegmentSize, action_button, confirm_buttons, divider, inline_pill, section_header,
+    segment_pill, segmented_bar, status_badge, switch_control, switch_track,
 };
 pub use dialog::{ButtonTone, Dialog, DialogButton, modal_card};
 pub use icon_button::{Labeled, ghost_icon_button, icon_button};

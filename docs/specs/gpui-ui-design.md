@@ -69,6 +69,11 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. If Sage closes first, the answer is sent and a typed instruction waits in the chat's text box. A request ignores answers for its first 350 ms.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 - **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
+- **Projects, Recents, Archive, Apps (Surface):** one centered column, at most `780px`, under a `30px` title. Arrows move through the rows, `Enter` opens, right-click or `More` opens the menu.
+  - **Projects:** `77px` rows with thread, inbox, and running counts. A row opens Threads filtered to the project, or a new chat when it has none.
+  - **Recents:** `67px` rows. Pinned threads, then the last `30` opened, then the way to the archive.
+  - **Archive:** search, Restore, Delete with a confirmation in the row, and the link to bulk cleanup in Settings.
+  - **Apps:** `122px` tiles, three in a row, two below `620px`. A tile opens the app in the browser beside the chat; its pin removes it.
 
 - **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
 

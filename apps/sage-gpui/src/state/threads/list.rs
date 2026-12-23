@@ -199,6 +199,19 @@ impl WorkbenchState {
         &self.async_refresh.threads.list
     }
 
+    pub(crate) fn flip_listed_pin(&mut self, thread_id: &str) {
+        let list = &mut self.async_refresh.threads.list;
+        let row = list
+            .rows
+            .iter_mut()
+            .find(|row| row.thread.thread_id == thread_id);
+        if let Some(row) = row {
+            let thread = &mut Arc::make_mut(row).thread;
+            thread.pinned = !thread.pinned;
+            list.revision += 1;
+        }
+    }
+
     pub fn listed_thread_status(&self, row: &ThreadRow) -> Option<Status> {
         self.status_of_thread(&row.thread.thread_id, &row.chat_ids, row.rail)
     }

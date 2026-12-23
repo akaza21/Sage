@@ -1,6 +1,7 @@
 use gpui::{
     Div, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Toggled, div, prelude::FluentBuilder as _, px,
+    transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
@@ -111,6 +112,15 @@ impl MenuRow {
                         .text_color(palette.text_muted),
                 )
             })
+    }
+
+    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> Stateful<Div> {
+        let accent = palette.accent;
+        self.build(palette)
+            .tab_index(order as isize)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |style| style.border_color(accent))
     }
 
     pub fn build_compact(self, palette: &SagePalette) -> Stateful<Div> {

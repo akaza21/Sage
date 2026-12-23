@@ -12,8 +12,8 @@ use crate::ui::Status;
 
 const MAX_LINE_BYTES: usize = 512;
 
-pub(super) struct ThreadDetails {
-    pub(super) summary: Arc<ThreadSummary>,
+pub(in crate::surface) struct ThreadDetails {
+    pub(in crate::surface) summary: Arc<ThreadSummary>,
     pub(super) result: Option<SharedString>,
     pub(super) subagents: Vec<SubagentLine>,
 }
@@ -28,7 +28,7 @@ pub(super) struct SubagentLine {
 }
 
 impl ThreadDetails {
-    pub(super) fn new(summary: Arc<ThreadSummary>) -> Self {
+    pub(in crate::surface) fn new(summary: Arc<ThreadSummary>) -> Self {
         let delegated = summary.delegated_subagents.iter().map(|agent| {
             let state = SubagentUiState::from_sagerun(
                 agent.state.as_str(),

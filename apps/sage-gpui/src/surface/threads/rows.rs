@@ -2,18 +2,18 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
+use super::super::row_list::{row_action, selectable_row};
+use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::menus::OpenMenu;
 use super::subagent_row::render_subagent;
 use super::table::{Item, THREAD_ROW_PX, TableThread};
-use super::{Status, ThreadsPage};
 use crate::agent::format_relative_age;
 use crate::popover::PopoverAnchor;
 use crate::theme::{SagePalette, harness_mark};
@@ -135,9 +135,12 @@ impl ThreadsPage {
                     })
             }))
             .children(columns.update.map(|width| {
-                update_cell(width, self.latest_update(thread, cx))
-                    .text_size(px(13.0))
-                    .text_color(palette.text_secondary)
+                update_cell(
+                    width,
+                    thread.latest_update(self.state.read(cx), details.map(|details| &**details)),
+                )
+                .text_size(px(13.0))
+                .text_color(palette.text_secondary)
             }))
             .child(
                 div()
@@ -157,20 +160,6 @@ impl ThreadsPage {
             .child(age_cell(columns.updated, age, palette))
             .child(self.render_actions(thread, look, cx).w(px(columns.actions)))
             .into_any_element()
-    }
-
-    fn latest_update(&self, thread: &TableThread, cx: &Context<Self>) -> SharedString {
-        let id = &thread.row.thread.thread_id;
-        let result = || self.details.get(id)?.result.clone();
-        if let Some(question) = &thread.question {
-            question.clone()
-        } else if self.state.read(cx).thread_load_error(id).is_some() {
-            "Couldn't load the latest update".into()
-        } else if thread.status == Some(Status::Running) {
-            result().unwrap_or_else(|| "Working…".into())
-        } else {
-            result().unwrap_or_default()
-        }
     }
 
     fn render_chevron(
@@ -208,7 +197,7 @@ impl ThreadsPage {
     }
 
     fn render_actions(&self, thread: &TableThread, look: &RowLook, cx: &Context<Self>) -> Div {
-        let id = &thread.row.thread.thread_id;
+        let (id, palette) = (&thread.row.thread.thread_id, look.palette);
         let menu_open = matches!(
             &self.menu,
             Some(OpenMenu::Thread { thread_id, .. }) if thread_id == id
@@ -229,21 +218,27 @@ impl ThreadsPage {
                     .group_hover(row_group(id), |style| style.visible())
             })
             .child(
-                action(format!("thread-done-{id}"), icon, label, look).on_click(cx.listener(
-                    move |this, event: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if event.click_count() <= 1 {
-                            this.toggle_done(&done_id, cx);
-                        }
-                    },
-                )),
+                row_action(
+                    format!("thread-done-{id}"),
+                    icon,
+                    label,
+                    look.selected,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() <= 1 {
+                        this.toggle_done(&done_id, cx);
+                    }
+                })),
             )
             .child(
-                action(
+                row_action(
                     format!("thread-more-{id}"),
                     AssetIcon::Ellipsis,
                     "More",
-                    look,
+                    look.selected,
+                    palette,
                 )
                 .on_click(cx.listener(move |this, event, window, cx| {
                     cx.stop_propagation();
@@ -253,25 +248,8 @@ impl ThreadsPage {
     }
 }
 
-fn row_group(key: &str) -> SharedString {
-    format!("thread-row-{key}").into()
-}
-
-fn action(id: String, icon: AssetIcon, label: &'static str, look: &RowLook) -> Stateful<Div> {
-    let (palette, selector) = (look.palette, id.clone());
-    icon_button(
-        SharedString::from(id),
-        Icon::new(icon)
-            .size(px(15.0))
-            .text_color(palette.text_secondary),
-        label,
-    )
-    .debug_selector(move || selector.clone())
-    .border_1()
-    .border_color(transparent_black())
-    .hover(move |style| style.bg(palette.fill_soft))
-    .when(look.selected, |button| button.tab_index(0))
-    .focus_visible(move |style| style.border_color(palette.accent))
+fn row_group(key: &str) -> String {
+    format!("thread-row-{key}")
 }
 
 pub(super) fn row_shell(
@@ -280,35 +258,16 @@ pub(super) fn row_shell(
     look: &RowLook,
     cx: &Context<ThreadsPage>,
 ) -> Stateful<Div> {
-    let palette = look.palette;
-    let (group, selector) = (row_group(key), format!("thread-row-{key}"));
+    let id = row_group(key);
     let key = key.to_owned();
-    h_flex()
-        .id(group.clone())
-        .debug_selector(move || selector.clone())
-        .group(group)
-        .relative()
-        .w_full()
-        .h(px(height))
+    selectable_row(id, height, look.selected, look.focused, look.palette)
         .px(px(8.0))
         .gap(px(look.layout.columns().gap))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
-        .when(look.selected, |row| {
-            row.bg(palette.row_selected).rounded(px(8.0))
-        })
-        .when(look.focused, |row| {
-            row.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(palette.accent),
-            )
-        })
-        .on_click(cx.listener(move |this, _, _, cx| this.open_item(&key, cx)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if event.click_count() <= 1 {
+                this.open_item(&key, cx);
+            }
+        }))
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

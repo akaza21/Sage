@@ -9,7 +9,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::TurnProjection;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 
@@ -48,6 +48,60 @@ impl Bench<'_> {
         self.vcx
             .simulate_click(bounds.center(), Modifiers::default());
         self.settle();
+    }
+
+    fn tab_and_press_enter(&mut self, tabs: usize) {
+        for _ in 0..tabs {
+            self.vcx.update(|w, cx| w.focus_next(cx));
+        }
+        self.press("enter");
+        let keystroke = Keystroke::parse("enter").unwrap();
+        self.vcx.simulate_event(KeyUpEvent { keystroke });
+        self.settle();
+    }
+
+    fn right_click(&mut self, selector: &'static str) {
+        let at = self.vcx.debug_bounds(selector).expect(selector).center();
+        let (button, keys) = (MouseButton::Right, Modifiers::default());
+        self.vcx.simulate_mouse_down(at, button, keys);
+        self.vcx.simulate_mouse_up(at, button, keys);
+        self.settle();
+    }
+
+    fn double_click(&mut self, selector: &'static str) {
+        let position = self.vcx.debug_bounds(selector).expect(selector).center();
+        for click_count in [1, 2] {
+            self.vcx.simulate_event(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            self.vcx.simulate_event(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            self.settle();
+        }
+    }
+
+    fn shows(&mut self, selector: &str) -> bool {
+        let selector: &'static str = selector.to_owned().leak();
+        self.vcx.debug_bounds(selector).is_some()
+    }
+
+    fn wait_for_refresh(&mut self) {
+        let second = std::time::Duration::from_secs(1);
+        self.vcx.executor().advance_clock(second);
+        self.settle();
+    }
+
+    fn page_row_top(&mut self, key: &str) -> Option<f32> {
+        let selector: &'static str = format!("surface-row-{key}").leak();
+        let bounds = self.vcx.debug_bounds(selector)?;
+        Some(f32::from(bounds.origin.y))
     }
 
     fn hover_thread(&mut self, chat_id: &str) {
@@ -233,10 +287,11 @@ fn one_back_returns_to_the_surface_page_left_for_agent(cx: &mut TestAppContext) 
     bench.press(back);
     assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
 
-    bench.click("surface-open-in-agent");
+    bench.click("surface-rail-apps");
+    bench.click("surface-open-browser");
     assert_eq!(bench.place().0, Agent);
     bench.press(back);
-    assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
+    assert_eq!(bench.place(), (Surface, SurfacePage::Apps));
 }
 
 #[gpui::test]
@@ -484,22 +539,7 @@ fn double_click_on_done_marks_one_thread(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 3);
     bench.open_threads();
     bench.hover_thread("t-3");
-    let at = bench.vcx.debug_bounds("thread-done-t-3").unwrap().center();
-    for click_count in [1, 2] {
-        bench.vcx.simulate_event(MouseDownEvent {
-            position: at,
-            button: MouseButton::Left,
-            click_count,
-            ..Default::default()
-        });
-        bench.vcx.simulate_event(MouseUpEvent {
-            position: at,
-            button: MouseButton::Left,
-            click_count,
-            ..Default::default()
-        });
-        bench.settle();
-    }
+    bench.double_click("thread-done-t-3");
     assert_eq!(bench.done(), ["t-3"]);
     assert!(bench.row_top("t-2").is_some());
 }
@@ -532,11 +572,7 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 3);
     bench.open_threads();
     bench.press("home");
-    bench.vcx.update(|window, cx| window.focus_next(cx));
-    bench.press("enter");
-    let keystroke = Keystroke::parse("enter").unwrap();
-    bench.vcx.simulate_event(KeyUpEvent { keystroke });
-    bench.settle();
+    bench.tab_and_press_enter(1);
     assert_eq!(bench.done(), ["t-3"]);
     bench.press("down");
     bench.click("thread-done-t-1");
@@ -549,4 +585,218 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
     bench.click("threads-filter-all");
     bench.press("home");
     assert!(bench.row_top("t-3").is_some());
+}
+
+#[gpui::test]
+fn projects_open_their_threads_and_can_be_removed(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let [full, empty] = ["full", "empty"].map(|name| {
+        let repo = bench.base.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        bench.rt.create_project(&repo).unwrap().project.unwrap().id
+    });
+    bench.seed_chats(&full, "f", 3);
+    let here = bench.project_id.clone();
+    bench.seed_chats(&here, "h", 2);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+
+    bench.click(format!("surface-row-{full}").leak());
+    assert_eq!(bench.place().1, SurfacePage::Threads);
+    assert!(bench.row_top("f-1").is_some());
+
+    assert_eq!(bench.row_top("h-1"), None, "only this project's threads");
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Projects);
+
+    bench.click(format!("surface-row-{empty}").leak());
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let project = bench.read(|s| s.active_project.as_ref().map(|p| p.id.clone()));
+    assert_eq!(project.as_ref(), Some(&empty), "a new chat starts there");
+    bench.press(label("cmd-[", "alt-left"));
+
+    let menu = format!("surface-pop-{full}");
+    bench.click(format!("surface-more-{full}").leak());
+    assert!(bench.shows(&menu));
+    bench.press("escape");
+    assert!(!bench.shows(&menu));
+    bench.press("enter");
+    assert_eq!(bench.place().1, SurfacePage::Threads, "the row kept focus");
+    bench.press(label("cmd-[", "alt-left"));
+    bench.click(format!("surface-more-{empty}").leak());
+    bench.click("pa-rm");
+    assert!(bench.page_row_top(&empty).is_some(), "it asks first");
+    bench.click("proj-rm-ok");
+    assert_eq!(bench.page_row_top(&empty), None);
+    assert!(bench.page_row_top(&full).is_some());
+}
+
+#[gpui::test]
+fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 4);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_bootstrap();
+        for chat in ["t-1", "t-2"] {
+            assert!(s.open_chat_in_agent(&project_id, chat.into(), cx));
+        }
+    });
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.press(label("cmd-b", "ctrl-b"));
+    bench.click("surface-rail-recents");
+    let order = |bench: &mut Bench| {
+        let mut rows: Vec<_> = ["t-1", "t-2", "t-3", "t-4"]
+            .into_iter()
+            .filter_map(|id| Some((bench.page_row_top(id)? as i32, id)))
+            .collect();
+        rows.sort_unstable();
+        rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&mut bench), ["t-2", "t-1", "t-4", "t-3"]);
+
+    bench.double_click("surface-pin-t-3");
+    assert_eq!(order(&mut bench), ["t-3", "t-2", "t-1", "t-4"]);
+    bench.wait_for_refresh();
+    assert_eq!(order(&mut bench), ["t-3", "t-2", "t-1", "t-4"]);
+    assert!(bench.shows("surface-rail-pin-t-3"));
+
+    for chat in ["t-1", "t-2"] {
+        bench.click(format!("surface-more-{chat}").leak());
+        bench.click("threads-menu-archive");
+        bench.wait_for_refresh();
+    }
+    assert_eq!(order(&mut bench), ["t-3", "t-4"]);
+    bench.press("end");
+    bench.press("enter");
+    assert_eq!(bench.place().1, SurfacePage::Archive);
+    assert_eq!(order(&mut bench), ["t-1", "t-2"]);
+
+    bench.click("surface-restore-t-1");
+    assert_eq!(order(&mut bench), ["t-2"]);
+    bench.double_click("surface-delete-t-2");
+    assert_eq!(order(&mut bench), ["t-2"], "it asks first");
+    bench.press("escape");
+    assert!(!bench.shows("archive-delete-t-2-ok"));
+    bench.click("surface-delete-t-2");
+    bench.click("archive-delete-t-2-ok");
+    assert_eq!(order(&mut bench), [""; 0]);
+
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Recents);
+    bench.wait_for_refresh();
+    assert_eq!(order(&mut bench), ["t-3", "t-1", "t-4"]);
+    bench.click("surface-rail-pin-t-3");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let active = bench.read(|s| s.active_chat_id.clone());
+    assert_eq!(active.as_deref(), Some("t-3"));
+}
+
+#[gpui::test]
+fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.press(label("cmd-b", "ctrl-b"));
+    bench.click("surface-rail-apps");
+    assert!(bench.shows("surface-open-browser"));
+
+    let project_id = bench.project_id.clone();
+    let url = "http://localhost:5173/";
+    let (_, apps) = bench
+        .rt
+        .add_pinned_app("Preview", url, Some(&project_id))
+        .unwrap();
+    let id = apps[0].id.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.handle_backend_event(BackendEvent::PinnedAppsChanged, cx);
+    });
+    bench.settle();
+    assert!(bench.shows(&format!("surface-rail-pin-{id}")));
+
+    bench.click(format!("surface-app-{id}").leak());
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let tab = bench.read(|s| {
+        let tab = s.browser_tabs.last().unwrap();
+        (tab.url.clone(), tab.pinned_app_id.clone())
+    });
+    assert_eq!(tab, (Some(url.to_owned()), Some(id.clone())));
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Apps);
+
+    bench.click(format!("surface-unpin-{id}").leak());
+    assert!(!bench.shows(&format!("surface-app-{id}")));
+    assert!(!bench.shows(&format!("surface-rail-pin-{id}")));
+    assert_eq!(
+        bench.place().1,
+        SurfacePage::Apps,
+        "unpinning opens nothing"
+    );
+}
+
+#[gpui::test]
+fn a_project_whose_threads_are_not_known_starts_no_chat(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    let rename = |bench: &Bench, from: &str, to: &str| {
+        let conn = bench.rt.database().write_connection().unwrap();
+        conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .unwrap();
+    };
+    rename(&bench, "delegated_subthreads", "unreadable");
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+    assert!(bench.shows("surface-projects-threads"));
+    bench.click(format!("surface-row-{project_id}").leak());
+    assert_eq!(
+        bench.place(),
+        (WorkbenchWindowMode::Surface, SurfacePage::Threads)
+    );
+    rename(&bench, "unreadable", "delegated_subthreads");
+    bench.press(label("cmd-[", "alt-left"));
+    bench.wait_for_refresh();
+    assert!(!bench.shows("surface-projects-threads"));
+}
+
+#[gpui::test]
+fn a_project_shows_its_threads_after_an_old_search(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.open_threads();
+    bench.press("/");
+    bench.vcx.simulate_input("t 1");
+    bench.settle();
+    assert_eq!(bench.row_top("t-2"), None);
+    bench.click("surface-rail-projects");
+    bench.click(format!("surface-row-{project_id}").leak());
+    assert!(bench.row_top("t-2").is_some());
+}
+
+#[gpui::test]
+fn a_project_can_be_removed_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let repo = bench.base.join("other");
+    std::fs::create_dir_all(&repo).unwrap();
+    let other = bench.rt.create_project(&repo).unwrap().project.unwrap().id;
+    let here = bench.project_id.clone();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+
+    bench.click(format!("surface-more-{other}").leak());
+    bench.click("pa-rm");
+    assert!(bench.shows("proj-rm-ok"));
+    bench.right_click(format!("surface-row-{here}").leak());
+    bench.right_click(format!("surface-row-{other}").leak());
+    assert!(!bench.shows("proj-rm-ok"), "the menu starts over");
+
+    bench.tab_and_press_enter(3);
+    assert!(bench.shows("proj-rm-ok"));
+    bench.tab_and_press_enter(2);
+    assert_eq!(bench.page_row_top(&other), None);
+    assert!(bench.page_row_top(&here).is_some());
 }
