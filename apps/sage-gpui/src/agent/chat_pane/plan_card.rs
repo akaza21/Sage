@@ -3,8 +3,7 @@
 
 use gpui::{
     AnyElement, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -12,10 +11,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 
-use super::approval::extract_plan_markdown_body;
 use super::format::is_mcp_tool_label;
 use super::md_style::chat_text_view_style;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::SagePalette;
 
 pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> Icon {
     if category == ToolCategory::Mcp || is_mcp_tool_label(summary) {
@@ -74,84 +72,6 @@ pub(super) fn render_approval_header(
                     .text_size(px(10.5))
                     .text_color(palette.text_muted)
                     .child(format!("1 of {pending_count}")),
-            )
-        })
-        .into_any_element()
-}
-
-/// Renders either the scrollable Markdown plan preview (for `ExitPlanMode`) or the monospace
-/// command summary box (with a Deny-by-default warning when the command is hidden).
-pub(crate) fn render_approval_summary_body(
-    slot_tag: &str,
-    item_id: &str,
-    summary: &str,
-    is_plan: bool,
-    is_hidden_cmd: bool,
-    palette: &SagePalette,
-) -> AnyElement {
-    if is_plan {
-        let body = extract_plan_markdown_body(summary).to_owned();
-        return div()
-            .id(SharedString::from(format!(
-                "perm-plan-{slot_tag}-{item_id}"
-            )))
-            .debug_selector(|| "perm-plan-markdown-card".into())
-            .w_full()
-            .min_w_0()
-            .px(px(12.0))
-            .py(px(10.0))
-            .max_h(px(260.0))
-            .overflow_y_scroll()
-            .rounded(px(8.0))
-            .bg(palette.card)
-            .border_1()
-            .border_color(palette.hairline)
-            .text_size(px(12.5))
-            .line_height(px(19.0))
-            .text_color(palette.text_body)
-            .child(
-                TextView::markdown(
-                    SharedString::from(format!("perm-plan-md-{slot_tag}-{item_id}")),
-                    body,
-                )
-                .style(chat_text_view_style()),
-            )
-            .into_any_element();
-    }
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(6.0))
-        .child(
-            div()
-                .id(SharedString::from(format!("perm-sum-{slot_tag}-{item_id}")))
-                .w_full()
-                .min_w_0()
-                .px(px(10.0))
-                .py(px(8.0))
-                .max_h(px(140.0))
-                .overflow_y_scroll()
-                .rounded(px(8.0))
-                .bg(palette.card)
-                .border_1()
-                .border_color(if is_hidden_cmd {
-                    palette.warning.opacity(0.45)
-                } else {
-                    palette.hairline
-                })
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(palette.text_body)
-                .child(summary.to_owned()),
-        )
-        .when(is_hidden_cmd, |col| {
-            col.child(
-                div()
-                    .debug_selector(|| "perm-hidden-deny-warning".into())
-                    .text_size(px(11.5))
-                    .text_color(palette.warning)
-                    .child("Deny is selected by default because Sage could not safely display this command."),
             )
         })
         .into_any_element()

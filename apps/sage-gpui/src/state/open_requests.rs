@@ -10,7 +10,7 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_service::PermissionDecisionIntent;
-use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
+use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, OpenRequest};
 use sage_ui_model::RailAttention;
 
 pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
@@ -163,6 +163,7 @@ impl WorkbenchState {
         if !self.open_requests.answering.insert(request_id.clone()) {
             return None;
         }
+        self.open_requests.take_held(&request_id);
         cx.notify();
         let intent = target.intent(decision);
         let runtime = self.runtime.clone();
@@ -221,14 +222,7 @@ impl WorkbenchState {
                     chat_id,
                     cx,
                     |state, project, chat, page, cx| {
-                        if !state.chat_selections.contains_key(&chat)
-                            && let Some(selection) = page
-                                .and_then(|page| state.selection_from_page(&page, true))
-                                .filter(|selection| selection.harness_id.is_some())
-                        {
-                            state.insert_chat_selection(chat.clone(), selection);
-                        }
-                        if state.chat_selections.contains_key(&chat)
+                        if state.adopt_saved_selection(&chat, page.as_ref())
                             && state.queue_prompt(&chat, prompt.clone(), cx)
                         {
                             state.drain_background_queued_chat(&project, &chat, cx);
@@ -243,6 +237,43 @@ impl WorkbenchState {
         if !sent {
             self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
         }
+    }
+
+    fn adopt_saved_selection(&mut self, chat_id: &str, page: Option<&AcpChatPage>) -> bool {
+        if !self.chat_selections.contains_key(chat_id)
+            && let Some(selection) = page
+                .and_then(|page| self.selection_from_page(page, true))
+                .filter(|selection| selection.harness_id.is_some())
+        {
+            self.insert_chat_selection(chat_id.to_owned(), selection);
+        }
+        self.chat_selections.contains_key(chat_id)
+    }
+
+    pub fn reply_to_thread(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let send = |state: &mut Self, chat: String, ready: bool, cx: &mut Context<Self>| {
+            let target = Some(chat.clone());
+            if !ready
+                || state
+                    .dispatch_prompt_to_chat(target, text.clone(), false, cx)
+                    .is_err()
+            {
+                state.keep_unsent_text(chat, text, cx);
+            }
+        };
+        if self.chat_pages.contains_key(chat_id) {
+            return send(self, chat_id.to_owned(), true, cx);
+        }
+        self.with_unloaded_page(project_id, chat_id, cx, |state, _, chat, page, cx| {
+            let ready = state.adopt_saved_selection(&chat, page.as_ref());
+            send(state, chat, ready, cx);
+        });
     }
 
     pub(crate) fn keep_unsent_text(

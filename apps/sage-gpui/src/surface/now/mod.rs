@@ -2,6 +2,7 @@ mod away;
 mod deck;
 mod inbox_card;
 mod model;
+mod number_keys;
 mod sections;
 mod thread_rows;
 mod welcome;
@@ -9,9 +10,10 @@ mod welcome;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -76,10 +78,14 @@ pub(super) struct NowPage {
     order_settled: bool,
     cards: HashMap<String, Entity<InboxCard>>,
     leaving: Option<(Entity<InboxCard>, Task<()>)>,
+    scroll: ScrollHandle,
     deck_turns: usize,
     deck_backwards: bool,
     running_expanded: bool,
     away: Away,
+    focus: FocusHandle,
+    number_down: Option<usize>,
+    numbers_off: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -91,31 +97,8 @@ impl NowPage {
     ) -> Self {
         let composer =
             cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, window, cx));
-        let page = cx.weak_entity();
-        let number_keys = cx.intercept_keystrokes(move |event, window, cx| {
-            let key = &event.keystroke;
-            let number = key.key.parse::<usize>().ok();
-            let Some(number) = number.filter(|number| (1..=9).contains(number)) else {
-                return;
-            };
-            let writing = window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("Input"));
-            if writing || key.modifiers.modified() {
-                return;
-            }
-            if page
-                .update(cx, |page, cx| page.answer_by_number(number, cx))
-                .unwrap_or(false)
-            {
-                cx.stop_propagation();
-            }
-        });
-        let mut subscriptions = vec![
-            cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
-            number_keys,
-        ];
+        let mut subscriptions =
+            vec![cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx))];
         subscriptions.extend(Self::watch_absence(window, cx));
         let mut page = Self {
             away: Away::load(&state, cx),
@@ -129,12 +112,17 @@ impl NowPage {
             order_settled: false,
             cards: HashMap::new(),
             leaving: None,
+            scroll: ScrollHandle::new(),
             deck_turns: 0,
             deck_backwards: false,
             running_expanded: false,
+            focus: cx.focus_handle(),
+            number_down: None,
+            numbers_off: false,
             _subscriptions: subscriptions,
         };
         page.sync(window, cx);
+        cx.defer_in(window, Self::follow_idle_focus);
         page
     }
 
@@ -167,6 +155,9 @@ impl NowPage {
         self.rebuild(window, cx);
         if look_changed {
             cx.notify();
+        }
+        if uncovered {
+            cx.defer_in(window, Self::take_idle_focus);
         }
     }
 
@@ -211,21 +202,6 @@ impl NowPage {
 
     fn is_welcome(&self) -> bool {
         self.model.ready && !self.model.has_threads && self.model.error.is_none()
-    }
-
-    fn answer_by_number(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
-        if self.sig.as_ref().is_none_or(|sig| sig.covered) {
-            return false;
-        }
-        let Some(card) = self.front_card().cloned() else {
-            return false;
-        };
-        card.update(cx, |card, cx| {
-            card.answers_by_number() && {
-                card.choose(number - 1, cx);
-                true
-            }
-        })
     }
 
     fn render_title(&self, palette: &SagePalette) -> impl IntoElement + use<> {
@@ -323,7 +299,11 @@ impl Render for NowPage {
         let palette = snap.palette();
         let page = v_flex()
             .debug_selector(|| "surface-page-now".to_owned())
-            .size_full();
+            .size_full()
+            .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|page, _, _, cx| page.set_numbers(true, cx)))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up));
         if self.is_welcome() {
             return page.child(self.render_welcome(&palette, cx));
         }
@@ -337,6 +317,7 @@ impl Render for NowPage {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .child(
                     v_flex()
                         .w_full()

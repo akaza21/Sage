@@ -250,16 +250,21 @@ impl NowModel {
         }
     }
 
-    pub(super) fn finished_since(&self, left_at: i64) -> usize {
+    pub(super) fn finished_during(&self, gone: (i64, i64)) -> usize {
         let queued = self.inbox.iter().filter_map(|item| match item {
             InboxItem::Result(thread) => Some(thread),
             InboxItem::Request { .. } => None,
         });
         queued
             .chain(&self.results)
-            .filter(|thread| thread.at.is_some_and(|at| at > left_at))
+            .filter(|thread| thread.status != Status::NeedsInput)
+            .filter(|thread| thread.at.is_some_and(|at| is_during(at, gone)))
             .count()
     }
+}
+
+pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
+    left_at < at && at <= back_at
 }
 
 pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&ProjectListItem, &AgentRailChat)> {

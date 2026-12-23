@@ -41,10 +41,7 @@ pub use self::chat_pane::{
     project_child_transcript_chunks, selectable_md, should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
-pub(crate) use self::chat_pane::{
-    STARTER_PROMPTS, is_hidden_command_summary, is_plan_approval_card,
-    render_approval_summary_body, render_question_url_row,
-};
+pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
 pub(crate) use self::composer::ComposerView;
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
