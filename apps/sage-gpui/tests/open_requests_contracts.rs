@@ -403,14 +403,13 @@ fn ask_in_a_new_turn(turns: &mut Vec<TurnProjection>, command: &str) {
     turns.insert(0, next);
 }
 
-#[gpui::test]
-fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_composer_alone(
+fn open_chat_with_a_request(
     cx: &mut TestAppContext,
-) {
+) -> (Entity<WorkbenchState>, String, &mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (profile, repo) = (temp_dir("profile"), temp_dir("asked-again"));
-    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&project.id).unwrap();
     seed_request(&rt, &project.id, &chat, PERMISSION, 10);
@@ -430,6 +429,14 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
     let window = vcx.update(|w, _| w.window_handle());
     vcx.simulate_window_resize(window, gpui::size(px(1280.0), px(960.0)));
     settle(vcx);
+    (state, chat, vcx)
+}
+
+#[gpui::test]
+fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_composer_alone(
+    cx: &mut TestAppContext,
+) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx);
 
     let refusal = vcx
         .debug_bounds("perm-writein-idle")
@@ -466,8 +473,52 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
     assert!(vcx.debug_bounds("perm-opt-allow-selected").is_some());
     let draft = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
     assert_eq!(draft.as_deref(), Some("next step 2"));
+}
 
-    for dir in [profile, repo] {
-        let _ = std::fs::remove_dir_all(dir);
-    }
+#[gpui::test]
+fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let next_card = |vcx: &mut VisualTestContext, command: &str| {
+        change_turns(&state, &chat, vcx, |turns| {
+            close_request(turns);
+            ask_in_a_new_turn(turns, command);
+        });
+    };
+    let shown = |vcx: &mut VisualTestContext, selector: &'static str| {
+        settle(vcx);
+        assert!(vcx.debug_bounds(selector).is_some(), "{selector}");
+    };
+    let wait = Duration::from_millis(350);
+
+    vcx.executor().advance_clock(wait);
+    vcx.simulate_keystrokes("2");
+    shown(vcx, "perm-opt-deny-selected");
+    vcx.simulate_keystrokes("1");
+    shown(vcx, "perm-opt-allow-selected");
+
+    let model = vcx.debug_bounds("comp-model-primary").expect("composer");
+    let composer = gpui::point(model.origin.x, model.origin.y - px(24.0));
+    vcx.simulate_click(composer, Modifiers::none());
+    next_card(vcx, "npm publish");
+    vcx.simulate_input("2 more files, ");
+    vcx.simulate_keystrokes("enter");
+    shown(vcx, "perm-opt-allow-selected");
+    assert!(
+        state.read_with(vcx, |s, _| s.toasts.is_empty()),
+        "nothing was answered"
+    );
+    vcx.executor().advance_clock(wait);
+    vcx.simulate_input("Please run 1 test first");
+    shown(vcx, "perm-writein-selected");
+
+    state.update(vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    settle(vcx);
+    next_card(vcx, "npm test");
+    vcx.executor().advance_clock(wait);
+    vcx.simulate_input("2x");
+    shown(vcx, "perm-opt-allow-selected");
+    shown(vcx, "perm-writein-idle");
 }
