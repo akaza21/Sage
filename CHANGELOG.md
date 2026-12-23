@@ -14,6 +14,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Peek on the Threads page: `Space` opens a thread beside the list to answer its question, read its latest result and changed files, and reply without opening the chat.
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
 - Saved views on the Threads page: name the current filters and bring them back later.
+- "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
+- In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
 - Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.
 - Live real-time editorial built-in artifacts (`sage_create_artifact`, `sage_patch_artifact`, `sage_update_artifact`) across harnesses with Markdown, Mermaid diagram, and sandboxed HTML previews.

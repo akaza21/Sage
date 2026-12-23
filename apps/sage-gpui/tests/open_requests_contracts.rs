@@ -690,6 +690,69 @@ fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let ids = seed_turn(&rt, &project, &chat, "completed", 10);
+    let folder: String = rt
+        .database()
+        .connection()
+        .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
+        .unwrap();
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
+    );
+    let asked = r#"{"kind":"text","payload":{"role":"user","text":"Fix\nthe login"}}"#;
+    let answer = r#"{"kind":"text","payload":{"text":"Fixed"}}"#;
+    for (at, payload) in (11..).zip([asked, &edit, answer]) {
+        seed_item(&rt, &chat, &ids, "completed", payload, at);
+    }
+    now.state.update(now.cx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(chat.clone(), cx);
+    });
+    now.settle(0);
+    let file: &'static str = format!("fedit-open-primary-{}-0", ids[1]).leak();
+    assert!(now.shows(file), "one changed file is listed at once");
+
+    now.click("hdr-pin-request-primary");
+    now.settle(0);
+    assert!(now.shows("pinned-request-primary"));
+    let pinned = now.state.read_with(now.cx, |s, _| s.pinned_request(&chat));
+    assert_eq!(pinned.as_deref(), Some("Fix the login"));
+    now.click("unpin-request-primary");
+    now.settle(0);
+    assert!(!now.shows("pinned-request-primary"));
+
+    now.state
+        .update(now.cx, |s, cx| s.set_done(&chat, true, cx));
+    now.settle(0);
+    assert!(!now.shows("review-work-primary"));
+    now.click("reopen-work-primary");
+    now.settle(0);
+    assert!(!now.shows("reopen-work-primary"));
+    now.click("review-work-primary");
+    now.settle(0);
+    let mode = |s: &WorkbenchState, _: &gpui::App| s.window_mode;
+    assert_eq!(
+        now.state.read_with(now.cx, mode),
+        WorkbenchWindowMode::Editor
+    );
+
+    now.state.update(now.cx, |s, cx| {
+        s.set_done(&chat, true, cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    now.settle(0);
+    now.click("continue-work-primary");
+    now.settle(0);
+    assert!(now.shows("carried-summary"), "it goes on in Surface");
+}
+
+#[gpui::test]
 fn a_reply_to_a_finished_thread_keeps_its_access_mode(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (profile, repo) = (temp_dir("profile"), temp_dir("reply"));

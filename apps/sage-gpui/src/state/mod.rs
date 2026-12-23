@@ -25,6 +25,7 @@ mod new_thread;
 mod open_requests;
 mod overview_ops;
 mod pending_send;
+mod pinned_request;
 mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
@@ -70,10 +71,7 @@ pub use composer::{
     access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
-pub use draft_ops::{
-    eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
-    resolve_default_agent_harness, resolve_default_model_for_harness,
-};
+pub use draft_ops::*;
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
@@ -81,9 +79,7 @@ pub use layout::{
 pub use navigation::prompt_open_project_folder;
 pub use new_thread::*;
 pub use open_requests::*;
-pub use pending_send::{
-    MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
-};
+pub use pending_send::*;
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
@@ -230,6 +226,7 @@ pub struct WorkbenchState {
     pub(crate) fork_rewind_in_flight: HashSet<String>,
     pub open_requests: OpenRequests,
     new_thread: NewThreadDraft,
+    pinned_requests: HashMap<String, pinned_request::PinnedRequest>,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
     pub(crate) harness_refresh_toast_id: Option<u64>,
     pub(crate) quota_refresh_toast_id: Option<u64>,
@@ -403,6 +400,7 @@ impl WorkbenchState {
             fork_rewind_in_flight: HashSet::new(),
             open_requests: OpenRequests::default(),
             new_thread: NewThreadDraft::default(),
+            pinned_requests: HashMap::new(),
             harness_refresh_toast_id: None,
             quota_refresh_toast_id: None,
             root_focus_handle: None,

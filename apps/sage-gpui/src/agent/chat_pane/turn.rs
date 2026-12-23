@@ -16,10 +16,11 @@ use super::approval::is_plan_approval_card;
 use super::artifact_card::{is_hoisted_artifact_card_item, render_turn_artifact_cards};
 use super::display_prefs::{
     is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
-    render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
+    render_live_work_preview, resolve_disclosure, should_collapse_turn_work,
+    turn_work_summary_label,
 };
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
-use super::file_edits::{FileEditsProps, render_file_edits_card};
+use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{
     ViewedImagesProps, collect_attached_user_images, render_viewed_images_section,
@@ -344,7 +345,8 @@ pub(super) fn render_turn(
     let (file_changes, changes_truncated) = collect_turn_file_changes(turn.items.as_slice());
     if !file_changes.is_empty() {
         let diff_key = format!("{slot_tag}-diff-{}", turn.id.as_str());
-        let expanded = pane_ref.expanded_diffs.contains(&diff_key);
+        let few = file_changes.len() <= FILES_SHOWN_AT_FIRST;
+        let expanded = resolve_disclosure(&pane_ref.diff_overrides, &diff_key, few);
         col = col.child(render_file_edits_card(
             &FileEditsProps {
                 changes: &file_changes,

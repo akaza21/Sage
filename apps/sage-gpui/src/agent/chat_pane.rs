@@ -16,6 +16,7 @@ mod error_match;
 mod file_edits;
 mod find_cache;
 mod find_registry;
+mod finished_work;
 pub mod format;
 mod header;
 mod header_breadcrumb;
@@ -29,6 +30,7 @@ mod md_style;
 mod md_view;
 mod pane_ops;
 mod pending_turn;
+mod pinned_request;
 mod plan_card;
 mod question_card;
 mod resize_anchor;
@@ -154,7 +156,7 @@ pub(super) struct ChatPane {
     pub(super) thought_overrides: HashMap<String, bool>,
     pub(super) expanded_prompts: HashSet<String>,
     pub(super) shell_overrides: HashMap<String, bool>,
-    pub(super) expanded_diffs: HashSet<String>,
+    pub(super) diff_overrides: HashMap<String, bool>,
     pub(super) tool_group_overrides: HashMap<String, bool>,
     pub(super) expanded_turns: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
@@ -258,7 +260,7 @@ impl ChatPane {
             thought_overrides: HashMap::new(),
             expanded_prompts: HashSet::new(),
             shell_overrides: HashMap::new(),
-            expanded_diffs: HashSet::new(),
+            diff_overrides: HashMap::new(),
             tool_group_overrides: HashMap::new(),
             expanded_turns: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
@@ -299,14 +301,8 @@ impl Render for ChatPane {
             let cid = resolve_slot_chat_id(s, self.slot);
             let (split, pw) = compute_chat_pane_width(s, viewport_w);
             let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
-            (
-                cid,
-                s.projection_revision,
-                split,
-                pw,
-                s.chat_find_open && owns,
-                owns,
-            )
+            let find_open = s.chat_find_open && owns;
+            (cid, s.projection_revision, split, pw, find_open, owns)
         };
         sync_render_lifecycle(
             self,

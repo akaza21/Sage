@@ -13,6 +13,7 @@ use super::ChatPane;
 use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
+use super::pinned_request::render_pin_button;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, status_label};
@@ -53,6 +54,8 @@ pub(super) fn render_header(
         .and_then(|chat_id| s.listed_thread_status(s.thread_of_chat(chat_id)?));
     let computer =
         (is_split && !props.narrow).then(|| SharedString::from(s.local_device_name().to_owned()));
+    let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
+        .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
     let (swap_st, close_st, find_st) = (state.clone(), state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
     let breadcrumb = render_header_breadcrumb(
@@ -106,6 +109,7 @@ pub(super) fn render_header(
                 .text_color(palette.text_muted)
                 .child(computer)
         }))
+        .children(pin)
         .when(!is_split || is_focused, |d| {
             let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));
             let find_sel = find_id.clone();
