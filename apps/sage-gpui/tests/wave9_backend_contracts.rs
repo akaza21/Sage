@@ -456,9 +456,21 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         ),
     ] {
         assert_eq!(
-            rt2.resolve_delegated_access_mode(&project_id, &child_id, binding, req_mode),
+            rt2.resolve_delegated_access_mode(&project_id, &child_id, binding, req_mode)
+                .unwrap(),
             expected,
             "binding={binding}"
+        );
+    }
+    for refused in [SessionAccessMode::AcceptEdits, SessionAccessMode::Auto] {
+        assert!(
+            rt2.resolve_delegated_access_mode(
+                &project_id,
+                &child_id,
+                "codex-app-server",
+                Some(refused)
+            )
+            .is_err()
         );
     }
     rt2.set_chat_access_mode(
@@ -469,7 +481,8 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
     )
     .expect("set parent auto");
     assert_eq!(
-        rt2.resolve_delegated_access_mode(&project_id, &parent_id, "claude-code-sdk", None),
+        rt2.resolve_delegated_access_mode(&project_id, &parent_id, "claude-code-sdk", None)
+            .unwrap(),
         SessionAccessMode::Auto
     );
 

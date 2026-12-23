@@ -196,6 +196,19 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
 }
 
 #[test]
+fn accept_edits_and_auto_start_no_turn_until_asking_is_proven() {
+    use sage_acp_protocol::access_mode::SessionAccessMode::{AcceptEdits, Auto};
+    let mut candidate = adapter();
+    ready(&mut candidate);
+    let prompt = Prompt::new("prompt", "inspect").unwrap();
+    let client = RequiredText::new("client", "client-access-mode").unwrap();
+    for mode in [AcceptEdits, Auto] {
+        let turn = candidate.prompt_with_access_mode(2, &prompt, &client, mode);
+        assert!(turn.is_err() || sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN);
+    }
+}
+
+#[test]
 fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
     for mode in [
         sage_acp_protocol::access_mode::SessionAccessMode::Ask,

@@ -81,6 +81,14 @@ impl CodexAdapter {
         {
             return Err(AdapterError::TurnAlreadyActive);
         }
+        if !sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN
+            && matches!(
+                access_mode,
+                SessionAccessMode::AcceptEdits | SessionAccessMode::Auto
+            )
+        {
+            return Err(crate::request::RequestError::UnsupportedAccessMode.into());
+        }
         let thread = self
             .external_thread_id
             .clone()

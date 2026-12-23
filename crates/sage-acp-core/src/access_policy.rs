@@ -8,6 +8,11 @@ pub const CODEX_REFUSES_EDITS: &str = if CODEX_ASK_NATIVE_APPROVAL_PROVEN {
 };
 pub const CODEX_ASKS_FOR_EDITS: &str = "Codex asks before each edit and command here, because its own Windows sandbox is off. What you allow runs without a sandbox.";
 pub const CODEX_REVIEWS_EDITS: &str = "Codex reviews each edit and command here itself, because its own Windows sandbox is off. What it approves runs without a sandbox.";
+pub const CODEX_ASKING_MODES: [SessionAccessMode; 3] = [
+    SessionAccessMode::Ask,
+    SessionAccessMode::AcceptEdits,
+    SessionAccessMode::Auto,
+];
 pub const BRIDGE_PI_VERSION: &str = "1.5.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -240,7 +245,7 @@ pub fn admitted_modes(
     rows.iter()
         .filter(|(id, _, _)| {
             binding != "codex-app-server"
-                || !matches!(id, Ask | AcceptEdits | Auto)
+                || !CODEX_ASKING_MODES.contains(id)
                 || CODEX_ASK_NATIVE_APPROVAL_PROVEN
         })
         .enumerate()

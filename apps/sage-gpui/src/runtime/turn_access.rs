@@ -157,8 +157,15 @@ pub(super) fn resolve_delegated_turn_access_mode(
     chat_id: &str,
     binding_id: &str,
     requested: Option<SessionAccessMode>,
-) -> SessionAccessMode {
+) -> AppResult<SessionAccessMode> {
     let base = match requested {
+        Some(SessionAccessMode::AcceptEdits | SessionAccessMode::Auto)
+            if binding_id == "codex-app-server" =>
+        {
+            return Err(sage_core::error::AppError::InvalidRequest(
+                "A Codex child agent can't use this access mode.".into(),
+            ));
+        }
         Some(mode) => mode,
         None => live_access(
             &rt.inner,
@@ -170,7 +177,7 @@ pub(super) fn resolve_delegated_turn_access_mode(
     };
     let native_modes = sage_acp_core::native_access_modes(binding_id);
     if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
-        return base;
+        return Ok(base);
     }
     let candidates: &[SessionAccessMode] = match base {
         SessionAccessMode::ReadOnly => &[SessionAccessMode::Plan, SessionAccessMode::Ask],
@@ -181,11 +188,11 @@ pub(super) fn resolve_delegated_turn_access_mode(
         SessionAccessMode::Auto => &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask],
         _ => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
     };
-    candidates
+    Ok(candidates
         .iter()
         .copied()
         .find(|cand| native_modes.iter().any(|m| m.id == *cand))
-        .unwrap_or(SessionAccessMode::Ask)
+        .unwrap_or(SessionAccessMode::Ask))
 }
 
 impl BackendRuntime {
@@ -196,7 +203,7 @@ impl BackendRuntime {
         chat_id: &str,
         binding_id: &str,
         requested: Option<SessionAccessMode>,
-    ) -> SessionAccessMode {
+    ) -> AppResult<SessionAccessMode> {
         resolve_delegated_turn_access_mode(self, project_id, chat_id, binding_id, requested)
     }
     /// Atomically assigns the next click-order sequence number and updates the in-memory live
