@@ -32,10 +32,12 @@ impl SettingsView {
                 )
             })
             .unwrap_or_default();
-        self.harness_bin_input
-            .update(cx, |inp, cx| inp.set_value(bin, window, cx));
-        self.harness_cfg_input
-            .update(cx, |inp, cx| inp.set_value(cfg, window, cx));
+        if self.harness_draft_for.take().as_ref() != Some(&harness_id) {
+            self.harness_bin_input
+                .update(cx, |inp, cx| inp.set_value(bin, window, cx));
+            self.harness_cfg_input
+                .update(cx, |inp, cx| inp.set_value(cfg, window, cx));
+        }
         self.expanded_harness_id = Some(harness_id);
         self.clear_harness_verify_state();
         cx.notify();
@@ -128,7 +130,7 @@ impl SettingsView {
         self.verify_task = Some(task);
     }
 
-    fn clear_harness_verify_state(&mut self) {
+    pub(super) fn clear_harness_verify_state(&mut self) {
         self.verify_seq = self.verify_seq.wrapping_add(1);
         self.harness_verifying = false;
         self.harness_verify_result = None;
@@ -260,8 +262,12 @@ impl SettingsView {
     }
 
     pub(super) fn open_new_custom_acp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editing_custom_acp_id = None;
         self.custom_acp_form_open = true;
+        let draft_kept = std::mem::take(&mut self.custom_acp_draft_kept);
+        if self.editing_custom_acp_id.take().is_none() && draft_kept {
+            cx.notify();
+            return;
+        }
         self.custom_acp_name_input
             .update(cx, |i, cx| i.set_value("", window, cx));
         self.custom_acp_exe_input
@@ -279,8 +285,12 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editing_custom_acp_id = Some(agent.id);
         self.custom_acp_form_open = true;
+        let draft_kept = std::mem::take(&mut self.custom_acp_draft_kept);
+        if self.editing_custom_acp_id.replace(agent.id.clone()) == Some(agent.id) && draft_kept {
+            cx.notify();
+            return;
+        }
         self.custom_acp_name_input
             .update(cx, |i, cx| i.set_value(agent.name, window, cx));
         self.custom_acp_exe_input

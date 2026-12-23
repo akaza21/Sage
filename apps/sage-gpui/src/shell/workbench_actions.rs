@@ -1,6 +1,6 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -55,9 +55,35 @@ pub(super) struct FocusTransition {
     pub lightbox_open: bool,
     pub mode: WorkbenchWindowMode,
     pub composer_focus_seq: u64,
+    pub settings_open: bool,
 }
 
 impl WorkbenchView {
+    /// Exposes the root workbench focus handle (used by contract tests).
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    /// Exposes the terminal dock focus handle (used by contract tests).
+    pub fn terminal_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.terminal_dock.read(cx).focus_handle()
+    }
+
+    pub fn composer_snapshot(
+        &self,
+        secondary: bool,
+        cx: &App,
+    ) -> (FocusHandle, String, bool, bool) {
+        self.agent_view.read(cx).composer_snapshot(secondary, cx)
+    }
+
+    pub fn primary_composer_textarea(
+        &self,
+        cx: &App,
+    ) -> Entity<gpui_component::input::TextareaState> {
+        self.agent_view.read(cx).primary_composer_textarea(cx)
+    }
+
     pub(super) fn on_dismiss(
         &mut self,
         _: &DismissOverlay,
@@ -66,6 +92,21 @@ impl WorkbenchView {
     ) {
         if crate::popover::PopoverDismissRegistry::dismiss_all(cx) {
             self.restore_focus_after_popover(window, cx);
+            return;
+        }
+        let snap = self.state.read(cx);
+        let covered = snap.overlay.is_some() || snap.lightbox.is_some();
+        let in_settings = snap.settings_page_open();
+        if !covered && self.notch.update(cx, |notch, cx| notch.dismiss(window, cx)) {
+            return;
+        }
+        if !covered
+            && in_settings
+            && self
+                .surface_view
+                .update(cx, |surface, cx| surface.close_open_settings_part(cx))
+        {
+            window.focus(&self.focus_handle, cx);
             return;
         }
         let closed = self.state.update(cx, |s, cx| {
@@ -81,6 +122,14 @@ impl WorkbenchView {
                 return true;
             }
             if s.window_mode == WorkbenchWindowMode::Agent && s.pop_subagent_transcript(cx) {
+                return true;
+            }
+            if s.settings_page_open() {
+                if s.can_navigate_back() {
+                    s.navigate_back(cx);
+                } else {
+                    s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                }
                 return true;
             }
             if s.chat_find_open {
@@ -120,10 +169,7 @@ impl WorkbenchView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |s, cx| {
-            s.sidebar_collapsed = !s.sidebar_collapsed;
-            cx.notify();
-        });
+        self.state.update(cx, |s, cx| s.toggle_sidebar(cx));
     }
 
     pub(super) fn on_toggle_overview(
@@ -158,7 +204,9 @@ impl WorkbenchView {
         self.state.update(cx, |s, cx| {
             let next = match s.window_mode {
                 WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Editor => WorkbenchWindowMode::Agent,
+                WorkbenchWindowMode::Surface | WorkbenchWindowMode::Editor => {
+                    WorkbenchWindowMode::Agent
+                }
             };
             s.set_window_mode(next, cx);
         });
@@ -236,6 +284,12 @@ impl WorkbenchView {
         }
     }
 
+    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
     fn defer_fallback_focus(
         &self,
         allow_composer_when_terminal_open: bool,
@@ -258,6 +312,7 @@ impl WorkbenchView {
                         && s.overlay.is_none()
                         && s.lightbox.is_none()
                         && !s.chat_find_open
+                        && !(s.right_pane_open && s.right_pane_expanded)
                         && !subagent_active
                         && (allow_composer_when_terminal_open || !focus_tracks_terminal_open(s))
                 };
@@ -269,6 +324,19 @@ impl WorkbenchView {
                 }
             }
         });
+    }
+
+    fn restore_focus_before_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self
+            .focus_before_terminal
+            .take()
+            .filter(|handle| *handle != self.focus_handle && handle.is_rendered(window));
+        if let Some(handle) = before {
+            window.focus(&handle, cx);
+        } else {
+            window.blur(cx);
+            self.restore_focus_after_popover(window, cx);
+        }
     }
 
     pub(super) fn sync_focus_transitions(
@@ -284,6 +352,7 @@ impl WorkbenchView {
             lightbox_open,
             mode,
             composer_focus_seq,
+            settings_open,
         } = tr;
         let mode_changed = self.last_mode != mode;
         let terminal_closed = self.was_terminal_open && !terminal_open;
@@ -291,43 +360,46 @@ impl WorkbenchView {
         let lightbox_opened = !self.was_lightbox_open && lightbox_open;
         let overlay_opened = self.last_overlay.is_none() && overlay.is_some();
         let overlay_closed = self.last_overlay.is_some() && overlay.is_none();
-        let overlay_swapped =
-            self.last_overlay.is_some() && overlay.is_some() && self.last_overlay != overlay;
-        let non_input_overlay = matches!(
-            overlay,
-            Some(ActiveOverlay::SettingsModal | ActiveOverlay::ConfirmQuit)
-        );
+        let settings_toggled = self.was_settings_open != settings_open;
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
         }
+        if !self.was_terminal_open && terminal_open {
+            self.focus_before_terminal = if self.last_overlay.is_some() {
+                self.saved_focus.clone()
+            } else {
+                window.focused(cx)
+            };
+        }
         if overlay_opened {
+            self.notch
+                .update(cx, |notch, cx| notch.give_focus_back(window, cx));
             self.saved_focus = window.focused(cx);
         }
         if find_closed && overlay.is_some() {
             self.saved_focus = None;
         }
-        if mode_changed {
-            self.saved_focus = None;
-            if overlay.is_none() || non_input_overlay {
-                window.focus(&self.focus_handle, cx);
+        if mode_changed || settings_toggled {
+            let before = self.saved_focus.take();
+            let restored = if settings_open {
+                self.focus_before_settings = before
+                    .or_else(|| window.focused(cx))
+                    .map(|handle| (self.last_mode, handle));
+                None
+            } else {
+                self.focus_before_settings
+                    .take()
+                    .and_then(|(level, handle)| (level == mode).then_some(handle))
+            };
+            if overlay.is_none() {
+                self.focus_saved_or_root(restored, terminal_open, window, cx);
             }
         } else if overlay_closed {
             let saved = self.saved_focus.take();
-            let saved_is_closed_terminal = !terminal_open
-                && saved
-                    .as_ref()
-                    .is_some_and(|h| self.terminal_dock.read(cx).is_focus_handle(h));
-            let target = if saved_is_closed_terminal {
-                self.focus_handle.clone()
-            } else {
-                saved.unwrap_or_else(|| self.focus_handle.clone())
-            };
-            window.focus(&target, cx);
-        } else if (overlay_opened || overlay_swapped) && non_input_overlay {
-            window.focus(&self.focus_handle, cx);
+            self.focus_saved_or_root(saved, terminal_open, window, cx);
         } else if terminal_closed {
             if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
-                window.focus(&self.focus_handle, cx);
+                self.restore_focus_before_terminal(window, cx);
             }
         } else if find_closed && overlay.is_none() {
             window.focus(&self.focus_handle, cx);
@@ -343,5 +415,21 @@ impl WorkbenchView {
         self.was_lightbox_open = lightbox_open;
         self.last_overlay = overlay;
         self.last_mode = mode;
+        self.was_settings_open = settings_open;
+    }
+
+    fn focus_saved_or_root(
+        &mut self,
+        saved: Option<FocusHandle>,
+        terminal_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = saved.unwrap_or_else(|| self.focus_handle.clone());
+        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target) {
+            self.restore_focus_before_terminal(window, cx);
+        } else {
+            window.focus(&target, cx);
+        }
     }
 }

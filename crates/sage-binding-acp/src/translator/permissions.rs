@@ -9,7 +9,8 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::decode::{
-    category_label, object, object_value, offered_option_kinds, rpc_id, string, transition_tool,
+    always_allow_warning, category_label, lifecycle_for_tool, object, object_value,
+    offered_option_kinds, rpc_id, string, transition_tool,
 };
 use super::permission_text::{card_summary, permission_command};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
@@ -144,7 +145,7 @@ impl StandardAcpTranslator {
                 offered_option_kinds,
                 always_allow_scopes: Default::default(),
                 accepts_deny_reason: false,
-                reason: None,
+                reason: always_allow_warning(self.profile, params),
                 is_plan_approval: false,
             },
         });
@@ -272,7 +273,7 @@ impl StandardAcpTranslator {
     fn settled_card_payload(
         &self,
         tool_call_id: &str,
-        outcome: &'static str,
+        outcome: Option<&'static str>,
     ) -> Result<NormalizedPayload, TranslationError> {
         let category = self
             .tool_categories
@@ -285,7 +286,9 @@ impl StandardAcpTranslator {
             category,
             label: self.permission_card_label(tool_call_id, category)?,
             input_summary: self.tool_inputs.get(tool_call_id).cloned(),
-            output_summary: Some(SafeText::new("toolOutput", outcome)?),
+            output_summary: outcome
+                .map(|outcome| SafeText::new("toolOutput", outcome))
+                .transpose()?,
             locations,
             command_activity: Default::default(),
         })
@@ -332,33 +335,44 @@ impl StandardAcpTranslator {
         if self.resolved_permissions.contains_key(request_id) {
             return Ok(AdapterEvent::IgnoredDuplicate);
         }
-        self.settle_permission_committed(
-            request_id,
-            tool_id,
-            ToolState::Declined,
-            "Permission declined",
-        )
+        self.record_resolved_permission(request_id, &tool_id);
+        self.move_permitted_tool(tool_id, ToolState::Declined, Some("Permission declined"))
     }
 
     pub(crate) fn permission_allow_settled(&mut self, request_id: &str) {
         if let Some(tool_id) = self.permissions.remove(request_id) {
             self.record_resolved_permission(request_id, &tool_id);
+            self.allowed_tools.push(tool_id);
         }
     }
 
-    fn settle_permission_committed(
+    pub(crate) fn start_allowed_tools(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
+        let mut allowed = std::mem::take(&mut self.allowed_tools);
+        allowed.retain(|tool_id| {
+            self.tools
+                .get(tool_id)
+                .copied()
+                .or_else(|| self.structural.collaborations.state(tool_id))
+                == Some(ToolState::WaitingForApproval)
+                && !self.permissions.values().any(|asked| asked == tool_id)
+        });
+        allowed
+            .into_iter()
+            .map(|tool_id| self.move_permitted_tool(tool_id, ToolState::InProgress, None))
+            .collect()
+    }
+
+    fn move_permitted_tool(
         &mut self,
-        request_id: &str,
         tool_id: String,
         target: ToolState,
-        outcome: &'static str,
+        outcome: Option<&'static str>,
     ) -> Result<AdapterEvent, TranslationError> {
         if let Some(event) = self
             .structural
             .collaborations
             .settle_permission(&tool_id, target)?
         {
-            self.record_resolved_permission(request_id, &tool_id);
             return Ok(event);
         }
         let current = self
@@ -371,7 +385,6 @@ impl StandardAcpTranslator {
             transition_tool(current, target)?;
             self.update_tool_state(&tool_id, target);
         }
-        self.record_resolved_permission(request_id, &tool_id);
         self.park_settled_diffs(&tool_id, target)?;
         self.sync_tool_pin(&tool_id);
         if settled {
@@ -380,7 +393,7 @@ impl StandardAcpTranslator {
         let payload = self.settled_card_payload(&tool_id, outcome)?;
         Ok(AdapterEvent::Item {
             external_key: RequiredText::new("externalItemId", tool_id)?,
-            lifecycle: ItemLifecycle::Completed,
+            lifecycle: lifecycle_for_tool(target),
             tool_state: Some(target),
             payload,
         })

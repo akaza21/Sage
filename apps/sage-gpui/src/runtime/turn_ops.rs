@@ -151,6 +151,23 @@ pub fn build_command_prompt(
 }
 
 impl BackendRuntime {
+    pub(super) fn open_turn(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Option<(String, String, String)> {
+        let page = self.load_chat_page(project_id, chat_id).ok()?;
+        let mut turns = page.turns.as_slice().iter();
+        let turn = turns.find(|t| !t.state.is_terminal())?;
+        let mut sessions = page.sessions.as_slice().iter();
+        let session = sessions.find(|s| s.id == turn.session_id)?;
+        Some((
+            session.id.as_str().to_owned(),
+            turn.id.as_str().to_owned(),
+            session.binding_id.as_str().to_owned(),
+        ))
+    }
+
     pub fn cancel_turn(
         &self,
         project_id: &str,
@@ -159,6 +176,7 @@ impl BackendRuntime {
         turn_id: &str,
         binding_id: &str,
     ) -> AppResult<()> {
+        let _held = self.hold_sends(chat_id);
         let project_id = SageProjectId::parse(project_id).map_err(bad_req)?;
         let chat_id = SageChatId::parse(chat_id).map_err(bad_req)?;
         let session_id = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
@@ -205,6 +223,7 @@ impl BackendRuntime {
     ) {
         let rt = self.clone();
         let emit_rt = self.clone();
+        let held = self.hold_sends(&chat_id);
         self.inner.tokio.spawn(async move {
             let pid = project_id.clone();
             let cid = chat_id.clone();
@@ -212,6 +231,7 @@ impl BackendRuntime {
                 rt.cancel_turn(&pid, &cid, &session_id, &turn_id, &binding_id)
             })
             .await;
+            drop(held);
             // F7: stopping the parent stops its non-settled delegated descendants.
             let _ = emit_rt
                 .inner

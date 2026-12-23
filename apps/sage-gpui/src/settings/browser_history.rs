@@ -299,7 +299,6 @@ impl SettingsView {
     }
 
     pub(super) fn open_history_url_in_browser(&mut self, url: String, cx: &mut Context<Self>) {
-        self.close_settings_view(cx);
         self.state.update(cx, |s, cx| {
             s.set_window_mode(WorkbenchWindowMode::Agent, cx);
             s.open_or_focus_browser_url(url, cx);
@@ -344,7 +343,9 @@ impl SettingsView {
                             parts.push(format!("{} history entries", report.history_removed));
                         }
                         if report.cookies_cleared {
-                            parts.push("cookies & site data".to_owned());
+                            parts.push(
+                                "all cookies, stored data of the sites in your history".to_owned(),
+                            );
                         }
                         if report.cache_cleared {
                             parts.push("cache".to_owned());

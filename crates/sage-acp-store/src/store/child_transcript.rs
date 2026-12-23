@@ -359,7 +359,10 @@ pub fn load_earlier_snapshot(
             if encoded.len() > MAX_SNAPSHOT_BYTES {
                 return Err(ChildTranscriptStoreError::Corrupt);
             }
-            serde_json::from_str(&encoded).map_err(|_| ChildTranscriptStoreError::Corrupt)
+            let mut snapshot =
+                serde_json::from_str(&encoded).map_err(|_| ChildTranscriptStoreError::Corrupt)?;
+            settled::end_with_its_runtime(&mut snapshot);
+            Ok(snapshot)
         })
         .transpose()
 }
@@ -377,5 +380,5 @@ pub fn project_child_item_content(
         }
         (_, other) => other,
     };
-    super::projection_decode::content(payload, item.lifecycle, None, None, None)
+    super::projection_decode::content(payload, None, None, None)
 }

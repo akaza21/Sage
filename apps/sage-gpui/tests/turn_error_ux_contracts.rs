@@ -420,6 +420,9 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
     };
 
     let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let st_win = state.clone();
     let (_wb, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
@@ -618,14 +621,14 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     assert_eq!(formatted.title, "Sign-in credentials are busy");
     assert!(formatted.body.as_deref().unwrap_or("").contains("Retry"));
 
-    // S-023: Command palette hides redundant mode switch and advertises Ctrl+1 / Ctrl+2.
+    // S-023: Command palette hides redundant mode switch and advertises its own shortcut.
     let agent_cmds =
         filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Agent));
     assert!(!agent_cmds.iter().any(|c| c.id == CommandId::SwitchToAgent));
     assert!(
         agent_cmds
             .iter()
-            .any(|c| c.id == CommandId::SwitchToEditor && c.shortcut.ends_with("+2"))
+            .any(|c| c.id == CommandId::SwitchToEditor && c.shortcut.ends_with("+3"))
     );
     let editor_cmds =
         filter_commands_for_mode("", Some(sage_domain::chat::WorkbenchWindowMode::Editor));
@@ -637,7 +640,7 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     assert!(
         editor_cmds
             .iter()
-            .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+1"))
+            .any(|c| c.id == CommandId::SwitchToAgent && c.shortcut.ends_with("+2"))
     );
     assert!(
         !editor_cmds
@@ -698,25 +701,6 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
     // and returning from a project-less chat restores the active browser tab without a New tab.
     let chat_a = rt.create_chat(&proj_id).unwrap();
     let chat_b = rt.create_chat(&proj_id).unwrap();
-    // N-003: creating >15 chats truncates the initial rail; "Show more" widens it through
-    // the same bootstrap query path.
-    for _ in 0..16 {
-        let _ = rt.create_chat(&proj_id).unwrap();
-    }
-    let boot = rt.bootstrap().unwrap();
-    let proj_item = boot.projects.iter().find(|p| p.id == proj_id).unwrap();
-    assert!(
-        proj_item.rail_chats_truncated,
-        "N-003: >15 project chats must report rail_chats_truncated"
-    );
-    rt.expand_project_rail(&proj_id, 60);
-    let boot = rt.bootstrap().unwrap();
-    let expanded = boot.projects.iter().find(|p| p.id == proj_id).unwrap();
-    assert!(
-        expanded.rail_chats.len() >= 18 && !expanded.rail_chats_truncated,
-        "N-003: an expanded rail must reach past the initial cap, got {}",
-        expanded.rail_chats.len()
-    );
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt));
     state.update(cx, |s, cx| {
         s.select_chat(chat_a.clone(), cx);

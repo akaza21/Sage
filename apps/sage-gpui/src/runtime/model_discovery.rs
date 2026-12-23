@@ -9,8 +9,8 @@ use sage_acp_protocol::session_config::{
     SessionConfigOverlay,
 };
 use sage_acp_service::{
-    AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, GetCodexDiscoveryRequest,
-    ProjectRoots,
+    AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, CodexRunError,
+    GetCodexDiscoveryRequest, ProjectRoots,
 };
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
@@ -35,6 +35,8 @@ impl ProjectRoots for DirectProjectRoots {
         database.project_root_authority_for(&self.project_id, self.generation, root_id)
     }
 }
+
+pub type SaveFirst = Box<dyn FnOnce() + Send>;
 
 pub struct SendPromptRequest {
     pub project_id: String,
@@ -231,60 +233,70 @@ pub(super) async fn resolve_launch_model_for_session(
     {
         return Ok((requested, false));
     }
-    let deadline = CodexDiscoveryWindow::new()
-        .map_err(|e| AppError::InvalidRequest(format!("model discovery window failed: {e:?}")))?;
-    let owned_root = admitted
-        .project_root(database, roots)
-        .map_err(|e| AppError::InvalidRequest(format!("codex project root unavailable: {e:?}")))?;
-    let BindingProjectRoot::Codex(codex_root) = owned_root else {
-        return Ok((requested, false));
-    };
+    let deadline = CodexDiscoveryWindow::new().map_err(model_discovery_failed)?;
     let request = GetCodexDiscoveryRequest {
-        refresh: false,
+        refresh: true,
         project_id: project_id.clone(),
         project_generation,
         binding_id: binding_id.clone(),
     };
     let manager = acp.codex_discovery_manager();
-    let prepared = manager
-        .prepare(request, codex_root, deadline)
-        .map_err(|e| AppError::InvalidRequest(format!("model discovery prepare failed: {e:?}")))?;
-    let on_timeout = manager.cancellation(&prepared);
-    let task = tokio::task::spawn_blocking(move || manager.discover(prepared));
-    match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline.cleanup_end()), task)
-        .await
-    {
-        Ok(Ok(Ok(_))) => {}
-        Ok(Ok(Err(e))) => {
-            return Err(AppError::InvalidRequest(format!(
-                "model discovery failed: {e:?}"
-            )));
-        }
-        Ok(Err(_)) => {
-            return Err(AppError::InvalidRequest(
-                "model discovery worker panicked".into(),
-            ));
-        }
-        Err(_) => {
-            on_timeout();
-            return Err(AppError::InvalidRequest("model discovery timed out".into()));
+    loop {
+        let owned_root = admitted.project_root(database, roots).map_err(|e| {
+            AppError::InvalidRequest(format!("codex project root unavailable: {e:?}"))
+        })?;
+        let BindingProjectRoot::Codex(codex_root) = owned_root else {
+            return Ok((requested, false));
+        };
+        let prepared = match manager.prepare(request.clone(), codex_root, deadline) {
+            Err(CodexRunError::Busy) => {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                continue;
+            }
+            Err(CodexRunError::Timeout) => {
+                return Err(AppError::InvalidRequest(
+                    "Codex is still busy starting another chat. Try again in a moment.".into(),
+                ));
+            }
+            prepared => prepared.map_err(model_discovery_failed)?,
+        };
+        let joined = prepared.joins_another();
+        let _cancelled_with_the_message = manager.cancel_on_drop(&prepared);
+        let discovering = std::sync::Arc::clone(&manager);
+        let task = tokio::task::spawn_blocking(move || discovering.discover(prepared));
+        let cleanup_end = tokio::time::Instant::from_std(deadline.cleanup_end());
+        match tokio::time::timeout_at(cleanup_end, task).await {
+            Ok(Ok(Ok(_))) => break,
+            Ok(Ok(Err(error))) if joined => {
+                tracing::debug!(
+                    ?error,
+                    "the Codex start this message waited for ended early"
+                );
+            }
+            Ok(Ok(Err(error))) => return Err(model_discovery_failed(error)),
+            Ok(Err(error)) => return Err(model_discovery_failed(error)),
+            Err(error) => return Err(model_discovery_failed(error)),
         }
     }
-    let resolved = if acp
+    let offered = acp
         .launch_model(admitted, project_root, requested.as_ref())
-        .is_some()
-    {
-        requested
-    } else {
-        None
-    };
-    Ok((resolved, true))
+        .is_some();
+    Ok((requested.filter(|_| offered), true))
+}
+
+fn model_discovery_failed(error: impl std::fmt::Debug) -> AppError {
+    tracing::warn!(raw_error = ?error, "Codex model discovery failed");
+    AppError::InvalidRequest(
+        "Codex stopped or did not answer while starting. Try again, or check Settings -> Harnesses."
+            .into(),
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EffortSelection {
     Current,
     PendingUnreported,
+    NoLevels,
     NotOffered,
     Change(ConfigMutation),
 }
@@ -313,7 +325,7 @@ pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> Eff
             return EffortSelection::PendingUnreported;
         }
         return if explicit.is_some() {
-            EffortSelection::NotOffered
+            EffortSelection::NoLevels
         } else {
             EffortSelection::Current
         };
@@ -353,11 +365,12 @@ pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> Eff
 }
 
 /// Applies the requested thinking effort (or resets to default when `None`) on an active session.
+/// Returns whether it applies: a session that reports no effort levels keeps its own default.
 pub(super) async fn apply_session_effort(
     inner: &super::RuntimeInner,
     owner: &RuntimeOwner,
     effort: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
     let mut overlay = None;
     for _ in 0..80 {
@@ -371,22 +384,12 @@ pub(super) async fn apply_session_effort(
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     let Some(overlay) = overlay else {
-        return if explicit.is_some() {
-            Err(AppError::InvalidRequest(
-                "Timed out waiting for harness thinking effort options.".into(),
-            ))
-        } else {
-            Ok(())
-        };
+        return Ok(explicit.is_none());
     };
     let label = explicit.unwrap_or("default");
     let mutation = match select_effort_option(&overlay.config, explicit) {
-        EffortSelection::Current => return Ok(()),
-        EffortSelection::PendingUnreported => {
-            return Err(AppError::InvalidRequest(
-                "Timed out waiting for harness thinking effort options.".into(),
-            ));
-        }
+        EffortSelection::Current => return Ok(true),
+        EffortSelection::PendingUnreported | EffortSelection::NoLevels => return Ok(false),
         EffortSelection::NotOffered => {
             return Err(AppError::InvalidRequest(format!(
                 "This session does not offer thinking effort '{label}'."
@@ -407,7 +410,7 @@ pub(super) async fn apply_session_effort(
             !o.removed && select_effort_option(&o.config, explicit) == EffortSelection::Current
         });
         if ready {
-            return Ok(());
+            return Ok(true);
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }

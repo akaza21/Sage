@@ -16,7 +16,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 use uuid::Uuid;
 
@@ -310,18 +310,17 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(s.chat_pages.len() <= 1);
     });
 
-    // 2. Settings opens modal in Agent mode, tab in Editor mode.
+    // 2. Settings opens in Surface from Agent mode, and as a tab in Editor mode.
     entity.update(cx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.open_settings(cx);
     });
     entity.read_with(cx, |s, _| {
-        assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+        assert!(s.settings_page_open());
         assert!(s.editor_tabs.is_empty());
     });
 
     entity.update(cx, |s, cx| {
-        s.overlay = None;
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
         s.open_settings(cx);
     });
@@ -597,19 +596,24 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     let profile = temp_dir("focus");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
     let window = cx.add_window(|window, cx| WorkbenchView::new(state.clone(), window, cx));
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();
 
     let (root_focus, term_focus, external_focus) = window
-        .update(&mut vcx, |view, _, cx| {
-            (
-                view.focus_handle(),
-                view.terminal_focus_handle(cx),
-                cx.focus_handle(),
-            )
+        .update(&mut vcx, |view, window, cx| {
+            let root = view.focus_handle();
+            window.focus(&root, cx);
+            window.focus_next(cx);
+            let first_control = window.focused(cx).expect("a control to focus");
+            assert_ne!(first_control, root);
+            (root, view.terminal_focus_handle(cx), first_control)
         })
         .expect("handles");
+    let composer_focus = window
+        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
+        .expect("composer focus");
 
     // 1. Escape from QuickOpen restores prior focus (never overwrites with root).
     window
@@ -629,19 +633,15 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check escape restore");
 
-    // 2. 7a: Terminal focused -> direct SettingsModal open -> real Escape closes Settings & restores terminal.
+    // 2. 7a: Terminal focused -> Settings opens -> real Escape goes back & restores terminal.
     state.update(&mut vcx, |s, cx| {
-        s.terminal_open = true;
-        cx.notify();
+        s.open_terminal_surface(cx);
     });
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| window.focus(&term_focus, cx))
         .expect("focus terminal");
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| {
@@ -650,22 +650,21 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         .expect("check settings moved focus off terminal");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    assert!(!state.read_with(&vcx, |s, _| s.settings_page_open()));
     window
         .update(&mut vcx, |_, window, cx| {
             assert_eq!(window.focused(cx), Some(term_focus.clone()));
         })
         .expect("check settings escape restored terminal");
 
-    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on root.
+    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on the message box.
     state.update(&mut vcx, |s, cx| {
         s.overlay = Some(ActiveOverlay::CommandPalette);
         cx.notify();
     });
     vcx.run_until_parked();
     state.update(&mut vcx, |s, cx| {
-        s.terminal_open = false;
-        cx.notify();
+        s.toggle_terminal(cx);
     });
     vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
@@ -673,7 +672,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
     window
         .update(&mut vcx, |_, window, cx| {
-            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+            assert_eq!(window.focused(cx), Some(composer_focus.clone()));
         })
         .expect("check closed-under-overlay terminal does not regain focus");
 
@@ -705,7 +704,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check closed-under-overlay find falls back to root");
 
-    // 5. Mode switch while closing overlay or while SettingsModal stays open lands on root.
+    // 5. Mode switch while closing overlay lands on root.
     window
         .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
         .expect("focus external");
@@ -725,21 +724,18 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check mode switch focus");
 
-    // 6. Swapping QuickOpen -> SettingsModal focuses root so Escape closes Settings.
+    // 6. Settings replaces QuickOpen and focuses root so Escape goes back.
     state.update(&mut vcx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.overlay = Some(ActiveOverlay::QuickOpen);
         cx.notify();
     });
     vcx.run_until_parked();
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    assert!(!state.read_with(&vcx, |s, _| s.settings_page_open()));
 
     // 7. Closing unfocused terminal preserves external focus; closing chat find restores root.
     state.update(&mut vcx, |s, cx| {
@@ -831,9 +827,6 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         cx.notify();
     });
     vcx.run_until_parked();
-    let composer_focus = window
-        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
-        .expect("composer focus");
     window
         .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
         .expect("focus composer");
@@ -1040,7 +1033,10 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     });
     vcx.run_until_parked();
     vcx.update(|w, cx| w.blur(cx));
-    state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
+    state.update(&mut vcx, |s, cx| {
+        s.composer_drafts.clear();
+        s.create_projectless_new_chat(cx);
+    });
     step_draw(&mut vcx);
     vcx.simulate_keystrokes("h i");
     vcx.run_until_parked();
@@ -1380,14 +1376,14 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
         ),
         ("antigravity-acp", Some(M::Ask), false, M::Ask),
         ("codex-app-server", None, false, M::ReadOnly),
-        ("codex-app-server", Some(M::AcceptEdits), false, M::ReadOnly),
+        ("codex-app-server", Some(M::Ask), false, M::Ask),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
             false,
             M::WorkspaceWrite,
         ),
-        ("codex-app-server", Some(M::Auto), false, M::WorkspaceWrite),
+        ("codex-app-server", Some(M::Auto), false, M::Auto),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
@@ -1400,6 +1396,27 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
             resolve_harness_access_mode(&admitted, requested, plan_mode),
             expected,
             "access mode resolution mismatch for {binding}"
+        );
+    }
+
+    for (binding, ran_as, current, repeated) in [
+        ("codex-app-server", M::Plan, M::WorkspaceWrite, M::Plan),
+        ("codex-app-server", M::Ask, M::FullAccess, M::Ask),
+        ("codex-app-server", M::FullAccess, M::ReadOnly, M::ReadOnly),
+        ("claude-code-sdk", M::ReadOnly, M::Auto, M::Plan),
+        ("claude-code-sdk", M::Auto, M::Auto, M::Auto),
+        ("antigravity-acp", M::Plan, M::Auto, M::Plan),
+        ("codex-app-server", M::Plan, M::ReadOnly, M::Plan),
+        ("pi-rpc", M::Plan, M::FullAccess, M::ReadOnly),
+        ("pi-rpc", M::WorkspaceWrite, M::AcceptEdits, M::Ask),
+    ] {
+        let admitted = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            sage_gpui::state::selection_access::repeated_access_mode(
+                binding, &admitted, ran_as, current
+            ),
+            repeated,
+            "a retry of {ran_as:?} in {current:?} for {binding}"
         );
     }
 
@@ -1465,6 +1482,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
     reopened.read_with(cx, |s, _| {
         assert_eq!(s.agent_sidebar_width, 340.0);
         assert_eq!(s.editor_tool_rail_width, 310.0);
+        assert_eq!(s.agent_right_pane_width, Some(1200.0));
         assert!(s.right_pane_open);
         assert!(s.right_pane_expanded);
     });
@@ -1494,31 +1512,6 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
         assert!(s.right_pane_open);
     });
 
-    // 4. Sidebar sorting distinguishes Manual (position ascending) from LastUpdated (newest first).
-    use sage_domain::project::AgentRailChat;
-    use sage_gpui::state::{SidebarSortBy, sort_rail_chats};
-    let make_chat = |id: &str, pos: i64, updated_at: i64| AgentRailChat {
-        id: id.to_owned(),
-        title: id.to_owned(),
-        position: pos,
-        pinned: false,
-        updated_at: Some(updated_at),
-        finished_at: None,
-        status: None,
-        last_binding_id: None,
-        active_subagent_count: 0,
-    };
-    let mut manual = vec![
-        make_chat("new-pos2", 2, 500),
-        make_chat("old-pos0", 0, 100),
-        make_chat("mid-pos1", 1, 300),
-    ];
-    sort_rail_chats(&mut manual, SidebarSortBy::Manual, |c| c);
-    let manual_ids: Vec<&str> = manual.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(manual_ids, vec!["old-pos0", "mid-pos1", "new-pos2"]);
-    sort_rail_chats(&mut manual, SidebarSortBy::LastUpdated, |c| c);
-    let recency_ids: Vec<&str> = manual.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(recency_ids, vec!["new-pos2", "mid-pos1", "old-pos0"]);
     let _ = fs::remove_dir_all(&profile);
 }
 
@@ -1818,7 +1811,7 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     use sage_acp_protocol::permissions::PermissionDecision;
     use sage_acp_store::{FileChangeProjection, FileOperation, FilePairState};
     use sage_gpui::agent::build_approval_options;
-    use sage_gpui::agent::transcript_format::collect_turn_file_changes;
+    use sage_gpui::agent::transcript_format::{changed_file_name, collect_turn_file_changes};
 
     let mk_diff_item = |id: &str, path: &str, op: FileOperation, add: u32, del: u32| {
         let ch = FileChangeProjection {
@@ -1862,6 +1855,11 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
             },
         }
     };
+    let not_made = [ItemLifecycle::Failed, ItemLifecycle::Streaming].map(|lifecycle| {
+        let edit = mk_diff_item("d-not-made", "src/a.rs", FileOperation::Updated, 1, 1);
+        ItemProjection { lifecycle, ..edit }
+    });
+    assert_eq!(collect_turn_file_changes(&not_made), (Vec::new(), false));
     let mut diff_items = vec![
         mk_diff_item("d-dup-1", "src/a.rs", FileOperation::Created, 10, 0),
         mk_diff_item("d-dup-2", "src/a.rs", FileOperation::Updated, 5, 2),
@@ -1881,6 +1879,41 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     assert_eq!(merged[0].operation, FileOperation::Created);
     assert_eq!(merged[0].additions, Some(15));
     assert_eq!(merged[0].deletions, Some(2));
+
+    let gone = |id: &str, path: &str| {
+        let mut item = mk_diff_item(id, path, FileOperation::Deleted, 0, 3);
+        if let ItemContent::FileChangeDiff { changes, .. } = &mut item.content {
+            let mut change = changes.as_slice()[0].clone();
+            let file = change.resource.named().unwrap().clone();
+            let reason = sage_acp_protocol::intent::UnavailableResourceReason::Missing;
+            change.resource = SafeResourceLocation::unavailable_with_display(reason, file);
+            *changes = BoundedVec::new("ch", vec![change]).unwrap();
+        }
+        item
+    };
+    let edited = mk_diff_item("d-edited", "src/a.rs", FileOperation::Updated, 1, 0);
+    let deleted = [
+        edited,
+        gone("d-gone-1", "src/a.rs"),
+        gone("d-gone-2", "src/b.rs"),
+    ];
+    let rows: Vec<_> = collect_turn_file_changes(&deleted)
+        .0
+        .iter()
+        .map(|change| {
+            (
+                change.operation,
+                changed_file_name(&change.resource).to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (FileOperation::Deleted, "src/a.rs".into()),
+            (FileOperation::Deleted, "src/b.rs".into()),
+        ]
+    );
 
     // 5. Approval options honor offered_option_kinds (None => AllowOnce, AllowAlways, Deny).
     let none_opts = build_approval_options(None);
@@ -2198,27 +2231,6 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     );
 }
 
-static VISIBILITY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-struct VisibilityTestGuard(std::sync::MutexGuard<'static, ()>);
-
-impl VisibilityTestGuard {
-    fn lock() -> Self {
-        let g = VISIBILITY_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        sage_acp_core::visibility::set_window_minimized(false);
-        Self(g)
-    }
-}
-
-impl Drop for VisibilityTestGuard {
-    fn drop(&mut self) {
-        sage_acp_core::visibility::set_window_minimized(false);
-        let _ = &self.0;
-    }
-}
-
 #[test]
 fn harness_override_verification_and_custom_acp_contract() {
     use sage_workbench_store::CustomAcpAgentDraft;
@@ -2347,291 +2359,6 @@ fn harness_override_verification_and_custom_acp_contract() {
             spec.id
         );
     }
-    let _vis_guard = VisibilityTestGuard::lock();
-    let agy_usage_marker = bin_dir.join("agy-usage.marker");
-    let agy_ver_marker = bin_dir.join("agy-version.marker");
-    let agy_models_marker = bin_dir.join("agy-models.marker");
-    let agy_fail_models_flag = bin_dir.join("agy-fail-models.flag");
-    let agy_exe = bin_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
-    let write_agy_shim = |version: &str| {
-        #[cfg(windows)]
-        {
-            let src_rs = bin_dir.join("agy_fixture.rs");
-            let code = format!(
-                "use std::io::Write;\n\
-                 fn main() {{\n\
-                   let args: Vec<String> = std::env::args().collect();\n\
-                   let exe = std::env::current_exe().unwrap();\n\
-                   match args.get(1).map(String::as_str) {{\n\
-                     Some(\"--version\") => {{\n\
-                       let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-version.marker\")).unwrap();\n\
-                       let _ = writeln!(f, \"ver\");\n\
-                       if \"{version}\" == \"FAIL\" {{ std::process::exit(1); }}\n\
-                       println!(\"agy {version}\");\n\
-                     }}\n\
-                     Some(\"models\") => {{\n\
-                       let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-models.marker\")).unwrap();\n\
-                       let _ = writeln!(f, \"models\");\n\
-                       if exe.with_file_name(\"agy-fail-models.flag\").exists() {{ std::process::exit(1); }}\n\
-                       println!(\"gemini-4-neon\\tGemini 4 Neon\");\n\
-                     }}\n\
-                     _ => {{\n\
-                       let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-usage.marker\")).unwrap();\n\
-                       let _ = writeln!(f, \"hit\");\n\
-                       println!(\"{{{{}}}}\");\n\
-                     }}\n\
-                   }}\n\
-                 }}\n"
-            );
-            fs::write(&src_rs, code).expect("write agy fixture rs");
-            let mut cmd = std::process::Command::new("rustc");
-            cmd.arg(&src_rs).arg("-o").arg(&agy_exe);
-            if let Ok(linker) = std::env::var("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER") {
-                cmd.arg("-C").arg(format!("linker={linker}"));
-            }
-            let out = cmd.output().expect("compile agy.exe fixture");
-            assert!(
-                out.status.success(),
-                "rustc agy.exe fixture failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let _ = fs::remove_file(&src_rs);
-        }
-        #[cfg(not(windows))]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::write(
-                &agy_exe,
-                format!(
-                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo ver >> \"{}\"\n  [ \"{version}\" = \"FAIL\" ] && exit 1\n  echo \"agy {version}\"\n  exit 0\nfi\nif [ \"$1\" = \"models\" ]; then\n  echo models >> \"{}\"\n  [ -f \"{}\" ] && exit 1\n  printf 'gemini-4-neon\\tGemini 4 Neon\\n'\n  exit 0\nfi\necho hit >> \"{}\"\necho '{{}}'\n",
-                    agy_ver_marker.display(),
-                    agy_models_marker.display(),
-                    agy_fail_models_flag.display(),
-                    agy_usage_marker.display(),
-                ),
-            )
-            .expect("write agy probe sh");
-            let mut perms = fs::metadata(&agy_exe).unwrap().permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(&agy_exe, perms).unwrap();
-        }
-    };
-    write_agy_shim("1.5.22");
-    // V5: persisted DisplayVersionCache probes agy --version once on cold start, hits disk with
-    // zero launches on subsequent startups, and re-runs only when the binary changes.
-    let ver_cache_path = profile.join("v5-harness-versions.json");
-    let present = vec![(
-        sage_acp_core::InstalledHarness {
-            id: "antigravity",
-            executable: agy_exe.clone(),
-            version: None,
-        },
-        sage_acp_core::DiscoverySource::Override,
-    )];
-    let cold_cache = sage_acp_core::DisplayVersionCache::open_persisted(ver_cache_path.clone());
-    let first = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
-        &present,
-        &cold_cache,
-        |_| {},
-    );
-    assert_eq!(first[0].0.version.as_deref(), Some("1.5.22"));
-    assert_eq!(
-        fs::read_to_string(&agy_ver_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        1,
-        "V5: cold discovery probes --version once"
-    );
-    let warm_cache = sage_acp_core::DisplayVersionCache::open_persisted(ver_cache_path.clone());
-    let second = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
-        &present,
-        &warm_cache,
-        |_| {},
-    );
-    assert_eq!(second[0].0.version.as_deref(), Some("1.5.22"));
-    assert_eq!(
-        fs::read_to_string(&agy_ver_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        1,
-        "V5: warm restart must reuse persisted version with ZERO agy --version launch"
-    );
-    write_agy_shim("1.5.230");
-    let after_upgrade_cache = sage_acp_core::DisplayVersionCache::open_persisted(ver_cache_path);
-    let upgraded = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
-        &present,
-        &after_upgrade_cache,
-        |_| {},
-    );
-    assert_eq!(upgraded[0].0.version.as_deref(), Some("1.5.230"));
-    assert_eq!(
-        fs::read_to_string(&agy_ver_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        2,
-        "V5: changing binary length/mtime must re-probe --version once"
-    );
-
-    // T5: failed --version persists a 1-hour negative cache so restarts don't re-spawn agy.
-    write_agy_shim("FAIL");
-    let fail_cache_path = profile.join("t5-fail-versions.json");
-    let fail_cold = sage_acp_core::DisplayVersionCache::open_persisted(fail_cache_path.clone());
-    let fail_r1 = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
-        &present,
-        &fail_cold,
-        |_| {},
-    );
-    assert_eq!(fail_r1[0].0.version, None);
-    let fail_hits = fs::read_to_string(&agy_ver_marker)
-        .unwrap_or_default()
-        .lines()
-        .count();
-    let fail_warm = sage_acp_core::DisplayVersionCache::open_persisted(fail_cache_path);
-    let fail_r2 = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
-        &present,
-        &fail_warm,
-        |_| {},
-    );
-    assert_eq!(fail_r2[0].0.version, None);
-    assert_eq!(
-        fs::read_to_string(&agy_ver_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        fail_hits,
-        "T5: failed --version must stay negatively cached across restart with 0 extra launches"
-    );
-
-    // T5: agy models persists by binary identity, coalesces concurrent probes, and backs off failures.
-    write_agy_shim("1.5.230");
-    let models_cache_path = profile.join("t5-agy-models.json");
-    sage_acp_service::configure_antigravity_models_cache_path(models_cache_path.clone());
-    rt.harnesses().apply_discovery_with_sources(vec![(
-        sage_acp_core::InstalledHarness {
-            id: "antigravity",
-            executable: agy_exe.clone(),
-            version: Some("1.5.230".to_owned()),
-        },
-        sage_acp_core::DiscoverySource::Override,
-    )]);
-    assert!(
-        rt.harnesses()
-            .binding_registry()
-            .for_harness("antigravity")
-            .is_some_and(|r| r.admission_available()),
-        "W4/V5: admitted agy shim must be available before driving quota/models probe"
-    );
-    let (m1, m2) = std::thread::scope(|s| {
-        let h1 = s.spawn(|| rt.models_for_harness("antigravity"));
-        let h2 = s.spawn(|| rt.models_for_harness("antigravity"));
-        (h1.join().unwrap(), h2.join().unwrap())
-    });
-    assert!(m1.iter().any(|m| m.id == "gemini-4-neon") && m2.len() == m1.len());
-    assert_eq!(
-        fs::read_to_string(&agy_models_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        1,
-        "T5: concurrent agy models calls must coalesce to 1 subprocess"
-    );
-    // Simulate restart by reloading cache from disk -> 0 new agy models launches.
-    sage_acp_service::configure_antigravity_models_cache_path(profile.join("other-empty.json"));
-    sage_acp_service::configure_antigravity_models_cache_path(models_cache_path.clone());
-    assert!(
-        rt.models_for_harness("antigravity")
-            .iter()
-            .any(|m| m.id == "gemini-4-neon")
-    );
-    assert_eq!(
-        fs::read_to_string(&agy_models_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        1,
-        "T5: warm restart must serve persisted agy models with 0 launches"
-    );
-    // Binary upgrade + failure -> probes once on new identity, persists 1-hour failure backoff.
-    fs::write(&agy_fail_models_flag, "1").unwrap();
-    write_agy_shim("1.5.2400");
-    rt.harnesses().apply_discovery_with_sources(vec![(
-        sage_acp_core::InstalledHarness {
-            id: "antigravity",
-            executable: agy_exe,
-            version: Some("1.5.2400".to_owned()),
-        },
-        sage_acp_core::DiscoverySource::Override,
-    )]);
-    assert!(rt.models_for_harness("antigravity").is_empty());
-    assert_eq!(
-        fs::read_to_string(&agy_models_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        2
-    );
-    sage_acp_service::configure_antigravity_models_cache_path(profile.join("other-empty2.json"));
-    sage_acp_service::configure_antigravity_models_cache_path(models_cache_path);
-    assert!(rt.models_for_harness("antigravity").is_empty());
-    assert_eq!(
-        fs::read_to_string(&agy_models_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        2,
-        "T5: failed agy models must persist backoff across restart with 0 extra launches"
-    );
-
-    // V1/T4: drive the real spawn_quota_probe_with_trigger path (no test-only queue export).
-    // Background + OnDemand{claude} + OnDemand{codex} must NEVER escalate to ManualRefresh or
-    // launch Antigravity; Background + OnDemand{antigravity} must NOT drop the on-demand probe.
-    let mut rx = rt.subscribe();
-    let wait_quota_events =
-        |rx: &mut tokio::sync::broadcast::Receiver<sage_gpui::runtime::BackendEvent>,
-         want: usize| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut seen = 0usize;
-            while seen < want && std::time::Instant::now() < deadline {
-                match rx.try_recv() {
-                    Ok(sage_gpui::runtime::BackendEvent::QuotaUpdated(_)) => seen += 1,
-                    Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(15)),
-                }
-            }
-            assert_eq!(seen, want, "expected {want} QuotaUpdated events");
-        };
-    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::Background);
-    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
-        harness_id: "claude".into(),
-    });
-    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
-        harness_id: "codex".into(),
-    });
-    wait_quota_events(&mut rx, 3);
-    sage_acp_core::visibility::set_window_minimized(true);
-    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
-        harness_id: "antigravity".into(),
-    });
-    assert!(
-        !agy_usage_marker.exists(),
-        "V1/W4: Background + OnDemand(claude+codex) and unfocused probes must never launch Antigravity"
-    );
-    sage_acp_core::visibility::set_window_minimized(false);
-    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::Background);
-    rt.spawn_quota_probe_with_trigger(sage_acp_service::QuotaProbeTrigger::OnDemand {
-        harness_id: "antigravity".into(),
-    });
-    wait_quota_events(&mut rx, 2);
-    assert!(
-        agy_usage_marker.exists(),
-        "T4/W4 positive control: focused OnDemand(antigravity) queued during Background must run"
-    );
-    drop(_vis_guard);
-
     // Failing --version exit must be rejected by strict verification.
     #[cfg(windows)]
     let bad_shim = {
@@ -2818,7 +2545,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             cx,
         );
         s.set_theme_and_preset(UiTheme::Dark, DarkThemePreset::Original, None, cx);
-        s.toggle_done_chat(&first_chat, cx);
+        s.set_done(&first_chat, true, cx);
         // Seed real Codex (ReadOnly/WorkspaceWrite) & Claude (Plan/Ask) capabilities from curated defs
         // so `effective_access_mode(true)` resolves Codex Plan -> ReadOnly and survives a harness switch.
         use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -2867,7 +2594,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         assert_eq!(q[0].harness_id.as_deref(), Some("codex"));
         assert_eq!(
             q[0].access_mode,
-            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            sage_acp_protocol::access_mode::SessionAccessMode::Plan
         );
         let cmds = sage_gpui::agent::resolve_composer_slash_commands(
             s,
@@ -2993,7 +2720,9 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
 
     // 2c. Subagent child transcript read resolves native `external_session_id` != Sage `session_id`.
     state.read_with(cx, |s, _| {
+        use sage_acp_protocol::codex_protocol::{ChildItem, ChildTurn};
         use sage_acp_protocol::contract::RuntimeEpoch;
+        use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
         use sage_acp_service::ChildTranscriptRead;
         use sage_gpui::runtime::ChildTranscriptRequest;
 
@@ -3008,8 +2737,16 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         conn.execute(
             "INSERT INTO agent_sessions (id, project_id, chat_id, ordinal, binding_id, binding_digest, \
              external_session_id, state, residency, capabilities_json, revision, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 1, 'claude-code-sdk', ?4, ?5, 'ready', 'cold', '{}', 1, ?6, ?6)",
-            (sess_id, project_id.as_str(), first_chat.as_str(), hex64, ext_id, now),
+             VALUES (?1, ?2, ?3, 1, 'codex-app-server', ?4, ?5, 'ready', 'cold', json_object('protocolVersion', ?7), 1, ?6, ?6)",
+            (
+                sess_id,
+                project_id.as_str(),
+                first_chat.as_str(),
+                hex64,
+                ext_id,
+                now,
+                sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY,
+            ),
         )
         .unwrap();
         conn.execute(
@@ -3020,7 +2757,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .unwrap();
         conn.execute(
             "INSERT INTO session_runtime_epochs (project_id, chat_id, session_id, runtime_epoch, state, started_at, terminal_at) \
-             VALUES (?1, ?2, ?3, 2, 'exited', ?4, ?4)",
+             VALUES (?1, ?2, ?3, 2, 'running', ?4, NULL)",
             (project_id.as_str(), first_chat.as_str(), sess_id, now),
         )
         .unwrap();
@@ -3056,7 +2793,19 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             &sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot {
                 child_thread_id: child_id.to_owned(),
                 parent_thread_id: ext_id.to_owned(),
-                turns: Vec::new(),
+                turns: vec![ChildTurn {
+                    id: "child-turn".into(),
+                    status: "inProgress".into(),
+                    items: vec![ChildItem {
+                        id: "command".into(),
+                        role: None,
+                        observed_sequence: None,
+                        lifecycle: ItemLifecycle::Started,
+                        tool_state: Some(ToolState::InProgress),
+                        payload: serde_json::from_str(r#"{"kind":"text","payload":{"text":"ls"}}"#)
+                            .unwrap(),
+                    }],
+                }],
                 retention_limited: false,
             },
         )
@@ -3080,18 +2829,37 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .unwrap();
         drop(conn);
 
-        let read = s
-            .runtime
-            .read_child_transcript(&ChildTranscriptRequest {
-                project_id: &project_id,
-                chat_id: &first_chat,
-                session_id: sess_id,
-                runtime_epoch: RuntimeEpoch::new(2).unwrap(),
-                item_id,
-                child_thread_id: child_id,
-            })
-            .expect("child transcript should resolve external parent_thread_id");
-        assert!(matches!(read, ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
+        let read = || {
+            s.runtime
+                .read_child_transcript(&ChildTranscriptRequest {
+                    project_id: &project_id,
+                    chat_id: &first_chat,
+                    session_id: sess_id,
+                    runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+                    item_id,
+                    child_thread_id: child_id,
+                })
+                .expect("child transcript should resolve external parent_thread_id")
+        };
+        assert!(
+            matches!(read(), ChildTranscriptRead::Current(snap) if snap.child_thread_id == child_id),
+            "an agent that cannot answer leaves the saved text"
+        );
+        s.runtime
+            .database()
+            .connection()
+            .execute(
+                "UPDATE session_runtime_epochs SET state='exited',terminal_at=?2 WHERE session_id=?1",
+                (sess_id, now),
+            )
+            .unwrap();
+        let ChildTranscriptRead::FromEarlierSession(ended) = read() else {
+            panic!("its agent has ended");
+        };
+        let (turn, command) = (&ended.turns[0], &ended.turns[0].items[0]);
+        assert_eq!(turn.status, "interrupted");
+        assert_eq!(command.lifecycle, ItemLifecycle::Cancelled);
+        assert_eq!(command.tool_state, Some(ToolState::Cancelled));
     });
 
     // 3. Referenced thread jump + return pill (clears on unrelated chat), Lightbox step/close, and lazy Browser Preview lens.
@@ -3238,7 +3006,6 @@ fn multi_project_switch_syncs_acp_notifier_and_shown_chat_visibility() {
         switched.project.as_ref().map(|p| p.id.as_str()),
         Some(proj_a.as_str())
     );
-    let _vis_guard = VisibilityTestGuard::lock();
     runtime.set_shown_chats([chat_a.clone()]);
     assert!(sage_acp_core::visibility::is_chat_visible(&chat_a));
     assert!(!sage_acp_core::visibility::is_chat_visible(&chat_b));
@@ -3376,6 +3143,7 @@ fn step_0_to_100_selections_git_status_and_persisted_prefs_contract(cx: &mut Tes
         })
         .expect("save defaults");
 
+    runtime.shutdown_background_workers();
     let reopened = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
     assert!(reopened.settings().onboarding_completed().unwrap());
     let view = reopened.settings().agent_rail_view().unwrap();

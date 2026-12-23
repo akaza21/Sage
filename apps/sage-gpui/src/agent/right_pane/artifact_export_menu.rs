@@ -14,7 +14,7 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifact_menus::{HeaderMenuCtx, menu_row};
-use super::artifact_model::ArtifactMenuKind;
+use super::artifact_model::{ArtifactMenuKind, is_media};
 
 /// `Copy ⌄` menu: every secondary header action, so the header itself stays uncluttered.
 pub(super) fn render_export_menu(
@@ -92,6 +92,16 @@ pub(super) fn render_export_menu(
             )
             .on_click(cx.listener(|t, _, win, cx| t.export_artifact_file(win, cx))),
         )
+        .when(!is_media(ctx.selected.kind), |d| {
+            d.child(
+                row(
+                    "rp-art-export-reference",
+                    Icon::new(IconName::Plus),
+                    "Reference in chat".into(),
+                )
+                .on_click(cx.listener(|t, _, _, cx| t.reference_artifact_in_chat(cx))),
+            )
+        })
         .when_some(jump, |d, jump| d.child(jump))
         .when_some(version_row, |d, row| d.child(row))
         .when(ctx.show_toc, |d| {

@@ -399,7 +399,8 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
             sage_ui_model::HarnessMark::Brand(HarnessBrand::Claude)
         );
     });
-    assert!(vcx.debug_bounds("hdr-crumb-chat-primary").is_some());
+    assert!(vcx.debug_bounds("hdr-crumb-chat-primary").is_none());
+    assert!(vcx.debug_bounds("subagent-heading").is_some());
     assert!(
         vcx.debug_bounds("hdr-crumb-sub-primary-0").is_some(),
         "R3: depth-1 subagent crumb must render"
@@ -944,13 +945,15 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
     ];
     let allowed_left_icon_files = [
         "back_button.rs",
+        "agent/chat_pane/header.rs",
         "browser/toolbar.rs",
         "shell/titlebar.rs",
         "editor/code_tab_find.rs",
         "editor/review_bar.rs",
         "settings/data_ops.rs",
         "shell/lightbox.rs",
-        "agent/sidebar/chat_menu.rs",
+        "surface/thread_menu.rs",
+        "surface/threads/toolbar.rs",
     ];
 
     let mut stack = vec![src_root.clone()];

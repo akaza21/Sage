@@ -2,17 +2,18 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, Focusable as _, Window};
+use gpui::{App, Context, Focusable as _, Window};
 
 use super::attachment_io::read_bounded_attachment;
 use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
 use super::inline_popovers::SlashAction;
 use super::queued::replace_mention_in_draft;
+use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
-use crate::agent::resolve_slot_chat_id;
+use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::native_dialog::{FileFilter, pick_single_file};
-use crate::state::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS};
+use crate::state::MAX_ATTACHMENTS;
 use crate::ui::toast;
 use sage_workbench_store::ProjectRegistryStore as _;
 
@@ -21,13 +22,10 @@ impl ComposerView {
         self.plan_mode = !self.plan_mode;
         let on = self.plan_mode;
         let slot = self.slot;
-        self.state.update(cx, |s, _| {
-            let key = resolve_slot_chat_id(s, slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-            if on {
-                s.composer_plan_modes.insert(key, true);
-            } else {
-                s.composer_plan_modes.remove(&key);
-            }
+        self.state.update(cx, |s, cx| {
+            let key = slot_chat_key(s, slot);
+            s.set_plan_mode(&key, on);
+            cx.notify();
         });
         self.close_popover(window, cx);
     }
@@ -35,12 +33,9 @@ impl ComposerView {
     pub(super) fn pick_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popover(window, cx);
         let (chat_key, attach_id, initial_dir) = self.state.update(cx, |s, _| {
-            let key =
-                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-            let dir = (!s.is_active_project_private())
-                .then_some(s.active_project.as_ref())
-                .flatten()
-                .and_then(|proj| s.runtime.database().root_records(&proj.id).ok())
+            let key = slot_chat_key(s, self.slot);
+            let dir = slot_project(s, self.slot)
+                .and_then(|project| s.runtime.database().root_records(&project.id).ok())
                 .and_then(|roots| roots.into_iter().next())
                 .map(|r| r.absolute_path);
             (key, s.next_attachment_id(), dir)
@@ -139,15 +134,17 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) -> bool {
         let (chat_key, attach_id) = self.state.update(cx, |s, _| {
-            let key =
-                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let key = slot_chat_key(s, self.slot);
             (key, s.next_attachment_id())
         });
+        let runtime = self.state.read(cx).runtime.clone();
         let st = self.state.clone();
         cx.spawn(async move |_, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { attachment_from_clipboard_image(attach_id, &clip_img) })
+                .spawn(
+                    async move { attachment_from_clipboard_image(attach_id, &clip_img, &runtime) },
+                )
                 .await;
             cx.update(|cx| {
                 st.update(cx, |s, cx| match res {
@@ -174,8 +171,7 @@ impl ComposerView {
             return false;
         }
         let jobs: Vec<(String, String, PathBuf)> = self.state.update(cx, |s, _| {
-            let key =
-                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let key = slot_chat_key(s, self.slot);
             let remaining = MAX_ATTACHMENTS.saturating_sub(s.attachments_for(&key).len());
             paths
                 .into_iter()
@@ -183,13 +179,14 @@ impl ComposerView {
                 .map(|path| (key.clone(), s.next_attachment_id(), path))
                 .collect()
         });
+        let runtime = self.state.read(cx).runtime.clone();
         let st = self.state.clone();
         cx.spawn(async move |_, cx| {
             let loaded = cx
                 .background_executor()
                 .spawn(async move {
                     jobs.into_iter()
-                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path)))
+                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path, &runtime)))
                         .collect::<Vec<_>>()
                 })
                 .await;
@@ -232,7 +229,7 @@ impl ComposerView {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if execute_send_or_queue(&self.state, self.slot, cmd, &mut self.plan_mode, cx) {
+        if execute_send_or_queue(&self.state, self.slot, cmd, &mut self.plan_mode, false, cx) {
             self.access_change_notice = None;
             self.replace_draft("", win, cx);
             self.close_popover(win, cx);
@@ -252,7 +249,12 @@ impl ComposerView {
         self.close_popover(win, cx);
     }
 
-    pub(super) fn send_or_queue(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_or_queue(
+        &mut self,
+        open_in_agent: bool,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let raw = self.textarea.read(cx).value().trim().to_owned();
         if raw.starts_with('/') && !raw.contains(char::is_whitespace) {
             let cmd = raw.trim_start_matches('/').to_ascii_lowercase();
@@ -290,40 +292,63 @@ impl ComposerView {
                 _ => {}
             }
         }
-        if execute_send_or_queue(&self.state, self.slot, &raw, &mut self.plan_mode, cx) {
+        if self.answers_open_question(&raw, cx)
+            || execute_send_or_queue(
+                &self.state,
+                self.slot,
+                &raw,
+                &mut self.plan_mode,
+                open_in_agent,
+                cx,
+            )
+        {
             self.access_change_notice = None;
             self.replace_draft("", win, cx);
             self.close_popover(win, cx);
         }
     }
 
+    fn answers_open_question(&self, raw: &str, cx: &mut Context<Self>) -> bool {
+        let state = self.state.read(cx);
+        let only_text = resolve_slot_chat_id(state, self.slot).is_some_and(|chat| {
+            state.attachments_for(&chat).is_empty() && state.context_chips_for(&chat).is_empty()
+        });
+        only_text
+            && !raw.starts_with('/')
+            && (self.pane)
+                .update(cx, |pane, cx| pane.answer_question_with(raw, cx))
+                .unwrap_or(false)
+    }
+
     pub(super) fn cancel_active_turn(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            let key =
-                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let key = slot_chat_key(s, self.slot);
             s.cancel_active_send_or_turn(&key, cx);
         });
     }
 
-    pub(super) fn is_dictating_slot(&self, cx: &Context<Self>) -> bool {
+    pub(in crate::agent) fn is_dictating_slot(&self, cx: &App) -> bool {
         let s = self.state.read(cx);
-        let key = resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = slot_chat_key(s, self.slot);
         s.voice_state.dictating_chat_id.as_deref() == Some(key.as_str())
     }
 
     pub(super) fn start_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.close_popover_silent(cx);
         self.persist_current_draft(cx);
-        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = slot_chat_key(self.state.read(cx), self.slot);
         self.state
             .update(cx, |s, cx| s.start_or_toggle_voice_dictation(key, cx));
-        win.focus(&self.focus_handle, cx);
+        let focus = if self.is_dictating_slot(cx) {
+            self.focus_handle.clone()
+        } else {
+            self.textarea.focus_handle(cx)
+        };
+        win.focus(&focus, cx);
     }
 
     pub(super) fn cancel_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = slot_chat_key(self.state.read(cx), self.slot);
         self.state
             .update(cx, |s, cx| s.stop_voice_dictation_with_mode(false, cx));
         self.sync_chat_draft_state(&key, win, cx);
@@ -332,8 +357,7 @@ impl ComposerView {
     }
 
     pub(super) fn stop_voice_and_keep(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = slot_chat_key(self.state.read(cx), self.slot);
         self.state
             .update(cx, |s, cx| s.stop_voice_dictation_with_mode(true, cx));
         if self.state.read(cx).voice_state.dictating_chat_id.is_none() {
@@ -345,8 +369,7 @@ impl ComposerView {
 
     pub(super) fn stop_voice_and_send(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.persist_current_draft(cx);
-        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = slot_chat_key(self.state.read(cx), self.slot);
         if self.state.read(cx).runtime.has_active_voice_worker() {
             let plan_mode = self.plan_mode;
             self.state
@@ -361,6 +384,6 @@ impl ComposerView {
         if !combined.trim().is_empty() {
             self.replace_draft(&combined, win, cx);
         }
-        self.send_or_queue(win, cx);
+        self.send_or_queue(false, win, cx);
     }
 }

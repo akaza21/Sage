@@ -8,8 +8,7 @@ use std::sync::{Arc, atomic::AtomicU64};
 
 use sage_acp_core::ActivationMode;
 use sage_acp_core::{
-    CharacterizationObservationEvent, NativeResourceMapper, PlatformSupervisor, TreeCapacityPool,
-    monotonic_tick,
+    CharacterizationObservationEvent, NativeResourceMapper, PlatformSupervisor, monotonic_tick,
 };
 use sage_acp_protocol::{intent::ExternalId, scheduler::RuntimeOwner};
 use sage_acp_runtime::{
@@ -106,7 +105,7 @@ impl AcpService {
             .runtime
             .reserve_start(owner.clone())
             .map_err(map_slot)?;
-        let process_lease = match TreeCapacityPool::global().try_acquire(spec.limits.descendants) {
+        let process_lease = match self.live_trees.try_acquire(spec.limits.descendants) {
             Ok(lease) => lease,
             Err(_) => {
                 let _ = self.lane_at(0).runtime.abandon_start(&owner);

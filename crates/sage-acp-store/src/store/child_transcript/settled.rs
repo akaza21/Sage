@@ -10,7 +10,8 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
-use sage_acp_protocol::contract::{ProjectionRevision, SafeText};
+use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::ChildTranscriptScope;
@@ -176,9 +177,12 @@ pub(super) fn record_child_state(
     }
     let row: Option<(Option<String>, bool)> = transaction
         .query_row(
-            "SELECT (SELECT json_extract(s.value,'$[1]')
+            "SELECT COALESCE((SELECT json_extract(s.value,'$[1]')
                        FROM json_each(i.payload_json,'$.payload.agentStates') s
                       WHERE json_extract(s.value,'$[0]')=?2),
+                    CASE WHEN json_extract(i.payload_json,'$.payload.agentKey')=?2
+                     AND json_extract(i.payload_json,'$.payload.operation')
+                         IN ('started','interacted') THEN 'running' END),
                     t.terminal_at IS NOT NULL
                FROM items i
                JOIN turns t ON t.id=i.turn_id AND t.project_id=i.project_id
@@ -281,6 +285,8 @@ pub(crate) fn project_settled_children(
     let id = item.id.as_str().to_owned();
     let mut ended_at = None;
     let ItemContent::Collaboration {
+        operation,
+        agent_key,
         agent_states,
         untimed_agents,
         current_agents,
@@ -289,6 +295,18 @@ pub(crate) fn project_settled_children(
     else {
         return Ok(());
     };
+    if let Some(key) = agent_key
+        && agent_states.as_slice().is_empty()
+        && matches!(
+            operation.as_ref().map(|operation| operation.as_str()),
+            Some("started" | "interacted")
+        )
+    {
+        let running = SafeText::new("agentState", "running")
+            .map_err(|_| StoreError::Corrupt("agent state"))?;
+        *agent_states = BoundedVec::new("agentStates", vec![(key.clone(), running)])
+            .map_err(|_| StoreError::Corrupt("agent state"))?;
+    }
     for (key, state) in agent_states.as_mut_slice() {
         let Some(recorded) = recorded_state(connection, &id, key.as_str())? else {
             continue;
@@ -335,34 +353,94 @@ pub fn settle_lost_children(
             continue;
         }
         for item in turn.items.as_mut_slice() {
-            let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
-                continue;
-            };
-            if !agent_states
-                .as_slice()
-                .iter()
-                .any(|(_, state)| live(state.as_str()))
+            settle_lost_item(item, &|owner: &RuntimeOwner| {
+                current.as_ref() == Some(&owner.session_id)
+                    && live_epoch == Some(owner.runtime_epoch)
+                    && runs(owner)
+            })?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn end_with_its_runtime(snapshot: &mut ChildTranscriptSnapshot) {
+    for turn in &mut snapshot.turns {
+        if !live(turn_state(&turn.status)) {
+            continue;
+        }
+        "interrupted".clone_into(&mut turn.status);
+        for item in &mut turn.items {
+            if !item.lifecycle.is_terminal() {
+                item.lifecycle = ItemLifecycle::Cancelled;
+            }
+            if let Some(state) = item
+                .tool_state
+                .as_mut()
+                .filter(|state| !state.is_terminal())
             {
-                continue;
+                *state = ToolState::Cancelled;
             }
-            let owner = RuntimeOwner {
-                project_id: item.project_id.clone(),
-                chat_id: item.chat_id.clone(),
-                session_id: item.session_id.clone(),
-                runtime_epoch: item.runtime_epoch,
-            };
-            if current.as_ref() == Some(&owner.session_id)
-                && live_epoch == Some(owner.runtime_epoch)
-                && runs(&owner)
-            {
-                continue;
-            }
-            for (_, state) in agent_states.as_mut_slice() {
-                if live(state.as_str()) {
-                    *state = SafeText::new("agentState", "unknown")
-                        .map_err(|_| StoreError::Corrupt("agent state"))?;
-                }
-            }
+        }
+    }
+}
+
+pub(in crate::store) fn settle_ended_turn(
+    connection: &Connection,
+    items: &mut [ItemProjection],
+    runs: &impl Fn(&RuntimeOwner) -> bool,
+) -> Result<(), StoreError> {
+    for item in items {
+        project_settled_children(connection, item)?;
+        settle_lost_item(item, &|owner| {
+            runs(owner) && is_current_runtime(connection, owner).unwrap_or(false)
+        })?;
+    }
+    Ok(())
+}
+
+fn is_current_runtime(
+    connection: &Connection,
+    owner: &RuntimeOwner,
+) -> Result<bool, rusqlite::Error> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_session_heads h
+           JOIN session_runtime_epochs e ON e.session_id=h.session_id
+           WHERE h.project_id=?1 AND h.chat_id=?2 AND h.session_id=?3 AND e.runtime_epoch=?4
+             AND e.state IN ('starting','running','terminating'))",
+        params![
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+        ],
+        |row| row.get(0),
+    )
+}
+
+fn settle_lost_item(
+    item: &mut ItemProjection,
+    runs: &impl Fn(&RuntimeOwner) -> bool,
+) -> Result<(), StoreError> {
+    let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
+        return Ok(());
+    };
+    if !agent_states
+        .as_slice()
+        .iter()
+        .any(|(_, state)| live(state.as_str()))
+        || runs(&RuntimeOwner {
+            project_id: item.project_id.clone(),
+            chat_id: item.chat_id.clone(),
+            session_id: item.session_id.clone(),
+            runtime_epoch: item.runtime_epoch,
+        })
+    {
+        return Ok(());
+    }
+    for (_, state) in agent_states.as_mut_slice() {
+        if live(state.as_str()) {
+            *state = SafeText::new("agentState", "interrupted")
+                .map_err(|_| StoreError::Corrupt("agent state"))?;
         }
     }
     Ok(())

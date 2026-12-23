@@ -1,6 +1,5 @@
 mod action_handoff;
 pub(crate) mod always;
-mod approval_reviews;
 mod background_terminals;
 pub(crate) mod capabilities;
 mod fork;
@@ -21,7 +20,7 @@ mod permission_resolution;
 mod permissions;
 use permissions::PermissionRequestEntry;
 pub(crate) use permissions::PermissionRequestParams;
-pub(crate) use permissions::USER_INPUT_METHOD;
+pub(crate) use permissions::{ELICITATION_METHOD, USER_INPUT_METHOD};
 mod provisional;
 mod rate_limits;
 mod revert;
@@ -93,7 +92,6 @@ struct TurnTombstone {
     item_terminals: Vec<ItemTerminal>,
     terminal_id_bytes: usize,
     unretried_error_fingerprints: Vec<[u8; 32]>,
-    approval_reviews: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +150,9 @@ pub struct CodexAdapter {
     browser_mcp_failure_reported: bool,
     pending_browser_mcp_failure_threads: Vec<String>,
     pending_session_notices: Vec<SessionScopedEvent>,
+    refuses_edits: bool,
+    said_edits_are_refused: bool,
+    files_awaiting_approval: Vec<((String, String), String)>,
     recent_warnings: Vec<(WarningKind, String)>,
     turn_start_correlations: TurnStartCorrelations,
     active_turn_id: Option<ExternalId>,
@@ -163,10 +164,10 @@ pub struct CodexAdapter {
     active_item_terminals: Vec<ItemTerminal>,
     active_terminal_id_bytes: usize,
     active_unretried_error_fingerprints: Vec<[u8; 32]>,
-    active_approval_reviews: Vec<String>,
     active_turn_user_stop: bool,
     active_turn_plan: Option<turn_end::PlanEntries>,
     previous_turn: Option<TurnTombstone>,
+    older_turns: std::collections::VecDeque<ExternalId>,
     command_item_snapshots: CommandItemSnapshots,
     running_mcp_tools: mcp_tools::RunningMcpTools,
     running_hooks: hook_runs::RunningHooks,
@@ -269,9 +270,7 @@ impl CodexAdapter {
         if kind == RequestKind::Fork {
             self.pending_fork = None;
         }
-        if matches!(kind, RequestKind::ForkRelease | RequestKind::ForkDelete) {
-            self.forks.release_unwritten(id);
-        }
+        self.forks.release_unwritten(id);
         let removed = self.remove_pending(id);
         debug_assert_eq!(removed, Some(kind));
         Ok(())

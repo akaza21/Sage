@@ -2,7 +2,7 @@ use rusqlite::params;
 use uuid::Uuid;
 
 use super::{require_one, validate_chat_identifier};
-use crate::workbench::persistence::persist_layout_in;
+use crate::{side_chat_storage::link_side_thread_in, workbench::persistence::persist_layout_in};
 use sage_acp_core::{SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
 use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::{
@@ -37,6 +37,13 @@ pub trait ChatCreateStore {
         current_layout: &ProjectLayoutRequest,
         parent: Option<&str>,
         chat_id: Option<&str>,
+    ) -> AppResult<String>;
+
+    fn create_side_thread(
+        &self,
+        project_id: &str,
+        current_layout: &ProjectLayoutRequest,
+        main_chat_id: &str,
     ) -> AppResult<String>;
 }
 
@@ -83,75 +90,105 @@ impl ChatCreateStore for Database {
         }
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        if let Some(parent) = parent {
-            crate::side_chat_storage::validate_parent(&transaction, project_id, parent)?;
-        }
-        let active_project_id = transaction
-            .query_row(
-                "SELECT active_project_id FROM app_state WHERE singleton=1",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .db()?;
-        let source_is_active = active_project_id.as_deref() == Some(project_id);
-        if source_is_active {
-            if current_layout.tabs.len() >= MAX_RESTORED_TABS {
-                return Err(AppError::ResourceLimit(format!(
-                    "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-                )));
-            }
-            if current_layout.project_id != project_id {
-                return Err(AppError::InvalidRequest(
-                    "Chat layout does not belong to the requested Project".into(),
-                ));
-            }
-            persist_layout_in(&transaction, current_layout)?;
-        } else {
-            let exists: bool = transaction
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                    [project_id],
-                    |row| row.get(0),
-                )
-                .db()?;
-            if !exists {
-                return Err(AppError::InvalidRequest(
-                    "Chat does not belong to that Project".into(),
-                ));
-            }
-            let tab_count: i64 = transaction
-                .query_row(
-                    "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
-                    [project_id],
-                    |row| row.get(0),
-                )
-                .db()?;
-            if tab_count >= MAX_RESTORED_TABS as i64 {
-                return Err(AppError::ResourceLimit(format!(
-                    "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-                )));
-            }
-        }
-        let switch_to_created = chat_id.is_some() && !source_is_active;
-        if switch_to_created {
-            crate::workbench::persistence::store::switch_project_in(
-                &transaction,
-                &sage_domain::project::ProjectSwitchRequest {
-                    target_project_id: project_id.into(),
-                    current_layout: current_layout.clone(),
-                },
-            )?;
-        }
-        let chat_id = insert_chat_with_identity(
-            &transaction,
-            project_id,
-            source_is_active || switch_to_created,
-            parent,
-            chat_id,
+        let chat_id = create_chat_in(&transaction, project_id, current_layout, parent, chat_id)?;
+        transaction.commit().db()?;
+        Ok(chat_id)
+    }
+
+    fn create_side_thread(
+        &self,
+        project_id: &str,
+        current_layout: &ProjectLayoutRequest,
+        main_chat_id: &str,
+    ) -> AppResult<String> {
+        validate_chat_identifier("Project ID", project_id)?;
+        validate_chat_identifier("Main chat ID", main_chat_id)?;
+        let mut connection = self.write_connection()?;
+        let transaction = connection.transaction().db()?;
+        crate::side_chat_storage::refuse_persistence(&transaction, main_chat_id)?;
+        let chat_id = create_chat_in(&transaction, project_id, current_layout, None, None)?;
+        require_one(
+            link_side_thread_in(&transaction, project_id, &chat_id, main_chat_id)?,
+            "The thread's main chat is no longer in this project",
         )?;
         transaction.commit().db()?;
         Ok(chat_id)
     }
+}
+
+fn create_chat_in(
+    transaction: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    current_layout: &ProjectLayoutRequest,
+    parent: Option<&str>,
+    chat_id: Option<&str>,
+) -> AppResult<String> {
+    if let Some(parent) = parent {
+        crate::side_chat_storage::validate_parent(transaction, project_id, parent)?;
+    }
+    let active_project_id = transaction
+        .query_row(
+            "SELECT active_project_id FROM app_state WHERE singleton=1",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .db()?;
+    let source_is_active = active_project_id.as_deref() == Some(project_id);
+    if source_is_active {
+        if current_layout.tabs.len() >= MAX_RESTORED_TABS {
+            return Err(AppError::ResourceLimit(format!(
+                "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
+            )));
+        }
+        if current_layout.project_id != project_id {
+            return Err(AppError::InvalidRequest(
+                "Chat layout does not belong to the requested Project".into(),
+            ));
+        }
+        persist_layout_in(transaction, current_layout)?;
+    } else {
+        let exists: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project_id],
+                |row| row.get(0),
+            )
+            .db()?;
+        if !exists {
+            return Err(AppError::InvalidRequest(
+                "Chat does not belong to that Project".into(),
+            ));
+        }
+        let tab_count: i64 = transaction
+            .query_row(
+                "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
+                [project_id],
+                |row| row.get(0),
+            )
+            .db()?;
+        if tab_count >= MAX_RESTORED_TABS as i64 {
+            return Err(AppError::ResourceLimit(format!(
+                "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
+            )));
+        }
+    }
+    let switch_to_created = chat_id.is_some() && !source_is_active;
+    if switch_to_created {
+        crate::workbench::persistence::store::switch_project_in(
+            transaction,
+            &sage_domain::project::ProjectSwitchRequest {
+                target_project_id: project_id.into(),
+                current_layout: Some(current_layout.clone()),
+            },
+        )?;
+    }
+    insert_chat_with_identity(
+        transaction,
+        project_id,
+        source_is_active || switch_to_created,
+        parent,
+        chat_id,
+    )
 }
 
 pub fn insert_new_chat(

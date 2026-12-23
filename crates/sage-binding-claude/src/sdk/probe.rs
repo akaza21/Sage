@@ -9,6 +9,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::admission::{AdmittedClaudeSdkBinding, SDK_ARGS};
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::usage::{UsageProbeOutcome, UsageSnapshot};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
@@ -32,11 +33,7 @@ const PROBE_ARGS: [&str; 3] = [
 ];
 
 enum Probed {
-    Models(
-        Vec<ModelOption>,
-        Option<&'static str>,
-        Vec<AvailableCommand>,
-    ),
+    Models(Vec<ModelOption>, Option<Value>, Vec<AvailableCommand>),
     Failed(Instant, bool),
 }
 
@@ -86,20 +83,13 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
         *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot));
     }
     let probed = raw
-        .map(|(reply, settings, _)| {
-            let commands = catalog(&reply);
-            (
-                model_options(&reply),
-                configured_mode(settings.as_ref()),
-                commands,
-            )
-        })
+        .map(|(reply, settings, _)| (model_options(&reply), settings, catalog(&reply)))
         .filter(|(models, ..)| !models.is_empty());
     *lock(&PROBED) = Some((
         digest,
         probed.clone().map_or_else(
             || Probed::Failed(Instant::now(), unanswered),
-            |(models, mode, commands)| Probed::Models(models, mode, commands),
+            |(models, settings, commands)| Probed::Models(models, settings, commands),
         ),
     ));
     probed.map(|(models, ..)| models)
@@ -177,8 +167,21 @@ pub fn listing_failed(binding: &AdmittedClaudeSdkBinding) -> bool {
 }
 
 pub fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'static str> {
+    with_known_settings(binding, configured_mode)
+}
+
+pub fn known_forbidden_modes(binding: &AdmittedClaudeSdkBinding) -> Vec<SessionAccessMode> {
+    with_known_settings(binding, |settings| Some(modes_forbidden_by(settings))).unwrap_or_default()
+}
+
+fn with_known_settings<T>(
+    binding: &AdmittedClaudeSdkBinding,
+    read: impl FnOnce(&Value) -> Option<T>,
+) -> Option<T> {
     match lock(&PROBED).as_ref() {
-        Some((key, Probed::Models(_, mode, _))) if *key == binding.binding_digest() => *mode,
+        Some((key, Probed::Models(_, settings, _))) if *key == binding.binding_digest() => {
+            settings.as_ref().and_then(read)
+        }
         _ => None,
     }
 }
@@ -204,8 +207,30 @@ fn catalog(reply: &Value) -> Vec<AvailableCommand> {
     )
 }
 
-fn configured_mode(settings: Option<&Value>) -> Option<&'static str> {
-    match settings?
+pub(super) fn modes_forbidden_by(settings: &Value) -> Vec<SessionAccessMode> {
+    [
+        (
+            "/effective/permissions/disableBypassPermissionsMode",
+            SessionAccessMode::FullAccess,
+        ),
+        (
+            "/effective/permissions/disableAutoMode",
+            SessionAccessMode::Auto,
+        ),
+        ("/effective/disableAutoMode", SessionAccessMode::Auto),
+    ]
+    .into_iter()
+    .filter(|(setting, _)| {
+        settings
+            .pointer(setting)
+            .is_some_and(|value| value == "disable")
+    })
+    .map(|(_, mode)| mode)
+    .collect()
+}
+
+fn configured_mode(settings: &Value) -> Option<&'static str> {
+    match settings
         .pointer("/effective/permissions/defaultMode")?
         .as_str()?
     {

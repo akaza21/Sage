@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{
     BridgeChildEvent, BridgeEvent, BridgeToolFinish, ChildOutcome, Inbound, MAX_TRACKED_TOOLS,
-    SdkBridge, notices::prose,
+    Permission, SdkBridge, notices::prose,
 };
 use crate::OPEN_CHILDREN;
 use crate::sdk::tools_result::result_text;
@@ -13,7 +13,7 @@ use crate::sdk::tools_result::result_text;
 pub(super) struct Subagent {
     task_id: Option<String>,
     background: bool,
-    has_text: bool,
+    last_text: Option<String>,
     handed_back: bool,
     handback_report: Option<String>,
     handback_tools: HashSet<String>,
@@ -97,7 +97,7 @@ impl SdkBridge {
                             if !text.trim().is_empty()
                                 && let Some(sub) = self.subagents.get_mut(key)
                             {
-                                sub.has_text = true;
+                                sub.last_text = Some(text.trim().to_owned());
                             }
                             inbound.children.push(BridgeChildEvent::Text {
                                 key: key.to_owned(),
@@ -212,6 +212,7 @@ impl SdkBridge {
         final_text: Option<String>,
         inbound: &mut Inbound,
     ) {
+        self.withdraw_subagent(key, inbound);
         let Some(subagent) = self.subagents.remove(key) else {
             return;
         };
@@ -231,13 +232,15 @@ impl SdkBridge {
                 text: None,
             });
         }
-        if let Some(report) = subagent.handback_report.filter(|t| !t.trim().is_empty()) {
-            inbound.children.push(BridgeChildEvent::Text {
-                key: key.to_owned(),
-                item_id: format!("{key}:handback"),
-                text: report,
-            });
-        } else if !subagent.has_text
+        if let Some(report) = subagent.handback_report {
+            if subagent.last_text.as_ref() != Some(&report) {
+                inbound.children.push(BridgeChildEvent::Text {
+                    key: key.to_owned(),
+                    item_id: format!("{key}:handback"),
+                    text: report,
+                });
+            }
+        } else if subagent.last_text.is_none()
             && outcome == ChildOutcome::Completed
             && let Some(text) = final_text.filter(|t| !t.trim().is_empty())
         {
@@ -254,14 +257,15 @@ impl SdkBridge {
     }
 
     pub(super) fn unfinished_tools(&mut self) -> Vec<BridgeEvent> {
-        let allowed = std::mem::take(&mut self.allowed_tools);
+        let mut allowed = std::mem::take(&mut self.allowed_tools);
+        allowed.append(&mut self.answered_elsewhere);
         std::mem::take(&mut self.tools)
             .into_iter()
             .filter_map(|(tool, (name, _))| {
                 let delegated = allowed
                     .get(&tool)
                     .and_then(|agent| self.asking_subagent(agent.as_deref(), &tool))
-                    .is_some_and(|subagent| subagent.background);
+                    .is_some_and(|(_, subagent)| subagent.background);
                 if self.interrupted && !delegated {
                     return None;
                 }
@@ -272,17 +276,28 @@ impl SdkBridge {
             .collect()
     }
 
-    fn asking_subagent(&self, agent: Option<&str>, tool: &str) -> Option<&Subagent> {
+    pub(super) fn outlives_turn(&self, permission: &Permission) -> bool {
+        self.asking_subagent(permission.agent.as_deref(), &permission.tool)
+            .map_or(permission.agent.is_some(), |(_, subagent)| {
+                subagent.background
+            })
+    }
+
+    pub(super) fn asking_subagent(
+        &self,
+        agent: Option<&str>,
+        tool: &str,
+    ) -> Option<(&String, &Subagent)> {
         agent
             .and_then(|agent| {
                 self.subagents
-                    .values()
-                    .find(|subagent| subagent.task_id.as_deref() == Some(agent))
+                    .iter()
+                    .find(|(_, subagent)| subagent.task_id.as_deref() == Some(agent))
             })
             .or_else(|| {
                 self.child_tools
                     .get(tool)
-                    .and_then(|(owner, _)| self.subagents.get(owner))
+                    .and_then(|(owner, _)| self.subagents.get_key_value(owner))
             })
     }
 

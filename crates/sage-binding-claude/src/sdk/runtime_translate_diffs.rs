@@ -24,6 +24,7 @@ struct RecordedDiff {
     path: String,
     old_text: String,
     new_text: String,
+    whole_file: bool,
     operation: FileChangeOperation,
     additions: Option<u64>,
     deletions: Option<u64>,
@@ -79,6 +80,7 @@ impl DiffStore {
     pub(super) fn open_tool_diffs(
         &mut self,
         tool_id: &str,
+        row: &ExternalId,
         diffs: &[ToolDiff],
         resources: &dyn ResourceMapper,
         make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
@@ -92,7 +94,7 @@ impl DiffStore {
                 break;
             }
             let key: ExternalId =
-                RequiredText::new("externalItemId", format!("{tool_id}:diff:{index}"))
+                RequiredText::new("externalItemId", format!("{}:diff:{index}", row.as_str()))
                     .map_err(|_| AdapterRuntimeError::Frame)?;
             let mapped = resources.map_existing(&diff.path);
             let existing_before = diff.old_text.is_none().then(|| {
@@ -142,6 +144,7 @@ impl DiffStore {
                 path: diff.path.clone(),
                 old_text,
                 new_text: diff.new_text.clone(),
+                whole_file: diff.old_text.is_none(),
                 operation: op,
                 additions: counts.map(|(a, _)| a),
                 deletions: counts.map(|(_, d)| d),
@@ -194,14 +197,19 @@ impl DiffStore {
                 && let Some(orig) = original_file
                 && orig.len() <= DIFF_SIDE_BYTES_MAX
             {
-                if diff.operation == FileChangeOperation::Created {
+                if diff.whole_file {
                     diff.old_text = orig.to_owned();
                     diff.operation = FileChangeOperation::Updated;
                 } else if !diff.old_text.is_empty()
                     && orig.len() > diff.old_text.len()
-                    && orig.matches(&diff.old_text).count() == 1
+                    && orig.contains(&diff.old_text)
                 {
-                    let updated = orig.replacen(&diff.old_text, &diff.new_text, 1);
+                    let line = format!("{}\n", diff.old_text);
+                    let removes_line = diff.new_text.is_empty()
+                        && !diff.old_text.ends_with('\n')
+                        && orig.contains(&line);
+                    let removed = if removes_line { &line } else { &diff.old_text };
+                    let updated = orig.replace(removed, &diff.new_text);
                     if updated.len() <= DIFF_SIDE_BYTES_MAX {
                         diff.old_text = orig.to_owned();
                         diff.new_text = updated;
@@ -270,11 +278,15 @@ impl DiffStore {
             } else {
                 out.push(AdapterEvent::Item {
                     id: make_id(&diff.external_key)?,
-                    lifecycle: ItemLifecycle::Completed,
+                    lifecycle: if succeeded {
+                        ItemLifecycle::Completed
+                    } else {
+                        ItemLifecycle::Failed
+                    },
                     tool_state: None,
                     payload: NormalizedPayload::file_summary_only(
                         facts,
-                        succeeded && over_side_cap,
+                        succeeded && (over_side_cap || diff.mapped.is_some()),
                     ),
                 });
             }

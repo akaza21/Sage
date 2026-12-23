@@ -1,12 +1,14 @@
-//! Agent Mode GPUI seam: sidebar, bounded 1-2 split chat panes, composer, and right pane.
+//! Agent Mode GPUI seam: thread sidebar, bounded 1-2 split chat panes, composer, and right pane.
 
+mod chat_actions;
+mod chat_brand;
 pub(crate) mod chat_pane;
 mod composer;
 mod composer_access;
 mod drag;
 mod error_banner;
 mod right_pane;
-mod sidebar;
+mod thread_sidebar;
 mod widgets;
 
 use gpui::{
@@ -20,10 +22,17 @@ use sage_domain::harness::HarnessBrand;
 use crate::shell::splitter::{
     SplitterDrag, SplitterKind, render_vertical_splitter, render_vertical_splitter_with_click,
 };
-use crate::state::{AgentRightPaneMode, WorkbenchState};
+use crate::state::{AgentRightPaneMode, DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
+pub(crate) use self::chat_actions::{
+    archive_chat_with_undo, archived_place, confirm_delete_label, create_chat_in_project,
+    delete_archived_chat_confirmed, deleted_message, format_relative_age, mark_chat_unread_action,
+    open_chat_to_side_in_project, remove_project_with_cleanup, restore_archived_chat,
+    toggle_pin_chat,
+};
+pub(crate) use self::chat_brand::{binding_brand, chat_brands, resolve_chat_brand};
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
     ApprovalOptionSpec, CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX,
@@ -41,6 +50,8 @@ pub use self::chat_pane::{
     project_child_transcript_chunks, selectable_md, should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
+pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
+pub(crate) use self::composer::ComposerView;
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
 pub use self::composer::{
@@ -57,19 +68,17 @@ pub mod artifact_surface {
         load_db_artifacts_and_annotations, scan_older_page_artifacts,
     };
 }
-use self::sidebar::AgentSidebar;
-pub use self::sidebar::{
-    InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,
-    is_chat_unread, is_empty_unsent_draft,
-};
+use self::thread_sidebar::ThreadSidebar;
+pub(crate) use self::thread_sidebar::{thread_agent, thread_mark};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChatSlot {
+pub(crate) enum ChatSlot {
     Primary,
     Secondary,
+    NewThread,
     /// Read-only host for the active right-pane Subagent tab (never owns a chat or composer).
     RightSubagent,
 }
@@ -79,6 +88,7 @@ impl ChatSlot {
         match self {
             Self::Primary => "primary",
             Self::Secondary => "secondary",
+            Self::NewThread => "new-thread",
             Self::RightSubagent => "subagent",
         }
     }
@@ -89,8 +99,17 @@ pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Op
         (Some(split), ChatSlot::Primary) => Some(split.primary_chat_id.clone()),
         (Some(split), ChatSlot::Secondary) => Some(split.secondary_chat_id.clone()),
         (None, ChatSlot::Primary) => state.active_chat_id.clone(),
-        (_, ChatSlot::RightSubagent) | (None, ChatSlot::Secondary) => None,
+        (_, ChatSlot::NewThread | ChatSlot::RightSubagent) | (None, ChatSlot::Secondary) => None,
     }
+}
+
+pub(super) fn slot_chat_key(state: &WorkbenchState, slot: ChatSlot) -> String {
+    let unsent = if slot == ChatSlot::NewThread {
+        NEW_THREAD_KEY
+    } else {
+        DRAFT_CHAT_KEY
+    };
+    resolve_slot_chat_id(state, slot).unwrap_or_else(|| unsent.to_owned())
 }
 
 pub(crate) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) -> Hsla {
@@ -104,10 +123,10 @@ pub(crate) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) ->
     }
 }
 
-/// Root Agent Mode workspace: Project/Chat sidebar | 1-2 Chat panes | optional Right pane.
+/// Root Agent Mode workspace: Thread sidebar | 1-2 Chat panes | optional Right pane.
 pub struct AgentView {
     pub state: Entity<WorkbenchState>,
-    sidebar: Entity<AgentSidebar>,
+    sidebar: Entity<ThreadSidebar>,
     primary_chat: Entity<ChatPane>,
     secondary_chat: Entity<ChatPane>,
     right_pane: Entity<AgentRightPane>,
@@ -116,6 +135,7 @@ pub struct AgentView {
     pub(super) drag_right_pane_width: Option<f32>,
     pub(super) drag_split_percent: Option<u8>,
     was_agent_mode: bool,
+    sidebar_hidden: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -126,15 +146,24 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sidebar = cx.new(|cx| AgentSidebar::new(state.clone(), window, cx));
+        let sidebar = cx.new(|cx| ThreadSidebar::new(state.clone(), cx));
         let primary_chat = cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Primary, window, cx));
         let secondary_chat =
             cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Secondary, window, cx));
         let right_pane = cx.new(|cx| AgentRightPane::new(state.clone(), terminal_dock, window, cx));
         let was_agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
 
-        let sub = cx.observe(&state, |this, state, cx| {
-            let in_agent = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
+        let sidebar_hidden = state.read(cx).sidebar_collapsed;
+
+        let sub = cx.observe_in(&state, window, |this, state, window, cx| {
+            let snap = state.read(cx);
+            let in_agent = snap.window_mode == WorkbenchWindowMode::Agent;
+            let hidden = snap.sidebar_collapsed;
+            if hidden && !std::mem::replace(&mut this.sidebar_hidden, hidden) {
+                this.sidebar
+                    .update(cx, |sidebar, cx| sidebar.give_up_focus(window, cx));
+            }
+            this.sidebar_hidden = hidden;
             if in_agent {
                 this.was_agent_mode = true;
                 cx.notify();
@@ -154,6 +183,7 @@ impl AgentView {
             drag_right_pane_width: None,
             drag_split_percent: None,
             was_agent_mode,
+            sidebar_hidden,
             _subscriptions: vec![sub, bounds_sub],
         }
     }
@@ -221,46 +251,31 @@ impl Render for AgentView {
             .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
                 this.finish_drag(cx);
             }))
-            .child(
-                div()
-                    .w(px(sidebar_w))
-                    .flex_shrink_0()
-                    .h_full()
-                    .child(self.sidebar.clone()),
-            );
+            .when(!collapsed, |root| {
+                root.child(
+                    div()
+                        .w(px(sidebar_w))
+                        .flex_shrink_0()
+                        .h_full()
+                        .child(self.sidebar.clone()),
+                )
+            });
 
         let toggle_side_st = self.state.clone();
-        if collapsed || viewport_w < 960.0 {
-            root = root.child(render_vertical_splitter_with_click(
-                "splitter-agent-sidebar",
-                SplitterKind::AgentSidebar,
-                false,
-                palette,
-                Some(
-                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                        toggle_side_st.update(cx, |s, cx| {
-                            s.sidebar_collapsed = !s.sidebar_collapsed;
-                            cx.notify();
-                        });
-                    },
-                ),
-            ));
-        } else {
-            root = root.child(render_vertical_splitter_with_click(
-                "splitter-agent-sidebar",
-                SplitterKind::AgentSidebar,
-                self.dragging == Some(SplitterKind::AgentSidebar),
-                palette,
-                Some(
-                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                        toggle_side_st.update(cx, |s, cx| {
-                            s.sidebar_collapsed = !s.sidebar_collapsed;
-                            cx.notify();
-                        });
-                    },
-                ),
-            ));
-        }
+        root = root.child(render_vertical_splitter_with_click(
+            "splitter-agent-sidebar",
+            SplitterKind::AgentSidebar,
+            !collapsed && viewport_w >= 960.0 && self.dragging == Some(SplitterKind::AgentSidebar),
+            palette,
+            Some(
+                move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                    toggle_side_st.update(cx, |s, cx| {
+                        s.sidebar_collapsed = !s.sidebar_collapsed;
+                        cx.notify();
+                    });
+                },
+            ),
+        ));
 
         if !right_expanded {
             if has_split {

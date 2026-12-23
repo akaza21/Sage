@@ -19,18 +19,15 @@ use sage_db::chat_search_index::IndexedChatItem;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
-use sage_gpui::agent::{InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{
     CommandId, clean_search_snippet_markdown, display_chat_title, filter_commands,
     find_case_insensitive_match_ranges, search_chats_full_text,
 };
 use sage_gpui::state::{
-    ActiveOverlay, AgentRightPaneMode, SidebarRailTab, WorkbenchState,
-    resolve_agent_right_pane_mode, resolve_default_agent_harness,
-    resolve_default_model_for_harness,
+    AgentRightPaneMode, WorkbenchState, resolve_agent_right_pane_mode,
+    resolve_default_agent_harness, resolve_default_model_for_harness,
 };
-use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
 use sage_workbench_store::NewChatDefaults;
 use uuid::Uuid;
 
@@ -105,39 +102,6 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         assert_eq!(display_chat_title(raw), expected);
     }
 
-    // S-16: only untouched placeholder drafts are excluded from Ready to review.
-    let empty_draft = rail_chat("c1", "Chat: Chat", None, None);
-    let sent_chat = rail_chat(
-        "c2",
-        "Chat: Real chat",
-        Some(2_000),
-        Some("codex-app-server"),
-    );
-    assert!(is_empty_unsent_draft(&empty_draft, None));
-    assert!(!is_empty_unsent_draft(&sent_chat, None));
-
-    // S-17: failed chats remain in NeedsAttention even when already opened (unread = false).
-    let failed_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Failed,
-        label: "Failed",
-        attention: None,
-        live: false,
-    };
-    let approval_vm = ChatRailStatusViewModel {
-        status: RailSessionStatus::Waiting,
-        label: "Waiting",
-        attention: Some(RailAttention::Approval),
-        live: true,
-    };
-    assert_eq!(
-        classify_chat_bucket(Some(failed_vm), false),
-        InboxStatusBucket::NeedsAttention
-    );
-    assert_eq!(
-        classify_chat_bucket(Some(approval_vm), false),
-        InboxStatusBucket::NeedsAttention
-    );
-
     // S-09 + S-59: narrow 820px viewport uses OverlaySheet; wide desktop (single & split)
     // stays Inline; mid-desktop split stays non-modal FloatingDrawer (zero blocking scrim).
     match resolve_agent_right_pane_mode(820.0, 290.0, 6.0, true, false, false, 440.0) {
@@ -186,14 +150,15 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
     assert_eq!(&cleaned[ranges[0].clone()], "load_chat_page");
 
     // S-24 / S-023: Command Palette uses distinct canonical mode shortcuts and covers core actions.
-    let (agent_chord, editor_chord) = if cfg!(target_os = "macos") {
-        ("Cmd+1", "Cmd+2")
+    let (surface_chord, agent_chord, editor_chord) = if cfg!(target_os = "macos") {
+        ("Cmd+1", "Cmd+2", "Cmd+3")
     } else {
-        ("Ctrl+1", "Ctrl+2")
+        ("Ctrl+1", "Ctrl+2", "Ctrl+3")
     };
     let all_cmds = filter_commands("");
     assert!(all_cmds.len() >= 12);
     for (id, want) in [
+        (CommandId::SwitchToSurface, surface_chord),
         (CommandId::SwitchToAgent, agent_chord),
         (CommandId::SwitchToEditor, editor_chord),
     ] {
@@ -244,7 +209,7 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         context_window: None,
     }];
     let (preserved_model, preserved_effort) =
-        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None, None);
+        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None);
     assert_eq!(preserved_model.as_deref(), Some("gpt-5.3-codex"));
     assert_eq!(preserved_effort.as_deref(), Some("high"));
 }
@@ -289,7 +254,6 @@ fn full_text_chat_search_finds_transcript_body_and_strips_prefix() {
             None,
         )],
         rail_archived: Vec::new(),
-        rail_chats_truncated: false,
     }];
 
     let hits = search_chats_full_text(runtime.database(), &containers, "mermaid flowchart", 20);
@@ -383,6 +347,7 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
     let chat_b1 = runtime.create_chat(&proj_b.id).expect("chat b1");
 
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
     let cap = |id: SessionAccessMode, label: &str, fallback: bool| AccessModeCapability {
         id,
         label: label.into(),
@@ -392,25 +357,22 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
     };
 
     state.update(cx, |s, cx| {
-        // S-56 + S-55: cross-project chat switch, rail tab click closing SettingsModal, and
+        // S-56 + S-55: cross-project chat switch, leaving Settings for Agent, and
         // Agent <-> Editor switch all record history and navigate Back/Forward cleanly.
         assert!(s.select_chat_in_project(&proj_a.id, chat_a1.clone(), cx));
         assert!(s.select_chat_in_project(&proj_b.id, chat_b1.clone(), cx));
         assert!(s.can_navigate_back());
 
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
-        assert_eq!(
-            s.overlay, None,
-            "single rail click must dismiss SettingsModal"
-        );
-        assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+        s.open_settings(cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        assert!(!s.settings_page_open());
 
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
         assert!(s.can_navigate_back());
         s.navigate_back(cx);
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
-        assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+        s.navigate_back(cx);
+        assert!(s.settings_page_open());
         s.navigate_back(cx);
         assert_eq!(s.active_chat_id.as_deref(), Some(chat_b1.as_str()));
         s.navigate_back(cx);
@@ -435,7 +397,7 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
         h_pi.name = "Pi".into();
         h_pi.access_modes = vec![
             cap(SessionAccessMode::ReadOnly, "Read-only", true),
-            cap(SessionAccessMode::Ask, "Ask each time", false),
+            cap(SessionAccessMode::Ask, "Supervised", false),
         ];
         s.harnesses = vec![h_claude, h_codex, h_pi];
         let key = s.active_chat_key();
@@ -459,6 +421,29 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
             s.toasts
                 .iter()
                 .any(|t| !t.is_error && t.message.contains("Pi"))
+        );
+        s.select_harness_for_chat(&key, "claude-code".into(), cx);
+        assert!(s.toasts.is_empty(), "the notice is about Pi");
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::FullAccess,
+            "Claude has the chosen access again"
+        );
+        let notice = s
+            .select_harness_for_chat_with_notice(&key, "pi".into(), cx)
+            .unwrap();
+        assert!(s.is_access_stepped_down(&key, false, &notice));
+        assert!(
+            !s.is_access_stepped_down(&key, true, &notice),
+            "plan mode is Read-only, not the access in the notice"
+        );
+        s.select_access_mode_for_chat(&key, Some(SessionAccessMode::ReadOnly), cx);
+        assert!(!s.is_access_stepped_down(&key, false, &notice));
+        s.select_harness_for_chat(&key, "claude-code".into(), cx);
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::ReadOnly,
+            "a choice made on Pi stays"
         );
     });
 

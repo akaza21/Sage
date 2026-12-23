@@ -200,7 +200,7 @@ pub fn extract_file_target_hint(
             }
             SafeResourceLocation::Unavailable { label, .. } => {
                 let l = label.as_str().trim();
-                if !l.is_empty() {
+                if l.contains(['/', '\\']) {
                     return Some(concise_path_display(l));
                 }
             }
@@ -254,34 +254,38 @@ pub fn format_file_tool_display(
             trimmed.to_owned()
         };
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let has_verb = [
-        "read ",
-        "reading ",
-        "edit ",
-        "edited ",
-        "editing ",
-        "write ",
-        "wrote ",
-        "writing ",
-        "created ",
-        "delete ",
-        "deleted ",
-        "deleting ",
-        "move ",
-        "moved ",
-        "moving ",
-        "view ",
-        "viewed ",
-        "viewing ",
-    ]
-    .iter()
-    .any(|prefix| lower.starts_with(prefix));
-    if has_verb {
-        trimmed.to_owned()
-    } else {
-        format!("{verb} {trimmed}")
-    }
+    let rest = match trimmed.split_once(' ') {
+        Some((first, rest)) if is_file_verb(first) => rest,
+        _ => trimmed,
+    };
+    format!("{verb} {rest}")
+}
+
+fn is_file_verb(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "read"
+            | "reading"
+            | "edit"
+            | "edited"
+            | "editing"
+            | "write"
+            | "wrote"
+            | "writing"
+            | "create"
+            | "created"
+            | "creating"
+            | "delete"
+            | "deleted"
+            | "deleting"
+            | "move"
+            | "moved"
+            | "moving"
+            | "view"
+            | "viewed"
+            | "viewing"
+            | "list"
+    )
 }
 
 const MAX_TOOL_DETAIL_CHARS: usize = 1200;

@@ -6,7 +6,7 @@ mod parts;
 
 use gpui::{
     AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, SharedString, Styled, div, prelude::*, px,
+    ParentElement, Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::v_flex;
 use sage_acp_store::{ItemContent, ItemProjection};
@@ -17,11 +17,15 @@ use self::parts::{
 };
 use super::ChatPane;
 use super::approval::{
-    PermissionTarget, build_approval_options_for_request, deny_and_send_alternative,
-    is_hidden_command_summary, is_plan_approval_card, resolve_permission,
+    build_approval_options_for_request, deny_and_send_alternative, is_plan_approval_card,
+    resolve_permission,
 };
-use super::plan_card::{render_approval_header, render_approval_summary_body};
+use super::plan_card::render_approval_header;
+use super::summary_box::Summary;
+use crate::state::PermissionTarget;
 use crate::theme::SagePalette;
+
+const OPENED_SUMMARY_HEIGHT: Pixels = px(360.0);
 
 pub(super) fn render_docked_approval_card(
     pane_ref: &ChatPane,
@@ -32,33 +36,27 @@ pub(super) fn render_docked_approval_card(
     cx: &App,
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
+    let view = pane.entity_id();
     let selected_idx = pane_ref.selected_approval_idx;
     let focus = &pane_ref.approval_focus;
     let alt_input = &pane_ref.approval_input;
     let wb = &pane_ref.state;
     let ItemContent::PermissionRequest {
-        request_id,
         label,
         summary,
         offered_option_kinds,
         always_allow_scopes,
-        accepts_deny_reason,
         category,
         user_input,
         is_plan_approval,
+        reason,
         ..
     } = &item.content
     else {
         return div().into_any_element();
     };
-    let target = PermissionTarget {
-        project_id: item.project_id.clone(),
-        chat_id: item.chat_id.clone(),
-        session_id: item.session_id.clone(),
-        turn_id: item.turn_id.clone(),
-        runtime_epoch: item.runtime_epoch,
-        request_id: request_id.clone(),
-        accepts_deny_reason: *accepts_deny_reason,
+    let Some(target) = PermissionTarget::from_item(item) else {
+        return div().into_any_element();
     };
     if let Some(req) = user_input.as_deref().filter(|r| !r.is_confirmation()) {
         let heading = if label.as_str().trim().is_empty() {
@@ -86,12 +84,11 @@ pub(super) fn render_docked_approval_card(
         *is_plan_approval,
     );
     let is_plan = is_plan_approval_card(*is_plan_approval, summary.as_str());
-    let is_hidden_cmd = is_hidden_command_summary(summary.as_str());
     let write_in_active = !alt_input.read(cx).value().trim().is_empty();
     let in_flight = wb
         .read(cx)
-        .permissions_in_flight
-        .contains(target.request_id.as_str());
+        .open_requests
+        .is_answering(target.request_id.as_str());
     let heading = if is_plan {
         "Review plan".to_owned()
     } else if label.as_str().trim().is_empty() {
@@ -144,12 +141,14 @@ pub(super) fn render_docked_approval_card(
             .into()
         })
         .w_full()
+        .min_h_0()
         .max_w(px(768.0))
         .mx_auto()
         .px(px(20.0))
         .pb(px(4.0))
         .child(
             v_flex()
+                .min_h_0()
                 .p(px(14.0))
                 .gap(px(10.0))
                 .rounded(px(12.0))
@@ -162,7 +161,16 @@ pub(super) fn render_docked_approval_card(
                     win.focus(&click_focus, cx);
                 })
                 .on_key_down(move |ev: &KeyDownEvent, win, cx| {
-                    if !key_focus.is_focused(win) || ev.is_held || ev.keystroke.modifiers.modified()
+                    if !key_focus.is_focused(win) {
+                        return;
+                    }
+                    if key_pane.update(cx, |pane, cx| pane.write_refusal(ev, win, cx)) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key_pane.update(cx, |pane, cx| pane.too_soon_to_answer(cx))
+                        || ev.is_held
+                        || ev.keystroke.modifiers.modified()
                     {
                         return;
                     }
@@ -222,15 +230,38 @@ pub(super) fn render_docked_approval_card(
                     palette,
                 ))
                 .when(!summary.as_str().is_empty(), |d| {
-                    d.child(render_approval_summary_body(
+                    let summary = Summary {
                         slot_tag,
                         item_id,
-                        summary.as_str(),
-                        is_plan,
-                        is_hidden_cmd,
-                        palette,
-                    ))
+                        text: summary.as_str(),
+                        is_plan_approval: *is_plan_approval,
+                        opened_height: Some(OPENED_SUMMARY_HEIGHT),
+                    };
+                    let pane = pane.clone();
+                    let show_all = move |_: &mut Window, cx: &mut App| {
+                        pane.update(cx, |pane, cx| {
+                            pane.approval_summary.show_all();
+                            cx.notify();
+                        });
+                    };
+                    d.child(
+                        pane_ref
+                            .approval_summary
+                            .render(&summary, view, palette, show_all),
+                    )
                 })
+                .children(reason.as_ref().filter(|_| !is_plan).map(|reason| {
+                    div()
+                        .id("perm-reason")
+                        .debug_selector(|| "perm-reason".into())
+                        .min_h(px(18.0))
+                        .max_h(px(72.0))
+                        .overflow_y_scroll()
+                        .whitespace_normal()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_secondary)
+                        .child(reason.as_str().to_owned())
+                }))
                 .child(rows)
                 .child(write_in_row)
                 .child(actions_row),

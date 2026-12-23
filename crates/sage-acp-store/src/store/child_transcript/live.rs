@@ -124,6 +124,11 @@ fn store_live_item_in(
                 .any(|item| item.id == command.item_id.as_str())
         })
     {
+        transaction.execute(
+            "UPDATE acp_child_thread_transcripts SET updated_at=MAX(updated_at,?2)
+             WHERE native_child_thread_id=?1",
+            params![scope.child_thread_id, command.now_millis],
+        )?;
         return Ok(false);
     }
     match apply_live_item(&mut candidate, command) {

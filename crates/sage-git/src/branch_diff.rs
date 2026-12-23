@@ -109,7 +109,7 @@ pub async fn root_branch_diff(
     let root_id = workspace.root_id().to_owned();
     let boundary = match repository_boundary(workspace.root()).await {
         Ok(b) => b,
-        Err(err) => return unavailable_root(root_id, err.to_string(), elapsed(started)),
+        Err(err) => return unavailable_root(root_id, err.public_message(), elapsed(started)),
     };
     if !matches!(boundary, RepositoryBoundary::Exact) {
         return unavailable_root(
@@ -133,7 +133,7 @@ pub async fn root_branch_diff(
     );
     let head_out = match head_res {
         Ok(o) => o,
-        Err(err) => return unavailable_root(root_id, err.to_string(), elapsed(started)),
+        Err(err) => return unavailable_root(root_id, err.public_message(), elapsed(started)),
     };
     let head_oid = parse_oid_output(&head_out);
     let branch = sym_res
@@ -154,7 +154,9 @@ pub async fn root_branch_diff(
                     BranchDiffResolution::EmptyTreeFallback,
                     empty_tree,
                 ),
-                Err(err) => return unavailable_root(root_id, err.to_string(), elapsed(started)),
+                Err(err) => {
+                    return unavailable_root(root_id, err.public_message(), elapsed(started));
+                }
             }
         }
         Some(_) => {
@@ -189,7 +191,7 @@ pub async fn root_branch_diff(
                 elapsed_ms: elapsed(started),
             }
         }
-        Err(err) => unavailable_root(root_id, err.to_string(), elapsed(started)),
+        Err(err) => unavailable_root(root_id, err.public_message(), elapsed(started)),
     }
 }
 

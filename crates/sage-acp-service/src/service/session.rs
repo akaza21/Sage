@@ -241,7 +241,7 @@ impl AcpService {
             .and_then(|access| access(&owner))
             .map_or(
                 sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                |(access_mode, _)| access_mode,
+                |(access_mode, ..)| access_mode,
             );
         let live_access_mode: std::sync::Arc<
             dyn Fn() -> sage_acp_protocol::access_mode::SessionAccessMode + Send + Sync,
@@ -251,7 +251,7 @@ impl AcpService {
                 access_provider
                     .as_ref()
                     .and_then(|access| access(&owner_for_access))
-                    .map_or(caller_access_mode, |(access_mode, _)| access_mode)
+                    .map_or(caller_access_mode, |(access_mode, ..)| access_mode)
             })
         };
         let agents_mcp_guard = self.try_attach_agents_mcp(&owner, live_access_mode, &mut mcp);
@@ -374,6 +374,7 @@ fn validate_session_identity(
 }
 
 mod access_recycle;
+pub(in crate::service) use access_recycle::run_async_in_place;
 mod head_continuation;
 mod switch;
 pub(super) use head_continuation::{next_runtime_epoch, store_error};

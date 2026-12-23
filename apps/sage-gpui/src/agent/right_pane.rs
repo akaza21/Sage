@@ -10,6 +10,7 @@ mod artifact_editor;
 mod artifact_explorer;
 mod artifact_explorer_row;
 mod artifact_export_menu;
+mod artifact_list;
 mod artifact_menus;
 pub(super) mod artifact_model;
 mod artifact_render;
@@ -345,6 +346,7 @@ impl Render for AgentRightPane {
             RightPaneLens::Artifacts => self.sync_artifacts_lens(window, cx),
             _ => {}
         }
+        self.dismiss_rail_hover_once_mounted(window, cx);
         if lens != RightPaneLens::Artifacts {
             self.drop_html_live_capturing_thumb(cx);
         }

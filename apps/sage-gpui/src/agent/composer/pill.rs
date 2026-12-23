@@ -15,6 +15,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessBrand;
 
 use super::attachments::{render_attachments_row, render_chips_row};
+use super::carried_summary::render_carried_rows;
 use super::citation_chips::{CitationChipsRowProps, render_citation_chips_row};
 use super::context_popover::render_context_ring;
 use super::pill_tail::{PillTailProps, render_composer_pill_tail};
@@ -23,7 +24,7 @@ use super::voice_bar::{
 };
 use super::{ComposerPopover, ComposerView};
 use crate::state::{
-    ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
+    CarriedLoad, ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
     WorkbenchState, classify_clipboard_paste,
 };
 use crate::theme::{SagePalette, harness_mark_tinted};
@@ -56,6 +57,8 @@ pub(super) struct PillProps<'a> {
     pub context_pct: Option<u32>,
     pub attachments: &'a [ComposerAttachment],
     pub chips: &'a [ComposerContextChip],
+    pub workbench: &'a WorkbenchState,
+    pub carried_load: Option<&'a CarriedLoad>,
 }
 
 pub(super) fn access_mode_icon(mode: SessionAccessMode) -> AssetIcon {
@@ -136,7 +139,7 @@ pub(super) fn render_composer_pill(
     });
 
     let has_citation_chips = props.chips.iter().any(|c| c.citation.is_some());
-    let has_other_chips = props.chips.iter().any(|c| c.citation.is_none());
+    let has_other_chips = (props.chips.iter()).any(|c| c.citation.is_none() && !c.is_carried());
 
     v_flex()
         .w_full()
@@ -145,6 +148,15 @@ pub(super) fn render_composer_pill(
         .border_1()
         .border_color(card_border)
         .shadow_sm()
+        .children(render_carried_rows(
+            props.workbench,
+            props.chat_key,
+            props.chips,
+            props.carried_load,
+            state,
+            composer,
+            palette,
+        ))
         .when(has_citation_chips, |d| {
             d.child(render_citation_chips_row(
                 &CitationChipsRowProps {

@@ -68,7 +68,8 @@ pub enum RequestKind {
     TurnsList,
     SessionList,
     Fork,
-    ForkRelease,
+    ForkArchive,
+    ForkUnarchive,
     ForkDelete,
     Models,
     TurnStart,
@@ -142,7 +143,9 @@ impl OutgoingRequest {
             RequestKind::Compact => "thread/compact/start",
             RequestKind::Steer => "turn/steer",
             RequestKind::Interrupt => "turn/interrupt",
-            RequestKind::Unsubscribe | RequestKind::ForkRelease => "thread/unsubscribe",
+            RequestKind::Unsubscribe => "thread/unsubscribe",
+            RequestKind::ForkArchive => "thread/archive",
+            RequestKind::ForkUnarchive => "thread/unarchive",
             RequestKind::ForkDelete => "thread/delete",
             RequestKind::GoalGet => "thread/goal/get",
             RequestKind::GoalPause => "thread/goal/set",
@@ -312,15 +315,11 @@ impl OutgoingRequest {
             "threadId": thread_id.as_str(),
             "clientUserMessageId": client_message_id.as_str(),
             "input": prompt_input(prompt)?,
-            "approvalPolicy": policy.approval,
+            "approvalPolicy": policy.approval.wire(),
+            "approvalsReviewer": policy.reviewer,
             "sandboxPolicy": Value::Object(sandbox_policy)
         });
-        if let Some(model) = settings.model {
-            params["model"] = json!(model.as_str());
-        }
-        if let Some(effort) = settings.effort {
-            params["effort"] = json!(effort.as_str());
-        }
+        settings.write_into(&mut params)?;
         Self::build(id, RequestKind::TurnStart, params)
     }
 
@@ -358,13 +357,8 @@ impl OutgoingRequest {
     pub(crate) fn fork_release(
         id: u64,
         thread_id: &str,
-        delete: bool,
+        kind: RequestKind,
     ) -> Result<Self, RequestError> {
-        let kind = if delete {
-            RequestKind::ForkDelete
-        } else {
-            RequestKind::ForkRelease
-        };
         Self::build(id, kind, json!({"threadId": thread_id}))
     }
 

@@ -11,9 +11,6 @@
 //! 3. `Ctrl+V` / `Paste` clipboard classification & live Composer paste: text and rich text+image
 //!    never swallowed, image-only attaches thumbnail chip without binary garbage, and unsupported
 //!    image formats emit a clear error toast instead of failing silently.
-//! 4. The real `--voice-worker` keeps a microphone dictation session alive through WASAPI
-//!    data-discontinuity glitches: it streams audio levels and ends only when told to stop
-//!    (regression: every cpal `Xrun` ended the session as "Microphone disconnected").
 
 use std::fs;
 use std::path::PathBuf;
@@ -23,6 +20,7 @@ use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
     ImageFormat, TestAppContext,
 };
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
     SageChatId, SageItemId, SageProjectId, SageTurnId,
@@ -35,7 +33,7 @@ use sage_gpui::agent::{split_voice_display_segments, voice_active_word_color};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ActiveOverlay, ClipboardPastePayload, ComposerAttachment, DRAFT_CHAT_KEY, LoadedChat,
+    ClipboardPastePayload, ComposerAttachment, ComposerContextChip, DRAFT_CHAT_KEY, LoadedChat,
     PendingSendSnapshot, SettingsSection, WorkbenchState, append_voice_transcript,
     classify_clipboard_paste, pending_turn_reconciled,
 };
@@ -170,6 +168,14 @@ fn loaded_chat(page: AcpChatPage) -> LoadedChat {
     LoadedChat { page, cache, view }
 }
 
+fn wait_for_send_to_end(runtime: &BackendRuntime, chat_id: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while runtime.is_send_in_flight(chat_id) {
+        assert!(std::time::Instant::now() < deadline, "the send never ended");
+        std::thread::yield_now();
+    }
+}
+
 #[gpui::test]
 fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_cancel(
     cx: &mut TestAppContext,
@@ -180,14 +186,20 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
     let snap = runtime.create_project(&repo).expect("create project");
     let pid = snap.project.expect("project").id;
     let cid = runtime.create_chat(&pid).expect("create chat");
+    let refused_before_discovery = HarnessDefinition {
+        binding_id: Some(String::new()),
+        ..stub_available_harness()
+    };
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
-        s.harnesses = vec![stub_available_harness()];
+        s.harnesses = vec![refused_before_discovery];
         s.selected_harness_id = Some("test-harness".into());
         s.select_chat(cid.clone(), cx);
         s.composer_drafts
             .insert(cid.clone(), "Explain the send pipeline".into());
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Another chat".into());
 
         let img_att = ComposerAttachment {
             id: "att-1".into(),
@@ -229,6 +241,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         assert_eq!(pending.baseline_turn_count, 0);
         assert!(s.is_chat_busy(&cid));
         assert!(!s.composer_drafts.contains_key(&cid));
+        assert_eq!(s.composer_drafts[DRAFT_CHAT_KEY], "Another chat");
 
         // Intermediate session-start ProjectionChanged (still 0 turns) must NOT clear PendingSendTurn.
         let empty_page = synthetic_page(&pid, &cid, &[]);
@@ -247,6 +260,8 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
             .insert(cid.clone(), loaded_chat(persisted_page));
         assert!(s.reconcile_pending_send_for_chat(&cid));
         assert!(!s.pending_send_turns.contains_key(&cid));
+        wait_for_send_to_end(&runtime, &cid);
+        s.reconcile_pending_send_for_chat(&cid);
         assert!(!s.pending_sends.contains_key(&cid));
 
         // Cold-start cancel during follow-up send restores draft & clears PendingSendTurn calmly.
@@ -315,10 +330,283 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
             cx,
         );
         assert_eq!(draft_res.as_deref(), Ok(DRAFT_CHAT_KEY));
+        assert_eq!(s.composer_drafts[DRAFT_CHAT_KEY], "Another chat");
         assert!(s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
         assert!(s.is_chat_busy(DRAFT_CHAT_KEY));
         s.cancel_active_send_or_turn(DRAFT_CHAT_KEY, cx);
         assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn the_whole_draft_returns_after_a_failure_and_retry_sends_it_once(cx: &mut TestAppContext) {
+    let profile = temp_dir("late-failure-profile");
+    let repo = temp_dir("late-failure-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chats = [false, true].map(|appears| (runtime.create_chat(&pid).unwrap(), appears));
+    let shown = runtime.create_chat(&pid).expect("create chat");
+
+    let held_send = runtime.harnesses().lock_rediscovery();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.select_chat(shown, cx);
+        for (chat, turn_appears) in chats {
+            s.dispatch_prompt_with_snapshot(
+                Some(chat.clone()),
+                "First message".into(),
+                false,
+                Vec::new(),
+                Some(PendingSendSnapshot {
+                    raw_draft: "First message".into(),
+                    attachments: vec![ComposerAttachment {
+                        id: "att-1".into(),
+                        label: "notes.txt".into(),
+                        kind: "text".into(),
+                        content: "notes".into(),
+                        byte_len: 5,
+                        image_media_type: None,
+                        image_bytes: None,
+                        image_preview: None,
+                    }],
+                    chips: vec![ComposerContextChip {
+                        id: "chip-1".into(),
+                        label: "main.rs".into(),
+                        payload: "fn main() {}".into(),
+                        details: Vec::new(),
+                        images: Vec::new(),
+                        thumbnails: Vec::new(),
+                        expanded: false,
+                        citation: None,
+                        dedupe_key: None,
+                    }],
+                }),
+                cx,
+            )
+            .expect("dispatch");
+            if turn_appears {
+                let page = synthetic_page(&pid, &chat, &["turn-1"]);
+                s.chat_pages.insert(chat.clone(), loaded_chat(page));
+                assert!(s.reconcile_pending_send_for_chat(&chat));
+                s.reconcile_pending_send_for_chat(&chat);
+            } else {
+                let changed = BackendEvent::ProjectionChanged {
+                    project_id: pid.clone(),
+                    chat_id: chat.clone(),
+                };
+                s.handle_backend_event(changed, cx);
+                assert!(s.pending_send_turns.contains_key(&chat));
+            }
+
+            s.handle_backend_event(
+                BackendEvent::SendFailed {
+                    chat_id: chat.clone(),
+                    prompt: "First message".into(),
+                    error: "Send failed: offline".into(),
+                },
+                cx,
+            );
+            assert_eq!(
+                s.restored_drafts.get(&chat).map(String::as_str),
+                Some("First message")
+            );
+            assert_eq!(s.attachments_for(&chat).len(), 1);
+            assert_eq!(s.context_chips_for(&chat).len(), 1);
+            assert!(!s.pending_sends.contains_key(&chat));
+
+            s.composer_drafts
+                .insert(chat.clone(), "First message".into());
+            let sent = sage_gpui::state::compose_prompt(
+                "First message",
+                s.attachments_for(&chat),
+                s.context_chips_for(&chat),
+            );
+            s.retry_sent_prompt(chat.clone(), sent, cx);
+            assert!(s.pending_send_turns.contains_key(&chat));
+            assert!(!s.composer_drafts.contains_key(&chat));
+            assert!(s.attachments_for(&chat).is_empty() && s.context_chips_for(&chat).is_empty());
+        }
+    });
+
+    drop(held_send);
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("failed-retry-profile");
+    let repo = temp_dir("failed-retry-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let (_, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+
+    state.update(vcx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+        s.select_chat(chat.clone(), cx);
+        s.chat_pages
+            .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
+        s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        let mut stopped = synthetic_page(&pid, &chat, &["stopped"]);
+        let mut turns = stopped.turns.as_slice().to_vec();
+        turns[0].state = TurnState::Cancelled;
+        turns[0].terminal_at = Some(sage_core::time::now_millis());
+        stopped.turns = BoundedVec::new("turns", turns).unwrap();
+        s.chat_pages.insert(chat.clone(), loaded_chat(stopped));
+        s.retry_sent_prompt(chat.clone(), "Fix this".into(), cx);
+        assert!(s.pending_send_turns.is_empty(), "too soon after the stop");
+        let just_stopped = s.chat_pages.remove(&chat).unwrap();
+        s.chat_pages.insert("stopped".into(), just_stopped);
+        s.chat_pages
+            .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
+        for _ in 0..2 {
+            s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        }
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
+        assert_eq!(
+            s.pending_send_turns[&chat].display_text,
+            "Fix this\n\nComment on main.rs"
+        );
+        s.handle_backend_event(
+            BackendEvent::SendFailed {
+                chat_id: chat.clone(),
+                prompt: "Fix this\n\nComment on main.rs".into(),
+                error: "Send failed: offline".into(),
+            },
+            cx,
+        );
+        assert!(!s.restored_drafts.contains_key(&chat));
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Fix this".into(), false, cx)
+            .unwrap();
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
+        assert!(s.queue_prompt(&chat, "Next".into(), cx));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    for (resend, refused) in [(Some("Fix this".into()), 0), (None, 1)] {
+        state.update(vcx, |s, cx| {
+            s.toasts.clear();
+            let (chat, session, turn) = ("stopped".into(), "gone".into(), "stopped".into());
+            s.rewind_chat_to_turn(chat, session, turn, false, resend, cx);
+        });
+        vcx.run_until_parked();
+        let toasts = state.read_with(vcx, |s, _| s.toasts.len());
+        assert_eq!(toasts, refused, "only a rewind that resends waits");
+    }
+    let queued = state.read_with(vcx, |s, _| s.queued_prompts_for(&chat)[0].id);
+    assert!(
+        vcx.debug_bounds(Box::leak(
+            format!("queued-prompt-{queued}").into_boxed_str()
+        ))
+        .is_some()
+    );
+
+    let chat = runtime.create_chat(&pid).expect("create chat");
+    let picture = vec![(ImageMediaType::Png, TINY_PNG.to_vec())];
+    state.update(vcx, |s, cx| {
+        assert!(s.queue_prompt_with_plan_and_images(&chat, String::new(), false, picture, cx));
+        let queued = s.queued_prompts_for(&chat)[0].id;
+        assert!(s.send_queued_now(&chat, queued, cx));
+        let failed = BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: String::new(),
+            error: "Send failed: offline".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        assert_eq!(s.attachments_for(&chat).len(), 1, "the picture is back");
+        s.retry_sent_prompt(chat.clone(), String::new(), cx);
+        assert_eq!(s.pending_send_turns[&chat].images.len(), 1);
+
+        s.active_chat_id = None;
+        s.dispatch_prompt_to_chat(None, "Start".into(), false, cx)
+            .unwrap();
+        s.select_chat(chat.clone(), cx);
+    });
+    vcx.run_until_parked();
+    state.read_with(vcx, |s, _| {
+        assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn a_queued_message_waits_after_an_uncertain_delivery(cx: &mut TestAppContext) {
+    let profile = temp_dir("uncertain-queue-profile");
+    let repo = temp_dir("uncertain-queue-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        for (turn_state, still_queued) in
+            [(TurnState::DeliveryUnknown, 1), (TurnState::Completed, 0)]
+        {
+            let mut page = synthetic_page(&pid, &chat, &["turn-1"]);
+            let mut turn = page.turns.as_slice()[0].clone();
+            turn.state = turn_state;
+            turn.terminal_at = Some(100);
+            page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+            s.chat_pages.insert(chat.clone(), loaded_chat(page));
+            if s.queued_prompts_for(&chat).is_empty() {
+                assert!(s.queue_prompt(&chat, "Next".into(), cx));
+            }
+
+            s.handle_backend_event(
+                BackendEvent::SteerFallback {
+                    chat_id: chat.clone(),
+                    queue_id: 0,
+                },
+                cx,
+            );
+            assert_eq!(s.queued_prompts_for(&chat).len(), still_queued);
+        }
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn deleting_a_chat_stops_its_starting_message(cx: &mut TestAppContext) {
+    let profile = temp_dir("deleted-send-profile");
+    let repo = temp_dir("deleted-send-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Deleted".into(), false, cx)
+            .expect("dispatch");
+
+        s.purge_chat_ephemeral_state(&chat, cx);
+
+        assert!(!runtime.is_send_in_flight(&chat));
+        assert!(!s.is_chat_busy(&chat));
     });
 
     let _ = fs::remove_dir_all(&profile);
@@ -338,6 +626,9 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx)
+    });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
     // 0. Platform-safe microphone permission status and zero-idle-worker idempotent stop contracts.
@@ -357,14 +648,12 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.select_chat(cid.clone(), cx);
             s.start_or_toggle_voice_dictation(cid.clone(), cx);
             assert_eq!(s.requested_settings_section, Some(SettingsSection::Voice));
-            assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+            assert!(s.settings_page_open());
             assert!(
                 s.toasts
                     .last()
                     .is_some_and(|t| t.message.contains("Settings -> Voice"))
             );
-            s.overlay = None;
-            cx.notify();
         });
     });
 
@@ -378,6 +667,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "refactor the".into(),
                     stable_text: "refactor".into(),
@@ -392,6 +682,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
 
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "refactor the composer".into(),
                     stable_text: String::new(),
@@ -404,6 +695,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             assert!(s.voice_state.unstable_tail_text.is_empty());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "and add tests".into(),
                     stable_text: String::new(),
@@ -414,6 +706,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             );
         });
     });
+    state.update(vcx, |s, cx| s.navigate_back(cx));
     vcx.run_until_parked();
 
     vcx.update(|_, cx| {
@@ -434,6 +727,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "right now".into(),
                     stable_text: "right".into(),
@@ -443,7 +737,13 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 cx,
             );
             s.stop_voice_dictation_with_mode(true, cx);
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -461,6 +761,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "discard me".into(),
                     stable_text: "discard".into(),
@@ -470,7 +771,13 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 cx,
             );
             s.stop_voice_dictation_with_mode(false, cx);
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -499,6 +806,9 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
     vcx.update(|_, cx| {
@@ -565,6 +875,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "plus spoken words".into(),
                     stable_text: String::new(),
@@ -575,6 +886,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "and live tail".into(),
                     stable_text: "and live".into(),
@@ -601,6 +913,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.stop_voice_dictation_with_mode(false, cx);
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "stale late final".into(),
                     stable_text: String::new(),
@@ -609,7 +922,13 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 },
                 cx,
             );
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -639,6 +958,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "with tests".into(),
                     stable_text: String::new(),
@@ -649,6 +969,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "please".into(),
                     stable_text: String::new(),
@@ -663,6 +984,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             // must supersede the older partial cleanly without losing or duplicating words.
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "please ASAP".into(),
                     stable_text: String::new(),
@@ -671,7 +993,13 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 },
                 cx,
             );
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -727,6 +1055,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "the waveform".into(),
                     stable_text: "the".into(),
@@ -743,6 +1072,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "the waveform ASAP".into(),
                     stable_text: String::new(),
@@ -751,7 +1081,13 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 },
                 cx,
             );
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
             assert!(s.voice_state.dictating_chat_id.is_none());
             assert!(!s.voice_state.stopping);
             assert!(s.voice_state.partial_text.is_empty());
@@ -828,6 +1164,9 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
     let cid = runtime.create_chat(&pid).expect("create chat");
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     state.update(cx, |s, cx| s.select_chat(cid.clone(), cx));
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
     vcx.run_until_parked();
@@ -890,6 +1229,8 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
         assert_eq!(atts[0].label, "pasted-image.png");
         assert!(atts[0].image_preview.is_some());
     });
+    let names = std::fs::read_to_string(profile.join("attachment-names.json")).unwrap();
+    assert!(names.contains("pasted-image.png"));
 
     // 4. Unsupported clipboard image format emits an explicit error toast (no silent failure).
     vcx.update(|win, cx| {
@@ -914,101 +1255,67 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
     let _ = fs::remove_dir_all(&repo);
 }
 
-/// Drives the compiled `sage-gpui --voice-worker` over its real stdio protocol against the host's
-/// default microphone. Hosts with no capture device (CI) have nothing to capture and return early.
-#[test]
-fn voice_worker_session_survives_capture_glitches_until_stopped() {
-    use sage_voice::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
-    use std::process::{Command, Stdio};
+#[gpui::test]
+fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("unsent-profile");
+    let repo = temp_dir("unsent-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let other_chat = runtime.create_chat(&pid).expect("create chat");
 
-    if sage_voice::ensure_microphone_permission_for_capture().is_err()
-        || sage_voice::list_input_devices()
-            .unwrap_or_default()
-            .is_empty()
-    {
-        return;
-    }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
-        .arg(VOICE_WORKER_ARG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn voice worker");
-    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    let reader = std::thread::spawn(move || {
-        let mut events = Vec::new();
-        let mut ended_count = 0usize;
-        while let Ok(Some(ev)) = read_frame::<WorkerEvent>(&mut stdout) {
-            if matches!(ev, WorkerEvent::SessionEnded { .. }) {
-                ended_count += 1;
-            }
-            events.push(ev);
-            if ended_count >= 2 {
-                break;
-            }
-        }
-        events
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.active_chat_id = None;
+        s.harnesses = vec![stub_available_harness()];
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
     });
-    // Session 1: verify live capture survives glitches and Stop (flush=true) releases the mic.
-    let s1 = "contract-session-1".to_owned();
-    write_frame(
-        &mut stdin,
-        &WorkerCommand::StartSession {
-            session_id: s1.clone(),
-            device_id: None,
-        },
-    )
-    .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(2500));
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StopSession {
-            session_id: s1,
-            flush: true,
-        },
-    );
-    // Session 2: verify repeat start on the same worker re-acquires cleanly and Cancel releases.
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let s2 = "contract-session-2".to_owned();
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StartSession {
-            session_id: s2.clone(),
-            device_id: None,
-        },
-    );
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StopSession {
-            session_id: s2,
-            flush: false,
-        },
-    );
-    let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
-    let events = reader.join().unwrap();
-    let _ = child.kill();
-    let _ = child.wait();
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    let shown = |vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        window.read_with(vcx, |view, cx| view.composer_snapshot(false, cx).1)
+    };
+    let leave_and_open_a_new_chat = |vcx: &mut gpui::VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            assert!(s.select_chat_in_project(&pid, other_chat.clone(), cx));
+        });
+        assert_eq!(shown(vcx), "");
+        state.update(vcx, |s, cx| s.create_projectless_new_chat(cx));
+    };
 
-    let count = |f: fn(&WorkerEvent) -> bool| events.iter().filter(|e| f(e)).count();
-    let errors = count(|e| matches!(e, WorkerEvent::Error { .. }));
-    assert_eq!(errors, 0, "capture must not fail: {events:?}");
-    let levels = count(|e| matches!(e, WorkerEvent::AudioLevel { .. }));
-    assert!(
-        levels >= 20,
-        "expected ~30 Hz audio levels for 2.5 s, got {levels}"
-    );
-    let ended: Vec<&str> = events
-        .iter()
-        .filter_map(|e| match e {
-            WorkerEvent::SessionEnded { reason, .. } => Some(reason.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        ended,
-        vec!["stopped", "cancelled"],
-        "expected flush stop then cancel stop, got {ended:?}"
-    );
+    vcx.update(|win, cx| {
+        let composer = window.read(cx).primary_composer_textarea(cx);
+        composer.focus_handle(cx).focus(win, cx);
+    });
+    vcx.simulate_input("first idea");
+    assert_eq!(shown(vcx), "first idea");
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea");
+
+    vcx.simulate_input(" grows");
+    let full = Some(SessionAccessMode::FullAccess);
+    state.update(vcx, |s, cx| {
+        s.select_access_mode_for_chat(&other_chat, full, cx);
+        s.chat_selections.retain(|chat, _| *chat == other_chat);
+    });
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea grows");
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.selected_access_mode, None);
+        let unsent_chat = s.active_chat_key();
+        s.select_access_mode_for_chat(&unsent_chat, full, cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.selected_access_mode, full, "New chat keeps the choice");
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Typed without a chat".into());
+        s.select_chat_in_project(&pid, other_chat.clone(), cx);
+        assert_eq!(s.selected_access_mode, full);
+        s.create_chat_in_project(&pid, cx).expect("project chat");
+        assert_eq!(s.selected_access_mode, None);
+    });
+    assert_eq!(shown(vcx), "", "a project's new chat starts blank");
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
 }

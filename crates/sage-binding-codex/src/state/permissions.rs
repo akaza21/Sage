@@ -5,7 +5,10 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+pub(crate) const ELICITATION_METHOD: &str = "mcpServer/elicitation/request";
 pub(crate) const USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
+
+const FILE_CHANGES_AWAITING_APPROVAL_MAX: usize = 16;
 
 use super::{AdapterError, CodexAdapter, ExternalKind, PermissionRegistration, always};
 
@@ -36,6 +39,50 @@ pub(crate) struct PermissionRequestParams<'a> {
 }
 
 impl CodexAdapter {
+    pub(crate) fn runs_without_sandbox(&self) -> bool {
+        self.refuses_edits
+    }
+
+    pub(crate) fn note_files_awaiting_approval(
+        &mut self,
+        thread: &str,
+        item: &str,
+        files: Option<String>,
+    ) {
+        let change = (thread.to_owned(), item.to_owned());
+        (self.files_awaiting_approval).retain(|(known, _)| *known != change);
+        if let Some(files) = files {
+            if self.files_awaiting_approval.len() == FILE_CHANGES_AWAITING_APPROVAL_MAX {
+                self.files_awaiting_approval.remove(0);
+            }
+            self.files_awaiting_approval.push((change, files));
+        }
+    }
+
+    pub(crate) fn files_awaiting_approval(&self, thread: &str, item: &str) -> Option<&str> {
+        (self.files_awaiting_approval.iter())
+            .find(|((of, id), _)| of == thread && id == item)
+            .map(|(_, files)| files.as_str())
+    }
+
+    pub(crate) fn asks_from_helper(&self, thread: &str) -> bool {
+        self.is_child_thread(thread) || self.is_bound_child_thread(thread)
+    }
+
+    pub(crate) fn turn_that_asks(
+        &self,
+        thread: &str,
+        turn: &str,
+    ) -> Result<Option<String>, AdapterError> {
+        if self.expect_thread(thread).is_ok() {
+            self.expect_turn(turn)?;
+            return Ok(Some(turn.to_owned()));
+        }
+        Ok((self.active_turn_id.as_ref())
+            .filter(|_| self.asks_from_helper(thread))
+            .map(|active| active.as_str().to_owned()))
+    }
+
     pub(crate) fn register_permission_request(
         &mut self,
         params: PermissionRequestParams<'_>,
@@ -197,16 +244,13 @@ impl CodexAdapter {
             PermissionDecision::AllowOnce
             | PermissionDecision::AllowAlways(_)
             | PermissionDecision::Answer(_) => {
-                let always = match decision {
-                    PermissionDecision::AllowAlways(scope) => Some(
-                        super::always::chosen(
-                            &entry.always,
-                            scope.as_ref().map(|scope| scope.as_str()),
-                        )
-                        .ok_or(AdapterError::PermissionTeardownRequired)?
-                        .decision(),
-                    ),
-                    _ => None,
+                let accepted_decision = match decision {
+                    PermissionDecision::AllowAlways(scope) => {
+                        always::chosen(&entry.always, scope.as_ref().map(|scope| scope.as_str()))
+                            .ok_or(AdapterError::PermissionTeardownRequired)?
+                            .decision()
+                    }
+                    _ => "accept".into(),
                 };
                 if asks_user != matches!(decision, PermissionDecision::Answer(_)) {
                     return Err(AdapterError::PermissionTeardownRequired);
@@ -227,7 +271,10 @@ impl CodexAdapter {
                             .unwrap_or_else(|| serde_json::json!({}));
                         serde_json::json!({"permissions": granted})
                     }
-                    _ => serde_json::json!({"decision": always.unwrap_or_else(|| "accept".into())}),
+                    _ if entry.method == ELICITATION_METHOD => {
+                        serde_json::json!({"action": "accept", "content": {}})
+                    }
+                    _ => serde_json::json!({"decision": accepted_decision}),
                 };
                 value
                     .as_object_mut()

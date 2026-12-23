@@ -29,10 +29,13 @@ impl ScopePolicy for CodexScope {
             return None;
         }
         let item = frame.get("params")?.get("item")?;
-        if item.get("type").and_then(Value::as_str) != Some("subAgentActivity") {
-            return None;
+        match item.get("type")?.as_str()? {
+            "subAgentActivity" => item.get("agentThreadId")?.as_str(),
+            "collabAgentToolCall" if item.get("tool")? == "spawnAgent" => {
+                item.pointer("/receiverThreadIds/0")?.as_str()
+            }
+            _ => None,
         }
-        item.get("agentThreadId").and_then(Value::as_str)
     }
 
     fn request_resolved<'a>(&self, frame: &'a Value) -> Option<&'a Value> {
@@ -43,7 +46,10 @@ impl ScopePolicy for CodexScope {
     }
 
     fn thread_released<'a>(&self, frame: &'a Value) -> Option<&'a str> {
-        if frame.get("method").and_then(Value::as_str) != Some("thread/unsubscribe") {
+        if !matches!(
+            frame.get("method").and_then(Value::as_str),
+            Some("thread/unsubscribe" | "thread/archive")
+        ) {
             return None;
         }
         frame.get("params")?.get("threadId")?.as_str()
@@ -62,9 +68,5 @@ impl ScopePolicy for CodexScope {
 
     fn is_handshake_notification(&self, method: &str) -> bool {
         method == "initialized"
-    }
-
-    fn is_fork_request(&self, method: &str) -> bool {
-        method == "thread/fork"
     }
 }

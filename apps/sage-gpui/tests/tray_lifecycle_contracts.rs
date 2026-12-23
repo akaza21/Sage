@@ -116,8 +116,30 @@ fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
     let S::Acquired(g) = try_acquire_profile_lock(&dir) else {
         panic!()
     };
-    assert!(!got(&dir));
-    drop(g);
+    #[cfg(not(windows))]
+    {
+        assert!(!got(&dir));
+        drop(g);
+    }
+    #[cfg(windows)]
+    {
+        use sage_gpui::shell::tray::{SystemTray, TrayCommand};
+        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
+        let tray = SystemTray::start(&dir, 0, 0, tx);
+        assert!(matches!(
+            try_acquire_profile_lock(&dir),
+            S::ActivatedExisting
+        ));
+        assert!(matches!(
+            commands.blocking_recv(),
+            Some(TrayCommand::RestoreWindow)
+        ));
+        tray.shutdown();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            drop(g);
+        });
+    }
     assert!(got(&dir));
     let raw = "Bearer tok_s1 Authorization: Bearer hdr_s2 https://a:hunter2@e.co \
         sk-live-secret123 ghp_1234567890abcdef1234567890abcdef1234 \
@@ -146,6 +168,41 @@ fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
         symlink(&decoy, si.join("sage-instance.lock")).unwrap();
         assert!(got(&si) && got(&decoy) && read(&decoy).unwrap() == "safe");
         assert!(read(dir.join("logs/v.log")).unwrap().contains("ok"));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_blank_or_unusable_profile_setting_stops_sage_before_it_touches_any_folder() {
+    use std::fs;
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+
+    let dir = std::env::temp_dir().join(format!("sage-blank-profile-{}", uuid::Uuid::new_v4()));
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let file = dir.join("a-file");
+    fs::write(&file, "").unwrap();
+
+    for setting in ["".as_ref(), "  ".as_ref(), file.as_os_str()] {
+        let mut sage = Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
+            .current_dir(&home)
+            .env("SAGE_PROFILE_DIR", setting)
+            .envs(["HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"].map(|key| (key, &home)))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut message = vec![0; "Sage did not start.\n\nSAGE_PROFILE_DIR".len()];
+        let read = sage.stderr.take().unwrap().read_exact(&mut message);
+        let _ = sage.kill();
+        let status = sage.wait().unwrap();
+        read.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&message),
+            "Sage did not start.\n\nSAGE_PROFILE_DIR"
+        );
+        assert!(!status.success());
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     }
     let _ = fs::remove_dir_all(&dir);
 }

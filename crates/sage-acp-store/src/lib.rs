@@ -90,7 +90,8 @@ pub use store::adapter_batch::{
     TurnUsageSnapshotCommand,
 };
 pub use store::agent_writes::{
-    HEADROOM_PERCENT, LastWrites, last_writes, record as record_agent_write,
+    AgentWrites, BetweenTurns, FileKey, HEADROOM_PERCENT, agent_writes,
+    record as record_agent_write,
 };
 pub use store::browser_operations::write::{
     finish as finish_browser_operation, recover_started as recover_started_browser_operations,
@@ -133,6 +134,7 @@ pub use store::native_import::{
     HELD_THREADS, ImportedSession, held_threads, import_lister, imported_session, imported_threads,
     install_import,
 };
+pub use store::open_requests::{OpenRequest, load_open_requests};
 pub use store::projection_decode::decode_payload;
 pub use store::projection_delta::{
     ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
@@ -168,17 +170,19 @@ pub use store::service_queries::session::{
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
-    load_handoff_text_items, probe_child_transcript, read_file_snapshot, server_request_kind,
+    load_cut_off_turn_texts, probe_child_transcript, read_file_snapshot, server_request_kind,
     visible_text_item_payload,
 };
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
 pub use store::session_head::{
-    EndedHead, chat_head_session_binding, ended_head, preceding_session, runs_next_send,
-    session_chat_and_binding,
+    ChatSession, EndedHead, current_or_last_session, ended_head, forgets_earlier_messages,
+    preceding_session, runs_next_send, session_chat_and_binding,
 };
-pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
+pub use store::session_notice::{
+    SessionNoticeCommand, clear_own_notices, record_session_notice, store_session_notice,
+};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{
     ResumeEarlierSessionCommand, link_resumed_session, unstarted_continuation,
@@ -198,6 +202,10 @@ pub use store::store_error::StoreError;
 pub use store::terminal::{apply_session_terminal, apply_turn_terminal};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::test_fixtures;
+pub use store::threads::{
+    ListedThread, ThreadChat, ThreadMember, list_threads, load_first_and_latest_prompts,
+    load_thread, load_thread_members, turn_started_since,
+};
 pub use store::title_attempt::{
     ClaimTiming, TitleAttempt, TitleClaim, apply as apply_title_attempt,
     apply_existing as apply_existing_title, claim as claim_title_attempt,

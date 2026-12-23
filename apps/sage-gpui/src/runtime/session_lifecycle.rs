@@ -10,10 +10,12 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_config::{
     ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
 };
-use sage_acp_store::{ActivateSessionCommand, SessionProjection};
+use sage_acp_store::{AcpChatPage, ActivateSessionCommand, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::DirectProjectRoots;
+
+const MODEL_OPTIONS_POLLS: usize = 1_200;
 
 pub(super) enum ColdActivateError {
     Setup(AppError),
@@ -104,6 +106,12 @@ pub fn plan_session_reuse(
     }
 }
 
+pub(super) fn plan_page_session_reuse(page: &AcpChatPage, binding_id: &str) -> SessionReusePlan {
+    let current = page.current_session_id.as_ref();
+    let mut sessions = page.sessions.as_slice().iter();
+    plan_session_reuse(sessions.find(|s| Some(&s.id) == current), binding_id)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ModelSelection {
     Current,
@@ -183,7 +191,7 @@ pub(super) async fn apply_session_model(
         return Ok(());
     }
     let mut overlay = None;
-    for _ in 0..80 {
+    for _ in 0..MODEL_OPTIONS_POLLS {
         let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
         if let Some(o) = cur
             && select_model_option(&o.config, Some(target), existing_model_id)
@@ -191,6 +199,11 @@ pub(super) async fn apply_session_model(
         {
             overlay = Some(o);
             break;
+        }
+        if !inner.acp.session_is_live(owner) {
+            return Err(AppError::InvalidRequest(
+                "The agent stopped while it was starting. Try sending again.".into(),
+            ));
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
@@ -251,6 +264,32 @@ impl super::BackendRuntime {
             .harnesses
             .known_models(harness_id)
             .unwrap_or_default()
+    }
+
+    pub(super) fn load_page_after_recovery(
+        &self,
+        project_id: &SageProjectId,
+        chat_id: &SageChatId,
+    ) -> AppResult<AcpChatPage> {
+        let load = || {
+            self.inner
+                .acp
+                .load_chat_page(project_id.clone(), chat_id.clone(), None)
+                .map_err(invalid_request)
+        };
+        let page = load()?;
+        let recovered = page.sessions.as_slice().iter().any(|session| {
+            Some(&session.id) == page.current_session_id.as_ref()
+                && session.runtime_epoch.is_some_and(|runtime_epoch| {
+                    self.inner.acp.recover_failed_session(&RuntimeOwner {
+                        project_id: project_id.clone(),
+                        chat_id: chat_id.clone(),
+                        session_id: session.id.clone(),
+                        runtime_epoch,
+                    })
+                })
+        });
+        if recovered { load() } else { Ok(page) }
     }
 
     pub(super) async fn resolve_binding_or_heal(

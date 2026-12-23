@@ -741,6 +741,9 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                     let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
                     let req = String::from_utf8_lossy(&buf[..n]);
                     let path = req
                         .lines()
@@ -752,12 +755,17 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                         ("", "exfil".to_owned())
                     } else if path.starts_with("/login") {
                         (
-                            "Set-Cookie: sid=bp7ok; Path=/; Max-Age=3600; HttpOnly\r\n",
-                            "<!doctype html><title>LoggedIn</title>ok".to_owned(),
+                            "Set-Cookie: sid=bp7ok; Path=/; Max-Age=3600; HttpOnly\r\nSet-Cookie: team=bp7ok; Domain=sage.localhost; Path=/whoami\r\n",
+                            "<!doctype html><title>LoggedIn</title><script>localStorage.draft='1'</script>ok".to_owned(),
+                        )
+                    } else if path.starts_with("/draft") {
+                        (
+                            "",
+                            "<!doctype html><script>document.title=localStorage.draft?'draft-kept':'draft-gone'</script>".to_owned(),
                         )
                     } else if path.starts_with("/whoami") {
                         let signed_in = req.lines().any(|l| {
-                            l.to_ascii_lowercase().starts_with("cookie:") && l.contains("sid=bp7ok")
+                            l.to_ascii_lowercase().starts_with("cookie:") && l.contains("=bp7ok")
                         });
                         let title = if signed_in { "signed-in" } else { "signed-out" };
                         ("", format!("<!doctype html><title>{title}</title>{title}"))
@@ -892,7 +900,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    let origin = format!("http://127.0.0.1:{port}");
+    let origin = format!("http://app.sage.localhost:{port}");
     pane_ent.update_in(&mut vcx, |bp, w, cx| {
         bp.load_url(format!("{origin}/login"), w, cx)
     });
@@ -907,7 +915,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     );
     assert_eq!(
         sage_gpui::browser::clear_site_data_for_origin(&origin),
-        Ok(true)
+        Ok(())
     );
     pane_ent.update_in(&mut vcx, |bp, w, cx| {
         bp.load_url(format!("{origin}/whoami"), w, cx)
@@ -916,7 +924,47 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     assert_eq!(
         pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
         Some("signed-out".to_owned()),
-        "BP-7: clear_site_data_for_origin must clear HttpOnly cookies in real Chromium"
+        "BP-7: clearing a site must clear its HttpOnly and parent domain cookies in real Chromium"
+    );
+
+    for (path, title) in [("login", "LoggedIn"), ("draft", "draft-kept")] {
+        pane_ent.update_in(&mut vcx, |bp, w, cx| {
+            bp.load_url(format!("{origin}/{path}"), w, cx)
+        });
+        wait_title(&mut vcx, title);
+    }
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
+        Some("draft-kept".to_owned())
+    );
+    let hist = state.read_with(&vcx, |s, _| s.runtime.browsing_history());
+    for n in 0..120 {
+        hist.record_visit("browser-9", &format!("https://later.example/{n}"), None);
+    }
+    let everything = sage_gpui::browser::ClearBrowsingDataRequest {
+        range: sage_gpui::browser::ClearTimeRange::AllTime,
+        clear_history: false,
+        clear_cookies: true,
+        clear_cache: true,
+    };
+    let held_profile = bprof.with_file_name("held-by-another-window");
+    std::fs::create_dir_all(&held_profile).unwrap();
+    let held = std::fs::File::create(held_profile.join(".sage-browser-profile.lock")).unwrap();
+    held.lock().unwrap();
+    assert!(
+        sage_gpui::browser::clear_browsing_data(&everything, &hist, &held_profile).is_err(),
+        "a browser on a temporary profile must not stand in for the profile another window holds"
+    );
+    let cleared = sage_gpui::browser::clear_browsing_data(&everything, &hist, &bprof).unwrap();
+    assert!(cleared.cookies_cleared && cleared.cache_cleared);
+    pane_ent.update_in(&mut vcx, |bp, w, cx| {
+        bp.load_url(format!("{origin}/draft"), w, cx)
+    });
+    wait_title(&mut vcx, "draft-gone");
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
+        Some("draft-gone".to_owned()),
+        "clearing all site data must reach every site in the history"
     );
 
     // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.
@@ -1144,6 +1192,7 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     let bprof = rt.browser_profile_dir();
     let default_dir = bprof.join("Default");
     std::fs::create_dir_all(default_dir.join("Cache")).unwrap();
+    std::fs::create_dir_all(default_dir.join("File System")).unwrap();
     std::fs::write(default_dir.join("Cookies"), b"cookie-bytes").unwrap();
     std::fs::write(default_dir.join("Cache").join("entry"), b"cache").unwrap();
 
@@ -1189,7 +1238,30 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     assert_eq!(all.history_removed, 1);
     assert!(all.cookies_cleared && all.cache_cleared);
     assert!(!default_dir.join("Cookies").exists());
+    assert!(!default_dir.join("File System").exists());
     assert!(!default_dir.join("Cache").exists());
+
+    hist.record_visit("browser-1", "https://delta.example/", Some("Delta"));
+    let lock = std::fs::File::create(bprof.join(".sage-browser-profile.lock")).unwrap();
+    lock.lock().unwrap();
+    let failed = clear_browsing_data(
+        &ClearBrowsingDataRequest {
+            range: ClearTimeRange::AllTime,
+            clear_history: true,
+            clear_cookies: true,
+            clear_cache: false,
+        },
+        &hist,
+        &bprof,
+    );
+    assert!(failed.is_err());
+    assert_eq!(
+        hist.page(String::new(), None, 10).unwrap().visits.len(),
+        1,
+        "the history must stay when the rest could not be cleared"
+    );
+    drop(lock);
+    hist.clear().unwrap();
 
     // 2b. P3-9 + P3-11: offline per-site clear returns Err (never fake success); history search & delete work.
     assert!(
@@ -2048,6 +2120,8 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         BrowserPane, DownloadRowState, browser_downloads_snapshot, cancel_download,
         clear_finished_downloads, discard_dangerous_download, sync_download_preferences,
     };
+    use sage_gpui::theme::DarkThemePreset;
+    use sage_workbench_store::UiTheme;
 
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
@@ -2071,9 +2145,19 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     let srv = thread::spawn(move || {
         while !stop_srv.load(Ordering::Relaxed) {
             if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut buf = [0u8; 2048];
                 let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
                 let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /no-content ") {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
                 let (ct, extra, body) = if req.starts_with("GET /dl.exe ") {
                     (
                         "application/octet-stream",
@@ -2085,6 +2169,18 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                         "text/plain",
                         "Content-Disposition: attachment; filename=\"../../evil name.txt\"\r\n",
                         "hello-world",
+                    )
+                } else if req.starts_with("GET /emptied ") {
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Emptied</title></head><body onload=\"setTimeout(()=>location='about:blank',500)\"></body></html>",
+                    )
+                } else if req.starts_with("GET /moving ") {
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Moving</title></head><body onload=\"setTimeout(()=>history.pushState(0,'','#moved'),500)\"></body></html>",
                     )
                 } else if req.starts_with("GET /prev ") {
                     (
@@ -2149,6 +2245,79 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         }
         panic!("timed out waiting for tab_title == {want:?}");
     };
+    let unanswered = format!("http://127.0.0.1:{port}/no-content");
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(unanswered.clone(), window, cx);
+    });
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+        assert_eq!(
+            bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+            Some(unanswered.clone()),
+            "the first empty page of a browser must not replace the address"
+        );
+    }
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Emptied");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while bp.read_with(&vcx, |b, _| b.tab_title()).as_deref() == Some("Emptied") {
+        assert!(Instant::now() < deadline, "the page never emptied itself");
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some("about:blank".to_owned()),
+        "a page that empties itself must not keep its old address"
+    );
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Emptied");
+    bp.update(&mut vcx, |bp, cx| {
+        bp.set_visible(false, cx);
+        bp.set_frozen(true, cx);
+    });
+    thread::sleep(Duration::from_secs(1));
+    state.update(&mut vcx, |s, cx| {
+        s.set_theme_and_preset(UiTheme::Light, DarkThemePreset::Original, None, cx);
+    });
+    vcx.run_until_parked();
+    thread::sleep(Duration::from_secs(1));
+    bp.update(&mut vcx, |bp, cx| {
+        bp.set_visible(true, cx);
+        bp.set_frozen(false, cx);
+    });
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some("about:blank".to_owned()),
+        "a page that emptied itself in the background must not keep its old address"
+    );
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/moving"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Moving");
+    thread::sleep(Duration::from_secs(1));
+    let next = format!("http://127.0.0.1:{port}/page-a");
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(next.clone(), window, cx);
+    });
+    thread::sleep(Duration::from_secs(1));
+    wait_title(&mut vcx, &bp, "Page A");
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some(next),
+        "an address change of the page before must not replace the new address"
+    );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/prev"), window, cx);
     });

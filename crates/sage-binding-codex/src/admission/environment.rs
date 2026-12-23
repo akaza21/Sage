@@ -9,7 +9,6 @@ use super::CodexAdmissionUnavailable;
 
 pub(crate) trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
     fn variable(&self, key: &str) -> Option<String>;
-    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows + tests"))]
     fn config(&self) -> Result<Option<Vec<u8>>, CodexAdmissionUnavailable>;
     #[cfg_attr(not(windows), expect(dead_code, reason = "Windows build only"))]
     fn node_directory(&self, entrypoint: &Path) -> Option<PathBuf>;

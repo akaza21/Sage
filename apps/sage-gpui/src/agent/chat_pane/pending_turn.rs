@@ -3,18 +3,29 @@
 
 use std::time::Duration;
 
-use gpui::{AnyElement, App, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px};
+use gpui::{
+    AnyElement, App, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement, Styled, div, hsla, px,
+};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
 use super::items::FindHighlight;
 use super::shimmer::render_shimmer_text;
+use super::turn::render_reply_author;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::agent::resolve_slot_chat_id;
 use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
+
+pub(super) async fn next_shimmer_frame(cx: &AsyncApp) {
+    let ms = cx.update(|cx| if cx.reduce_motion() { 1_000 } else { 60 });
+    let frame = Duration::from_millis(ms);
+    cx.background_executor().timer(frame).await;
+}
 
 /// Keeps the shimmer animation ticking smoothly at ~16fps while a `PendingSendTurn` is visible
 /// in Agent mode (even before `chat_pages` has a live ACP turn), and sleeps immediately once cleared.
@@ -27,9 +38,7 @@ pub(super) fn sync_pending_shimmer_timer(
         if pane.pending_shimmer_task.is_none() {
             pane.pending_shimmer_task = Some(cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(60))
-                        .await;
+                    next_shimmer_frame(cx).await;
                     let keep = this
                         .update(cx, |pane, cx| {
                             let s = pane.state.read(cx);
@@ -61,6 +70,7 @@ pub(super) fn sync_pending_shimmer_timer(
 pub(super) fn render_pending_send_turn(
     pane_ref: &ChatPane,
     pending: &PendingSendTurn,
+    harness: Option<&HarnessDefinition>,
     chat_id: Option<&str>,
     shimmer_phase: f32,
     palette: &SagePalette,
@@ -122,26 +132,32 @@ pub(super) fn render_pending_send_turn(
         palette.accent
     };
 
-    v_flex().gap(px(12.0)).w_full().child(bubble).child(
-        h_flex()
-            .gap(px(6.0))
-            .items_center()
-            .text_size(px(13.0))
-            .text_color(palette.text_muted)
-            .child(crate::loading::render_spinner(
-                gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),
-                crate::loading::SpinnerSize::Sm,
-                palette.accent,
-                true,
-            ))
-            .child(render_shimmer_text(
-                &thinking_text,
-                true,
-                shimmer_phase,
-                palette.text_muted,
-                glow,
-            )),
-    )
+    let author = harness.map(|h| render_reply_author(h, palette));
+    v_flex()
+        .gap(px(12.0))
+        .w_full()
+        .child(bubble)
+        .children(author)
+        .child(
+            h_flex()
+                .gap(px(6.0))
+                .items_center()
+                .text_size(px(13.0))
+                .text_color(palette.text_muted)
+                .child(crate::loading::render_spinner(
+                    gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),
+                    crate::loading::SpinnerSize::Sm,
+                    palette.accent,
+                    true,
+                ))
+                .child(render_shimmer_text(
+                    &thinking_text,
+                    true,
+                    shimmer_phase,
+                    palette.text_muted,
+                    glow,
+                )),
+        )
 }
 
 /// Renders up to 3 non-diagnostic session notices above the Composer.
@@ -150,6 +166,7 @@ pub(super) fn render_session_notices_strip(
     palette: &SagePalette,
 ) -> AnyElement {
     let mut strip = v_flex()
+        .debug_selector(|| "session-notices-strip".into())
         .w_full()
         .max_w(px(744.0))
         .mx_auto()
@@ -202,14 +219,14 @@ pub(super) enum OverviewPlacement {
     Hidden,
     /// Persistent non-modal card docked right of the transcript column.
     Docked,
-    /// Too narrow to dock: transcript + composer keep the full width, and Overview opens
+    /// Too narrow to dock, or the right pane uses the space: transcript + composer keep the full width, and Overview opens
     /// as a floating popover from the single titlebar Overview toggle or `Ctrl+Alt+O`.
     Collapsed { popover_open: bool },
 }
 
 /// Resolves placement from the measured pane width (column plus the side panel if docked last
 /// frame), and records the collapsed state so the titlebar / `Ctrl+Alt+O` toggles target the
-/// floating popover while the pane is narrow.
+/// floating popover while the panel cannot dock.
 pub(super) fn resolve_overview_dock(
     pane: &mut ChatPane,
     owns: bool,
@@ -228,11 +245,11 @@ pub(super) fn resolve_overview_dock(
     } else {
         min_w + OVERVIEW_DOCK_HYSTERESIS
     };
-    let fits = full_w >= threshold;
-    let (open, dock) = {
+    let (open, dock, right_pane_open) = {
         let s = pane.state.read(cx);
-        (s.overview_open, s.overview_dock)
+        (s.overview_open, s.overview_dock, s.right_pane_open)
     };
+    let fits = !right_pane_open && full_w >= threshold;
     pane.overview_docked_right = owns && open && fits;
     if !owns {
         return OverviewPlacement::Hidden;
@@ -372,6 +389,8 @@ pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> 
     (
         in_agent && loaded.is_some_and(chat_has_live_work),
         in_agent && pending,
-        loaded.is_some_and(|l| !l.view.turns.is_empty()),
+        loaded.is_some_and(|l| {
+            !l.view.turns.is_empty() || !s.queued_prompts_for(chat_key).is_empty()
+        }),
     )
 }

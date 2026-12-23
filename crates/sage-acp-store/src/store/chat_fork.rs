@@ -8,6 +8,7 @@ use sage_db::database::Database;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::{CapabilitySnapshotV1, ExternalId},
+    session_control::ConversationTarget,
 };
 
 use super::{
@@ -25,7 +26,7 @@ pub struct ForkSource {
     pub session_id: SageAgentSessionId,
     pub runtime_epoch: RuntimeEpoch,
     pub turn_id: SageTurnId,
-    pub target: Option<sage_acp_protocol::session_control::ConversationTarget>,
+    pub target: Option<ConversationTarget>,
 }
 
 pub fn is_temporary(connection: &Connection, chat_id: &str) -> rusqlite::Result<bool> {
@@ -93,7 +94,15 @@ pub(super) fn fork_source_in(
     super::turn_undo::intent::ensure_settled_in(connection, project_id.as_str(), chat_id.as_str())?;
     let next_turn_id = next_visible_turn_after_completed(connection, &session, turn_id)?;
     let target = match next_turn_id {
-        None => None,
+        None => super::turn_undo::pending_thread_rewind(connection, &session)?.map(|undone| {
+            ConversationTarget {
+                turn_id: undone.turn_id,
+                native_turn_id: None,
+                inclusive_native_turn_id: None,
+                following_messages: 0,
+                prompt_digest: None,
+            }
+        }),
         Some(next_id) => {
             if rewind.fork_latest
                 || rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn
@@ -140,19 +149,14 @@ pub(super) fn fork_source_in(
     })
 }
 
-/// Validates that `turn_id` is a visible completed Turn of `session` with no
-/// pending rewind, and returns the next visible Turn id if an earlier Turn was
-/// chosen (so `ForkAt` cuts before that next Turn and keeps `turn_id` inclusive).
+/// Validates that `turn_id` is a visible completed Turn of `session`, and
+/// returns the next visible Turn id if an earlier Turn was chosen (so `ForkAt`
+/// cuts before that next Turn and keeps `turn_id` inclusive).
 fn next_visible_turn_after_completed(
     connection: &Connection,
     session: &str,
     turn_id: &SageTurnId,
 ) -> Result<Option<String>, StoreError> {
-    if super::turn_undo::pending_thread_rewind(connection, session)?.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "forkTurn",
-        });
-    }
     let current: Option<(i64, String)> = connection
         .query_row(
             concat!(

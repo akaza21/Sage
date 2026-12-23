@@ -5,16 +5,20 @@ use gpui::{
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{FileChangeProjection, FileOperation};
 use sage_domain::resource::ResourceRef;
 
 use super::ChatPane;
+use super::finished_work::TurnReview;
+use super::format::changed_file_name;
 use super::items::subcard_box;
 use crate::file_icons::render_file_icon;
-use crate::state::{RightPaneLens, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
+pub(super) const FILES_SHOWN_AT_FIRST: usize = 3;
 const MAX_CHANGED_FILES: usize = 32;
 
 pub(super) struct FileEditsProps<'a> {
@@ -44,13 +48,6 @@ pub(super) fn render_file_edits_card(
         turn_id,
     } = *props;
     let bounded: Vec<&FileChangeProjection> = changes.iter().take(MAX_CHANGED_FILES).collect();
-    let first_resource = bounded.iter().find_map(|ch| match &ch.resource {
-        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
-            root_id: resource.root_id.as_str().to_owned(),
-            relative_path: resource.relative_path.as_str().to_owned(),
-        }),
-        SafeResourceLocation::Unavailable { .. } => None,
-    });
     let count = bounded.len();
     let total_add: u32 = bounded.iter().filter_map(|c| c.additions).sum();
     let total_del: u32 = bounded.iter().filter_map(|c| c.deletions).sum();
@@ -62,8 +59,7 @@ pub(super) fn render_file_edits_card(
     let toggle_pane = pane.clone();
     let toggle_key = format!("{slot_tag}-diff-{item_id}");
     let review_st = state.clone();
-    let review_chat_id = chat_id.map(str::to_owned);
-    let review_turn_id = turn_id.to_owned();
+    let review = TurnReview::new(chat_id, turn_id, changes);
     let hover = palette.row_hover;
 
     let mut card = subcard_box(palette).child(
@@ -78,12 +74,22 @@ pub(super) fn render_file_edits_card(
             .when(expanded, |d| d.border_b_1().border_color(palette.hairline))
             .on_click(move |_, _, cx| {
                 toggle_pane.update(cx, |this, cx| {
-                    if !this.expanded_diffs.remove(&toggle_key) {
-                        this.expanded_diffs.insert(toggle_key.clone());
-                    }
+                    this.diff_overrides.insert(toggle_key.clone(), !expanded);
                     cx.notify();
                 });
             })
+            .child(
+                Icon::new(AssetIcon::FileDiff)
+                    .size(px(14.0))
+                    .text_color(palette.text_secondary),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text_primary)
+                    .child(count_label),
+            )
             .child(
                 Icon::new(if expanded {
                     IconName::ChevronDown
@@ -93,13 +99,7 @@ pub(super) fn render_file_edits_card(
                 .size(px(12.0))
                 .text_color(palette.text_muted),
             )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_primary)
-                    .child(count_label),
-            )
+            .child(div().flex_1())
             .when(total_add > 0 || total_del > 0, |d| {
                 d.child(
                     h_flex()
@@ -117,7 +117,6 @@ pub(super) fn render_file_edits_card(
                         ),
                 )
             })
-            .child(div().flex_1())
             .child(
                 div()
                     .id(SharedString::from(format!("diff-rev-{slot_tag}-{item_id}")))
@@ -135,27 +134,7 @@ pub(super) fn render_file_edits_card(
                     .text_color(palette.text_primary)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        let (cid, tid, res) = (
-                            review_chat_id.clone(),
-                            review_turn_id.clone(),
-                            first_resource.clone(),
-                        );
-                        review_st.update(cx, |s, cx| {
-                            if let Some(res) = res {
-                                s.enter_editor_review_for_file_in_chat(cid, Some(tid), res, cx);
-                            } else {
-                                if let Some(cid) = cid
-                                    && s.active_chat_id.as_deref() != Some(cid.as_str())
-                                {
-                                    if s.visible_chat_ids().iter().any(|id| id == &cid) {
-                                        s.focus_visible_chat(cid, cx);
-                                    } else {
-                                        s.select_chat(cid, cx);
-                                    }
-                                }
-                                s.open_right_pane_lens(RightPaneLens::Changes, cx);
-                            }
-                        });
+                        review.open(&review_st, cx);
                     })
                     .child("Review"),
             ),
@@ -304,15 +283,12 @@ fn render_file_edit_row(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> FileEditRow {
-    let (path_text, clickable) = match &ch.resource {
-        SafeResourceLocation::Resource { resource } => (
-            resource.relative_path.as_str().to_owned(),
-            Some(ResourceRef {
-                root_id: resource.root_id.as_str().to_owned(),
-                relative_path: resource.relative_path.as_str().to_owned(),
-            }),
-        ),
-        SafeResourceLocation::Unavailable { label, .. } => (label.as_str().to_owned(), None),
+    let clickable = match &ch.resource {
+        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
+            root_id: resource.root_id.as_str().to_owned(),
+            relative_path: resource.relative_path.as_str().to_owned(),
+        }),
+        SafeResourceLocation::Unavailable { .. } => None,
     };
     let (op_tag, op_color) = match ch.operation {
         FileOperation::Created => ("A", palette.success),
@@ -320,7 +296,7 @@ fn render_file_edit_row(
         FileOperation::Deleted => ("D", palette.danger),
     };
     FileEditRow {
-        path_text,
+        path_text: changed_file_name(&ch.resource).to_owned(),
         clickable,
         op_tag,
         op_color,

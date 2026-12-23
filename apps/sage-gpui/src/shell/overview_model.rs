@@ -7,16 +7,14 @@
 
 use std::collections::HashSet;
 
-use sage_acp_store::{
-    ItemContent, PlanEntry, PlanEntryState, SubagentPresentationOrigin, ToolPresentation,
-};
+use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 use sage_ui_model::{
     HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState,
+    transcript_subagents,
 };
 
 use super::overview_git::OverviewArtifactRow;
 use super::overview_sections::{OverviewBgTask, OverviewSubagent, collect_bg_tasks};
-use crate::agent::chat_pane::resolve_subagent_child_binding;
 use crate::agent::transcript_format::{
     PlanProceedGate, build_plan_proceed_prompt, format_work_duration, should_show_plan_proceed,
     turn_work_bounds,
@@ -151,157 +149,40 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
         });
     }
 
-    for turn in chat.page.turns.as_slice() {
-        let turn_items = turn.items.as_slice();
-        for item in turn_items {
-            let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
-            let dur = format_work_duration(start, end);
-            match &item.content {
-                ItemContent::Collaboration {
-                    label,
-                    receiver_labels,
-                    agent_key,
-                    agent_keys,
-                    agent_states,
-                    model,
-                    reasoning_effort,
-                    ..
-                } => {
-                    let role = receiver_labels
-                        .as_slice()
-                        .first()
-                        .map_or_else(|| label.as_str(), |r| r.as_str())
-                        .to_owned();
-                    let child_id = agent_key
-                        .as_ref()
-                        .or_else(|| agent_keys.as_slice().first())
-                        .map(|k| k.as_str().to_owned());
-                    if child_id.as_deref().is_some_and(|cid| seen.contains(cid)) {
-                        continue;
-                    }
-                    if let Some(cid) = &child_id {
-                        seen.insert(cid.clone());
-                    }
-                    seen.insert(item.id.as_str().to_owned());
-                    let raw_state = child_id
-                        .as_deref()
-                        .and_then(|cid| {
-                            agent_states
-                                .as_slice()
-                                .iter()
-                                .find(|(k, _)| k.as_str() == cid)
-                                .map(|(_, st)| st.as_str())
-                        })
-                        .or_else(|| agent_states.as_slice().first().map(|(_, st)| st.as_str()));
-                    let ui_state = SubagentUiState::from_native(
-                        raw_state,
-                        item.tool_state,
-                        Some(item.lifecycle),
-                    );
-                    let identity = snap.resolve_native_subagent_identity(
-                        Some(parent_cid),
-                        Some(item.session_id.as_str()),
-                        None,
-                        model.as_ref().map(|m| m.as_str()),
-                        reasoning_effort.as_ref().map(|e| e.as_str()),
-                    );
-                    subagents.push(OverviewSubagent {
-                        item_id: item.id.as_str().to_owned(),
-                        child_thread_id: child_id,
-                        role_label: role,
-                        identity,
-                        ui_state,
-                        state_reason: None,
-                        stalled: false,
-                        duration_tag: dur,
-                        is_shared_write: false,
-                    });
-                }
-                ItemContent::ToolCall {
-                    presentation:
-                        ToolPresentation::Subagent {
-                            label,
-                            activity_id,
-                            origin,
-                            ..
-                        },
-                    ..
-                } => {
-                    if *origin == SubagentPresentationOrigin::SageRun {
-                        let cid = activity_id.as_ref().map(|a| a.as_str());
-                        if cid.is_some_and(|id| seen.contains(id)) {
-                            continue;
-                        }
-                        if let Some(id) = cid {
-                            seen.insert(id.to_owned());
-                        }
-                        subagents.push(OverviewSubagent {
-                            item_id: item.id.as_str().to_owned(),
-                            child_thread_id: cid.map(str::to_owned),
-                            role_label: label.as_str().to_owned(),
-                            identity: SubagentIdentity {
-                                harness_id: None,
-                                mark: HarnessMark::from_harness(None, label.as_str(), None),
-                                harness_display_name: "Sub-agent".to_owned(),
-                                model_id: None,
-                                model_display_name: None,
-                                effort: None,
-                                source: IdentitySource::Requested,
-                                origin: SubagentOrigin::SageRun,
-                            },
-                            ui_state: SubagentUiState::Unknown,
-                            state_reason: None,
-                            stalled: false,
-                            duration_tag: dur,
-                            is_shared_write: false,
-                        });
-                        continue;
-                    }
-                    let resolved = resolve_subagent_child_binding(
-                        turn_items,
-                        item,
-                        activity_id.as_ref(),
-                        label.as_str(),
-                    );
-                    if let Some((col_id, child_id)) = resolved
-                        && (seen.contains(child_id) || seen.contains(col_id))
-                    {
-                        continue;
-                    }
-                    let (item_id, child_thread_id) = match resolved {
-                        Some((col_id, child_id)) => {
-                            seen.insert(child_id.to_owned());
-                            seen.insert(col_id.to_owned());
-                            (col_id.to_owned(), Some(child_id.to_owned()))
-                        }
-                        None => (item.id.as_str().to_owned(), None),
-                    };
-                    let identity = snap.resolve_native_subagent_identity(
-                        Some(parent_cid),
-                        Some(item.session_id.as_str()),
-                        None,
-                        None,
-                        None,
-                    );
-                    subagents.push(OverviewSubagent {
-                        item_id,
-                        child_thread_id,
-                        role_label: label.as_str().to_owned(),
-                        identity,
-                        ui_state: SubagentUiState::from_native(
-                            None,
-                            item.tool_state,
-                            Some(item.lifecycle),
-                        ),
-                        state_reason: None,
-                        stalled: false,
-                        duration_tag: dur,
-                        is_shared_write: false,
-                    });
-                }
-                _ => {}
-            }
-        }
+    let turns = chat.page.turns.as_slice().iter();
+    for native in transcript_subagents(turns.map(|turn| turn.items.as_slice()), seen) {
+        let (start, end) =
+            turn_work_bounds(native.created_at, native.terminal_at, native.updated_at);
+        let identity = match native.origin {
+            SubagentOrigin::SageRun => SubagentIdentity {
+                harness_id: None,
+                mark: HarnessMark::from_harness(None, &native.label, None),
+                harness_display_name: "Sub-agent".to_owned(),
+                model_id: None,
+                model_display_name: None,
+                effort: None,
+                source: IdentitySource::Requested,
+                origin: SubagentOrigin::SageRun,
+            },
+            SubagentOrigin::Native => snap.resolve_native_subagent_identity(
+                Some(parent_cid),
+                Some(&native.session_id),
+                None,
+                native.model.as_deref(),
+                native.effort.as_deref(),
+            ),
+        };
+        subagents.push(OverviewSubagent {
+            item_id: native.item_id,
+            child_thread_id: native.child_thread_id,
+            role_label: native.label,
+            identity,
+            ui_state: native.state,
+            state_reason: None,
+            stalled: false,
+            duration_tag: format_work_duration(start, end),
+            is_shared_write: false,
+        });
     }
     subagents
 }

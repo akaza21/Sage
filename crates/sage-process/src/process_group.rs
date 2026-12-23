@@ -48,9 +48,7 @@ impl ProcessGroup {
     /// Sends `SIGTERM` to the group, waits up to `grace` for all live members
     /// to exit, and escalates to `SIGKILL` if any remain.
     pub fn terminate_gracefully(&self, grace: Duration) -> bool {
-        // SAFETY: killpg targets a group this process created while leader is unreaped.
-        let sent = unsafe { libc::killpg(self.0, libc::SIGTERM) };
-        match reach(sent, io::Error::last_os_error().raw_os_error()) {
+        match self.ask_to_end() {
             Reach::Empty => return true,
             Reach::Refused => return self.terminate(),
             Reach::Members => {}
@@ -65,6 +63,22 @@ impl ProcessGroup {
             );
         }
         self.no_live_members() || self.terminate()
+    }
+
+    pub(crate) async fn end_on_request(&self, grace: Duration) {
+        if self.ask_to_end() != Reach::Members {
+            return;
+        }
+        let deadline = Instant::now() + grace;
+        while !self.no_live_members() && Instant::now() < deadline {
+            tokio::time::sleep(GRACE_POLL_INTERVAL).await;
+        }
+    }
+
+    fn ask_to_end(&self) -> Reach {
+        // SAFETY: killpg targets a group this process created while leader is unreaped.
+        let sent = unsafe { libc::killpg(self.0, libc::SIGTERM) };
+        reach(sent, io::Error::last_os_error().raw_os_error())
     }
 
     fn no_live_members(&self) -> bool {

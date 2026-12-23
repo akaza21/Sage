@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use sage_acp_core::{HarnessTurnAccessRegistry, session_mode};
+use sage_acp_core::{HarnessTurnAccessRegistry, plans_in_read_only, session_mode};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::AppResult;
@@ -50,7 +50,11 @@ pub(super) fn install_harness_turn_access(inner: &Arc<RuntimeInner>) {
     let weak = Arc::downgrade(inner);
     inner.acp.set_harness_turn_access(Arc::new(move |owner| {
         let rt = weak.upgrade()?;
-        resolve_live_harness_turn_access(&rt, owner)
+        let (access, native) = resolve_live_harness_turn_access(&rt, owner)?;
+        let key = Arc::as_ptr(&rt) as usize;
+        let chosen =
+            grants().chosen_since_message(key, owner.project_id.as_str(), owner.chat_id.as_str());
+        Some((access, native, chosen))
     }));
 }
 
@@ -66,12 +70,64 @@ pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, b
     install_harness_turn_access(&rt.inner);
 }
 
-pub(super) fn sync_session_access_choice(
+pub(super) fn record_delivery(rt: &BackendRuntime, req: &SendPromptRequest) {
+    let key = Arc::as_ptr(&rt.inner) as usize;
+    grants().message_delivered(key, &req.project_id, &req.chat_id);
+}
+
+pub(super) fn keep_chat_access_choice(
     rt: &BackendRuntime,
-    session_id: &str,
-    mode: SessionAccessMode,
+    owner: &RuntimeOwner,
+    binding_id: &str,
+    sent: SessionAccessMode,
 ) {
-    let _ = persist_session_access(&rt.inner.settings, session_id, mode);
+    let _persist_guard = access_persist_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let chat_id = owner.chat_id.as_str();
+    let kept = saved_access(&rt.inner, owner.project_id.as_str(), chat_id).and_then(|saved| {
+        let only_planning = sent == SessionAccessMode::Plan && plans_in_read_only(binding_id);
+        let Some(mode) = saved.or((!only_planning).then_some(sent)) else {
+            return Ok(false);
+        };
+        persist_session_access(&rt.inner.settings, owner.session_id.as_str(), mode)?;
+        rt.inner.settings.clear_chat_draft_access(chat_id)
+    });
+    if let Err(error) = kept {
+        tracing::warn!(?error, "access mode of the chat was not kept");
+    }
+}
+
+fn saved_access(
+    inner: &RuntimeInner,
+    project_id: &str,
+    chat_id: &str,
+) -> AppResult<Option<SessionAccessMode>> {
+    let session = sage_acp_store::current_or_last_session(&inner.database, project_id, chat_id)
+        .map_err(super::session_lifecycle::invalid_request)?;
+    inner.settings.newest_chat_access(
+        chat_id,
+        session.as_ref().map_or(&[], |s| &s.chat_session_ids),
+    )
+}
+
+fn live_access(
+    inner: &RuntimeInner,
+    key: usize,
+    project_id: &str,
+    chat_id: &str,
+) -> Option<SessionAccessMode> {
+    let granted = grants()
+        .lookup(key, project_id, chat_id)
+        .map(|(mode, _)| mode);
+    let saved = saved_access(inner, project_id, chat_id).ok().flatten();
+    if has_pending_access_write(key, project_id, chat_id) {
+        return granted.or(saved);
+    }
+    granted
+        .into_iter()
+        .chain(saved)
+        .min_by_key(|mode| sage_acp_service::access_rank(*mode))
 }
 
 pub(super) fn resolve_live_harness_turn_access(
@@ -81,27 +137,14 @@ pub(super) fn resolve_live_harness_turn_access(
     let key = Arc::as_ptr(inner) as usize;
     let project_id = owner.project_id.as_str();
     let chat_id = owner.chat_id.as_str();
-    let session_id = owner.session_id.as_str();
+    let effective_mode = live_access(inner, key, project_id, chat_id)?;
 
-    let session_override = inner.settings.chat_access(session_id).ok().flatten();
-    let draft_override = if session_override.is_none() {
-        inner.settings.chat_draft_access(chat_id).ok().flatten()
-    } else {
-        None
-    };
-    let persisted_mode = session_override.or_else(|| draft_override.as_ref().map(|d| d.mode));
-    let reg = grants();
-    let effective_mode = if has_pending_access_write(key, project_id, chat_id) {
-        reg.lookup(key, project_id, chat_id)
-            .map(|(mode, _)| mode)
-            .or(persisted_mode)?
-    } else {
-        persisted_mode.or_else(|| reg.lookup(key, project_id, chat_id).map(|(mode, _)| mode))?
-    };
-
-    let binding_id = reg
+    let binding_id = grants()
         .lookup_binding(key, project_id, chat_id)
-        .or_else(|| draft_override.map(|d| d.binding_id))
+        .or_else(|| {
+            let draft = inner.settings.chat_draft_access(chat_id).ok().flatten();
+            draft.map(|d| d.binding_id)
+        })
         .or_else(|| {
             sage_acp_store::session_chat_and_binding(&inner.database, &owner.session_id)
                 .ok()
@@ -124,32 +167,29 @@ pub(super) fn resolve_delegated_turn_access_mode(
     chat_id: &str,
     binding_id: &str,
     requested: Option<SessionAccessMode>,
-) -> SessionAccessMode {
+) -> AppResult<SessionAccessMode> {
     let base = match requested {
-        Some(mode) => mode,
-        None => {
-            let key = Arc::as_ptr(&rt.inner) as usize;
-            let saved = rt
-                .load_chat_page(project_id, chat_id)
-                .ok()
-                .and_then(|page| page.current_session_id)
-                .and_then(|sid| rt.inner.settings.chat_access(sid.as_str()).ok().flatten());
-            saved
-                .or_else(|| {
-                    rt.inner
-                        .settings
-                        .chat_draft_access(chat_id)
-                        .ok()
-                        .flatten()
-                        .map(|d| d.mode)
-                })
-                .or_else(|| grants().lookup(key, project_id, chat_id).map(|(m, _)| m))
-                .unwrap_or(SessionAccessMode::ReadOnly)
+        Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
+            return Err(sage_core::error::AppError::InvalidRequest(
+                "A Codex child agent can't use this access mode.".into(),
+            ));
         }
+        Some(mode) => mode,
+        None => live_access(
+            &rt.inner,
+            Arc::as_ptr(&rt.inner) as usize,
+            project_id,
+            chat_id,
+        )
+        .unwrap_or(SessionAccessMode::ReadOnly),
     };
     let native_modes = sage_acp_core::native_access_modes(binding_id);
+    if base == SessionAccessMode::Plan && native_modes.is_empty() && !plans_in_read_only(binding_id)
+    {
+        return Ok(SessionAccessMode::ReadOnly);
+    }
     if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
-        return base;
+        return Ok(base);
     }
     let candidates: &[SessionAccessMode] = match base {
         SessionAccessMode::ReadOnly => &[SessionAccessMode::Plan, SessionAccessMode::Ask],
@@ -160,14 +200,37 @@ pub(super) fn resolve_delegated_turn_access_mode(
         SessionAccessMode::Auto => &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask],
         _ => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
     };
-    candidates
+    Ok(candidates
         .iter()
         .copied()
         .find(|cand| native_modes.iter().any(|m| m.id == *cand))
-        .unwrap_or(SessionAccessMode::Ask)
+        .unwrap_or(SessionAccessMode::Ask))
 }
 
 impl BackendRuntime {
+    pub(crate) fn saved_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding: &str,
+    ) -> Option<SessionAccessMode> {
+        saved_access(&self.inner, project_id, chat_id)
+            .ok()
+            .flatten()
+            .map(|saved| sage_acp_core::usable_saved_mode(binding, saved))
+    }
+
+    pub fn turn_access(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> AppResult<Option<SessionAccessMode>> {
+        let intent =
+            sage_acp_store::turn_client_intent_id(&self.inner.database, session_id, turn_id)
+                .map_err(super::session_lifecycle::invalid_request)?;
+        intent.map_or(Ok(None), |intent| self.inner.settings.turn_access(&intent))
+    }
+
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
     pub fn resolve_delegated_access_mode(
         &self,
@@ -175,7 +238,7 @@ impl BackendRuntime {
         chat_id: &str,
         binding_id: &str,
         requested: Option<SessionAccessMode>,
-    ) -> SessionAccessMode {
+    ) -> AppResult<SessionAccessMode> {
         resolve_delegated_turn_access_mode(self, project_id, chat_id, binding_id, requested)
     }
     /// Atomically assigns the next click-order sequence number and updates the in-memory live
@@ -230,27 +293,13 @@ impl BackendRuntime {
                 return Ok(false);
             }
         }
-        let head =
-            sage_acp_store::chat_head_session_binding(&self.inner.database, project_id, chat_id)
-                .ok()
-                .flatten();
-        let resolved_binding = binding_id
-            .filter(|b| !b.trim().is_empty())
-            .map(str::to_owned)
-            .or_else(|| head.as_ref().map(|(_, b)| b.clone()));
-        if let Some((session_id, _)) = head {
-            persist_session_access(&self.inner.settings, &session_id, mode)?;
-            if self
-                .inner
-                .settings
-                .chat_draft_access(chat_id)
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                let _ = self.inner.settings.clear_chat_draft_access(chat_id);
-            }
-        } else if let Some(binding) = resolved_binding.as_deref() {
+        let session =
+            sage_acp_store::current_or_last_session(&self.inner.database, project_id, chat_id)
+                .map_err(super::session_lifecycle::invalid_request)?;
+        if let Some(session) = session {
+            persist_session_access(&self.inner.settings, &session.session_id, mode)?;
+            self.inner.settings.clear_chat_draft_access(chat_id)?;
+        } else if let Some(binding) = binding_id.filter(|b| !b.trim().is_empty()) {
             self.inner.settings.set_chat_draft_access(
                 chat_id,
                 binding,

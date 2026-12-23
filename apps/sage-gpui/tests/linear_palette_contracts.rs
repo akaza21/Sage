@@ -12,6 +12,8 @@
 //!    placeholder text against canvas & elevated surfaces (and inverse text on accent), and
 //!    `apply_sage_theme_preset` syncs `gpui_component::Theme` tokens with zero neon blue ring.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use gpui::{Hsla, Rgba, TestAppContext, rgb};
 use gpui_component::Theme;
 use sage_gpui::settings::CURATED_THEMES;
@@ -20,6 +22,16 @@ use sage_gpui::theme::{
     reset_appearance_tokens, swatch_for_hex, sync_appearance_tokens,
 };
 use sage_workbench_store::{UiAppearance, UiTheme};
+
+static APPEARANCE_TOKENS: Mutex<()> = Mutex::new(());
+
+fn lock_default_appearance_tokens() -> MutexGuard<'static, ()> {
+    let guard = APPEARANCE_TOKENS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    reset_appearance_tokens();
+    guard
+}
 
 fn hsla_to_rgb_u8(color: Hsla) -> (u8, u8, u8) {
     let rgba: Rgba = color.into();
@@ -64,7 +76,7 @@ fn contrast_ratio(fg: Hsla, bg: Hsla) -> f64 {
 
 #[test]
 fn default_dark_palette_matches_linear_charcoal_with_zero_warm_cast() {
-    reset_appearance_tokens();
+    let _tokens = lock_default_appearance_tokens();
     let palettes = [
         SagePalette::dark(),
         SagePalette::linear_charcoal(),
@@ -138,7 +150,7 @@ fn legacy_profiles_upgrade_to_linear_charcoal_while_preserving_preset_parsing() 
     assert_eq!(swatch_for_hex("#5E6AD2").map(|s| s.id), Some("indigo"));
     assert_eq!(swatch_for_hex("#3898EC").map(|s| s.id), Some("blue"));
 
-    reset_appearance_tokens();
+    let _tokens = lock_default_appearance_tokens();
     let legacy_default = UiAppearance::default();
     sync_appearance_tokens(&legacy_default);
     let upgraded = SagePalette::for_theme_and_preset(
@@ -186,7 +198,7 @@ fn legacy_profiles_upgrade_to_linear_charcoal_while_preserving_preset_parsing() 
 
 #[test]
 fn linear_charcoal_and_light_pass_wcag_aa_contrast() {
-    reset_appearance_tokens();
+    let _tokens = lock_default_appearance_tokens();
     let dark = SagePalette::linear_charcoal();
     for (bg_name, bg) in [
         ("window", dark.window),
@@ -230,7 +242,7 @@ fn linear_charcoal_and_light_pass_wcag_aa_contrast() {
 
 #[gpui::test]
 fn gpui_component_theme_syncs_linear_charcoal_without_bright_blue_ring(cx: &mut TestAppContext) {
-    reset_appearance_tokens();
+    let _tokens = lock_default_appearance_tokens();
     cx.update(|cx| {
         gpui_component::init(cx);
         apply_sage_theme_preset(UiTheme::Dark, DarkThemePreset::Warm, None, cx);

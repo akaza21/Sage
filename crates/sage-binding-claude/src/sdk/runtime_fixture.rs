@@ -51,6 +51,7 @@ pub(in crate::sdk) fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         pending_session_open: None,
         pending_config: false,
         selected_mode: None,
+        sanctioned_mode: None,
         refusal_detail: None,
         deferred: Vec::new(),
         delivery_unknown: None,
@@ -104,7 +105,25 @@ pub(in crate::sdk) fn feed(runtime: &mut ClaudeSdkRuntime, sdk: Value) -> Vec<Ad
 }
 
 pub(in crate::sdk) fn ready() -> ClaudeSdkRuntime {
+    readied(runtime())
+}
+
+pub(in crate::sdk) fn ready_for(
+    session_id: SageAgentSessionId,
+    external_session: &str,
+) -> ClaudeSdkRuntime {
     let mut runtime = runtime();
+    runtime.session_id = session_id;
+    runtime.bind_activation(&ActivationMode::Resume {
+        external_session_id: ExternalId::new("externalSessionId", external_session).unwrap(),
+        native_root: "/w".into(),
+        model: None,
+        rewind_at: None,
+    });
+    readied(runtime)
+}
+
+fn readied(mut runtime: ClaudeSdkRuntime) -> ClaudeSdkRuntime {
     let initialize = send(&mut runtime, AdapterCommand::Initialize);
     let events = reply(
         &mut runtime,

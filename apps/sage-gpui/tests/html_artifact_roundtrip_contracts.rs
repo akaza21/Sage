@@ -18,7 +18,9 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+};
 use sage_core::artifacts::{ArtifactKind, CreateAnnotationInput, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode as Mode;
 use sage_domain::project::ProjectSummary;
@@ -165,20 +167,39 @@ fn click_sel(vcx: &mut VisualTestContext, sel: &'static str) {
 
 fn click_frame(vcx: &mut VisualTestContext, dx: f32, dy: f32) {
     let origin = vcx.debug_bounds("browser-live-frame").unwrap().origin;
-    vcx.simulate_click(origin + point(px(dx), px(dy)), Modifiers::default());
+    let at = |dx, dy| origin + point(px(dx), px(dy));
+    if vcx.debug_bounds("rp-art-sel-comment").is_some() {
+        vcx.simulate_click(at(350.0, 20.0), Modifiers::default());
+        wait_until(vcx, 5, "selection-popover-dismissed", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_none()
+        });
+    }
+    vcx.simulate_click(at(dx, dy), Modifiers::default());
+}
+
+fn click_until_drawn(
+    vcx: &mut VisualTestContext,
+    (dx, dy): (f32, f32),
+    label: &str,
+    sel: &'static str,
+) {
+    click_frame(vcx, dx, dy);
+    let mut clicked = Instant::now();
+    wait_until(vcx, 15, label, |v| {
+        let drawn = v.debug_bounds(sel).is_some();
+        if !drawn && clicked.elapsed() >= Duration::from_secs(1) {
+            click_frame(v, dx, dy);
+            clicked = Instant::now();
+        }
+        drawn
+    });
 }
 
 fn add_comment_at(vcx: &mut VisualTestContext, dx: f32, dy: f32, label: &str, body: &str) {
+    click_until_drawn(vcx, (dx, dy), label, "rp-art-sel-comment");
+    click_sel(vcx, "rp-art-sel-comment");
     wait_until(vcx, 15, label, |v| {
-        if let Some(b) = v.debug_bounds("rp-art-sel-comment") {
-            v.simulate_click(b.center(), Modifiers::default());
-            settle(v);
-            return v.debug_bounds("ann-comment-popover").is_some();
-        }
-        click_frame(v, dx, dy);
-        std::thread::sleep(Duration::from_millis(60));
-        settle(v);
-        false
+        v.debug_bounds("ann-comment-popover").is_some()
     });
     vcx.simulate_input(body);
     vcx.simulate_keystrokes("enter");
@@ -190,6 +211,18 @@ fn copy_at(vcx: &mut VisualTestContext, dx: f32, dy: f32) -> Option<String> {
     vcx.simulate_keystrokes("ctrl-c");
     settle(vcx);
     vcx.read_from_clipboard().and_then(|c| c.text())
+}
+
+fn click_menu_copy(vcx: &mut VisualTestContext) {
+    let comment = vcx.debug_bounds("rp-art-sel-comment").unwrap();
+    vcx.simulate_click(
+        point(
+            comment.right() + comment.size.width * 1.15 + px(30.0),
+            comment.center().y,
+        ),
+        Modifiers::default(),
+    );
+    settle(vcx);
 }
 
 fn open_dash<'a>(
@@ -205,6 +238,7 @@ fn open_dash<'a>(
         s.active_chat_id = Some(chat_id.to_owned());
         s.sidebar_collapsed = true;
         s.right_pane_open = true;
+        s.agent_right_pane_width = Some(576.0);
         s.right_pane_lens = RightPaneLens::Artifacts;
         s.right_pane_tabs = vec![RightPaneLens::Artifacts, RightPaneLens::Files];
         s
@@ -355,39 +389,82 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         assert_eq!(copy_at(vcx, 210.0, 184.0).as_deref(), Some("req-ok"));
 
         // C3: late-rendered + innerHTML-redrawn `Late KPI` auto-marked by MutationObserver -> click focuses `ann-late`.
-        wait_until(vcx, 15, "c3-late-and-redrawn-mark", |v| {
-            click_frame(v, 35.0, 148.0);
-            settle(v);
-            v.debug_bounds("ann-focused-card-ann-late").is_some()
-        });
+        click_until_drawn(
+            vcx,
+            (35.0, 148.0),
+            "c3-late-and-redrawn-mark",
+            "ann-focused-card-ann-late",
+        );
 
         // N1: multi-line `<br>` selection preserves `\n` on both popover Copy and Ctrl+C while anchoring the walked quote.
         vcx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
-        wait_until(vcx, 15, "n1-br-popover-open", |v| {
-            click_frame(v, 35.0, 104.0);
-            settle(v);
-            v.debug_bounds("rp-art-sel-comment").is_some()
-        });
-        let cb = vcx.debug_bounds("rp-art-sel-comment").unwrap();
-        vcx.simulate_click(
-            point(cb.right() + cb.size.width * 1.15 + px(30.0), cb.center().y),
-            Modifiers::default(),
+        click_until_drawn(
+            vcx,
+            (35.0, 104.0),
+            "n1-br-popover-open",
+            "rp-art-sel-comment",
         );
-        settle(vcx);
+        click_menu_copy(vcx);
         wait_until(vcx, 5, "n1-br-popover-copy", |v| {
             v.debug_bounds("rp-art-sel-comment").is_none()
                 && v.read_from_clipboard().and_then(|c| c.text()).as_deref()
                     == Some("Line one\nLine two")
         });
-        vcx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
-        wait_until(vcx, 15, "n1-br-ctrl-c", |v| {
-            copy_at(v, 35.0, 104.0).as_deref() == Some("Line one\nLine two")
-                && v.debug_bounds("rp-art-sel-comment").is_some()
-        });
-        wait_until(vcx, 5, "n1-dismiss-popover", |v| {
-            click_frame(v, 350.0, 20.0);
-            settle(v);
+        click_frame(vcx, 35.0, 104.0);
+        click_frame(vcx, 350.0, 20.0);
+        settle(vcx);
+        wait_until(vcx, 5, "replaced-selection-gone", |v| {
             v.debug_bounds("rp-art-sel-comment").is_none()
+        });
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            settle(vcx);
+            assert!(
+                vcx.debug_bounds("rp-art-sel-comment").is_none(),
+                "a selection the next click already replaced must not come back"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
+        click_frame(vcx, 35.0, 104.0);
+        vcx.simulate_keystrokes("ctrl-c");
+        std::thread::sleep(Duration::from_secs(1));
+        wait_until(vcx, 5, "copy-right-after-selecting", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_some()
+                && v.read_from_clipboard().and_then(|c| c.text()).as_deref()
+                    == Some("Line one\nLine two")
+        });
+
+        let origin = vcx.debug_bounds("browser-live-frame").unwrap().origin;
+        let first_line = origin + point(px(35.0), px(16.0));
+        let outside = origin + point(px(-40.0), px(16.0));
+        vcx.simulate_mouse_down(first_line, MouseButton::Left, Modifiers::default());
+        settle(vcx);
+        assert!(
+            vcx.debug_bounds("rp-art-sel-comment").is_none(),
+            "a new press closes the menu of the old selection"
+        );
+        vcx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
+        wait_until(vcx, 5, "menu-after-letting-go-outside", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_some()
+        });
+        click_menu_copy(vcx);
+        wait_until(vcx, 5, "copy-after-letting-go-outside", |v| {
+            v.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("Target metric")
+        });
+
+        for y in [16.0, 72.0, 104.0] {
+            vcx.simulate_click(origin + point(px(35.0), px(y)), Modifiers::default());
+            std::thread::sleep(Duration::from_millis(20));
+            settle(vcx);
+        }
+        wait_until(vcx, 5, "menu-after-quick-clicks", |v| {
+            v.debug_bounds("rp-art-sel-comment").is_some()
+        });
+        click_menu_copy(vcx);
+        wait_until(vcx, 5, "copy-after-quick-clicks", |v| {
+            v.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("Line one\nLine two")
         });
 
         // C2: text-transform:uppercase (`KPI Total`) + `<br>` (`Line one Line two`) both save and paint clickable marks.
@@ -416,11 +493,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             });
             let f_c2: &'static str =
                 Box::leak(format!("ann-focused-card-{id_c2}").into_boxed_str());
-            wait_until(vcx, 15, &l_mk, |v| {
-                click_frame(v, 35.0, y);
-                settle(v);
-                v.debug_bounds(f_c2).is_some()
-            });
+            click_until_drawn(vcx, (35.0, y), &l_mk, f_c2);
         }
 
         // C2 (display:none excluded) + occurrence #2 + edit with XSS-like text + live tooltip probe + send-once dedup.
@@ -443,11 +516,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         });
         focus_sel = Box::leak(format!("ann-focused-card-{id_out}").into_boxed_str());
         edit_sel = Box::leak(format!("rp-art-ann-edit-{id_out}").into_boxed_str());
-        wait_until(vcx, 15, "click-occ2-mark", |v| {
-            click_frame(v, 35.0, 44.0);
-            settle(v);
-            v.debug_bounds(focus_sel).is_some()
-        });
+        click_until_drawn(vcx, (35.0, 44.0), "click-occ2-mark", focus_sel);
         state.update(vcx, |s, cx| {
             s.toasts.clear();
             cx.notify();
@@ -470,7 +539,7 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         wait_until(vcx, 15, "c3-c7-tooltip-and-clock", |v| {
             let o = v.debug_bounds("browser-live-frame").unwrap().origin;
             v.simulate_mouse_move(o + point(px(35.0), px(44.0)), None, Modifiers::default());
-            std::thread::sleep(Duration::from_millis(220));
+            std::thread::sleep(Duration::from_secs(1));
             click_frame(v, 35.0, 295.0);
             std::thread::sleep(Duration::from_millis(60));
             copy_at(v, 110.0, 292.0).is_some_and(|t| {
@@ -485,11 +554,12 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
         // C3: even after >70 clock ticks, triggering an innerHTML redraw via `#rq` still restores `ann-late`.
         click_frame(vcx, 155.0, 184.0);
         std::thread::sleep(Duration::from_millis(140));
-        wait_until(vcx, 15, "c3-post-clock-redraw-mark", |v| {
-            click_frame(v, 35.0, 148.0);
-            settle(v);
-            v.debug_bounds("ann-focused-card-ann-late").is_some()
-        });
+        click_until_drawn(
+            vcx,
+            (35.0, 148.0),
+            "c3-post-clock-redraw-mark",
+            "ann-focused-card-ann-late",
+        );
         for _ in 0..2 {
             click_sel(vcx, "rp-art-ann-send");
             settle(vcx);
@@ -547,11 +617,12 @@ fn html_artifact_marks_roundtrip_hover_form_submit_and_restart_contracts(cx: &mu
             .iter()
             .any(|a| a.anchor == "Selection · v1 · #2" && a.resolved)
     });
-    wait_until(vcx2, 15, "resolved-mark-unwrapped", |v| {
-        click_frame(v, 35.0, 44.0);
-        settle(v);
-        v.debug_bounds("rp-art-sel-comment").is_some()
-    });
+    click_until_drawn(
+        vcx2,
+        (35.0, 44.0),
+        "resolved-mark-unwrapped",
+        "rp-art-sel-comment",
+    );
     state2.update(vcx2, |s, cx| s.set_window_mode(Mode::Editor, cx));
     settle(vcx2);
     assert_eq!(EphemeralHtmlServer::live_count(), 0);

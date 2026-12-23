@@ -18,6 +18,7 @@ use super::{
         append_fact_payload, check_add, entity_revision_from_i64, next_projection_revision,
         projection_from_i64,
     },
+    session_head::{HeadSession, install_head_session},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,9 +83,10 @@ pub fn start_session(
         command.expected_projection_revision,
     )?;
     ensure_session_capacity(&transaction, &command.project_id, &command.chat_id)?;
+    let (project, chat) = (command.project_id.as_str(), command.chat_id.as_str());
     let occupied: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2)",
-        params![command.project_id.as_str(), command.chat_id.as_str()],
+        params![project, chat],
         |row| row.get(0),
     )?;
     if occupied {
@@ -94,27 +96,39 @@ pub fn start_session(
     }
     let ordinal: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",
-        [command.chat_id.as_str()],
+        [chat],
         |row| row.get(0),
     )?;
     if ordinal < 0 {
         return Err(StoreError::CounterExhausted);
     }
-    let ended = super::session_head::ended_head(
+    let ended = super::session_head::ended_head(&transaction, project, chat)?;
+    let resumed = super::session_head::resumable_conversation(
         &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
+        project,
+        chat,
+        command.binding_id.as_str(),
+        ordinal,
     )?;
-    let session_id = SageAgentSessionId::new();
-    let projection = next_projection_revision(
+    let projection = next_projection_revision(&transaction, project, chat)?;
+    let session_id = install_head_session(
         &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
+        HeadSession {
+            project,
+            chat,
+            ordinal,
+            binding_id: command.binding_id.as_str(),
+            binding_digest: &command.binding_digest,
+            harness_version: command.harness_version.as_ref().map(|v| v.as_str()),
+            model_id: command.model_id.as_ref().map(|v| v.as_str()),
+            external_session_id: None,
+            resumes_session_id: resumed.as_deref(),
+            capabilities_json: PENDING_CAPABILITIES_JSON,
+            state: "created",
+        },
+        projection,
+        command.now_millis,
     )?;
-    transaction.execute("INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,harness_version,model_id,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at,terminal_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,NULL,?9,'created','cold',0,0,?10,?11,?11,NULL)",params![session_id.as_str(),command.project_id.as_str(),command.chat_id.as_str(),ordinal,command.binding_id.as_str(),command.binding_digest,command.harness_version.as_ref().map(|v|v.as_str()),command.model_id.as_ref().map(|v|v.as_str()),PENDING_CAPABILITIES_JSON,projection.get() as i64,command.now_millis])?;
-    transaction.execute("INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision) VALUES(?1,?2,?3,0,0,0,0,0,0,0)",params![command.project_id.as_str(),command.chat_id.as_str(),session_id.as_str()])?;
-    increment_session_usage(&transaction, command.project_id.as_str())?;
-    transaction.execute("INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at) VALUES(?1,?2,?3,?4,?5)",params![command.project_id.as_str(),command.chat_id.as_str(),session_id.as_str(),projection.get() as i64,command.now_millis])?;
     // The Chat goes on from the session it ran last, so on the same binding
     // and model the new session takes over its confirmed config choices.
     if let Some(ended) = ended.filter(|ended| {
@@ -319,14 +333,6 @@ pub(super) fn ensure_session_capacity(
         "projectSessions",
     )?;
     check_add(global, 1, LIMITS.durable.sessions_global, "globalSessions")
-}
-
-pub(super) fn increment_session_usage(
-    transaction: &Transaction<'_>,
-    project: &str,
-) -> Result<(), StoreError> {
-    ensure_one(transaction.execute("UPDATE acp_project_usage SET session_count=session_count+1,revision=revision+1 WHERE project_id=?1",[project])?,"project usage")?;
-    ensure_one(transaction.execute("UPDATE acp_store_usage SET session_count=session_count+1,revision=revision+1 WHERE singleton=1",[])?,"global usage")
 }
 
 #[expect(clippy::too_many_arguments, reason = "one input per fact column")]

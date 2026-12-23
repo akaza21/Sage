@@ -64,7 +64,7 @@ pub use delegation::wire::{
     SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
 };
 pub use delegation::{
-    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, clamp_access_mode, parse_access_mode,
+    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
 pub use ipc::{
@@ -93,7 +93,6 @@ pub use service::browser_permission::{
     is_browser_request_kind,
 };
 pub use service::file_rewind::FileRewindPreview;
-pub use service::handoff_context::attach_harness_switch_context;
 pub use service::project_roots::ProjectRoots;
 pub use service::prompt_files::draft::DraftOwner;
 pub use service::prompt_files::limits::{DISPATCH_OVER, IMAGE_OVER_COUNT};
@@ -108,9 +107,8 @@ pub use service::prompt_files::{
     release_detached, retry_origin,
 };
 pub use service::registry::access::{
-    admitted_access_modes_for_binding, governs_session_modes, lists_mode, offers_mode,
-    resolve_turn_mode_for_binding, session_mode_for_binding, starting_access_modes,
-    turn_mode_for_binding,
+    admitted_access_modes_for_binding, bound_access_modes, governs_session_modes, lists_mode,
+    offers_mode, resolve_turn_mode_for_binding, session_mode_for_binding, turn_mode_for_binding,
 };
 pub use service::registry::{
     AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,

@@ -15,8 +15,8 @@ use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
 use super::ComposerView;
 use super::attachment_io::read_bounded_attachment;
-use super::native_picker::remember_attached_image_name;
 use crate::native_dialog::{FileFilter, pick_single_file};
+use crate::runtime::BackendRuntime;
 use crate::state::{ComposerAttachment, ComposerContextChip, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
@@ -45,10 +45,11 @@ pub(super) fn prompt_and_load_attachment(
         initial_dir,
         filters,
         move |path, cx| {
+            let runtime = state.read(cx).runtime.clone();
             cx.spawn(async move |cx| {
                 let loaded = cx
                     .background_executor()
-                    .spawn(async move { read_bounded_attachment(attach_id, path) })
+                    .spawn(async move { read_bounded_attachment(attach_id, path, &runtime) })
                     .await;
                 cx.update(|cx| {
                     state.update(cx, |s, cx| match loaded {
@@ -71,12 +72,13 @@ pub(super) fn prompt_and_load_attachment(
 pub(super) fn attachment_from_clipboard_image(
     attach_id: String,
     clip_img: &Image,
+    runtime: &BackendRuntime,
 ) -> Result<ComposerAttachment, String> {
     let bytes = clip_img.bytes();
     if bytes.is_empty() {
         return Err("Clipboard image is empty.".into());
     }
-    let (format, media_type, ext, raw) = match clip_img.format() {
+    let (media_type, ext, raw) = match clip_img.format() {
         ImageFormat::Png => {
             if bytes.len() > IMAGE_UPLOAD_BYTES {
                 return Err(format!(
@@ -84,7 +86,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (ImageFormat::Png, ImageMediaType::Png, "png", bytes.to_vec())
+            (ImageMediaType::Png, "png", bytes.to_vec())
         }
         ImageFormat::Jpeg => {
             if bytes.len() > IMAGE_UPLOAD_BYTES {
@@ -93,12 +95,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (
-                ImageFormat::Jpeg,
-                ImageMediaType::Jpeg,
-                "jpg",
-                bytes.to_vec(),
-            )
+            (ImageMediaType::Jpeg, "jpg", bytes.to_vec())
         }
         ImageFormat::Webp => {
             if bytes.len() > IMAGE_UPLOAD_BYTES {
@@ -107,12 +104,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (
-                ImageFormat::Webp,
-                ImageMediaType::Webp,
-                "webp",
-                bytes.to_vec(),
-            )
+            (ImageMediaType::Webp, "webp", bytes.to_vec())
         }
         ImageFormat::Bmp => {
             let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes)
@@ -123,7 +115,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (ImageFormat::Png, ImageMediaType::Png, "png", png)
+            (ImageMediaType::Png, "png", png)
         }
         other => {
             return Err(format!(
@@ -131,20 +123,9 @@ pub(super) fn attachment_from_clipboard_image(
             ));
         }
     };
-    let preview = Arc::new(Image::from_bytes(format, raw.clone()));
-    let byte_len = raw.len();
     let label = format!("pasted-image.{ext}");
-    remember_attached_image_name(&raw, &label);
-    Ok(ComposerAttachment {
-        id: attach_id,
-        label,
-        kind: "image".into(),
-        content: String::new(),
-        byte_len,
-        image_media_type: Some(media_type),
-        image_bytes: Some(raw),
-        image_preview: Some(preview),
-    })
+    runtime.remember_attached_image_name(&raw, &label);
+    Ok(ComposerAttachment::image(attach_id, label, media_type, raw))
 }
 
 fn format_byte_size(bytes: usize) -> String {
@@ -278,7 +259,10 @@ pub(super) fn render_chips_row(
     let mut wrap = v_flex().gap(px(6.0)).px(px(14.0)).pt(px(10.0));
     let mut row = h_flex().flex_wrap().gap(px(6.0));
     let mut expanded_lists = Vec::new();
-    for chip in chips.iter().filter(|c| c.citation.is_none()) {
+    for chip in chips
+        .iter()
+        .filter(|c| c.citation.is_none() && !c.is_carried())
+    {
         let st = state.clone();
         let key = chat_key.to_owned();
         let cid = chip.id.clone();

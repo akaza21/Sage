@@ -2,11 +2,11 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Locked to `sage-ui-refresh` (`canvas.json` + `4-building-blocks/{App,Sidebar,ChatPane,RightPane}.dc.html`) |
+| **Status** | Locked to `sage-ui-refresh` (`canvas.json` + `4-building-blocks/{App,ChatPane,RightPane}.dc.html`) |
 | **Branch** | `feat/gpui-migration` (based on `origin/main` @ `33378052b`) |
 | **Target Shell** | `apps/sage-gpui` (pure-Rust GPUI + `gpui-component` + `alacritty_terminal` + `merman`/`resvg` + Lazy CEF OSR sidecar) |
 | **Font Stack** | `"Segoe UI Variable Text", "Segoe UI", Inter, sans-serif` · `"JetBrains Mono", Consolas, monospace` |
-| **Board Coverage** | 100% of `sage-ui-refresh` (`S01–S17` Left Sidebar, `C01–C18` Chat & Composer, `R01–R12` Right Pane) + Editor Mode + Direct-VT Terminal + Unified Settings + Lazy CEF Browser |
+| **Board Coverage** | 100% of `sage-ui-refresh` (`C01–C18` Chat & Composer, `R01–R12` Right Pane) + Editor Mode + Direct-VT Terminal + Unified Settings + Lazy CEF Browser |
 
 ---
 
@@ -16,13 +16,13 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 
 | Semantic Token | Dark (`sage-ui-refresh`) | Light (`origin/main`) | Usage |
 |---|---:|---:|---|
-| `window` (outer tray) | `#161615` | `#F4F4F6` | Window chrome, TitleBar (`40px`), Icon Rail (`48px`), Sidebar tray, `8px` gutters |
+| `window` (outer tray) | `#161615` | `#F4F4F6` | Window chrome, TitleBar (`40px`), Surface rail (`48px`), Sidebar tray, `8px` gutters |
 | `card` (inset panel) | `#1B1B1A` | `#FFFFFF` | Floating `10px`-rounded ChatPane, RightPane, Editor, Terminal, Settings cards (`border: 1px solid hairline`) |
 | `subcard` | `#201F1E` | `#F7F7F9` | `Files edited in this turn`, `Shell` output, `Queued messages` drawer, `New tab` tool tiles |
 | `composer` / `input` | `#232321` | `#FFFFFF` | `24px`-rounded Composer pill, inline rename input, Approval card, URL pill, inline diff comment |
-| `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, Search, Sidebar options, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
+| `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
 | `submenu` | `#2D2D2B` | `#F4F4F6` | Nested menus (`Group By`, `Decorations`) |
-| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), active `Agent/Editor` pill, Undo toast |
+| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), Undo toast |
 | `hairline` | `rgba(255,255,255,0.06)` | `rgba(17,17,20,0.08)` | Inset card border, subtle section dividers |
 | `hairline_strong` | `rgba(255,255,255,0.10)` | `rgba(17,17,20,0.14)` | Popover & composer borders (`0.20` when composer focused) |
 | `row_hover` | `rgba(255,255,255,0.05)` | `rgba(17,17,20,0.045)` | Hover rows (`0.07` active popover option, `0.09` active icon button) |
@@ -42,35 +42,61 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `brand_antigravity` | `#A78BFA` | `#6441C4` | Antigravity icon & quota ring |
 | `brand_pi` | `#B5B4AC` | `#256D34` | Pi harness icon |
 
+### Shared Parts (`apps/sage-gpui/src/ui/`)
+
+| Part | Use |
+| --- | --- |
+| `Status`, `status_label` | What a thread is doing, always an icon with its word: Needs input, Review, Running, Interrupted, Waiting, Done, Failed. |
+| `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
+| `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach, access and model menus keep their own rows and captions. |
+| `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
+| `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
+
+"Reduce Motion" in Settings stops springs, spinners, pulses and the chat shimmer. When it is off, Sage follows the operating system's animation setting.
+
 ---
 
 ## 2. Exact Layout & Board-by-Board Spec
 
 ### A. Window Frame & TitleBar (`40px` — `App.dc.html`)
-- **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, and `Sage · Split (2 chats)` label when split.
-- **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Agent | Editor ]` segmented radio group** (`padding: 2px`, `8px` radius, `#2B2B29` active `24px` pill), and native window controls (`44×40`).
+- **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, then a folder icon with `project / thread` in Agent, or `2 chats` when split.
+- **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Surface | Agent | Editor ]` level switch** (`Ctrl+1/2/3`, `padding: 2px`, `seg_active` filled `24px` pill), and native window controls (`44×40`).
+- **Center, the notch (`shell/notch.rs`, every level):** one element for search and for requests that need an answer. It is drawn above the workspace and below dialogs.
+  - **At rest:** `28px` high, `4px` from the top, `280px` wide from `1200px`, `200px` below, icon and count only below `900px`. It moves left when the buttons on the right need the room. The text opens Search threads (`Ctrl+K`) in Surface and Agent and Quick Open (`Ctrl+P`) in Editor. The count opens the inbox.
+  - **New request:** `632px` wide, with the question, the command, and the first and last answer. When the text does not fit, Show all replaces the answer that allows it. It never takes focus and shrinks after 8 seconds unless the pointer is on it. On Now it stays closed, and a chat on screen is not counted.
+  - **Opened (`Ctrl+I`, the count, or Show details):** the full text, every answer (`1`–`9`), a reply box, Open in Agent, and up to three more requests. Escape or an outside click shrinks it and keeps the typed text. It stays closed behind a dialog. When its request ends by itself it shrinks, and typed text goes to the chat.
+  - **Search (`Ctrl+K`):** a `48px` field over recent threads or, once text is typed, threads whose title, project or messages match. Each row has status, title, project, harness mark and age, and a second line with the matching message. About six rows show, the rest scroll. `Up`/`Down` pick, `Enter` or a click opens the thread in Agent. `Tab` stays in the field. Escape or an outside click closes it, and an answer that can still be undone shows again. A request that arrives meanwhile only raises the count. Back returns to the page, file or pair of chats it was opened from, and unsent text stays in its chat.
+  - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. If Sage closes first, the answer is sent and a typed instruction waits in the chat's text box. A request ignores answers for its first 350 ms. A number answers only on its own: not within 350 ms after another key, and not when other text follows within 300 ms. For a lasting choice, such as "Allow similar actions", a number only selects it: the row says "Enter to confirm", `Enter` sends it, and typing anything else, a dialog, or leaving the page takes the selection back.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
+- **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, `Shift+F10` or the menu key opens the row's menu, and Back returns to the same filters and scroll position. An unread thread has a medium-weight title with a `6px` accent dot after it, also in Recents; on the board the dot stands beside the age. A finished side thread counts too, and its row in the Agent sidebar has the same dot until it is opened. `Rename` and `Move to project` open inside the thread menu, with Back to the other commands; `Enter` saves a name and Escape leaves it. A thread moves with its side threads. One that has run in a project cannot move, and its row says so. On Inbox, Mark all as done (`Ctrl+Shift+D`, the button, which is only an icon when the page is narrow, or a row's menu) marks every finished and failed thread that is listed, never one that waits for an answer or runs. Undo brings back exactly those threads. The button beside the project filter sorts by last activity or date created and can show only threads with a pull request.
+- **Projects, Recents, Archive, Apps (Surface):** one centered column, at most `780px`, under a `30px` title. Arrows move through the rows, `Enter` opens, right-click, `Shift+F10`, the menu key or `More` opens the menu. In a menu the arrows move (`Up` starts at the last command), `Enter` picks, and `Escape` closes.
+  - **Projects:** `77px` rows with thread, inbox, and running counts. A row opens Threads filtered to the project, or a new chat when it has none.
+  - **Recents:** `67px` rows. Pinned threads, then the last `30` opened, then the way to the archive.
+  - **Archive:** one row per thread, with the number of its chats after the project; search, Restore, Delete with a confirmation in the row that says how many chats go, and the link to bulk cleanup in Settings.
+  - **Apps:** `122px` tiles, three in a row, two below `620px`. A tile opens the app in the browser beside the chat; its pin removes it.
+- **Threads board (Surface):** columns by status or by project share the page width, at least `270px` each, and scroll sideways when they do not fit. Arrows move between cards and columns, and `Shift+F10` opens the card's menu. A card can be dragged, or moved with `Shift` and an arrow, only to the column its thread belongs in once Done is switched, because the other statuses come from the agent. `Escape` cancels a drag. Saved views keep status, project, search text, the list or board layout, and the pull request filter under a name, at most 50. 
+- **Peek (Surface):** `470px` wide over the right side of the Threads page, or the full page when the window is narrower than `860px`. `Space` or the eye button opens it, the arrows move to the next thread, `1` to `9` answer, `Enter` opens the full chat, and `Escape` closes it. On the board the arrows stay in the column, and the board scrolls sideways so the selected card is never behind Peek. The line under the title shows the status, project, computer, and branch, and ends with the name of the agent and the age. It lists at most six pull requests with their full title and the start of their description, which open the chat with the page in the browser beside it, and at most six changed files.
+
 
-### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
-- **48px Icon Rail (always visible):**
-  - Top: `Home`, `Recent chats`, `Projects`, `Archived chats` (`32×32`, `8px` radius) + `20px` divider.
-  - Bottom: **3 Harness Quota/Usage Rings** (`26×26` SVG progress arcs for Claude `#EB8A60`, Codex `#75B4F7`, Antigravity `#A78BFA`), **Local Machine** laptop indicator, and **Settings** gear (`34×34`).
-- **256px Navigation Panel:**
-  - Single-row `36px` header: panel title (`Home` / `Archived chats`) + **3 quiet `28×28` icons** (`Sidebar options` sliders, `Search chats`, `New chat`).
-  - **`Sidebar options` popover (`272px`, `S09–S10`):** Inline value pills (`Group By: Project | Status | None`, `Sort By: Last Updated`), `Archived Only` switch, expandable `Advanced` (`Filters`, `Subtitle`, `Decorations` → `Timestamps` + `Status Badges` switches, `Sort Projects`, `Auto Pin` switch, `Mark All as Read`).
-  - **List Views (`S01`, `S11`, `S14`):**
-    - By Project: `Pinned`, `Projects` (`+` create, expandable folders, hover `···` & compose, `Remove project` inline confirm `S07–S08`), `Chats` (`+` new), `See all (N)`.
-    - By Status (`S11`): `Running`, `Idle`, `Done` (with project subtitle per row).
-    - Archived View (`S14`): Project filter pill + search input + rows with hover `Restore` / `Delete permanently` + pagination + `Bulk cleanup in Settings…`.
-  - **Chat Row Interactions (`S02–S06`, `S16–S17`):**
-    - Trailing status when not hovered: `Approval` blue pill, blue spinner (`Working`), `#4C9DF3` unread dot, or muted age (`2h`).
-    - On hover (`S02`): 5 quick icons (`Open to the side`, `Pin`, `Mark as done`, `Archive`, `···`) + floating `240px` hover card tooltip.
-    - Context / `···` menu (`S03–S04`): `Open to the side`, `Pin chat`, `Mark as done`, `Move to project ›`, `Rename chat` (inline input + green check / ×, `S05`), `Mark unread`, separator, `Archive chat` (bottom Undo toast, `S06`).
-    - **Bottom `Done` Footer (`S16–S17`):** Border-top collapsible `Done <count>` bar with green check-circle; expanded rows reveal `Reopen` button on hover.
-  - **Search Chats Modal (`S13`, `Ctrl+K`):** Centered `600px` `#262624` dialog with `Quick actions` (`New chat`, `New project`), highlighted `Chats` matches, and bottom `All | Actions | Chats` + `All folders ▾` scope bar.
+- **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
+
+### Surface · Now
+- **Content:** `1080px` wide, centered, `28px` side margins. Inbox left, `382px` column right (Running, Recent results). The columns stack when the page is narrower than `960px`. One running thread alone uses a `760px` page.
+- **Inbox:** the same threads and number as Inbox on Threads: waiting requests, then new results and failures, then the ones already read, until each is marked done. One card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three lines under "Up next"; a request says what it asks. A new request takes the front unless the card there is in use: under the pointer, focused, picked, or with an unsent reply. Leaving Now ends all but the unsent reply. `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms` after a click and `300ms` after a number, and Undo stays for 4 seconds. "Skip for now" moves the card to the back. A command or plan that does not fit offers "Show all" in place of the allowing answers until it is opened. A held key answers one card. When the front card changes by itself, a half-typed reply moves to that chat's text box and the numbers wait for the next click, Tab or Escape.
+- **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
+- **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. When the chosen project or agent is no longer in Sage, a line above it says so until another one is chosen. With no threads yet, the page is only "What should we work on?", the composer and three starters.
+- **Continue in Surface:** a chat's `···` menu in Agent opens Now with a `30px` row in the composer: branch icon, "Title · Summary + file", close. A click opens the summary to read and edit; an edited one says "Your summary". A long title is cut before "Summary". The old chat's agent and model are chosen; with another agent the row adds "Goes to Codex". After the send the composer has its own agent, model and access choice again. If the thread could not be created, the summary and the old agent are back for another try. The summary holds the first request, the latest one with the messages sent during its answer, the last answer and up to 20 changed files. While it loads nothing is sent. If it fails, the row says why and offers "Try again" and "Write it yourself".
+
+### B. Agent Sidebar (`256px`, up to `456px` — `agent/thread_sidebar.rs`)
+- **Open thread:** thread title, status, computer, and agent mark over a hairline; then a `36px` `Main chat` row and a foldable `Side threads` list with `+`, or a `New side thread` row when there are none. Under the last reply a side thread links `Back to main chat`, and the main chat links to its side threads while the sidebar is hidden. Only chats of the open thread appear, and subagents stay in the transcript and Overview.
+- **Thread menu:** a right click on the heading, or the `…` that shows on hover and keyboard focus, opens the same menu as the rows in Threads. In Agent its first entry is `Continue in Surface`. Side thread rows have the same menu for that chat, without `Pin` and `Mark as done`, which belong to the whole thread.
+- **Hidden:** `Ctrl+B` or a click on the edge hides the sidebar completely, and the chat card takes its place. The keyboard moves to the composer. The edge drags to change the width.
+- **Row details:** Settings → Appearance (`Project`, `Device`, `Pull Request`, `Harness`, `Diff Stats`, `Branch`) and Settings → Chats (`Timestamps`, `Status Badges`) choose what Threads, Recents, and Peek show about a thread. Without `Status Badges`, Failed, Interrupted, and Done still show.
 
 ### C. Chat & Composer (`C01–C18`, `ChatPane.dc.html` + `App.dc.html`)
-- **44px Card Header:** When sidebar collapsed, shows `New chat` compose button; folder icon + chat title; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).
+- **44px Card Header:** The chat's name inside its thread (`Main chat` or the side thread's title); in a split, thread status + title + computer; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).
+- **Pinned request:** the pin button beside Find shows the chat's first message in a `34px` strip under the header: pin icon, one line of `12px` text, close. The tooltip shows up to 1 KB of it. After a rewind of that message the pin waits for the next one. The pin lasts until Sage closes.
+- **Finished work:** the edited files card lists its files at once when there are three or fewer. Below the newest turn, completed changes add a card with the Review status, "The change is ready for code review." and "Review in Editor". When the thread is done, "Reopen" and "Continue in Surface" stand there instead.
 - **`Overview` Dialog (`360px`, `C13`):** `Progress` checklist, `Workspace tools` (`Changes`, `Files`, `Terminal`, `Plugins / MCP`), `Session` metadata + tool count pills (`Read`, `Edit`, `Shell`), `Changed files`, `Subagents`, and `Background tasks` with live `Stop`.
 - **Find in Chat (`C12`, `Ctrl+F`):** Floating top-right `#262624` pill (`query | 2 of 5 | ↑ ↓ ×`) with `#4C9DF3` active match highlight.
 - **New Chat Draft (`C01`):** Centered time-aware greeting (`Good evening.`), centered composer pill, `Work in [This computer] [Project] [branch]` chips below, and 3 rounded starter prompt pills.
@@ -78,7 +104,8 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - User message bubble (`#2B2B29`, `14px` radius; hover shows `Copy` + `Undo to this point`, `C10`).
   - `Worked 2m 14s ›` collapsible step rollup + unboxed `14px/23px` editorial prose (hover shows `Copy` + `···` → `Branch in new chat`, `C11`).
   - `Files edited in this turn` (`#201F1E`, `10px` radius) clickable rows opening per-file diffs; `Shell` command output card; native **Mermaid** GPU diagram cards; keyboard-numbered **Approval Card** (`1 Allow once` / `2 Allow similar commands` / `3 Deny` + alternative instruction input, `C09`).
-- **Queued Messages Drawer (`C08`):** Docked seamlessly on top of composer (`14px 14px 0 0`, `#201F1E`) with `Send now`, `Edit`, `Delete`.
+  - **Subagents (`subagent_group.rs`):** one foldable `N subagents · x of y done` line under the reply, then a `30px` row for each: status, name, agent mark, computer, and result. A row opens in the right pane or in the chat's place, by the saved setting. In the chat's place it has a back arrow in the header, a `22px` name, `Message parent` (returns and focuses the composer), `Open as chat` for a subagent Sage runs, and a `48px` read-only footer.
+- **Queued Messages Drawer (`C08`):** Docked seamlessly on top of composer (`14px 14px 0 0`, `#201F1E`) with `Send now`, `Edit`, `Delete`. A message still queued when Sage quits returns as `Queued · not sent` with its access mode (and `Plan`) and waits for `Send now`.
 - **Composer Pill (`#232321`, `24px` radius, `max-width: 704px`, `C02–C07`, `C15–C18`):**
   - Attachment strip (`C16`: `64×64` image/file/uploading tiles with circular remove `×`, `150×64` `Pasted text · N lines` card) + inline context chip (`Comment · file:line ×`, `C02`).
   - Auto-grow text input capped at `132px` (`C17`) with `#4C9DF3` `@mention` highlight tokens.
@@ -90,13 +117,16 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 - **44px Tab Strip:** Resource tabs (`Changes`, `<file>`, `<browser>`, `+ New tab`) + `Following latest` (`#4C9DF3`) + `Expand / Restore` (`R05`).
 - **`Changes` (`R01–R05`):** `40px` bar (`This chat 3 ▾` scope menu [`This turn`, `This chat`, `Unstaged`, `Staged`], prev/next file, `+48 −12`, `Open in Editor`, `View options` sliders [`Single file / Stacked`, `Unified / Split`, `Show file list`, `Refresh`]); changed-file list + unified/split diff with **inline line comment box (`R04`)** sending context chip straight into composer (`Goes to the agent with line 118`). When Expanded (`R05`), switches to side-by-side Split Diff + `260px` file rail + centered floating `520px` `"Ask anything"` pill at bottom!
 - **`File` Read-Only (`R06`):** `40px` header (path, `Read-only` lock badge, `Copy path`, `2 of 3` pager, `Open in Editor`) + syntax-highlighted preview.
+- **Right pane width:** `32%` of the window at first (`280px` at least); a dragged width is kept, also after a restart.
+- **Artifacts tab (`artifact_list.rs`):** with two or more artifacts, a list above the open one: icon, title, a dot for unsent edits, the number of notes, kind, and version. It shows five rows before it scrolls and at most the newest 12 plus the open one; `Browse all` opens the page with search and filters. `Reference in chat` puts the artifact into the next message and moves the focus to the composer.
+- **Reply author (`turn.rs`):** each reply starts with a `15px` mark and the name of the agent that wrote it, also after the chat changed agents.
 - **`New tab` Launcher (`R07`):** `Search or enter a URL` input, 3-col `Tools` grid (`Changes`, `Files`, `Terminal`, `Artifacts`, `Browser tab`), `Suggested` localhost servers, `Background tasks`, `Active background chats` (`Jump`).
 - **`Browser` (`R08–R11`, Lazy OS Chromium/Edge Headless CDP):** `42px` bar (`Back`, `Forward`, `Reload`, `Annotate`, pill URL bar, `⋮` Browser menu with Zoom `− 100% +`, `Find in page`, `Device toolbar`, `Copy URL`, `Open externally`, `Stop live engine`), optional `Find in page` bar (`R10`), optional `Device toolbar` (`390 × 844` + Rotate, `R11`), Pinned Apps, live GPU-rendered PNG viewport (`0 MB` idle when closed, zero bundled Chromium), and graceful bounded HTTP preview fallback.
 
 ### E. Editor Mode, Direct-VT Terminal & Unified Settings (Same `#161615` Tray + `10px` `#1B1B1A` Cards)
 - **Pure Editor Mode:** `48px` Activity Rail (`Explorer`, `Search`, `Git` with dirty badge, `Outline`) + `256px` sidebar on `#161615` tray (strictly skipping `.git`, `node_modules`, `target`); center `10px`-rounded `#1B1B1A` Editor card with single `File | Diff | Settings` tab strip, persistent `EditorReviewBar` when reviewing from Agent, `sage-editor` atomic save/conflict rebase, Git gutter bars + hunk peek, floating Find & Replace, native Image tab, and Docked/Floating/Pill companion `ReviewPopover`.
 - **Direct-VT GPU Terminal Dock:** `10px`-rounded `#1B1B1A` bottom card (`Ctrl+\``) taking direct keystrokes straight into `ConPTY`/`alacritty_terminal` (no fake input bar).
-- **Unified Settings:** Searchable 6-section body (`Appearance`, `Harnesses`, `Resources`, `Browser & CEF`, `Voice`, `Shortcuts`) hosted in modal (Agent) or tab (Editor) using `#201F1E`/`#262624` warm cards and `#4C9DF3` active switches.
+- **Unified Settings:** Searchable 6-section body (`Appearance`, `Harnesses`, `Resources`, `Browser & CEF`, `Voice`, `Shortcuts`) hosted in a Surface page, with the editing options also in an Editor tab, using `#201F1E`/`#262624` warm cards and `#4C9DF3` active switches.
 
 ---
 
@@ -104,6 +134,6 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 
 | Wave | Scope | Key Modules |
 |---|---|---|
-| **Wave 1 — `sage-ui-refresh` Core & Daily Driver** | Exact `#161615`/`#1B1B1A`/`#232321`/`#262624`/`#EEEDE6`/`#4C9DF3` theme + `10px`-rounded `8px`-gutter inset cards; `48px` Icon Rail + 3 Harness Quota Rings + `Sidebar options` + `Done`/`Reopen` + Hover Cards + Inline Rename + Undo Toast + `Ctrl+K` Search; `ChatPane` `24px` pill composer + `+`/`/`/`@`/`Model`/`Context donut`/`Access under-box` + `Overview` dialog + `Ctrl+F` Find + Queued drawer + Approval card + live `ProjectionDeltaV1` streaming + live multi-turn harness verification; `RightPane` `Changes`/`File`/`New tab` + Scope/View options + Inline Diff Comments + Expanded Split Diff & floating Ask pill; Editor Mode (`sage-editor` atomic save, Git Gutter, floating Find & Replace, Tree-sitter Outline, fs-watcher) + Direct-VT GPU Terminal | `apps/sage-gpui/src/{theme,state,runtime,shell,agent,editor,terminal}/*` |
+| **Wave 1 — `sage-ui-refresh` Core & Daily Driver** | Exact `#161615`/`#1B1B1A`/`#232321`/`#262624`/`#EEEDE6`/`#4C9DF3` theme + `10px`-rounded `8px`-gutter inset cards; 3 Harness Quota Rings + `Done`/`Reopen` + Inline Rename + Undo Toast + `Ctrl+K` Search; `ChatPane` `24px` pill composer + `+`/`/`/`@`/`Model`/`Context donut`/`Access under-box` + `Overview` dialog + `Ctrl+F` Find + Queued drawer + Approval card + live `ProjectionDeltaV1` streaming + live multi-turn harness verification; `RightPane` `Changes`/`File`/`New tab` + Scope/View options + Inline Diff Comments + Expanded Split Diff & floating Ask pill; Editor Mode (`sage-editor` atomic save, Git Gutter, floating Find & Replace, Tree-sitter Outline, fs-watcher) + Direct-VT GPU Terminal | `apps/sage-gpui/src/{theme,state,runtime,shell,agent,editor,terminal}/*` |
 | **Wave 2 — Rich Surfaces & Lazy CEF Browser** | Native `merman` (`default-features = false`) + `resvg` Mermaid diagrams; native GPU Image tab; Lazy Opt-In CEF OSR Sidecar (`crates/sage-browser` `CdpTransport`) powering `R08–R11` Browser preview, Annotate/DOM Inspect, Device toolbar, Find in page, Pinned Apps & sandboxed HTML Artifacts (`0 MB` idle) | `apps/sage-gpui/src/browser/*`, `crates/sage-browser` |
 | **Wave 3 — Pure-Rust CI, Polish & Merge** | Update `.github/workflows/*.yml` & `scripts/gate.mjs` for pure-Rust GPUI, full `cargo fmt --all --check` & `cargo clippy --workspace`, contract test ratio check (`<= 35%`), live verification screenshots across all modes/themes/widths, final Opus 5.5 High review | `.github/workflows/*`, `scripts/*` |

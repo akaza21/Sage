@@ -10,6 +10,7 @@ use gpui_component::button::Button;
 use gpui_component::{Disableable as _, IconName, Placement, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::{RewindCapability, RewindTargets};
+use sage_acp_protocol::lifecycle::TurnState;
 
 use super::ChatPane;
 use crate::state::WorkbenchState;
@@ -20,7 +21,7 @@ use crate::ui::ghost_icon_button;
 #[derive(Debug, Clone, Copy)]
 pub struct TurnActionInput {
     pub rewind: RewindCapability,
-    pub turn_is_terminal: bool,
+    pub turn_state: TurnState,
     pub turn_is_latest: bool,
     pub turn_has_target: bool,
     pub next_turn_has_target: bool,
@@ -52,7 +53,7 @@ pub struct TurnMessageActions {
 /// Computes which Fork / Rewind / Retry-in-place controls are valid for a turn strictly from
 /// its session's declared `RewindCapability` and residency (never by harness name).
 pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageActions {
-    if input.read_only || input.chat_running || !input.turn_is_terminal {
+    if input.read_only || input.chat_running || !input.turn_state.is_terminal() {
         return TurnMessageActions::default();
     }
     let rewind = input.rewind;
@@ -73,6 +74,11 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         )
     } else if !fork_target_ok {
         (false, None)
+    } else if input.turn_state != TurnState::Completed {
+        (
+            false,
+            Some("This answer was cut off before it finished, so it cannot be forked."),
+        )
     } else if !input.harness_available {
         (
             false,
@@ -104,7 +110,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         } else if !input.turn_in_current_session {
             (
                 false,
-                Some("Rewind is only available for messages sent in this forked chat."),
+                Some("Rewind is only available for messages in the agent's current session."),
             )
         } else if input.session_is_hot
             || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn)
@@ -116,7 +122,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     // CC6 + P3-1: offer Restore files ONLY when the harness supports file_preview AND
     // the cut range actually changed at least one file.
     let can_rewind_files = can_rewind_conversation
-        && input.session_is_hot
+        && (input.session_is_hot || input.session_can_resume)
         && rewind.effects.files
         && rewind.effects.file_preview
         && input.turn_has_file_changes;
@@ -178,7 +184,7 @@ pub(super) fn retry_turn_button(
             if use_rewind {
                 s.rewind_chat_to_turn(cid, sid, tid, false, Some(text), cx);
             } else {
-                let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
+                s.retry_turn(cid, sid, tid, text, cx);
             }
         });
     })

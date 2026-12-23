@@ -1,12 +1,15 @@
 //! Single asynchronous chat-page loader and visible-chat coalescing (`P2-4`).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
-use super::{CHAT_PAGE_REFRESH_MIN_INTERVAL, WorkbenchState};
+use super::WorkbenchState;
+
+const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
 impl WorkbenchState {
     pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
@@ -20,6 +23,26 @@ impl WorkbenchState {
         ids
     }
 
+    pub(super) fn sync_shown_chats(&self) {
+        let shown = if self.window_mode == WorkbenchWindowMode::Surface {
+            Vec::new()
+        } else {
+            self.visible_chat_ids()
+        };
+        self.runtime.set_shown_chats(shown);
+    }
+
+    pub(super) fn sync_chats_with_level(&mut self) {
+        self.sync_shown_chats();
+        if self.window_mode == WorkbenchWindowMode::Agent
+            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
+        {
+            for chat_id in self.visible_chat_ids() {
+                self.mark_chat_read(&project_id, &chat_id);
+            }
+        }
+    }
+
     pub(super) fn queue_visible_chat_loads(&mut self) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.chat_pages.clear();
@@ -28,7 +51,7 @@ impl WorkbenchState {
             return;
         };
         let visible = self.visible_chat_ids();
-        self.runtime.set_shown_chats(visible.clone());
+        self.sync_shown_chats();
         self.chat_pages.retain(|id, _| visible.contains(id));
         self.async_refresh
             .last_chat_page_refresh
@@ -87,17 +110,27 @@ impl WorkbenchState {
                     .iter()
                     .any(|t| !t.state.is_terminal())
         };
+        let ended_at = |s: &Self| {
+            let latest = s.chat_pages.get(chat_id)?.page.turns.as_slice().first();
+            Some(latest.and_then(|turn| turn.terminal_at))
+        };
+        let seen_ended_at = ended_at(self);
         let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);
         self.apply_loaded_chat_page(chat_id, page);
+        self.fill_empty_pinned_request(chat_id, cx);
         self.async_refresh
             .last_chat_page_refresh
             .insert(chat_id.to_owned(), Instant::now());
         if from_projection {
             let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
             self.reconcile_pending_send_for_chat(chat_id);
-            if was_running && !now_running {
+            if seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
+                && self.window_mode != WorkbenchWindowMode::Surface
+            {
                 self.mark_chat_read(project_id, chat_id);
+            }
+            if was_running && !now_running {
                 self.sync_editor_review_for_chat(chat_id, true);
                 self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
                 self.runtime

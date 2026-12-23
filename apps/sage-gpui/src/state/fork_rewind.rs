@@ -2,8 +2,11 @@
 
 use gpui::Context;
 use sage_acp_store::{ItemContent, TextRole};
+use sage_core::time::now_millis;
 
-use super::WorkbenchState;
+use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
+
+const IGNORE_RETRY_MS: i64 = 1000;
 
 fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
     let loaded = state.chat_pages.get(chat_id)?;
@@ -62,6 +65,8 @@ impl WorkbenchState {
                         if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
                             s.runtime.persist_active_chat_id(&pid, &child_id);
                         }
+                        let list = &mut s.async_refresh.threads.list;
+                        list.add_side_chat(&source_chat, &child_id);
                         s.reload_bootstrap_selecting(Some(child_id));
                         s.push_toast("Forked chat", false);
                     }
@@ -86,7 +91,9 @@ impl WorkbenchState {
         resend_prompt: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.fork_rewind_in_flight.insert(chat_id.clone()) {
+        if (resend_prompt.is_some() && self.just_ended(&chat_id))
+            || !self.fork_rewind_in_flight.insert(chat_id.clone())
+        {
             return;
         }
         cx.notify();
@@ -107,18 +114,26 @@ impl WorkbenchState {
             let res = cx
                 .background_executor()
                 .spawn(async move {
+                    let ran_as = rt.turn_access(&session_id, &turn_id)?;
                     rt.rewind_chat_to_turn(&pid_bg, &cid_bg, &session_id, &turn_id, restore_files)
+                        .map(|(summary, page)| (summary, page, ran_as))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.fork_rewind_in_flight.remove(&chat_id);
                 match res {
-                    Ok((summary, refreshed_page)) => {
+                    Ok((summary, refreshed_page, ran_as)) => {
                         if let Some(page) = refreshed_page {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
+                        s.reload_pinned_request(&chat_id, cx);
                         if let Some(prompt) = resend_prompt {
-                            let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
+                            s.repeat_with_access_of(&chat_id, ran_as, |s| {
+                                if !s.resend_from_box(&chat_id, &prompt, cx) {
+                                    let chat = Some(chat_id.clone());
+                                    let _ = s.dispatch_prompt_to_chat(chat, prompt, false, cx);
+                                }
+                            });
                         } else {
                             if let Some(prompt) = rewound_prompt {
                                 s.merge_restored_draft(chat_id.clone(), prompt);
@@ -140,5 +155,115 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    fn resend_from_box(&mut self, chat_id: &str, prompt: &str, cx: &mut Context<Self>) -> bool {
+        let draft = self.composer_drafts.get(chat_id);
+        let boxed = compose_prompt(
+            draft.map_or("", |draft| draft.trim()),
+            self.attachments_for(chat_id),
+            self.context_chips_for(chat_id),
+        );
+        let holds_prompt = self.holds_unsent_content(chat_id) && boxed.trim() == prompt.trim();
+        if holds_prompt {
+            let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
+            let _ = self.dispatch_box_with_voice(chat_id, "", plan_mode, cx);
+        }
+        holds_prompt
+    }
+
+    fn just_ended(&self, chat_id: &str) -> bool {
+        (self.chat_pages.get(chat_id))
+            .and_then(|chat| chat.page.turns.as_slice().first()?.terminal_at)
+            .is_some_and(|at| (0..IGNORE_RETRY_MS).contains(&(now_millis() - at)))
+    }
+
+    pub fn implement_plan(
+        &mut self,
+        chat_id: String,
+        turn_id: &str,
+        plan: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let is_latest = self
+            .chat_pages
+            .get(&chat_id)
+            .and_then(|loaded| loaded.page.turns.as_slice().first())
+            .is_some_and(|turn| turn.id.as_str() == turn_id);
+        if !is_latest
+            || self.is_chat_busy(&chat_id)
+            || !self.queued_prompts_for(&chat_id).is_empty()
+        {
+            return;
+        }
+        let prompt = format!("Implement this plan:\n\n{plan}");
+        if self.send_again(chat_id.clone(), prompt, false, cx) {
+            self.set_plan_mode(&chat_id, false);
+        }
+    }
+
+    pub fn retry_turn(
+        &mut self,
+        chat_id: String,
+        session_id: String,
+        turn_id: String,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.just_ended(&chat_id) || !self.fork_rewind_in_flight.insert(chat_id.clone()) {
+            return;
+        }
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let ran_as = cx
+                .background_executor()
+                .spawn(async move { rt.turn_access(&session_id, &turn_id) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.fork_rewind_in_flight.remove(&chat_id);
+                match ran_as {
+                    Ok(ran_as) => s.repeat_with_access_of(&chat_id, ran_as, |s| {
+                        s.retry_sent_prompt(chat_id.clone(), prompt, cx);
+                    }),
+                    Err(err) => s.push_toast(err.public_message().to_owned(), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+        if self.just_ended(&chat_id) {
+            return;
+        }
+        if self.resend_from_box(&chat_id, &prompt, cx) {
+            return;
+        }
+        let plan_mode = self.composer_plan_modes.get(&chat_id) == Some(&true);
+        self.send_again(chat_id, prompt, plan_mode, cx);
+    }
+
+    fn send_again(
+        &mut self,
+        chat_id: String,
+        prompt: String,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let nothing_to_restore = PendingSendSnapshot {
+            raw_draft: String::new(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        };
+        self.dispatch_prompt_with_snapshot(
+            Some(chat_id),
+            prompt,
+            plan_mode,
+            Vec::new(),
+            Some(nothing_to_restore),
+            cx,
+        )
+        .is_ok()
     }
 }

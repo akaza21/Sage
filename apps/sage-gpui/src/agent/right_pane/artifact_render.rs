@@ -26,15 +26,17 @@ use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_prev
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_body::{
-    ArtifactBodyHooks, render_artifact_body, render_save_bar, resolve_viewer_kind,
+    ArtifactBodyHooks, render_artifact_body, render_reference_button, render_save_bar,
+    resolve_viewer_kind,
 };
 use super::artifact_comments::render_comment_box;
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
+use super::artifact_list::render_artifact_list;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
 use super::artifact_model::{
     ArtifactComment, ArtifactHeaderInput, ArtifactOrigin, ArtifactViewMode, CommentSide,
-    build_artifact_header_model, hash_artifact_text,
+    build_artifact_header_model, hash_artifact_text, is_media,
 };
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{
@@ -97,7 +99,6 @@ pub(super) fn render_artifacts(
         title: &sel.title,
         version: active_version,
         version_count: sel.version_count,
-        artifact_count: artifacts.len(),
         is_dirty,
         staged_annotations,
     });
@@ -160,10 +161,8 @@ pub(super) fn render_artifacts(
             pane,
             &HeaderMenuCtx {
                 menu,
-                artifacts: &artifacts,
                 selected: sel,
                 current,
-                chat_id: &chat_id,
                 show_toc: header_model.show_toc_toggle,
                 version_row: (header_model.version_chip_label.as_ref())
                     .filter(|_| folded)
@@ -235,6 +234,9 @@ pub(super) fn render_artifacts(
     v_flex()
         .flex_1()
         .min_h_0()
+        .children(render_artifact_list(
+            pane, &artifacts, &sel.id, &chat_id, p, cx,
+        ))
         .child(header)
         .when_some(save_bar, |d, bar| d.child(bar))
         .when_some(selection_box, |d, bx| d.child(bx))
@@ -327,7 +329,10 @@ fn render_preview_mode(
             pane.state.clone(),
             on_selection.clone(),
             p,
-        ));
+        ))
+        .when(!is_media(sel.kind), |body| {
+            body.child(render_reference_button(p, cx))
+        });
     let scoped = scope_container(
         "rp-artifact-preview-scope",
         SelectionScope::ArtifactPane,

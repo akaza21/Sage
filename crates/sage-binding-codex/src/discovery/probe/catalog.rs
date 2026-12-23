@@ -3,13 +3,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_protocol::usage::UsageSnapshot;
+use sage_acp_protocol::{access_mode::SessionAccessMode, usage::UsageSnapshot};
 use sage_domain::harness::ModelOption;
 
 use sage_acp_core::lock;
 
 use super::{probe, probe_usage_only};
-use crate::{AdmittedCodexBinding, discovery::runner::CodexDiscoveryDeadline};
+use crate::{
+    AdmittedCodexBinding,
+    discovery::{CodexDiscoveryModel, runner::CodexDiscoveryDeadline},
+};
 
 const PROBE_OPERATION: Duration = Duration::from_secs(20);
 pub(super) const PROBE_CLEANUP: Duration = Duration::from_secs(5);
@@ -28,6 +31,7 @@ struct CatalogState {
     revision: u64,
     listed: Option<([u8; 32], Listed)>,
     usage: Option<([u8; 32], Instant, UsageSnapshot)>,
+    forbidden_modes: Option<([u8; 32], Vec<SessionAccessMode>)>,
 }
 
 impl CatalogState {
@@ -105,17 +109,21 @@ impl CodexModelCatalog {
         let probed = CodexDiscoveryDeadline::starting_now(operation, cleanup)
             .ok()
             .and_then(|deadline| probe(binding, deadline, &self.unresolved));
-        let (models, usage) = match probed {
-            Some((models, usage)) => ((!models.is_empty()).then_some(models), usage),
-            None => (None, None),
-        };
         let mut state = lock(&self.state);
         if state.generation != generation {
             return None;
         }
-        if let Some(snapshot) = usage {
-            state.store_usage(digest, snapshot);
-        }
+        let models = probed.and_then(|account| {
+            state.forbidden_modes = Some((digest, account.forbidden_modes));
+            if let Some(snapshot) = account.usage {
+                state.store_usage(digest, snapshot);
+            }
+            let models = account.content.models.iter();
+            let models: Vec<_> = models
+                .map(|model| (&CodexDiscoveryModel::from(model)).into())
+                .collect();
+            (!models.is_empty()).then_some(models)
+        });
         if state.revision != revision {
             return state.models(digest);
         }
@@ -124,6 +132,13 @@ impl CodexModelCatalog {
             .map_or_else(|| Listed::Failed(Instant::now()), Listed::Models);
         state.store(digest, listed);
         models
+    }
+
+    pub fn forbidden_modes(&self, binding_digest: [u8; 32]) -> Vec<SessionAccessMode> {
+        match &lock(&self.state).forbidden_modes {
+            Some((digest, modes)) if *digest == binding_digest => modes.clone(),
+            _ => Vec::new(),
+        }
     }
 
     pub fn known_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
@@ -204,5 +219,6 @@ impl CodexModelCatalog {
         state.generation = state.generation.wrapping_add(1);
         state.listed = None;
         state.usage = None;
+        state.forbidden_modes = None;
     }
 }

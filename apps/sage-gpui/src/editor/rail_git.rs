@@ -141,6 +141,15 @@ impl GitRailState {
         work: impl FnOnce() -> Result<(), String> + Send + 'static,
         cx: &mut Context<EditorRail>,
     ) {
+        self.spawn_batch_work(meta, move || work().map(|()| 0), cx);
+    }
+
+    fn spawn_batch_work(
+        &mut self,
+        meta: GitWorkMeta,
+        work: impl FnOnce() -> Result<usize, String> + Send + 'static,
+        cx: &mut Context<EditorRail>,
+    ) {
         self.busy = true;
         self.committing = meta.clear_commit_root.is_some();
         self.git_task = Some(cx.spawn(async move |this, cx| {
@@ -150,12 +159,18 @@ impl GitRailState {
                 rail.git.committing = false;
                 rail.git.git_task = None;
                 match outcome {
-                    Ok(()) => {
+                    Ok(left_out) => {
                         if let Some(rid) = meta.clear_commit_root {
                             rail.git.clear_commit_pending.push(rid);
                         }
                         rail.state.update(cx, |st, cx| {
                             if let Some(msg) = meta.success_toast {
+                                st.push_toast(msg, false);
+                            }
+                            if left_out > 0 {
+                                let files = if left_out == 1 { "file" } else { "files" };
+                                let msg =
+                                    format!("Left out {left_out} {files} behind a folder link.");
                                 st.push_toast(msg, false);
                             }
                             cx.notify();
@@ -241,17 +256,19 @@ impl GitRailState {
             err_prefix: "Commit failed",
             clear_commit_root: Some(root_id.clone()),
         };
-        self.spawn_git_work(
+        self.spawn_batch_work(
             meta,
             move || {
-                if stage_all_first
-                    && !stageable_resources.is_empty()
-                    && let Err(err) = runtime.git_stage_paths(&pid, &root_id, &stageable_resources)
-                {
-                    return Err(err.to_string());
-                }
+                let left_out = if stage_all_first && !stageable_resources.is_empty() {
+                    runtime
+                        .git_stage_paths(&pid, &root_id, &stageable_resources)
+                        .map_err(|err| err.public_message())?
+                } else {
+                    0
+                };
                 runtime
                     .git_commit(&pid, &root_id, &message)
+                    .map(|_| left_out)
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
             cx,
@@ -282,7 +299,7 @@ impl GitRailState {
             move || {
                 runtime
                     .git_mutate_file(&pid, &resource, action)
-                    .map_err(|err| err.to_string())
+                    .map_err(|err| err.public_message())
             },
             cx,
         );
@@ -310,7 +327,7 @@ impl GitRailState {
             err_prefix: "Git batch action failed",
             clear_commit_root: None,
         };
-        self.spawn_git_work(
+        self.spawn_batch_work(
             meta,
             move || {
                 let res = match action {
@@ -325,7 +342,7 @@ impl GitRailState {
                     }
                     _ => return Err("Unsupported batch action".into()),
                 };
-                res.map_err(|err| err.to_string())
+                res.map_err(|err| err.public_message())
             },
             cx,
         );

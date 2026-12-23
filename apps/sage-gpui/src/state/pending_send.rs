@@ -10,7 +10,8 @@ use sage_acp_store::AcpChatPage;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{
-    ChatComposerSelection, ComposerAttachment, DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState,
+    ChatComposerSelection, ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot,
+    WorkbenchState,
 };
 
 pub const MAX_PENDING_SENDS: usize = 16;
@@ -49,6 +50,11 @@ pub fn pending_turn_reconciled(pending: &PendingSendTurn, page: &AcpChatPage) ->
     newest_id.is_some() && newest_id != pending.baseline_latest_turn_id.as_deref()
 }
 
+fn turns_before_send(page: &AcpChatPage) -> (usize, Option<String>) {
+    let turns = page.turns.as_slice();
+    (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
+}
+
 pub(super) fn image_previews_from_attachments(
     attachments: &[ComposerAttachment],
 ) -> Vec<PendingSendImagePreview> {
@@ -68,10 +74,27 @@ pub(super) struct DraftSendRequest {
     pub binding_id: String,
     pub selection: ChatComposerSelection,
     pub access_mode: SessionAccessMode,
+    pub plan_mode: bool,
     pub target_project_id: Option<String>,
-    pub is_private: bool,
     pub auto_pin: bool,
     pub client_intent_id: String,
+    pub pending_key: String,
+    pub arrival: DraftArrival,
+}
+
+pub(super) enum DraftArrival {
+    ActiveDraft,
+    StayInSurface,
+    OpenInAgent { from_chat: Option<String> },
+}
+
+impl DraftArrival {
+    pub(super) fn draft_key(&self) -> &'static str {
+        match self {
+            Self::ActiveDraft => DRAFT_CHAT_KEY,
+            Self::StayInSurface | Self::OpenInAgent { .. } => NEW_THREAD_KEY,
+        }
+    }
 }
 
 impl WorkbenchState {
@@ -122,11 +145,10 @@ impl WorkbenchState {
         } else {
             snap.raw_draft.clone()
         };
-        let (baseline_turn_count, baseline_latest_turn_id) =
-            self.chat_pages.get(chat_key).map_or((0, None), |loaded| {
-                let turns = loaded.page.turns.as_slice();
-                (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
-            });
+        let (baseline_turn_count, baseline_latest_turn_id) = self
+            .chat_pages
+            .get(chat_key)
+            .map_or((0, None), |loaded| turns_before_send(&loaded.page));
         PendingSendTurn {
             prompt_text: prompt.to_owned(),
             display_text,
@@ -169,36 +191,38 @@ impl WorkbenchState {
         let Some(loaded) = self.chat_pages.get(chat_id) else {
             return false;
         };
-        if let Some(pending) = self.pending_send_turns.get(chat_id) {
+        let send_ended = !self.runtime.is_send_in_flight(chat_id);
+        if let Some(pending) = self.pending_send_turns.get_mut(chat_id) {
+            if self.runtime.holds_sends(chat_id) {
+                (pending.baseline_turn_count, pending.baseline_latest_turn_id) =
+                    turns_before_send(&loaded.page);
+                return false;
+            }
             if pending_turn_reconciled(pending, &loaded.page) {
                 self.pending_send_turns.remove(chat_id);
-                self.pending_sends.remove(chat_id);
+                if send_ended {
+                    self.pending_sends.remove(chat_id);
+                }
                 return true;
             }
             return false;
         }
-        let now_running = loaded.view.cancellable_turn_id.is_some();
-        let has_terminal = loaded
-            .page
-            .turns
-            .as_slice()
-            .first()
-            .is_some_and(|t| t.state.is_terminal());
-        if now_running || has_terminal {
-            return self.pending_sends.remove(chat_id).is_some();
+        send_ended && self.pending_sends.remove(chat_id).is_some()
+    }
+
+    pub(super) fn discard_pending_send(&mut self, chat_id: &str) {
+        if self.runtime.is_send_in_flight(chat_id) {
+            self.runtime.cancel_pending_send(chat_id);
         }
-        false
+        self.pending_sends.remove(chat_id);
+        self.pending_send_turns.remove(chat_id);
     }
 
     /// Cancels either an in-flight cold-start send (`PendingSendTurn`) or a running ACP turn.
     pub fn cancel_active_send_or_turn(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         let has_pending = self.pending_send_turns.contains_key(chat_key)
             || self.pending_sends.contains_key(chat_key);
-        let has_running = self
-            .chat_pages
-            .get(chat_key)
-            .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-        if has_pending && !has_running {
+        if has_pending && !self.has_live_turn(chat_key) {
             self.runtime.cancel_pending_send(chat_key);
             let pending = self.pending_send_turns.remove(chat_key);
             let fallback_prompt = pending
@@ -211,9 +235,10 @@ impl WorkbenchState {
                     fallback_prompt,
                     "Cancelled starting session.".to_owned(),
                 );
+                self.last_send_errors.remove(chat_key);
                 // Replace the error flag on the cancellation toast so it reads calmly.
                 if let Some(last) = self.toasts.last_mut()
-                    && last.message == "Cancelled starting session."
+                    && last.message.ends_with("Cancelled starting session.")
                 {
                     last.is_error = false;
                 }
@@ -224,23 +249,25 @@ impl WorkbenchState {
         self.cancel_turn_for_chat(chat_key, cx);
     }
 
-    /// Spawns off-UI-thread chat creation and bootstrap when sending directly from `DRAFT_CHAT_KEY`,
+    /// Spawns off-UI-thread chat creation and bootstrap when sending from an unsent draft,
     /// preserving 0ms optimistic rendering and migrating the pending turn seamlessly once created.
     pub(super) fn spawn_draft_chat_send(&mut self, req: DraftSendRequest, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
         let target_project_id = req.target_project_id.clone();
-        let is_private = req.is_private;
+        let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
+        let left_project = self
+            .active_project
+            .as_ref()
+            .map(|project| project.id.clone());
         cx.spawn(async move |this, cx| {
             let created = cx
                 .background_executor()
                 .spawn(async move {
-                    let chat_id = if is_private {
-                        rt.create_private_chat()?
-                    } else if let Some(pid) = target_project_id.as_deref() {
-                        rt.create_chat(pid)?
-                    } else {
-                        rt.create_private_chat()?
+                    let chat_id = match target_project_id.as_deref() {
+                        Some(pid) => rt.create_chat(pid)?,
+                        None if stays_active => rt.create_private_chat_in_background()?,
+                        None => rt.create_private_chat()?,
                     };
                     let snap = rt.bootstrap()?;
                     let resolved_pid = snap
@@ -272,7 +299,7 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 let still_matches = state
                     .pending_send_turns
-                    .get(DRAFT_CHAT_KEY)
+                    .get(&req.pending_key)
                     .is_some_and(|p| p.client_intent_id == req.client_intent_id);
                 if !still_matches {
                     // User cancelled while chat creation was in flight.
@@ -280,55 +307,87 @@ impl WorkbenchState {
                 }
                 match created {
                     Ok((project_id, chat_id, snap, page)) => {
-                        let pending_turn = state.pending_send_turns.remove(DRAFT_CHAT_KEY);
-                        let pending_snap = state.pending_sends.remove(DRAFT_CHAT_KEY);
-                        if let Some(plan) = state.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                            && plan
-                        {
-                            state.composer_plan_modes.insert(chat_id.clone(), true);
-                        }
-                        if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
-                            state.insert_chat_selection(chat_id.clone(), sel);
-                        }
+                        let pending_turn = state.pending_send_turns.remove(&req.pending_key);
+                        let pending_snap = state.pending_sends.remove(&req.pending_key);
                         state.projects = snap.projects;
                         state.unscoped_chats = snap.unscoped_chats;
-                        state.active_project = snap.project;
-                        state.active_chat_id = Some(chat_id.clone());
+                        let shows_draft = state.active_chat_id.is_none()
+                            && state.active_project.as_ref().map(|project| &project.id)
+                                == left_project.as_ref();
+                        if matches!(req.arrival, DraftArrival::ActiveDraft) {
+                            if state.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+                                state.set_plan_mode(DRAFT_CHAT_KEY, false);
+                                state.set_plan_mode(&chat_id, true);
+                            }
+                            if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
+                                state.insert_chat_selection(chat_id.clone(), sel);
+                                state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
+                            }
+                            if shows_draft {
+                                state.active_project = snap.project;
+                                state.active_chat_id = Some(chat_id.clone());
+                            }
+                        } else {
+                            state.insert_chat_selection(chat_id.clone(), req.selection.clone());
+                            if req.plan_mode {
+                                state.set_plan_mode(&chat_id, true);
+                            }
+                        }
                         state.async_refresh.last_rail_refresh = Some(Instant::now());
                         state.rail_revision = state.rail_revision.wrapping_add(1);
                         state.projection_revision = state.projection_revision.wrapping_add(1);
-                        if state.window_mode != WorkbenchWindowMode::Agent {
-                            state.window_mode = WorkbenchWindowMode::Agent;
-                        }
-                        if let Some(page) = page {
+                        let opens = match &req.arrival {
+                            DraftArrival::ActiveDraft => shows_draft,
+                            DraftArrival::StayInSurface => false,
+                            DraftArrival::OpenInAgent { from_chat } => {
+                                state.window_mode == WorkbenchWindowMode::Surface
+                                    && state.active_chat_id == *from_chat
+                            }
+                        };
+                        if opens && let Some(page) = page {
                             let mut cache = sage_ui_model::ChatViewModelCache::new();
                             let view = cache.apply_page(&page).clone();
                             state
                                 .chat_pages
                                 .insert(chat_id.clone(), super::LoadedChat { page, cache, view });
                         }
-                        state.runtime.set_shown_chats(state.visible_chat_ids());
+                        state.sync_shown_chats();
+                        let chosen = state.effective_access_mode_for(&chat_id, false);
+                        state.push_live_chat_access_mode(&chat_id, None, chosen, cx);
                         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
                             state.insert_pending_send(chat_id.clone(), snap, turn);
+                            state.mark_sending(&chat_id, None);
                         }
-                        state
-                            .runtime
-                            .send_prompt_async(crate::runtime::SendPromptRequest {
-                                project_id,
-                                chat_id,
-                                binding_id: req.binding_id,
-                                model_id: req.selection.model_id,
-                                effort: req.selection.effort,
-                                access_mode: req.access_mode,
-                                prompt_text: req.prompt,
-                                images: req.images,
-                            });
+                        if opens && !matches!(req.arrival, DraftArrival::ActiveDraft) {
+                            state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
+                        }
+                        state.send_when_marked(crate::runtime::SendPromptRequest {
+                            project_id,
+                            chat_id,
+                            binding_id: req.binding_id,
+                            model_id: req.selection.model_id,
+                            effort: req.selection.effort,
+                            access_mode: req.access_mode,
+                            prompt_text: req.prompt,
+                            images: req.images,
+                        });
                         cx.notify();
                     }
                     Err(err) => {
-                        state.pending_send_turns.remove(DRAFT_CHAT_KEY);
+                        state.pending_send_turns.remove(&req.pending_key);
+                        let draft_key = req.arrival.draft_key();
+                        if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
+                            if snap.chips.iter().any(|chip| chip.is_carried()) {
+                                state.continue_again(&req.selection, req.target_project_id);
+                            }
+                            state.pending_sends.insert(draft_key.to_owned(), snap);
+                        }
+                        state
+                            .chat_selections
+                            .entry(draft_key.to_owned())
+                            .or_insert(req.selection);
                         state.record_failed_send_draft(
-                            DRAFT_CHAT_KEY.to_owned(),
+                            draft_key.to_owned(),
                             req.prompt,
                             format!("Could not create chat: {err}"),
                         );

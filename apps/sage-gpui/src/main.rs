@@ -1,10 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+use std::path::PathBuf;
+
 use gpui::{App, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
+use sage_core::error::AppResult;
+use sage_core::profile_dir::profile_dir_from_env;
 use sage_gpui::logging;
 use sage_gpui::runtime::{
-    BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
+    BackendEvent, BackendRuntime, coalesce_backend_events, default_os_sage_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
     ensure_window_visible_on_launch_with_state, handle_explicit_quit, handle_window_should_close,
@@ -19,6 +23,25 @@ use sage_gpui::theme::{apply_sage_theme_preset, register_bundled_fonts};
 use sage_gpui::theme_icons::SageAssets;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
+fn resolve_profile_dir() -> AppResult<PathBuf> {
+    Ok(profile_dir_from_env()?
+        .or_else(default_os_sage_profile_dir)
+        .or_else(|| {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(|xdg| PathBuf::from(xdg).join("sage").join("profile"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| {
+                PathBuf::from(h)
+                    .join(".local")
+                    .join("share")
+                    .join("sage")
+                    .join("profile")
+            })
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile")))
+}
+
 fn main() {
     #[cfg(windows)]
     sage_browser::run_stdio_helper_if_requested();
@@ -27,15 +50,31 @@ fn main() {
     sage_workspace::search::helper_protocol::run_stdio_helper_if_requested();
     sage_voice::run_stdio_worker_if_requested();
 
-    let profile_dir = resolve_profile_dir();
+    let profile_dir = match resolve_profile_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            logging::show_startup_error(&format!(
+                "Sage did not start.\n\n{}",
+                err.public_message()
+            ));
+            std::process::exit(1);
+        }
+    };
     let _instance_guard = match try_acquire_or_activate(&profile_dir) {
         SingleInstanceStatus::Acquired(guard) => guard,
         SingleInstanceStatus::ActivatedExisting => return,
+        SingleInstanceStatus::StillClosing => {
+            logging::show_startup_error(
+                "Sage was closed but has not ended yet, so it cannot start again.\n\nWait a moment and open Sage again. If this message comes back, end Sage in Task Manager first.",
+            );
+            return;
+        }
     };
 
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
 
+    sage_acp_core::look_for_installed_harnesses();
     let runtime = match BackendRuntime::open_in(profile_dir) {
         Ok(runtime) => runtime,
         Err(err) => {

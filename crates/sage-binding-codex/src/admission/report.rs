@@ -31,6 +31,16 @@ impl AdmittedCodexBinding {
         &self.harness_version
     }
 
+    pub fn refuses_edits(&self) -> bool {
+        cfg!(windows)
+            && self.observed.as_ref().is_some_and(|observed| {
+                observed.inputs.config().is_ok_and(|config| {
+                    std::str::from_utf8(&config.unwrap_or_default())
+                        .is_ok_and(leaves_windows_sandbox_off)
+                })
+            })
+    }
+
     pub(crate) fn is_observed(&self) -> bool {
         self.observed.is_some()
     }
@@ -155,4 +165,20 @@ impl AdmittedCodexBinding {
         .map(|(_, available)| available)
         .map_err(CodexAdmissionUnavailable::from)
     }
+}
+
+pub(super) fn leaves_windows_sandbox_off(config: &str) -> bool {
+    const SANDBOX_FEATURES: [&str; 4] = [
+        "elevated_windows_sandbox",
+        "enable_experimental_windows_sandbox",
+        "experimental_windows_sandbox",
+        "prefer_mxc",
+    ];
+    config.parse::<toml::Value>().is_ok_and(|config| {
+        let set = |table: &str, key: &str| config.get(table).and_then(|table| table.get(key));
+        set("windows", "sandbox").is_none()
+            && !SANDBOX_FEATURES
+                .iter()
+                .any(|key| set("features", key).and_then(toml::Value::as_bool) == Some(true))
+    })
 }

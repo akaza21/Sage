@@ -122,7 +122,7 @@ impl UserInputQuestion {
         }
     }
 
-    fn admits_text(&self) -> bool {
+    pub fn admits_text(&self) -> bool {
         self.options.is_none() || self.allows_other || self.secret
     }
 

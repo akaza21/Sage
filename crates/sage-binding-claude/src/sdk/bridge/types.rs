@@ -177,6 +177,12 @@ impl BridgeToolFinish {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::sdk) struct Withdrawal {
+    pub wire_id: String,
+    pub tool_goes_on: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::sdk) enum BridgeEvent {
     Initialized {
@@ -209,6 +215,7 @@ pub(in crate::sdk) enum BridgeEvent {
         name: String,
         input: Value,
         display_title: Option<String>,
+        asked_again: bool,
     },
     ToolInputStart {
         id: String,
@@ -231,7 +238,7 @@ pub(in crate::sdk) enum BridgeEvent {
     },
     ToolFinish(Box<BridgeToolFinish>),
     PermissionAsk(Box<PermissionAsk>),
-    PermissionWithdrawn(String),
+    PermissionWithdrawn(Withdrawal),
     Usage {
         used: u64,
         size: Option<u64>,
@@ -250,6 +257,13 @@ pub(in crate::sdk) enum BridgeEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sdk) enum SteerState {
+    Waiting,
+    Read,
+    Dropped,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::sdk) struct Inbound {
     pub(in crate::sdk) events: Vec<BridgeEvent>,
@@ -258,7 +272,7 @@ pub(in crate::sdk) struct Inbound {
     pub(in crate::sdk) native: Option<sage_acp_core::NativeRpcReply>,
     pub(in crate::sdk) usage: Option<super::usage::UsageReply>,
     pub(in crate::sdk) children: Vec<BridgeChildEvent>,
-    pub(in crate::sdk) steers: Vec<(String, bool)>,
+    pub(in crate::sdk) steers: Vec<(String, SteerState)>,
     pub(in crate::sdk) started: bool,
 }
 

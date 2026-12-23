@@ -18,13 +18,13 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::{PermissionTarget, resolve_permission};
+use super::approval::resolve_permission;
 use super::approval_ui::{
     pending_question_for_chat, render_primary_submit_button, render_question_url_row,
     render_secondary_action_button,
 };
 use crate::agent::resolve_slot_chat_id;
-use crate::state::WorkbenchState;
+use crate::state::{PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -47,6 +47,13 @@ impl ChatPane {
         true
     }
 
+    pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {
+        self.question_inputs
+            .iter()
+            .map(|(id, input)| (id.clone(), input.read(cx).value().to_string()))
+            .collect()
+    }
+
     pub(super) fn sync_question_inputs(
         &mut self,
         chat_id: Option<&str>,
@@ -59,7 +66,7 @@ impl ChatPane {
             return;
         };
         for q in req.questions.as_slice() {
-            if !(q.options.is_none() || q.allows_other || q.secret) {
+            if !q.admits_text() {
                 continue;
             }
             let placeholder = if q.options.is_some() {
@@ -102,13 +109,8 @@ pub(super) fn submit_question_answers(
 ) {
     let (choices, texts, inputs_to_clear) = {
         let p = pane.read(cx);
-        let texts: HashMap<String, String> = p
-            .question_inputs
-            .iter()
-            .map(|(k, inp)| (k.clone(), inp.read(cx).value().to_string()))
-            .collect();
         let inputs: Vec<_> = p.question_inputs.values().cloned().collect();
-        (p.question_choices.clone(), texts, inputs)
+        (p.question_choices.clone(), p.question_texts(cx), inputs)
     };
     match build_user_input_answers(req, &choices, &texts) {
         Ok(answers) => {
@@ -117,12 +119,13 @@ pub(super) fn submit_question_answers(
             {
                 cx.open_url(url.url.as_str());
             }
-            super::approval::resolve_permission_inner(
+            super::approval::resolve_permission_clearing(
                 state,
                 target,
                 PermissionDecision::Answer(answers),
                 None,
-                Some((win.window_handle(), inputs_to_clear)),
+                inputs_to_clear,
+                win,
                 cx,
             );
         }

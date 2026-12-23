@@ -353,9 +353,12 @@ impl Lane<'_> {
         let proof = self
             .sessions
             .recover_runtime_after_zero_process_retained(owner.clone(), proof, runtime_stopped())
-            .map_err(|(_, proof)| PendingCodexRecovery::RuntimeProjection {
-                owner: owner.clone(),
-                proof,
+            .map_err(|(error, proof)| {
+                tracing::warn!(?error, "Stopped agent session could not be settled");
+                PendingCodexRecovery::RuntimeProjection {
+                    owner: owner.clone(),
+                    proof,
+                }
             })?;
         self.release_runtime_slot(owner, proof)
     }

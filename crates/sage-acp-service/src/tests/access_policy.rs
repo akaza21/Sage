@@ -1,10 +1,12 @@
+use crate::service::registry::BoundBuild;
 use crate::service::registry::access::{
-    access_modes, effective_mode, governs_session_modes, lists_mode, starting_access_modes,
-    turn_mode,
+    access_modes, bound_access_modes, effective_mode, governs_session_modes, lists_mode,
+    starting_access_modes, turn_mode,
 };
 use sage_acp_core::{Unavailable, admitted_modes, session_mode, turn_among};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+use sage_domain::harness::HarnessCharacterisation;
 use serde_json::json;
 
 #[test]
@@ -24,21 +26,43 @@ fn codex_releases_at_or_above_floor_offer_workspace_edits_and_older_builds_degra
             .map(|mode| mode.id)
             .collect::<Vec<_>>()
     };
-    use SessionAccessMode::{FullAccess, ReadOnly, WorkspaceWrite};
-    assert_eq!(
-        ids(PINNED_CODEX_VERSION),
-        [ReadOnly, WorkspaceWrite, FullAccess]
-    );
-    assert_eq!(
-        ids(&format!("{major}.{minor}.{}", patch + 1)),
-        [ReadOnly, WorkspaceWrite, FullAccess]
-    );
+    use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite};
+    let every = [ReadOnly, WorkspaceWrite, Ask, AcceptEdits, Auto, FullAccess];
+    assert_eq!(ids(PINNED_CODEX_VERSION), every);
+    assert_eq!(ids(&format!("{major}.{minor}.{}", patch + 1)), every);
     assert_eq!(ids(&format!("{major}.{}.0", minor - 1)), [ReadOnly]);
     assert_eq!(ids("0.166.9"), [ReadOnly]);
     assert_eq!(ids("0.167.0-rc.1"), [ReadOnly]);
-    assert_eq!(ids("0.170.0"), [ReadOnly, WorkspaceWrite, FullAccess]);
-    assert_eq!(ids("0.175.0"), [ReadOnly, WorkspaceWrite, FullAccess]);
+    assert_eq!(ids("0.170.0"), every);
+    assert_eq!(ids("0.175.0"), every);
     assert_eq!(ids("1.0.0"), [ReadOnly]);
+}
+
+#[test]
+fn codex_modes_an_administrator_forbids_are_not_listed() {
+    use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite};
+    let offered = |forbidden: &[SessionAccessMode]| {
+        let bound = BoundBuild {
+            reported_version: PINNED_CODEX_VERSION.into(),
+            characterisation: HarnessCharacterisation::Characterised,
+            account_model_discovery: true,
+            start_mode: None,
+            forbidden_modes: forbidden.to_vec(),
+        };
+        let modes = bound_access_modes("codex-app-server", &bound);
+        assert_eq!(modes.iter().filter(|mode| mode.fallback).count(), 1);
+        assert!(modes[0].fallback);
+        modes.into_iter().map(|mode| mode.id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offered(&[ReadOnly, WorkspaceWrite, Auto, FullAccess]),
+        [Ask, AcceptEdits]
+    );
+    assert_eq!(
+        offered(&[ReadOnly, WorkspaceWrite, Ask, AcceptEdits, FullAccess]),
+        [ReadOnly, Auto],
+        "a chat never moves from Read-only to a mode that does not ask"
+    );
 }
 
 #[test]
@@ -71,7 +95,7 @@ fn unsupported_saved_access_never_escalates() {
     use SessionAccessMode::{Ask, FullAccess, ReadOnly, WorkspaceWrite};
     assert_eq!(
         effective_mode("codex-app-server", PINNED_CODEX_VERSION, Some(Ask), true),
-        Some(ReadOnly)
+        Some(Ask)
     );
     assert_eq!(
         effective_mode("claude-code-sdk", "2.1.320", Some(ReadOnly), true),
@@ -114,7 +138,14 @@ fn access_policy_wire_only_admits_enforced_modes() {
         (
             "codex-app-server",
             PINNED_CODEX_VERSION,
-            vec!["readOnly", "workspaceWrite", "fullAccess"],
+            vec![
+                "readOnly",
+                "workspaceWrite",
+                "ask",
+                "acceptEdits",
+                "auto",
+                "fullAccess",
+            ],
         ),
         (
             "claude-code-sdk",
@@ -143,7 +174,7 @@ fn access_policy_wire_only_admits_enforced_modes() {
             assert!(!mode["label"].as_str().unwrap().is_empty());
             assert!(!mode["description"].as_str().unwrap().is_empty());
             assert_ne!(mode["label"], "Approve for me");
-            let default = if modes.contains(&"auto") {
+            let default = if binding == "claude-code-sdk" {
                 "auto"
             } else {
                 modes[0]
@@ -344,8 +375,8 @@ fn the_harness_settings_start_mode_is_the_default_where_the_binding_lists_it() {
 }
 
 #[test]
-fn pi_offers_workspace_edits_only_with_its_bridge_and_says_why_not() {
-    use SessionAccessMode::{ReadOnly, WorkspaceWrite};
+fn pi_offers_more_than_read_only_only_with_its_bridge_and_says_why_not() {
+    use SessionAccessMode::{AcceptEdits, Ask, FullAccess, ReadOnly, WorkspaceWrite};
     let modes = |bridge| {
         admitted_modes("pi-rpc", true, bridge)
             .into_iter()
@@ -355,7 +386,7 @@ fn pi_offers_workspace_edits_only_with_its_bridge_and_says_why_not() {
     let available = modes(Ok(()));
     assert_eq!(
         available.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        vec![ReadOnly, WorkspaceWrite]
+        vec![ReadOnly, WorkspaceWrite, Ask, AcceptEdits, FullAccess]
     );
     for missing in [Unavailable::Missing, Unavailable::Modified] {
         assert_eq!(
@@ -642,7 +673,7 @@ fn antigravity_service_launch_flag_and_mode_switch_recycle_boundary() {
 
     let prepare_args = |mode: SessionAccessMode| -> (bool, Vec<String>) {
         service.set_harness_turn_access(Arc::new(move |_| {
-            Some((mode, session_mode(ANTIGRAVITY_BINDING_ID, mode)))
+            Some((mode, session_mode(ANTIGRAVITY_BINDING_ID, mode), false))
         }));
         let admitted = service.resolve_session_binding(&binding_id).unwrap();
         let digest = admitted.identity().artifact_digest.to_owned();
@@ -772,6 +803,11 @@ fn cold_full_access_override_and_live_antigravity_transitions() {
     // 1. Human-readable dispatch errors never leak raw Rust Debug representations.
     let recovery_msg = SessionDispatchError::Operation(CodexSessionError::Recovery).user_message();
     assert!(!recovery_msg.contains("Operation(") && !recovery_msg.contains("Recovery"));
+    assert!(
+        SessionDispatchError::Operation(CodexSessionError::DeliveryUnknown)
+            .user_message()
+            .contains("may have already been delivered")
+    );
     assert_eq!(
         SessionDispatchError::Operation(CodexSessionError::PromptRefused("custom refusal"))
             .user_message(),
@@ -982,7 +1018,7 @@ fn cold_full_access_override_and_live_antigravity_transitions() {
 
     // Projectless chat: cold FullAccess (zero recycle), then 0-turn FullAccess -> Auto -> FullAccess.
     let priv_cid_str = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&live_db, None, &priv_cid_str).unwrap();
+    sage_workbench_store::create_private_chat(&live_db, &priv_cid_str).unwrap();
     let priv_pid = SageProjectId::parse(live_db.active_project_id().unwrap().unwrap()).unwrap();
     let priv_cid = SageChatId::parse(priv_cid_str).unwrap();
     let priv_owner = start_and_activate(&priv_pid, &priv_cid, true);

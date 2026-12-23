@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_binding_codex::{
@@ -29,6 +29,12 @@ pub struct PreparedCodexDiscovery {
     flight: Arc<DiscoveryFlight>,
     owns_flight: bool,
     completed: bool,
+}
+
+impl PreparedCodexDiscovery {
+    pub fn joins_another(&self) -> bool {
+        !self.owns_flight
+    }
 }
 
 impl Drop for PreparedCodexDiscovery {
@@ -267,19 +273,14 @@ impl CodexDiscoveryManager {
         self.forget_snapshot();
     }
 
-    pub fn cancellation(
-        self: &Arc<Self>,
+    pub fn cancel_on_drop(
+        &self,
         prepared: &PreparedCodexDiscovery,
-    ) -> impl FnOnce() + Send + 'static + use<> {
-        let cancel = prepared
+    ) -> Option<impl Send + 'static + use<>> {
+        prepared
             .operation
             .as_ref()
-            .map(|operation| self.gate.cancellation(operation));
-        move || {
-            if let Some(cancel) = cancel {
-                cancel();
-            }
-        }
+            .map(|operation| self.gate.cancel_on_drop(operation))
     }
 
     pub fn forget_snapshot(&self) {
@@ -311,11 +312,6 @@ impl CodexDiscoveryManager {
             .map_err(|_| CodexDiscoveryRunError::Drift)?;
         self.cache
             .validate_session_model(project_root, binding_id, binding_digest, model_id)
-    }
-
-    pub fn project_switched_until(&self, deadline: Instant) -> Result<(), CodexDiscoveryRunError> {
-        self.cache.clear();
-        self.gate.invalidate_ephemeral_and_wait_until(deadline)
     }
 
     pub fn shutdown(&self, timeout: Duration) -> Result<(), CodexDiscoveryRunError> {

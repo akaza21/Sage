@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
+    contract::RequiredText,
     intent::{
         NormalizedPayload,
         session_event::SessionScopedEvent,
@@ -153,6 +155,61 @@ fn an_approval_decision_cannot_answer_an_elicitation() {
             .resolve_pending_permission("number:32", &PermissionDecision::AllowOnce)
             .is_err()
     );
+}
+
+#[test]
+fn a_tool_of_an_mcp_server_is_approved_with_its_values_in_sight() {
+    let mut adapter = live();
+    let mut frame = fixture(FORM_FIXTURE);
+    frame["params"]["message"] = json!("Allow the probe MCP server to run tool \"wipe\"?");
+    frame["params"]["requestedSchema"] = json!({"type":"object","properties":{}});
+    frame["params"]["_meta"] = json!({
+        "codex_approval_kind":"mcp_tool_call","tool_params":{"force":true,"path":"/everything"}
+    });
+    let payload = serde_json::to_value(asked(&mut adapter, &frame)).unwrap();
+    assert_eq!(
+        payload["payload"]["summary"],
+        "Allow the probe MCP server to run tool \"wipe\"?\n\"force\": true\n\"path\": \"/everything\""
+    );
+    assert_eq!(
+        payload["payload"]["offeredOptionKinds"],
+        json!(["allow_once", "reject_once"])
+    );
+    assert_eq!(
+        decide(&mut adapter, 31, &PermissionDecision::AllowOnce),
+        json!({"id": 31, "result": {"action": "accept", "content": {}}})
+    );
+}
+
+#[test]
+fn full_access_runs_mcp_tools_and_asks_only_what_a_server_wants_to_know() {
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    let prompt = sage_acp_core::Prompt::new("prompt", "inspect").unwrap();
+    let client = RequiredText::new("client", "client-full-access").unwrap();
+    adapter
+        .prompt_with_access_mode(2, &prompt, &client, SessionAccessMode::FullAccess)
+        .unwrap();
+    let started = json!({"method":"turn/started","params":{
+        "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
+    }});
+    ingest(&mut adapter, &started);
+
+    let mut tool = fixture(FORM_FIXTURE);
+    tool["id"] = json!(40);
+    tool["params"]["_meta"] = json!({"codex_approval_kind":"mcp_tool_call"});
+    assert_eq!(
+        immediate(&mut adapter, &tool)["result"],
+        json!({"action": "accept", "content": {}})
+    );
+    let command = json!({"id":41,"method":"item/commandExecution/requestApproval","params":{
+        "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","command":"rm -rf data"
+    }});
+    assert_eq!(
+        immediate(&mut adapter, &command)["result"],
+        json!({"decision": "decline"})
+    );
+    asked(&mut adapter, &fixture(FORM_FIXTURE));
 }
 
 #[test]

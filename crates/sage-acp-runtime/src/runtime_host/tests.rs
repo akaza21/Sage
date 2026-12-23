@@ -809,7 +809,7 @@ fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
                 parent_thread_id: "parent-1".into(),
                 cursor: None,
             }),
-            HostState::Recovery,
+            HostState::Idle,
         ),
         (
             sage_acp_core::NativeRpcRequest::Goal(sage_acp_core::GoalAction::PauseExisting),
@@ -1180,7 +1180,7 @@ fn failed_delivery_unknown_record_enters_recovery_without_replay() {
     assert_eq!(
         host.send(prompt(&runtime)),
         Err(sage_acp_core::PromptSendError::unknown(
-            HostError::RecoveryRequired
+            HostError::DeliveryUnknown
         ))
     );
     assert_eq!(host.state().unwrap(), HostState::Recovery);

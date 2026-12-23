@@ -13,7 +13,7 @@ use sage_acp_runtime::{
 use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
 
 use super::{
-    helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner},
+    helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner, recovery_required},
     shared::AcquiredCodexPipes,
     types::{ActivationAbortIntent, DatabaseAuthority, PendingCodexRecovery},
 };
@@ -40,7 +40,7 @@ impl Lane<'_> {
         let resources = NativeResourceMapper::new(roots).map_err(|_| CodexSessionError::Intent)?;
         let (operation_deadline, cleanup_deadline) = deadlines;
         self.reclaim_zero_process_capacity(cleanup_deadline)
-            .map_err(|_| CodexSessionError::Recovery)?;
+            .map_err(|_| recovery_required("earlier runtime was not reclaimed"))?;
         self.park_idle_runtime_for_replacement(cleanup_deadline)?;
         self.runtime
             .reserve_start(prepared.owner.clone())
@@ -52,10 +52,10 @@ impl Lane<'_> {
             sage_acp_core::ActivationMode::New { .. }
         ) {
             self.runtime.config.mark_new_session(&prepared.owner);
-            prepared
-                .runtime
-                .bind_launch_choices(&self.launch_choices(&prepared.owner.session_id));
         }
+        prepared
+            .runtime
+            .bind_launch_choices(&self.launch_choices(&prepared.owner.session_id));
         prepared.runtime.bind_activation(&prepared.intent.mode);
         let mut spec = match prepared.runtime.launch_spec() {
             Ok(spec) => spec,
@@ -175,7 +175,7 @@ impl Lane<'_> {
                 let (_, journal, _, _) = *error;
                 let session_lease = journal
                     .into_pending_lease()
-                    .map_err(|_| CodexSessionError::Recovery)?;
+                    .map_err(|_| recovery_required("pump assembly kept the lease"))?;
                 return self
                     .abort_pre_runner(
                         &abort,
@@ -204,12 +204,14 @@ impl Lane<'_> {
                 pump.force_teardown();
                 let teardown = match pump.try_into_teardown_parts() {
                     Ok(teardown) => teardown,
-                    Err(_) => return Err(CodexSessionError::Recovery),
+                    Err(_) => {
+                        return Err(recovery_required("driver assembly kept its parts"));
+                    }
                 };
                 let (_, journal, _) = teardown.into_parts();
                 let session_lease = journal
                     .into_teardown_lease()
-                    .map_err(|_| CodexSessionError::Recovery)?;
+                    .map_err(|_| recovery_required("driver assembly kept the lease"))?;
                 return self
                     .abort_pre_runner(
                         &abort,
@@ -343,7 +345,7 @@ impl Lane<'_> {
                 owner: abort.owner.clone(),
                 runner,
             });
-            return Err(CodexSessionError::Recovery);
+            return Err(recovery_required("started runtime was not published"));
         }
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
         if let Some(tree_control) = runner.control() {

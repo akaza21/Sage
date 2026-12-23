@@ -84,7 +84,7 @@ pub(super) fn render_composer_pill_tail(
                     .hover(move |s| s.bg(hover))
                     .on_click(move |_, win, cx| {
                         if send_ok {
-                            queue_c.update(cx, |c, cx| c.send_or_queue(win, cx));
+                            queue_c.update(cx, |c, cx| c.send_or_queue(false, win, cx));
                         } else if let Some(reason) = reason_clone.as_deref() {
                             let msg = reason.to_owned();
                             toast(&r_st, msg, true, cx);
@@ -119,9 +119,9 @@ pub(super) fn render_composer_pill_tail(
                     .when_some(send_reason, |b, reason| {
                         b.tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
                     })
-                    .on_click(move |_, win, cx| {
-                        if send_ok {
-                            send_c.update(cx, |c, cx| c.send_or_queue(win, cx));
+                    .on_click(move |click, win, cx| {
+                        if send_ok && click.click_count() < 2 {
+                            send_c.update(cx, |c, cx| c.send_or_queue(false, win, cx));
                         }
                     })
                     .child(

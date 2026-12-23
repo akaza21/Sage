@@ -49,6 +49,7 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
         sandbox_arg: None,
         add_dir_arg: None,
         full_access_arg: None,
+        always_allow_warning_key: None,
         mode_governed_access: false,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::CUSTOM,

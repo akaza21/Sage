@@ -6,6 +6,11 @@ use crate::admission::AdmittedCodexBinding;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 impl CodexAdapter {
+    #[cfg(test)]
+    pub(crate) fn refuse_edits_for_test(&mut self) {
+        self.refuses_edits = true;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn enable_observed_goal_for_test(&mut self) {
         self.observe_build_for_test(
@@ -71,6 +76,9 @@ impl CodexAdapter {
             browser_mcp_failure_reported: false,
             pending_browser_mcp_failure_threads: Vec::new(),
             pending_session_notices: Vec::new(),
+            refuses_edits: false,
+            said_edits_are_refused: false,
+            files_awaiting_approval: Vec::new(),
             recent_warnings: Vec::new(),
             turn_start_correlations: TurnStartCorrelations::new(),
             active_turn_id: None,
@@ -82,10 +90,10 @@ impl CodexAdapter {
             active_item_terminals: Vec::new(),
             active_terminal_id_bytes: 0,
             active_unretried_error_fingerprints: Vec::new(),
-            active_approval_reviews: Vec::new(),
             active_turn_user_stop: false,
             active_turn_plan: None,
             previous_turn: None,
+            older_turns: std::collections::VecDeque::new(),
             command_item_snapshots: CommandItemSnapshots::default(),
             running_mcp_tools: Default::default(),
             running_hooks: Default::default(),
@@ -134,6 +142,7 @@ impl CodexAdapter {
             adapter.platform = observed_platform();
             adapter.observed_build_characterisation = Some(binding.characterisation());
         }
+        adapter.refuses_edits = binding.refuses_edits();
         #[cfg(all(windows, feature = "fixture", debug_assertions))]
         {
             adapter.desktop_fixture = binding.is_desktop_fixture();

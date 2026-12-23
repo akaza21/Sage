@@ -219,42 +219,12 @@ fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
         assert_eq!(
             wire["params"]["approvalPolicy"],
             if mode == sage_acp_protocol::access_mode::SessionAccessMode::Ask {
-                "on-request"
+                crate::turn_policy::ASK_APPROVAL.wire()
             } else {
-                "never"
+                json!("never")
             }
         );
     }
-}
-
-#[test]
-fn pinned_codex_dispatches_saved_ask_as_read_only() {
-    use sage_acp_protocol::access_mode::SessionAccessMode;
-
-    let mut candidate = adapter();
-    ready(&mut candidate);
-    let requested = SessionAccessMode::Ask;
-    let turn = candidate.prompt_with_access_mode(
-        2,
-        &Prompt::new("prompt", "inspect").unwrap(),
-        &RequiredText::new("client", "client-ask").unwrap(),
-        sage_acp_core::effective_among(
-            &sage_acp_core::admitted_modes(
-                "codex-app-server",
-                sage_acp_protocol::codex_compatibility::codex_build_policy(PINNED_CODEX_VERSION)
-                    .access_policy,
-                Err(sage_acp_core::Unavailable::UnsupportedVersion),
-            ),
-            Some(requested),
-        )
-        .unwrap(),
-    );
-    assert!(turn.is_ok());
-    let wire: Value = serde_json::from_slice(&turn.unwrap().bytes).unwrap();
-    assert_eq!(wire["method"], "turn/start");
-    assert_eq!(wire["params"]["approvalPolicy"], "never");
-    assert_eq!(wire["params"]["sandboxPolicy"]["type"], "readOnly");
-    assert_eq!(requested, SessionAccessMode::Ask);
 }
 
 #[test]
@@ -389,7 +359,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     adapter.feed_ok(&turn);
     let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
-        "command":"dangerous secret command","cwd":"C:\\Users\\secret"
+        "command":"dangerous --password abc123","cwd":"C:\\Users\\secret"
     }});
     let events = events(adapter.feed_ok(&request));
     let IncomingEvent::Permission {
@@ -408,11 +378,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     );
     let response: Value = serde_json::from_slice(&denial.bytes).unwrap();
     assert_eq!(response["result"]["decision"], "decline");
-    assert!(
-        !serde_json::to_string(payload)
-            .unwrap()
-            .contains("dangerous")
-    );
+    assert!(!serde_json::to_string(payload).unwrap().contains("abc123"));
     assert!(!serde_json::to_string(payload).unwrap().contains("Users"));
 
     assert_eq!(
@@ -448,45 +414,167 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     ));
 }
 
+fn approval_card(adapter: &mut CodexAdapter, id: &str, method: &str, extra: Value) -> Value {
+    let mut request = json!({"id":id,"method":method,"params":{
+        "threadId":"thread-1","turnId":"turn-1","itemId":"item-1"
+    }});
+    request["params"]
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let events = events(adapter.feed_ok(&request));
+    let IncomingEvent::Permission { payload, .. } = &events[0] else {
+        panic!("permission")
+    };
+    serde_json::to_value(payload).unwrap()["payload"].clone()
+}
+
 #[test]
-fn a_chosen_always_scope_answers_codex_with_its_own_decision() {
+fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_modes() {
     use sage_acp_protocol::{contract::SafeText, permissions::PermissionDecision};
+    const COMMAND: &str = "item/commandExecution/requestApproval";
+    const FILES: &str = "item/fileChange/requestApproval";
     let mut adapter = adapter();
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-permission");
     let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
     adapter.feed_ok(&turn);
-    let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
-        "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
-        "command":"cargo test --secret-flag","proposedExecpolicyAmendment":["cargo","test"]
-    }});
-    let events = events(adapter.feed_ok(&request));
-    let IncomingEvent::Permission { payload, .. } = &events[0] else {
-        panic!()
-    };
-    let projected = serde_json::to_value(payload).unwrap();
+
+    let listing = json!({"command":"/bin/bash -lc 'cat a.txt | head'","commandActions":[{"type":"read","command":"cat a.txt"}],
+        "networkApprovalContext":{"host":"example.com","protocol":"https"}});
+    let card = approval_card(&mut adapter, "listing", COMMAND, listing);
     assert_eq!(
-        projected["payload"]["alwaysAllowScopes"],
-        json!([
-            {"id":"session","label":"Yes, and don't ask again this session"},
-            {"id":"execpolicy","label":"Yes, and always allow commands that start like this one"}
-        ])
+        card["summary"],
+        "cat a.txt | head (network: https example.com)"
     );
-    assert!(!projected.to_string().contains("cargo"));
-    assert!(projected["payload"].get("acceptsDenyReason").is_none());
+
+    adapter.refuse_edits_for_test();
+    let script = "Remove-Item old.txt; npm install";
+    let card = approval_card(
+        &mut adapter,
+        "command",
+        COMMAND,
+        json!({
+            "command":format!("\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -Command '{script}'"),
+            "commandActions":[{"type":"unknown","command":script}],
+            "proposedExecpolicyAmendment":["npm","install"],
+            "availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["npm","install"]}},"cancel"]
+        }),
+    );
+    assert_eq!(
+        card["summary"],
+        format!("{script} (runs without a sandbox)")
+    );
+    assert_eq!(
+        card["offeredOptionKinds"],
+        json!(["allow_once", "allow_always", "reject_once"])
+    );
+    let (scope, label, decision) = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+        let label = "Yes, and don't ask again for this command this session";
+        ("session", label, json!("acceptForSession"))
+    } else {
+        let label = "Yes, and always allow commands that start like this one";
+        let rule = json!({"execpolicy_amendment":["npm","install"]});
+        (
+            "execpolicy",
+            label,
+            json!({"acceptWithExecpolicyAmendment":rule}),
+        )
+    };
+    assert_eq!(
+        card["alwaysAllowScopes"],
+        json!([{"id":scope,"label":label}])
+    );
+    let always = PermissionDecision::AllowAlways(Some(SafeText::new("scope", scope).unwrap()));
+    let (_, bytes, _) = adapter
+        .resolve_pending_permission("string:command", &always)
+        .unwrap()
+        .expect("allow reply");
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["result"]["decision"], decision);
+
+    let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
+    let card = approval_card(&mut adapter, "more-access", COMMAND, more);
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+
+    let elsewhere = json!({"command":"rm -rf data","cwd":r"\\server\share\project"});
+    let card = approval_card(&mut adapter, "hidden-folder", COMMAND, elsewhere);
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+
+    let stranger = json!({"id":"subagent","method":COMMAND,"params":{
+        "threadId":"thread-2","turnId":"turn-9","itemId":"item-9","command":"ls"
+    }});
+    let answered = events(adapter.feed_ok(&stranger));
+    let [IncomingEvent::HostToolReply { bytes }] = &answered[..] else {
+        panic!("an unknown thread's question is declined at once")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap(),
+        json!({"id":"subagent","result":{"decision":"decline"}})
+    );
+    adapter.feed_ok(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+        "type":"subAgentActivity","id":"spawn-1","agentThreadId":"thread-2","agentPath":"/root/worker","kind":"started"
+    }}}));
+    let from_helper = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls"});
+    let card = approval_card(&mut adapter, "helper", COMMAND, from_helper.clone());
+    assert_eq!(
+        (&card["summary"], &card["reason"]),
+        (
+            &json!("ls (runs without a sandbox)"),
+            &json!("A helper agent asks.")
+        )
+    );
+    let (_, bytes, _) = adapter
+        .resolve_pending_permission("string:helper", &PermissionDecision::ALLOW_ALWAYS)
+        .unwrap()
+        .expect("allow reply");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"id":"helper","result":{"decision":"acceptForSession"}})
+    );
+    adapter.feed_ok(
+        &json!({"method":"item/started","params":{"threadId":"thread-2","turnId":"turn-9","item":{
+        "id":"item-1","type":"fileChange","status":"inProgress","changes":[
+            {"path":"C:\\elsewhere\\helper.txt","kind":{"type":"add"},"diff":"hello"}
+        ]}}}),
+    );
+    let files = json!({"threadId":"thread-2","turnId":"turn-9"});
+    let card = approval_card(&mut adapter, "helper-files", FILES, files);
+    assert_eq!(card["summary"], "Create C:\\elsewhere\\helper.txt");
+    approval_card(&mut adapter, "helper-stopped", COMMAND, from_helper);
+    let withdrawn = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper-stopped"}});
+    assert!(matches!(
+        &events(adapter.feed_ok(&withdrawn))[..],
+        [IncomingEvent::PermissionResolved { .. }]
+    ));
+
+    let card = approval_card(&mut adapter, "unknown-files", FILES, json!({}));
+    assert_eq!(card["summary"], "command cannot be displayed safely");
+    let started = json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+    "id":"item-1","type":"fileChange","status":"inProgress","changes":[
+        {"path":"C:\\elsewhere\\new.txt","kind":{"type":"add"},"diff":"hello"},
+        {"path":"C:\\elsewhere\\old.txt","kind":{"type":"update","move_path":"C:\\elsewhere\\moved.txt"},"diff":""},
+        {"path":"C:\\elsewhere\\gone.txt","kind":{"type":"delete"},"diff":""}
+    ]}}});
+    adapter.feed_ok(&started);
+    let card = approval_card(&mut adapter, "files", FILES, json!({}));
+    assert_eq!(
+        card["summary"],
+        "Create C:\\elsewhere\\new.txt\nMove C:\\elsewhere\\old.txt to C:\\elsewhere\\moved.txt\nDelete C:\\elsewhere\\gone.txt"
+    );
+    assert_eq!(
+        card["alwaysAllowScopes"],
+        json!([{"id":"session","label":"Yes, and don't ask again for these files this session"}])
+    );
     let (_, bytes, _) = adapter
         .resolve_pending_permission(
-            "string:approval-1",
-            &PermissionDecision::AllowAlways(Some(SafeText::new("scope", "execpolicy").unwrap())),
+            "string:files",
+            &PermissionDecision::AllowAlways(Some(SafeText::new("scope", "session").unwrap())),
         )
         .unwrap()
         .expect("allow reply");
     let reply: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        reply,
-        json!({"id":"approval-1","result":{"decision":{
-            "acceptWithExecpolicyAmendment":{"execpolicy_amendment":["cargo","test"]}}}})
-    );
+    assert_eq!(reply["result"], json!({"decision":"acceptForSession"}));
 }
 
 #[test]
@@ -524,8 +612,53 @@ fn command_approval_receipt_never_projects_untrusted_command_text() {
         else {
             panic!("permission")
         };
-        assert_eq!(summary.as_str(), "Run a command", "{command}");
+        assert!(
+            !["hunter2", "abc123", "user:pass", "\u{202e}"]
+                .iter()
+                .any(|private| summary.as_str().contains(private)),
+            "{command}: {summary:?}"
+        );
     }
+}
+
+#[test]
+fn a_turn_that_ends_while_a_helper_asks_completes_and_answers_the_helper() {
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    arm_turn(&mut adapter, 2, "client-helper");
+    adapter.feed_ok(&json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}));
+    adapter.feed_ok(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+        "type":"subAgentActivity","id":"spawn-1","agentThreadId":"thread-2","agentPath":"/root/worker","kind":"started"
+    }}}));
+    let asks = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls"});
+    approval_card(
+        &mut adapter,
+        "helper",
+        "item/commandExecution/requestApproval",
+        asks,
+    );
+    let ended = json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}});
+    let ended = events(adapter.feed_ok(&ended));
+    let [
+        IncomingEvent::PermissionResolved { .. },
+        IncomingEvent::HostToolReply { bytes },
+        IncomingEvent::Turn {
+            state: sage_acp_protocol::lifecycle::TurnState::Completed,
+            ..
+        },
+    ] = &ended[..]
+    else {
+        panic!("the question is withdrawn before the turn completes")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap(),
+        json!({"id":"helper","result":{"decision":"decline"}})
+    );
+    let late = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper"}});
+    assert!(matches!(
+        adapter.feed_ok(&late),
+        IngressDisposition::IgnoredLate
+    ));
 }
 
 #[test]
@@ -701,4 +834,36 @@ fn newer_than_tested_codex_still_refuses_mismatched_turn_access() {
         err,
         AdapterError::Ingress(IngressError::TurnAccessRefused)
     ));
+}
+
+#[test]
+fn a_chat_says_once_that_codex_refuses_edits_when_workspace_edits_starts() {
+    use sage_acp_protocol::access_mode::SessionAccessMode::{ReadOnly, WorkspaceWrite};
+
+    let mut active = adapter();
+    ready(&mut active);
+    active.refuse_edits_for_test();
+    for (id, access, says_so) in [
+        (2, ReadOnly, false),
+        (3, WorkspaceWrite, true),
+        (4, WorkspaceWrite, false),
+    ] {
+        let turn = format!("turn-{id}");
+        let prompt = sage_acp_core::Prompt::new("prompt", "go").unwrap();
+        let client = RequiredText::new("client", turn.clone()).unwrap();
+        let _ = active
+            .prompt_with_access_mode(id, &prompt, &client, access)
+            .unwrap();
+        let _ =
+            active.feed_ok(&json!({"id":id,"result":{"turn":{"id":turn,"status":"inProgress"}}}));
+        let started = active.feed_ok(
+            &json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":turn}}}),
+        );
+        assert_eq!(
+            format!("{started:?}").contains(sage_acp_core::CODEX_REFUSES_EDITS),
+            says_so,
+            "{turn}"
+        );
+        let _ = active.feed_ok(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":turn,"status":"completed"}}}));
+    }
 }

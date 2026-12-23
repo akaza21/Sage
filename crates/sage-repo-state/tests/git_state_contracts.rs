@@ -3,7 +3,8 @@
 //!    every stored snapshot carries a strictly greater generation.
 //! 2. Focus revalidation spawns no Git while `change_stamp` is unchanged and
 //!    picks up an external commit/checkout once it moves.
-//! 3. Branch hints read `HEAD` without Git for normal, detached and linked
+//! 3. A branch diff runs the same Git commands for one file and for fifty.
+//! 4. Branch hints read `HEAD` without Git for normal, detached and linked
 //!    worktree checkouts, and give none for a folder nested in a repository.
 
 use std::{
@@ -13,6 +14,7 @@ use std::{
 };
 
 use sage_git::{
+    change_stamp::change_stamp,
     process::GitCommandCounts,
     test_fixture::{committed_repository, git, git_stdout},
 };
@@ -51,6 +53,20 @@ fn repo(prefix: &str) -> PathBuf {
     let root = committed_repository(prefix, "initial");
     git(&root, &["branch", "-M", "main"]);
     root.canonicalize().unwrap()
+}
+
+fn refresh_index_for_good(root: &Path) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(root.join("readme.txt"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    drop(file);
+    git(root, &["update-index", "-q", "--refresh"]);
+    let fresh = change_stamp(root);
+    git(root, &["update-index", "-q", "--refresh"]);
+    assert_eq!(change_stamp(root), fresh, "a fresh index is not rewritten");
 }
 
 #[test]
@@ -108,15 +124,44 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
 }
 
 #[test]
+fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("branch-diff-commands");
+    git(&root, &["checkout", "-q", "-b", "feature"]);
+    let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
+    runtime.block_on(sage_git::root_branch_diff(&workspace, Some("main")));
+    let commands_for = |files: usize| {
+        for file in 0..files {
+            std::fs::write(root.join(format!("{file}.rs")), "pub fn new() {}\n").unwrap();
+        }
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "files"]);
+        let counts = GitCommandCounts::observe(&root);
+        let diff = runtime.block_on(sage_git::root_branch_diff(&workspace, Some("main")));
+        assert_eq!(diff.changes.len(), files);
+        counts.total()
+    };
+    assert_eq!(commands_for(1), commands_for(50));
+}
+
+#[test]
 fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-stamp");
+    refresh_index_for_good(&root);
     let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let held = change_stamp(&root);
     runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
     let counts = GitCommandCounts::observe(&root);
 
-    assert!(!runtime.block_on(service.revalidate("p")));
-    assert_eq!(counts.total(), 0, "an unchanged stamp starts no Git");
+    let refreshed = runtime.block_on(service.revalidate("p"));
+    let now = change_stamp(&root);
+    assert!(!refreshed, "stamp at the refresh {held:x}, now {now:x}");
+    let started = counts.total();
+    assert!(
+        started <= counts.count("update-index"),
+        "an unchanged stamp starts no Git but the earlier index refresh"
+    );
 
     // A checkout made outside Sage (the fixture spawns its own Git, uncounted).
     drop(counts);

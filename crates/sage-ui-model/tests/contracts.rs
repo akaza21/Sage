@@ -17,15 +17,16 @@ use sage_acp_protocol::{
     access_mode::SessionAccessMode::{ReadOnly, WorkspaceWrite},
     contract::{
         BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId, SchemaVersionV1,
+        SageActivityId, SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
+        SchemaVersionV1,
     },
     intent::{CapabilitySnapshotV1, RewindCapability},
     lifecycle::{ItemLifecycle as L, Residency, SessionState, ToolState as TS, TurnState as T},
 };
 use sage_acp_store::{
     AcpChatPage, ItemContent as IC, ItemOrigin, ItemProjection, ProjectionDeltaV1,
-    ProjectionItemAppendV1, SessionProjection, TextRole, ToolPresentation as TP, TurnProjection,
-    TurnStatus,
+    ProjectionItemAppendV1, SessionProjection, SubagentPresentationOrigin, TextRole,
+    ToolPresentation as TP, TurnProjection, TurnStatus,
 };
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
@@ -34,8 +35,9 @@ use sage_ui_model::{
     EditorReviewFile, EditorReviewIntent as RevI, EditorReviewScope as Scope, EditorReviewState,
     EnterEditorReviewPayload, ExpandedPopoverMode, MAX_ACCESS_MODES, MAX_EDITOR_REVIEW_FILES,
     MAX_EFFECTIVE_PROMPT_BYTES, MAX_TOOL_ROLLUP_ITEMS, RailAttention as A, RailSessionStatus as S,
-    SESSION_PROMPT_REFUSAL, ToolRollupFamily, project_access_mode, project_chat_page,
-    project_chat_rail_status, project_composer_view, reduce_agent_chat_split, reduce_editor_review,
+    SESSION_PROMPT_REFUSAL, SubagentUiState, ToolRollupFamily, project_access_mode,
+    project_chat_page, project_chat_rail_status, project_composer_view, reduce_agent_chat_split,
+    reduce_editor_review, transcript_subagents,
 };
 
 fn rev(n: u64) -> EntityRevision {
@@ -256,11 +258,11 @@ fn access_split_and_rail_status_contracts() {
         ),
         (
             Some((T::WaitingApproval, false, false, false)),
-            (S::Waiting, Some(A::Approval), "Waiting", true),
+            (S::Waiting, Some(A::Approval), "Needs input", true),
         ),
         (
             Some((T::WaitingUser, false, false, false)),
-            (S::Waiting, Some(A::Input), "Waiting", true),
+            (S::Waiting, Some(A::Input), "Needs input", true),
         ),
         (
             Some((T::Failed, true, false, false)),
@@ -297,6 +299,12 @@ fn access_split_and_rail_status_contracts() {
         );
         let r = project_chat_rail_status(ts.as_ref());
         assert_eq!((r.status, r.attention, r.label, r.live), exp);
+        assert_eq!(r.with_open_request(None), r);
+        let asked = r.with_open_request(Some(A::Input));
+        assert_eq!(
+            (asked.status, asked.attention, asked.label, asked.live),
+            (S::Waiting, Some(A::Input), "Needs input", true)
+        );
     }
 }
 
@@ -603,4 +611,111 @@ fn user_prompt_projection_and_newest_first_is_latest_contracts() {
         !cached.turns[1].has_footer,
         "cached older turn (index 1) must not be latest"
     );
+}
+
+#[test]
+fn codex_steps_become_one_named_subagent_per_child_with_its_newest_state() {
+    let text = |value: &str| SafeText::new("t", value).unwrap();
+    let step = |ord: u64, name: &str, operation: &str, activity: Option<&str>, states: &[_]| {
+        let states: Vec<(&str, &str, &str)> = states.to_vec();
+        let keys = states.iter().map(|(child, _, _)| lbl(child)).collect();
+        let names = states.iter().map(|(_, name, _)| lbl(name)).collect();
+        let states = states.iter().map(|(child, _, s)| (lbl(child), text(s)));
+        let content = IC::Collaboration {
+            activity_id: None,
+            label: lbl(name),
+            summary: SafeText::new("s", "").unwrap(),
+            receiver_labels: BoundedVec::new("n", names).unwrap(),
+            operation: Some(SafeText::new("o", operation).unwrap()),
+            agent_key: activity.map(lbl),
+            agent_keys: BoundedVec::new("k", keys).unwrap(),
+            agent_states: BoundedVec::new("s", states.collect()).unwrap(),
+            untimed_agents: Vec::new(),
+            current_agents: Vec::new(),
+            model: None,
+            reasoning_effort: None,
+        };
+        let mut step = item(&format!("i{ord}"), ord, L::Completed, None, content);
+        step.updated_at = ord as i64;
+        step
+    };
+    let spawned = |child| [(child, "", "pendingInit")];
+    let first = vec![
+        step(1, "spawnAgent", "spawnAgent", None, &spawned("a")),
+        step(2, "read_notes", "started", Some("a"), &[]),
+        step(3, "spawnAgent", "spawnAgent", None, &spawned("b")),
+        step(4, "listAgents", "listAgents", None, &[]),
+        step(5, "check_links", "started", Some("c"), &[]),
+    ];
+    let waited = [("a", "read_notes", "completed"), ("b", "", "errored")];
+    let second = vec![step(6, "wait", "wait", None, &waited)];
+    let shown = |turns: &[&[ItemProjection]]| -> Vec<_> {
+        transcript_subagents(turns.iter().copied(), Default::default())
+            .into_iter()
+            .map(|child| (child.item_id, child.label, child.state))
+            .collect()
+    };
+    let row = |id: &str, name: &str, state| (id.to_owned(), name.to_owned(), state);
+    assert_eq!(
+        shown(&[&first]),
+        [
+            row("i2", "read_notes", SubagentUiState::Running),
+            row("i3", "Subagent", SubagentUiState::Starting),
+            row("i5", "check_links", SubagentUiState::Running),
+        ]
+    );
+    let ended = [
+        row("i2", "read_notes", SubagentUiState::Completed),
+        row("i6", "Subagent", SubagentUiState::Failed),
+        row("i5", "check_links", SubagentUiState::Running),
+    ];
+    assert_eq!(shown(&[&second, &first]), ended);
+}
+
+#[test]
+fn a_sage_subagent_without_its_own_row_shows_what_its_start_says() {
+    let shown = |state, child: Option<&str>| {
+        let start = TP::Subagent {
+            label: lbl("Reader"),
+            activity_id: child.map(|id| SageActivityId::parse(id).unwrap()),
+            task_lifecycle: None,
+            origin: SubagentPresentationOrigin::SageRun,
+        };
+        let call = [tool("call", 1, L::Started, state, start)];
+        transcript_subagents([&call[..]], Default::default())[0].state
+    };
+    assert_eq!(shown(TS::InProgress, None), SubagentUiState::Running);
+    assert_eq!(
+        shown(TS::WaitingForApproval, None),
+        SubagentUiState::WaitingApproval
+    );
+    assert_eq!(shown(TS::Completed, None), SubagentUiState::Unknown);
+    assert_eq!(shown(TS::InProgress, Some("r")), SubagentUiState::Unknown);
+}
+
+#[test]
+fn a_child_agent_that_never_started_is_not_listed() {
+    for (state, listed) in [
+        (TS::Failed, false),
+        (TS::Declined, false),
+        (TS::Completed, true),
+        (TS::InProgress, true),
+    ] {
+        let spawn = tool(
+            "spawn",
+            1,
+            L::Completed,
+            state,
+            TP::Subagent {
+                label: lbl("Count the files"),
+                activity_id: None,
+                task_lifecycle: None,
+                origin: sage_acp_store::SubagentPresentationOrigin::SageRun,
+            },
+        );
+        let row = SubagentUiState::of_sage_run_call(None, &spawn).label();
+        assert_eq!(row != "Not started", listed, "{state:?}");
+        let found = transcript_subagents([&[spawn][..]], Default::default());
+        assert_eq!(found.len(), usize::from(listed), "{state:?}");
+    }
 }

@@ -4,8 +4,8 @@ use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
-use super::pending_send::DraftSendRequest;
-use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState};
+use super::pending_send::DraftArrival;
+use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, UnsentPrompt, WorkbenchState};
 
 impl WorkbenchState {
     /// Resolves the owning project ID from authoritative SQLite rail membership first,
@@ -19,6 +19,15 @@ impl WorkbenchState {
                     .get(chat_id)
                     .map(|p| p.view.project_id.as_str().to_owned())
             })
+    }
+
+    pub fn chat_title(&self, chat_id: &str) -> Option<&str> {
+        let loaded = self.chat_pages.get(chat_id);
+        let rail = self.all_chat_containers().flat_map(|p| p.rail_chats.iter());
+        rail.filter(|c| c.id == chat_id)
+            .map(|c| c.title.as_str())
+            .chain(loaded.map(|loaded| loaded.page.title.as_str()))
+            .find(|title| crate::shell::display_chat_title(title) != "New chat")
     }
 
     pub fn project_id_for_chat(&self, chat_id: &str) -> Option<String> {
@@ -37,10 +46,14 @@ impl WorkbenchState {
     pub fn is_chat_busy(&self, chat_id: &str) -> bool {
         self.pending_sends.contains_key(chat_id)
             || self.pending_send_turns.contains_key(chat_id)
-            || self
-                .chat_pages
-                .get(chat_id)
-                .is_some_and(|l| l.view.cancellable_turn_id.is_some())
+            || self.has_live_turn(chat_id)
+    }
+
+    pub(super) fn has_live_turn(&self, chat_id: &str) -> bool {
+        self.chat_pages
+            .get(chat_id)
+            .is_some_and(|l| l.view.cancellable_turn_id.is_some())
+            && !self.runtime.holds_sends(chat_id)
     }
 
     /// Reconciles `selected_harness_id`, `selected_model_id`, and `selected_effort` without
@@ -108,14 +121,11 @@ impl WorkbenchState {
                 self.selected_model_id = None;
                 self.selected_effort = None;
                 if let Some(prev_mode) = self.selected_access_mode {
-                    let (admitted, name) = next_id
+                    let target = next_id
                         .as_deref()
-                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-                        .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
-                        .unwrap_or((&[], ""));
-                    let outcome = super::composer::resolve_harness_switch_access_mode(
-                        prev_mode, admitted, name,
-                    );
+                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id));
+                    let outcome =
+                        super::composer::resolve_harness_switch_access_mode(prev_mode, target);
                     self.selected_access_mode = Some(outcome.resolved_mode);
                 }
             }
@@ -151,41 +161,42 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn holds_unsent_content(&self, chat_key: &str) -> bool {
+        !self.typed_text(chat_key).trim().is_empty()
+            || !self.attachments_for(chat_key).is_empty()
+            || !self.context_chips_for(chat_key).is_empty()
+    }
+
+    pub(super) fn move_unsent_content_to(&mut self, chat_id: &str) -> bool {
+        let chat = || chat_id.to_owned();
+        if self.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+            self.set_plan_mode(DRAFT_CHAT_KEY, false);
+            self.set_plan_mode(chat_id, true);
+        }
+        if let Some(text) = self.composer_drafts.remove(DRAFT_CHAT_KEY) {
+            self.composer_drafts.insert(chat(), text);
+        }
+        if let Some(attachments) = self.composer_attachments.remove(DRAFT_CHAT_KEY) {
+            self.composer_attachments.insert(chat(), attachments);
+        }
+        if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY) {
+            self.composer_context_chips.insert(chat(), chips);
+        }
+        let Some(selection) = self.chat_selections.remove(DRAFT_CHAT_KEY) else {
+            return false;
+        };
+        self.insert_chat_selection(chat(), selection);
+        self.carry_access_step_down(DRAFT_CHAT_KEY, &chat());
+        true
+    }
+
     pub(super) fn finish_created_chat(
         &mut self,
         from_draft: bool,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
-        if from_draft {
-            if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                && plan
-            {
-                self.composer_plan_modes.insert(chat_id.clone(), true);
-            }
-            if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
-                && !draft.is_empty()
-            {
-                self.composer_drafts.insert(chat_id.clone(), draft);
-            }
-            if let Some(atts) = self.composer_attachments.remove(DRAFT_CHAT_KEY)
-                && !atts.is_empty()
-            {
-                self.composer_attachments.insert(chat_id.clone(), atts);
-            }
-            if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY)
-                && !chips.is_empty()
-            {
-                self.composer_context_chips.insert(chat_id.clone(), chips);
-            }
-        }
-        let had_draft_sel = from_draft
-            && if let Some(sel) = self.chat_selections.remove(DRAFT_CHAT_KEY) {
-                self.insert_chat_selection(chat_id.clone(), sel);
-                true
-            } else {
-                false
-            };
+        let had_draft_sel = from_draft && self.move_unsent_content_to(&chat_id);
         self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);
         self.select_chat(chat_id.clone(), cx);
@@ -296,6 +307,8 @@ impl WorkbenchState {
         plan_mode: bool,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
+        let key = target_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        let plan_mode = plan_mode || self.composer_plan_modes.get(key) == Some(&true);
         self.dispatch_prompt_with_snapshot(
             target_chat_id,
             prompt.clone(),
@@ -331,62 +344,59 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         }
-        let sel = self.selection_for_chat(&lookup_key);
-        let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
+        let sends_the_box = snapshot
+            .as_ref()
+            .is_some_and(|snap| !snap.raw_draft.is_empty());
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
             raw_draft: prompt.clone(),
             attachments: Vec::new(),
             chips: Vec::new(),
         });
         let Some(chat_id) = target_chat_id else {
-            let access_mode = self.effective_access_mode_for(DRAFT_CHAT_KEY, plan_mode);
-            let pending_turn = self.build_pending_send_turn(DRAFT_CHAT_KEY, &prompt, &snap);
-            let client_intent_id = pending_turn.client_intent_id.clone();
-            let target_project_id = self.active_project.as_ref().map(|p| p.id.clone());
-            let is_private = self.is_active_project_private() || target_project_id.is_none();
-            let auto_pin = self.sidebar_auto_pin;
-            self.composer_drafts.remove(DRAFT_CHAT_KEY);
-            self.insert_pending_send(DRAFT_CHAT_KEY.to_owned(), snap, pending_turn);
-            self.spawn_draft_chat_send(
-                DraftSendRequest {
-                    prompt,
-                    images,
-                    binding_id,
-                    selection: sel,
-                    access_mode,
-                    target_project_id,
-                    is_private,
-                    auto_pin,
-                    client_intent_id,
-                },
-                cx,
-            );
-            cx.notify();
-            return Ok(DRAFT_CHAT_KEY.to_owned());
+            let project_id = self
+                .active_project
+                .as_ref()
+                .map(|project| project.id.clone())
+                .filter(|_| !self.is_active_project_private());
+            let unsent = UnsentPrompt {
+                prompt,
+                plan_mode,
+                images,
+                snapshot: snap,
+            };
+            let sent = self.dispatch_unsent(unsent, project_id, DraftArrival::ActiveDraft, cx);
+            if sends_the_box && sent.is_ok() {
+                self.composer_drafts.remove(DRAFT_CHAT_KEY);
+            }
+            return sent;
         };
+        self.seed_chat_selection_from_page(&chat_id);
+        let sel = self.selection_for_chat(&chat_id);
+        let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
         let Some(project_id) = self.project_id_for_chat(&chat_id) else {
             let msg = "Open a project folder before sending a prompt.".to_owned();
             self.push_toast(msg.clone(), true);
             cx.notify();
             return Err(msg);
         };
-        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
+        let access_mode = self.turn_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
-        self.composer_drafts.remove(DRAFT_CHAT_KEY);
-        self.composer_drafts.remove(&chat_id);
+        if sends_the_box {
+            self.composer_drafts.remove(&chat_id);
+        }
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);
-        self.runtime
-            .send_prompt_async(crate::runtime::SendPromptRequest {
-                project_id,
-                chat_id: chat_id.clone(),
-                binding_id,
-                model_id: sel.model_id,
-                effort: sel.effort,
-                access_mode,
-                prompt_text: prompt,
-                images,
-            });
+        self.mark_sending(&chat_id, None);
+        self.send_when_marked(crate::runtime::SendPromptRequest {
+            project_id,
+            chat_id: chat_id.clone(),
+            binding_id,
+            model_id: sel.model_id,
+            effort: sel.effort,
+            access_mode,
+            prompt_text: prompt,
+            images,
+        });
         cx.notify();
         Ok(chat_id)
     }

@@ -55,8 +55,9 @@ pub trait WorkbenchStore {
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
         &self,
         harnesses: &C,
-        rail_limits: &crate::RailChatLimits,
     ) -> AppResult<BootstrapSnapshot>;
+
+    fn project_layout(&self, project_id: &str) -> AppResult<ProjectLayoutRequest>;
 
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()>;
 
@@ -70,16 +71,15 @@ pub trait WorkbenchStore {
 impl WorkbenchStore for Database {
     #[cfg(any(test, feature = "test-support"))]
     fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot> {
-        self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog, &crate::RailChatLimits::new())
+        self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog)
     }
 
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
         &self,
         harnesses: &C,
-        rail_limits: &crate::RailChatLimits,
     ) -> AppResult<BootstrapSnapshot> {
         let active_project_id = self.repair_active_project()?;
-        let projects = self.project_list(rail_limits)?;
+        let projects = self.project_list()?;
         let unscoped_chats = crate::private_chat::list(self)?;
         if projects.len() > MAX_PROJECTS as usize {
             return Err(AppError::ResourceLimit(format!(
@@ -155,6 +155,18 @@ impl WorkbenchStore for Database {
         })
     }
 
+    fn project_layout(&self, project_id: &str) -> AppResult<ProjectLayoutRequest> {
+        let roots = self.root_records(project_id)?;
+        let restored = restore_layout(&self.connection(), project_id, &roots)?;
+        Ok(ProjectLayoutRequest {
+            project_id: project_id.to_owned(),
+            tabs: restored.tabs,
+            active_tab_id: restored.active_tab_id,
+            selected_root_id: restored.selected_root_id,
+            selected_resource: restored.selected_resource,
+        })
+    }
+
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
@@ -210,13 +222,14 @@ pub(crate) fn switch_project_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &ProjectSwitchRequest,
 ) -> AppResult<()> {
-    let active = active_project_in(transaction)?;
-    if active.as_deref() != Some(request.current_layout.project_id.as_str()) {
-        return Err(AppError::InvalidRequest(
-            "project changed before the requested transition".into(),
-        ));
+    if let Some(layout) = &request.current_layout {
+        if active_project_in(transaction)?.as_deref() != Some(layout.project_id.as_str()) {
+            return Err(AppError::InvalidRequest(
+                "project changed before the requested transition".into(),
+            ));
+        }
+        persist_layout_in(transaction, layout)?;
     }
-    persist_layout_in(transaction, &request.current_layout)?;
     let target_exists: bool = transaction
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",

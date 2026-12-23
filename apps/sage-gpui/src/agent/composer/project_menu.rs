@@ -54,12 +54,7 @@ pub(super) fn render_project_popover(
     } = *props;
     let hover = palette.row_hover;
     let needle = filter_query.trim().to_lowercase();
-    let (new_st, new_c, none_st, none_c) = (
-        state.clone(),
-        composer.clone(),
-        state.clone(),
-        composer.clone(),
-    );
+    let (new_st, new_c, none_c) = (state.clone(), composer.clone(), composer.clone());
 
     let mut list = v_flex()
         .id(SharedString::from(format!("proj-pick-list-{slot_tag}")))
@@ -74,7 +69,7 @@ pub(super) fn render_project_popover(
         }
         matched += 1;
         let on = !is_projectless && active_project_id == Some(proj.id.as_str());
-        let (pid, st, comp) = (proj.id.clone(), state.clone(), composer.clone());
+        let (pid, comp) = (proj.id.clone(), composer.clone());
         let path_hint = proj.parent_path.clone();
         list = list.child(
             h_flex()
@@ -89,8 +84,10 @@ pub(super) fn render_project_popover(
                 .when(on, |d| d.bg(palette.row_selected))
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, win, cx| {
-                    st.update(cx, |s, cx| s.attach_active_chat_to_project(&pid, cx));
-                    comp.update(cx, |c, cx| c.close_popover(win, cx));
+                    comp.update(cx, |c, cx| {
+                        c.choose_project(Some(&pid), cx);
+                        c.close_popover(win, cx);
+                    });
                 })
                 .child(
                     Icon::new(IconName::Folder)
@@ -192,13 +189,7 @@ pub(super) fn render_project_popover(
                 ),
         )
         .child(list)
-        .child(
-            div()
-                .h(px(1.0))
-                .bg(palette.hairline)
-                .my(px(3.0))
-                .mx(px(4.0)),
-        )
+        .child(crate::ui::menu_separator(palette))
         .child(
             crate::popover::popover_menu_row_shell(
                 SharedString::from(format!("proj-new-{slot_tag}")),
@@ -226,8 +217,10 @@ pub(super) fn render_project_popover(
                 palette,
             )
             .on_click(move |_, win, cx| {
-                none_st.update(cx, |s, cx| s.detach_to_projectless_chat(cx));
-                none_c.update(cx, |c, cx| c.close_popover(win, cx));
+                none_c.update(cx, |c, cx| {
+                    c.choose_project(None, cx);
+                    c.close_popover(win, cx);
+                });
             })
             .child(
                 Icon::new(IconName::Close)

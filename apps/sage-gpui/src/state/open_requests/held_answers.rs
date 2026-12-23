@@ -1,0 +1,154 @@
+use std::time::Duration;
+
+use gpui::{Context, Task};
+use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::OpenRequest;
+
+use super::PermissionTarget;
+use crate::state::WorkbenchState;
+
+pub const ANSWER_HOLD: Duration = Duration::from_secs(4);
+
+pub struct HeldAnswer {
+    pub request: OpenRequest,
+    pub decision: PermissionDecision,
+    pub follow_up: Option<String>,
+    _send: Task<()>,
+}
+
+impl HeldAnswer {
+    pub fn request_id(&self) -> &str {
+        self.request.request_id.as_str()
+    }
+
+    pub fn typed_text(&self) -> Option<&str> {
+        self.follow_up.as_deref().or_else(|| match &self.decision {
+            PermissionDecision::Answer(answers) => answers
+                .as_slice()
+                .iter()
+                .find_map(|a| Some(a.text.as_ref()?.as_str())),
+            decision => decision.deny_reason(),
+        })
+    }
+}
+
+impl WorkbenchState {
+    pub fn hold_answer(
+        &mut self,
+        request: &OpenRequest,
+        decision: PermissionDecision,
+        follow_up: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = request.request_id.as_str();
+        if self.open_requests.is_answering(id)
+            || !self
+                .open_requests
+                .list()
+                .iter()
+                .any(|open| open.request_id == request.request_id)
+        {
+            return false;
+        }
+        let held_id = id.to_owned();
+        let send = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ANSWER_HOLD).await;
+            let _ = this.update(cx, |state, cx| state.send_held_answer(&held_id, cx));
+        });
+        self.open_requests.held.push(HeldAnswer {
+            request: request.clone(),
+            decision,
+            follow_up,
+            _send: send,
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn undo_answer(&mut self, request_id: &str, cx: &mut Context<Self>) -> Option<HeldAnswer> {
+        let held = self.open_requests.take_held(request_id)?;
+        cx.notify();
+        Some(held)
+    }
+
+    pub fn send_held_answers_of(&mut self, chat_ids: &[String], cx: &mut Context<Self>) {
+        let held: Vec<_> = self
+            .open_requests
+            .held()
+            .iter()
+            .filter(|held| {
+                chat_ids
+                    .iter()
+                    .any(|id| id == held.request.item.chat_id.as_str())
+            })
+            .map(|held| held.request_id().to_owned())
+            .collect();
+        for request_id in held {
+            self.send_held_answer(&request_id, cx);
+        }
+    }
+
+    fn send_held_answer(&mut self, request_id: &str, cx: &mut Context<Self>) {
+        let Some(held) = self.open_requests.take_held(request_id) else {
+            return;
+        };
+        let Some(target) = PermissionTarget::from_item(&held.request.item) else {
+            return;
+        };
+        let text = held.typed_text().map(str::to_owned);
+        let chat_id = target.chat_id.as_str().to_owned();
+        let Some(answer) = self.answer_request(&target, held.decision, held.follow_up, cx) else {
+            return;
+        };
+        let Some(text) = text else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(true) {
+                let _ = this.update(cx, |state, cx| state.keep_unsent_text(chat_id, text, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn drop_withdrawn_answers(&mut self, cx: &mut Context<Self>) {
+        let list = self.open_requests.list.clone();
+        let is_gone = |held: &mut HeldAnswer| {
+            !list
+                .iter()
+                .any(|open| open.request_id == held.request.request_id)
+        };
+        let withdrawn: Vec<_> = self.open_requests.held.extract_if(.., is_gone).collect();
+        for held in withdrawn {
+            self.push_toast("That request closed before your answer was sent.", false);
+            if let Some(text) = held.typed_text() {
+                self.keep_unsent_text(
+                    held.request.item.chat_id.as_str().to_owned(),
+                    text.to_owned(),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub fn send_held_answers_before_quit(&mut self) {
+        for held in std::mem::take(&mut self.open_requests.held) {
+            let Some(target) = PermissionTarget::from_item(&held.request.item) else {
+                continue;
+            };
+            let typed = held.typed_text().map(str::to_owned);
+            let answer = target.intent(held.decision);
+            let unsent = match self.runtime.resolve_permission(answer) {
+                Ok(_) => held.follow_up,
+                Err(error) => {
+                    tracing::warn!(%error, "an answer could not be sent before closing");
+                    typed
+                }
+            };
+            if let Some(text) = unsent {
+                self.merge_restored_draft(target.chat_id.as_str().to_owned(), text);
+            }
+        }
+        self.save_unsent_work_now();
+    }
+}

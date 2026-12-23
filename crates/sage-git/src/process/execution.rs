@@ -15,8 +15,9 @@ use super::{
 
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
-fn cleanup_policy(policy: GitProcessPolicy) -> containment::CleanupPolicy {
+fn cleanup_policy(root: &Path, policy: GitProcessPolicy) -> containment::CleanupPolicy<'_> {
     containment::CleanupPolicy {
+        root,
         reap_timeout: policy.reap_timeout,
         visible_effect: policy.visible_effect,
         #[cfg(any(test, feature = "test-support"))]
@@ -121,7 +122,7 @@ pub(super) async fn run_admitted(
                 message: message.into(),
                 reaped: false,
             },
-            cleanup_policy(policy),
+            cleanup_policy(root, policy),
             registry,
             root_authority,
         )
@@ -137,12 +138,13 @@ pub(super) async fn run_admitted(
                 message: "injected Git failure after spawn and reader setup".into(),
                 reaped: false,
             },
-            cleanup_policy(policy),
+            cleanup_policy(root, policy),
             registry,
             root_authority,
         )
         .await;
     }
+    let mut timed_out = false;
     let completed = tokio::select! {
         result = timeout(policy.command_timeout, async {
             let mut stdin_error = None;
@@ -196,9 +198,12 @@ pub(super) async fn run_admitted(
                 stdout_truncated: stdout.truncated,
                 credential_discovery_failure: discovery_failure,
             })
-        }) => result.unwrap_or_else(|_| Err(PostSpawnFailure {
-            message: "the post-spawn Git deadline expired".into(), reaped: false,
-        })),
+        }) => result.unwrap_or_else(|_| {
+            timed_out = true;
+            Err(PostSpawnFailure {
+                message: "the post-spawn Git deadline expired".into(), reaped: false,
+            })
+        }),
         () = cancellation::cancelled() => Err(PostSpawnFailure {
             message: "Git watch window cancelled".into(), reaped: false,
         }),
@@ -207,16 +212,30 @@ pub(super) async fn run_admitted(
     match completed {
         Ok(output) => Ok(output),
         Err(failure) => {
+            let seconds = policy.command_timeout.as_secs();
             containment::cleanup_failure(
                 GitChild { root: child, tree },
                 readers,
                 reaper_lease,
                 failure,
-                cleanup_policy(policy),
+                cleanup_policy(root, policy),
                 registry,
                 root_authority,
             )
             .await
+            .map_err(|error| match error {
+                AppError::Git(detail) if timed_out => AppError::GitTimedOut {
+                    seconds,
+                    may_be_done: false,
+                    detail,
+                },
+                AppError::GitEffectUnknown(detail) if timed_out => AppError::GitTimedOut {
+                    seconds,
+                    may_be_done: true,
+                    detail,
+                },
+                error => error,
+            })
         }
     }
 }

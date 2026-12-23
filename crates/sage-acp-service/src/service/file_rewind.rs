@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use super::*;
 use sage_acp_core::{ConfiguredResourceRoot, ContentState, NativeResourceMapper, NativeRpcReply};
@@ -8,7 +11,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
-use sage_acp_store::LastWrites;
+use sage_acp_store::{AgentWrites, BetweenTurns, FileKey};
 
 mod view;
 
@@ -17,6 +20,7 @@ const NAME_BYTES: usize = 255;
 const CHECK_HASH_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const RESTORED_NOT_CUT: &str =
     "Files were restored, but the conversation was not rewound.";
+const RESTORED_UNCHECKED: &str = "Files were restored, but Sage could not check the result.";
 pub(crate) const RESTORED_RECOVERING: &str =
     "Files were restored; this chat is recovering and the rewind did not finish.";
 
@@ -139,6 +143,10 @@ pub(crate) fn restore_then_cut<S>(
         });
         match restore {
             Ok(NativeRpcReply::FileRewindPlan(files)) => restored_summary(planned, &files),
+            Ok(NativeRpcReply::Controlled(_)) => match plan(target, control) {
+                Ok(left) => rechecked_summary(planned, &left),
+                Err(_) => SafeText::new("controlSummary", RESTORED_UNCHECKED).ok(),
+            },
             Ok(_) => {
                 return Err(FileRewindFailure::Staged {
                     staged,
@@ -172,6 +180,15 @@ pub(crate) fn restore_then_cut<S>(
     }
 }
 
+fn rechecked_summary(planned: &[PathBuf], left: &[PathBuf]) -> Option<SafeText<512>> {
+    let count = planned.iter().filter(|file| !left.contains(file)).count();
+    if count == planned.len() {
+        return restored_summary(planned, planned);
+    }
+    let text = format!("Restored {count} of {} files", planned.len());
+    SafeText::new("controlSummary", text).ok()
+}
+
 fn restored_summary(planned: &[PathBuf], restored: &[PathBuf]) -> Option<SafeText<512>> {
     let unlisted = restored
         .iter()
@@ -193,7 +210,7 @@ pub(crate) fn refusal(text: &str) -> SessionControlError {
 
 pub(crate) struct Probed {
     shown: String,
-    key: Option<(String, String)>,
+    key: Option<FileKey>,
     state: ContentState,
 }
 
@@ -230,19 +247,29 @@ pub(crate) fn probe(mapper: &NativeResourceMapper, files: &[PathBuf]) -> Vec<Pro
         .collect()
 }
 
-pub(crate) fn compare(probed: Vec<Probed>, writes: &LastWrites) -> FileRewindPreview {
+pub(crate) fn compare(
+    probed: Vec<Probed>,
+    writes: &HashMap<FileKey, AgentWrites>,
+) -> FileRewindPreview {
     let mut preview = FileRewindPreview::default();
     for file in probed {
-        let recorded = file
+        let writes = file
             .key
             .as_ref()
-            .and_then(|key| writes.get(key).copied().flatten());
-        let standing = match (recorded, file.state) {
-            (Some(recorded), ContentState::Present(current)) if recorded == current => {
-                Standing::Unchanged
+            .and_then(|key| writes.get(key))
+            .filter(|writes| !writes.expected.is_empty());
+        let standing = match (writes, file.state) {
+            (None, _) | (_, ContentState::Unreadable) => Standing::Unverified,
+            (Some(writes), ContentState::Present(current))
+                if writes.expected.contains(&current) =>
+            {
+                match writes.between_turns {
+                    BetweenTurns::Untouched => Standing::Unchanged,
+                    BetweenTurns::Changed => Standing::Changed,
+                    BetweenTurns::Unknown => Standing::Unverified,
+                }
             }
             (Some(_), ContentState::Present(_) | ContentState::Missing) => Standing::Changed,
-            _ => Standing::Unverified,
         };
         preview.add(file.shown, standing);
     }
@@ -283,14 +310,20 @@ impl AcpService {
     pub(crate) async fn check_files(
         &self,
         owner: &RuntimeOwner,
+        undone: &SageTurnId,
         files: Vec<PathBuf>,
     ) -> Result<FileRewindPreview, SessionControlError> {
         let mapper = self.project_mapper(owner.project_id.as_str())?;
         let probed = sage_core::rt::spawn_blocking(move || probe(&mapper, &files))
             .await
             .map_err(|_| SessionControlError::Unavailable)?;
-        let writes = sage_acp_store::last_writes(&self.database, owner.session_id.as_str())
-            .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+        let writes = sage_acp_store::agent_writes(
+            &self.database,
+            owner.session_id.as_str(),
+            undone.as_str(),
+            &probed.iter().filter_map(|file| file.key.clone()).collect(),
+        )
+        .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         Ok(compare(probed, &writes))
     }
 
@@ -312,7 +345,9 @@ impl AcpService {
         SessionControlError,
     > {
         let planned = plan(target, control)?;
-        let preview = self.check_files(owner, planned.clone()).await?;
+        let preview = self
+            .check_files(owner, &target.turn_id, planned.clone())
+            .await?;
         match restore_then_cut(target, &planned, preview, control, stage) {
             Ok(done) => Ok(done),
             Err(FileRewindFailure::Before(error)) => Err(error),
@@ -342,7 +377,7 @@ impl AcpService {
         let files = plan(&target, &mut |control| {
             self.session_control_reply(owner.clone(), control)
         })?;
-        self.check_files(owner, files).await.map(Some)
+        self.check_files(owner, before, files).await.map(Some)
     }
 
     pub(super) fn session_rewind(

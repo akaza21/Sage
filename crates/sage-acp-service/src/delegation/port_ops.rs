@@ -92,6 +92,12 @@ pub(super) fn spawn_subthread_impl(
                 format!("Harness '{target_harness_id}' is not admitted."),
             )
         })?;
+    if !sage_acp_core::child_can_use(&target_harness_id, clamped_access) {
+        return Err(DelegationError::invalid_arguments(format!(
+            "A Codex child agent can't use accessMode '{}'. Use 'readOnly', 'ask' or 'workspaceWrite'.",
+            super::access_mode_wire(clamped_access)
+        )));
+    }
     let target_model_id = args
         .model_id
         .clone()

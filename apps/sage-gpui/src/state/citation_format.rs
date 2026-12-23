@@ -115,16 +115,21 @@ pub fn compose_prompt(
             .filter(|a| a.image_bytes.is_none())
             .map(|a| format!("[Attachment: {} ({})]\n{}", a.label, a.kind, a.content)),
     );
-    parts.extend(chips.iter().filter_map(|c| {
+    let context = |c: &ComposerContextChip| {
         if let Some(meta) = &c.citation {
             let formatted = format_citation_payload(meta);
             (!formatted.is_empty()).then_some(formatted)
+        } else if c.payload.trim().is_empty() {
+            None
         } else {
             Some(format!("[Context: {}]\n{}", c.label, c.payload))
         }
-    }));
+    };
+    let (carried, others): (Vec<_>, Vec<_>) = chips.iter().partition(|c| c.is_carried());
+    parts.extend(others.into_iter().filter_map(context));
     if !slash_first && !body.is_empty() {
         parts.push(body.to_owned());
     }
+    parts.extend(carried.into_iter().filter_map(context));
     parts.join("\n\n")
 }

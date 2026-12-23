@@ -7,7 +7,7 @@ use gpui::{AnyElement, Entity, Image, IntoElement, ParentElement, Styled, div, p
 use gpui_component::v_flex;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
-use sage_domain::harness::HarnessBrand;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_ui_model::SubagentUiState;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
@@ -42,6 +42,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_display_name: Option<&'a str>,
+    pub author: Option<&'a HarnessDefinition>,
     pub chat_running: bool,
     pub is_latest_turn: bool,
     pub read_only: bool,
@@ -184,6 +185,7 @@ pub(super) fn render_working_item(
                 &TurnErrorBannerProps {
                     slot_tag,
                     turn_id: item.id.as_str(),
+                    session_id: "",
                     formatted: &formatted,
                     details_expanded,
                     retry_prompt: None,
@@ -247,17 +249,19 @@ pub(super) fn render_working_item(
                     parent_chat_id: (!ctx.read_only).then_some(ctx.chat_id).flatten(),
                     item_id: item.id.as_str(),
                     child_thread_id: child_id,
-                    role_label: role,
+                    role_label: role.into(),
                     summary: summary.as_str(),
                     identity,
                     ui_state,
                     state_reason: None,
                     stalled: false,
-                    duration_tag: dur.as_deref(),
+                    duration_tag: dur,
                     is_followup: false,
                     workspace_mode: None,
                     access_mode: None,
+                    has_stop_column: false,
                 },
+                &pane_ref.subagent_ctx,
                 &pane_ref.state,
                 palette,
             )

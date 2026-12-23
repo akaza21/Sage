@@ -1,12 +1,14 @@
 //! Coalesced background refresh tasks for sidebar snapshots and streaming chat projections.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
 
-use super::{RAIL_REFRESH_MIN_INTERVAL, WorkbenchState};
+use super::WorkbenchState;
+
+const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
 const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;
@@ -20,6 +22,42 @@ struct OlderArtifactScan {
     stop_cursor: Option<PageCursor>,
     max_pages: usize,
     prepend_gap: bool,
+}
+
+#[derive(Default)]
+pub(super) struct AsyncRefreshState {
+    pub(super) marked_done: super::marked_done::MarkedDone,
+    pub last_rail_refresh: Option<std::time::Instant>,
+    pub rail_refresh_task: Option<gpui::Task<()>>,
+    pub rail_refresh_gen: u64,
+    pub rail_refresh_in_flight: bool,
+    /// The active project and generation of the Git snapshot held in `repositories`.
+    pub repo_project: Option<String>,
+    pub repo_generation: u64,
+    pub threads: super::threads::Threads,
+    pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub chat_page_load_gen: std::collections::HashMap<String, u64>,
+    pub pending_visible_chat_loads: Vec<(String, String)>,
+    pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
+    pub chat_page_reload_task: Option<gpui::Task<()>>,
+    pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
+    pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
+    pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
+    pub browser_tab_persist_task: Option<gpui::Task<()>>,
+    pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
+    pub pending_browser_unloads: Vec<u64>,
+    pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
+    pub pruned_removed_project_tabs: bool,
+    pub unsent: super::unsent_work::UnsentWork,
+}
+
+impl AsyncRefreshState {
+    pub(super) fn snapshot_replaced(&mut self) {
+        self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
+        self.rail_refresh_in_flight = false;
+        self.last_rail_refresh = Some(Instant::now());
+        self.threads.all_changed();
+    }
 }
 
 impl WorkbenchState {
@@ -307,22 +345,5 @@ impl WorkbenchState {
             &self.flattened_repo_changes(),
             older,
         )
-    }
-
-    /// N-003/W57-P2-7: grows a truncated project rail, then reloads it on the
-    /// background executor through the same bootstrap path as rail refresh.
-    pub fn load_more_project_chats(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let cur_len = self
-            .projects
-            .iter()
-            .find(|p| p.id == project_id)
-            .map_or(0, |p| p.rail_chats.len());
-        let next_limit = cur_len
-            .saturating_add(25)
-            .min(sage_workbench_store::MAX_EXPANDED_RAIL_CHATS);
-        self.runtime.expand_project_rail(project_id, next_limit);
-        // Supersede any refresh that started before the wider limit existed.
-        self.async_refresh.rail_refresh_in_flight = false;
-        self.refresh_rail_snapshot_async(cx);
     }
 }

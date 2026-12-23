@@ -152,7 +152,7 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         .unwrap(),
         RequiredContainment::EnforcedTree,
     );
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .unwrap();

@@ -1,10 +1,10 @@
 //! Bootstrap synchronization, visible-chat reloading, and reactive `BackendEvent` handling.
 
 use std::collections::HashSet;
-use std::time::Instant;
 
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
+use sage_workbench_store::chat_tab_exists;
 
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::BackendEvent;
@@ -32,8 +32,7 @@ impl WorkbenchState {
         snap: BootstrapSnapshot,
         preferred_chat_id: Option<String>,
     ) {
-        self.async_refresh.rail_refresh_gen = self.async_refresh.rail_refresh_gen.wrapping_add(1);
-        self.async_refresh.rail_refresh_in_flight = false;
+        self.async_refresh.snapshot_replaced();
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
@@ -78,7 +77,6 @@ impl WorkbenchState {
         if !same_project {
             self.activate_repo_state();
         }
-        self.async_refresh.last_rail_refresh = Some(Instant::now());
         self.rail_revision = self.rail_revision.wrapping_add(1);
         self.projection_revision = self.projection_revision.wrapping_add(1);
 
@@ -86,13 +84,17 @@ impl WorkbenchState {
             if prev_project.as_deref() != Some(project.id.as_str()) {
                 self.active_chat_id = None;
             }
-            let rail_ids: HashSet<&str> = self
+            let rail = self
                 .projects
                 .iter()
                 .chain(self.unscoped_chats.iter())
                 .find(|p| p.id == project.id)
-                .map(|p| p.rail_chats.iter().map(|c| c.id.as_str()).collect())
-                .unwrap_or_default();
+                .map_or(&[][..], |p| &p.rail_chats);
+            let is_open = |chat_id: &str| {
+                rail.iter().any(|chat| chat.id == chat_id)
+                    || chat_tab_exists(self.runtime.database(), &project.id, chat_id)
+                        .unwrap_or(false)
+            };
             let transient_child = same_project
                 .then(|| {
                     self.return_thread
@@ -116,8 +118,7 @@ impl WorkbenchState {
             } else {
                 match loaded_split {
                     Some(pair)
-                        if rail_ids.contains(pair.primary_chat_id.as_str())
-                            && rail_ids.contains(pair.secondary_chat_id.as_str()) =>
+                        if is_open(&pair.primary_chat_id) && is_open(&pair.secondary_chat_id) =>
                     {
                         Some(pair)
                     }
@@ -128,7 +129,7 @@ impl WorkbenchState {
                     None => None,
                 }
             };
-            let explicit_pref = preferred_chat_id.filter(|p| rail_ids.contains(p.as_str()));
+            let explicit_pref = preferred_chat_id.filter(|p| is_open(p));
             if let Some(pref) = explicit_pref.clone() {
                 self.active_chat_id = Some(pref);
             }
@@ -141,21 +142,15 @@ impl WorkbenchState {
                     || self
                         .active_chat_id
                         .as_deref()
-                        .is_some_and(|cid| !rail_ids.contains(cid)))
+                        .is_some_and(|cid| !is_open(cid)))
             {
                 let persisted_active = snap
                     .active_tab_id
                     .as_deref()
-                    .filter(|cid| rail_ids.contains(*cid))
+                    .filter(|cid| is_open(cid))
                     .map(str::to_owned);
-                self.active_chat_id = persisted_active.or_else(|| {
-                    self.projects
-                        .iter()
-                        .chain(self.unscoped_chats.iter())
-                        .find(|p| p.id == project.id)
-                        .and_then(|p| p.rail_chats.first())
-                        .map(|c| c.id.clone())
-                });
+                self.active_chat_id =
+                    persisted_active.or_else(|| rail.first().map(|chat| chat.id.clone()));
             }
             // S-94 invariant: whenever a split pair is active, `active_chat_id` must belong
             // to that pair so panes, highlight, title bar, and sidebar logos always agree.
@@ -172,7 +167,7 @@ impl WorkbenchState {
                     }
                 }
             }
-            self.ensure_nav_history_seeded();
+            self.seed_nav_history();
         } else {
             self.active_chat_id = None;
             self.split_chats = None;
@@ -188,6 +183,7 @@ impl WorkbenchState {
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
+        self.refresh_new_thread_defaults();
         self.sync_pull_requests_from_service();
     }
 
@@ -196,6 +192,7 @@ impl WorkbenchState {
         if events.is_empty() {
             return;
         }
+        let redraw = !matches!(events[..], [BackendEvent::OpenRequestsChanged]);
         let mut seen_proj: HashSet<(String, String)> = HashSet::new();
         for event in events {
             if let BackendEvent::ProjectionChanged {
@@ -208,7 +205,9 @@ impl WorkbenchState {
             }
             self.apply_backend_event(event, cx);
         }
-        cx.notify();
+        if redraw {
+            cx.notify();
+        }
     }
 
     pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
@@ -223,6 +222,7 @@ impl WorkbenchState {
                 chat_id,
             } => {
                 self.projection_revision = self.projection_revision.wrapping_add(1);
+                self.async_refresh.threads.chat_changed(&chat_id);
                 let active_matches = self
                     .active_project
                     .as_ref()
@@ -231,9 +231,7 @@ impl WorkbenchState {
                     self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
                     self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
                 } else {
-                    self.pending_send_turns.remove(&chat_id);
-                    self.pending_sends.remove(&chat_id);
-                    self.drain_background_queued_chat(&project_id, &chat_id, cx);
+                    self.settle_background_send(&project_id, &chat_id, cx);
                 }
                 self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
                 self.schedule_rail_refresh(cx);
@@ -242,6 +240,7 @@ impl WorkbenchState {
                 project_id,
                 parent_chat_id,
             } => {
+                self.async_refresh.threads.chat_changed(&parent_chat_id);
                 self.refresh_delegated_subthreads_async(project_id, parent_chat_id, cx);
                 self.schedule_rail_refresh(cx);
             }
@@ -272,8 +271,10 @@ impl WorkbenchState {
                     }
                 }
             }
+            BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
+                self.refresh_new_thread_defaults();
                 if !self.apply_default_agent_to_active_untouched_draft() {
                     let preferred = self
                         .runtime
@@ -347,31 +348,17 @@ impl WorkbenchState {
                     }
                 }
             }
-            BackendEvent::VoiceDictationEvent {
-                target_chat_id,
-                text,
-                stable_text,
-                unstable_tail,
-                is_final,
-            } => {
-                self.record_voice_dictation_event(
-                    target_chat_id,
-                    text,
-                    stable_text,
-                    unstable_tail,
-                    is_final,
-                );
+            spoken @ BackendEvent::VoiceDictationEvent { .. } => {
+                self.record_voice_dictation_event(spoken);
             }
-            BackendEvent::VoiceDictationEnded { error } => {
-                self.finish_voice_dictation_session(error, cx);
+            BackendEvent::VoiceDictationEnded { session_id, error } => {
+                self.finish_voice_dictation_session(&session_id, error, cx);
             }
             BackendEvent::SteerAccepted { chat_id, queue_id } => {
                 self.remove_queued_prompt(&chat_id, queue_id, cx);
                 if let Some(next_id) = self
-                    .queued_prompts
-                    .get(&chat_id)
-                    .and_then(|list| list.first())
-                    .filter(|q| !q.steering && !q.text.trim_start().starts_with('/'))
+                    .next_queued(&chat_id)
+                    .filter(|q| !q.text.trim_start().starts_with('/'))
                     .map(|q| q.id)
                 {
                     self.try_steer_queued_entry(&chat_id, next_id);
@@ -399,6 +386,7 @@ impl WorkbenchState {
             BackendEvent::Resync => {
                 self.runtime.acp().acknowledge_projection_bootstrap();
                 self.reload_bootstrap();
+                self.refresh_open_requests(cx);
                 let visible = self.visible_chat_ids();
                 for cid in visible {
                     self.drain_queued_prompt_if_idle(&cid, cx);

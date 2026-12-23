@@ -1,4 +1,5 @@
 use std::{
+    path::Path,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -19,11 +20,11 @@ use sage_process::process_tree::wait_until_empty;
 use super::test_support::{ForegroundObservation, ReaperTestControl, ReaperWaitMode};
 use super::{GitChild, GitOutput, GitRootAuthority, PostSpawnFailure, ProcessTree, ReaderTasks};
 
+mod left_lock;
 mod reaper;
 
+use left_lock::LeftLock;
 use reaper::handoff_reaper;
-#[cfg(any(test, feature = "test-support"))]
-pub(super) use reaper::reap_quarantine;
 
 const GIT_REAPER_CAPACITY: usize = 8;
 /// Background Git reads (status/polling) can hold at most 6 of the 8 slots so
@@ -51,17 +52,44 @@ pub(super) struct ReaperLease {
 }
 
 struct QuarantinedGitProcess {
-    _child: Child,
-    _tree: ProcessTree,
-    _readers: ReaderTasks,
+    child: Child,
+    tree: ProcessTree,
+    readers: ReaderTasks,
     _reaper_lease: ReaperLease,
-    _exit_charge: ExitCharge,
+    exit_charge: ExitCharge,
     _root_authority: Option<GitRootAuthority>,
+}
+
+impl QuarantinedGitProcess {
+    fn has_settled(&mut self) -> bool {
+        let exited = self.child.id().is_none() || matches!(self.child.try_wait(), Ok(Some(_)));
+        if exited {
+            self.tree.mark_root_reaped();
+        }
+        exited && self.tree.is_empty() && self.readers.have_finished()
+    }
+
+    fn terminate(&mut self) {
+        if self.child.id().is_none() {
+            self.tree.mark_root_reaped();
+        }
+        let _ = self.tree.terminate();
+        let _ = self.child.start_kill();
+    }
+
+    /// Closes the job and the root handles before reporting the exit, so a
+    /// confirmed exit means nothing here is still held.
+    fn confirm_exit(self) {
+        self.tree.close();
+        drop(self._root_authority);
+        self.exit_charge.confirm();
+    }
 }
 
 struct ExitCharge {
     registry: Arc<ContainmentRegistry>,
     uncertain_termination: bool,
+    left_lock: LeftLock,
 }
 
 struct ActiveReaper {
@@ -81,7 +109,7 @@ impl ContainmentRegistry {
         })
     }
 
-    fn charge(self: &Arc<Self>, termination_proven: bool) -> ExitCharge {
+    fn charge(self: &Arc<Self>, termination_proven: bool, left_lock: LeftLock) -> ExitCharge {
         self.unconfirmed_exits.fetch_add(1, Ordering::SeqCst);
         if !termination_proven {
             self.uncertain_terminations.fetch_add(1, Ordering::SeqCst);
@@ -89,6 +117,17 @@ impl ContainmentRegistry {
         ExitCharge {
             registry: Arc::clone(self),
             uncertain_termination: !termination_proven,
+            left_lock,
+        }
+    }
+
+    fn release_settled_owners(&self) {
+        let mut owners = self
+            .quarantined
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for owner in owners.extract_if(.., QuarantinedGitProcess::has_settled) {
+            owner.confirm_exit();
         }
     }
 
@@ -121,6 +160,7 @@ impl ContainmentRegistry {
 
 impl ExitCharge {
     fn confirm(self) {
+        self.left_lock.remove();
         decrement(&self.registry.unconfirmed_exits);
         if self.uncertain_termination {
             decrement(&self.registry.uncertain_terminations);
@@ -143,7 +183,8 @@ impl Drop for ActiveReaper {
     }
 }
 
-pub(super) struct CleanupPolicy {
+pub(super) struct CleanupPolicy<'a> {
+    pub(super) root: &'a Path,
     pub(super) reap_timeout: Option<Duration>,
     pub(super) visible_effect: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -155,7 +196,7 @@ pub(super) async fn cleanup_failure(
     mut readers: ReaderTasks,
     reaper_lease: ReaperLease,
     failure: PostSpawnFailure,
-    policy: CleanupPolicy,
+    policy: CleanupPolicy<'_>,
     registry: Arc<ContainmentRegistry>,
     root_authority: Option<GitRootAuthority>,
 ) -> AppResult<GitOutput> {
@@ -168,6 +209,7 @@ pub(super) async fn cleanup_failure(
     if root_already_reaped {
         tree.mark_root_reaped();
     }
+    let left_lock = LeftLock::before_stopping(&tree, policy.root).await;
     let tree_terminated = tree.terminate();
     let actual_kill_succeeded =
         tree_terminated || (!root_already_reaped && child.start_kill().is_ok());
@@ -222,6 +264,7 @@ pub(super) async fn cleanup_failure(
             )
             .await;
     if settled {
+        left_lock.remove();
         return Err(settled_failure(
             policy.visible_effect,
             format!(
@@ -240,7 +283,7 @@ pub(super) async fn cleanup_failure(
     } else {
         GitContainmentState::PotentiallyRunning
     };
-    let exit_charge = registry.charge(termination_proven);
+    let exit_charge = registry.charge(termination_proven, left_lock);
     handoff_reaper(
         GitChild { root: child, tree },
         readers,
@@ -292,32 +335,41 @@ pub(super) async fn reserve_reaper_owner_with_priority(
     admission_timeout: Duration,
     high_priority: bool,
 ) -> AppResult<ReaperLease> {
-    let started = Instant::now();
+    let deadline = Instant::now() + admission_timeout;
     let background = if high_priority {
         None
     } else {
-        Some(
-            timeout(
-                admission_timeout,
-                Arc::clone(&registry.background_capacity).acquire_owned(),
-            )
-            .await
-            .map_err(|_| AppError::ResourceLimit("the bounded Git reaper is at capacity".into()))?
-            .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))?,
-        )
+        Some(acquire_slot(&registry, &registry.background_capacity, deadline).await?)
     };
-    let remaining = admission_timeout.saturating_sub(started.elapsed());
-    let reaper = timeout(
-        remaining,
-        Arc::clone(&registry.reaper_capacity).acquire_owned(),
-    )
-    .await
-    .map_err(|_| AppError::ResourceLimit("the bounded Git reaper is at capacity".into()))?
-    .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))?;
+    let reaper = acquire_slot(&registry, &registry.reaper_capacity, deadline).await?;
     Ok(ReaperLease {
         _reaper: reaper,
         _background: background,
     })
+}
+
+async fn acquire_slot(
+    registry: &ContainmentRegistry,
+    slots: &Arc<Semaphore>,
+    deadline: Instant,
+) -> AppResult<OwnedSemaphorePermit> {
+    let mut slot = std::pin::pin!(Arc::clone(slots).acquire_owned());
+    loop {
+        registry.release_settled_owners();
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match timeout(remaining.min(REAPER_WAIT_TIMEOUT), slot.as_mut()).await {
+            Ok(slot) => {
+                return slot
+                    .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()));
+            }
+            Err(_) if Instant::now() >= deadline => {
+                return Err(AppError::ResourceLimit(
+                    "the bounded Git reaper is at capacity".into(),
+                ));
+            }
+            Err(_) => {}
+        }
+    }
 }
 
 pub(super) fn git_containment() -> Arc<ContainmentRegistry> {
@@ -343,12 +395,8 @@ fn abandon(registry: &ContainmentRegistry) {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     for mut owner in owners.drain(..) {
-        if owner._child.id().is_none() {
-            owner._tree.mark_root_reaped();
-        }
-        let _ = owner._tree.terminate();
-        let _ = owner._child.start_kill();
-        let _ = owner._child.try_wait();
+        owner.terminate();
+        let _ = owner.child.try_wait();
         // Dropping the tree closes its owned kill-on-close Job on Windows;
         // dropping readers aborts only this process's bounded pipe tasks.
     }
@@ -359,7 +407,11 @@ pub(super) async fn await_mutation_admission(
     admission_timeout: Duration,
 ) -> AppResult<()> {
     timeout(admission_timeout, async {
-        while registry.unconfirmed_exits.load(Ordering::SeqCst) != 0 {
+        loop {
+            registry.release_settled_owners();
+            if registry.unconfirmed_exits.load(Ordering::SeqCst) == 0 {
+                return;
+            }
             sleep(Duration::from_millis(10)).await;
         }
     })
@@ -424,6 +476,37 @@ mod tests {
                     .await
                     .is_err()
             );
+        });
+    }
+
+    #[test]
+    fn an_exit_seen_late_no_longer_blocks_changes_to_the_repository() {
+        let harness = crate::process::GitProcessTestHarness::new();
+        let root = sage_test_support::test_paths::temp_dir();
+        let git = |policy| crate::process::run(&root, &["--version"], 1024, policy);
+        let in_time = Duration::from_secs(2);
+        sage_test_support::test_wait::guarded("a reaper that gave up", async {
+            let (policy, reaper) = harness.exhausting_reaper_policy(crate::budget::READ);
+            assert!(git(policy).await.is_err());
+            reaper
+                .wait_for_quarantine(sage_test_support::test_wait::HANG_GUARD)
+                .await
+                .unwrap();
+            git(harness.mutation_policy(crate::budget::READ, in_time))
+                .await
+                .unwrap();
+        });
+
+        let closing = tokio::runtime::Runtime::new().unwrap();
+        let (policy, reaper) = crate::process::GitProcessPolicy::terminated_unreaped_withheld_wait(
+            crate::budget::READ,
+        );
+        assert!(closing.block_on(git(policy)).is_err());
+        drop(closing);
+        sage_test_support::test_wait::guarded("a reaper that was dropped", async {
+            git(reaper.mutation_policy(crate::budget::READ, in_time))
+                .await
+                .unwrap();
         });
     }
 
@@ -573,6 +656,7 @@ mod tests {
                     reaped: false,
                 },
                 CleanupPolicy {
+                    root: Path::new("."),
                     reap_timeout: Some(Duration::from_millis(50)),
                     visible_effect: false,
                     reaper_control: None,

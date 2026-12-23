@@ -4,16 +4,15 @@ mod persist;
 
 use gpui::Context;
 use sage_domain::chat::{
-    AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
-    WorkbenchLayout, WorkbenchWindowMode,
+    AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT,
+    MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
 };
 
 use super::WorkbenchState;
 
-pub const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
-const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
+pub const AGENT_RIGHT_PANE_MIN_PX: f32 = AGENT_PANE_BOUNDS.0 as f32;
+const AGENT_RIGHT_PANE_MAX_PX: f32 = AGENT_PANE_BOUNDS.2 as f32;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
-pub const ICON_RAIL_PX: f32 = 48.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 pub const AGENT_SPLIT_CHAT_MIN_PX: f32 = 420.0;
@@ -21,6 +20,7 @@ pub const AGENT_SPLIT_CENTER_MIN_PX: f32 = AGENT_SPLIT_CHAT_MIN_PX * 2.0;
 const RIGHT_INLINE_MIN_PX: f32 = 360.0;
 const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
 const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
+const RIGHT_DRAWER_GAP_PX: f32 = 68.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AgentRightPaneMode {
@@ -103,7 +103,7 @@ pub fn resolve_agent_layout(
             };
         }
     }
-    let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
+    let max_sheet = (viewport_w - RIGHT_DRAWER_GAP_PX).max(280.0);
     let width = preferred_right_w
         .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
         .min(max_sheet);
@@ -140,6 +140,7 @@ pub(super) struct InitialLayout {
     pub editor_tool_rail_width: f32,
     pub right_pane_open: bool,
     pub right_pane_expanded: bool,
+    pub agent_right_pane_width: Option<f32>,
 }
 
 impl Drop for WorkbenchState {
@@ -152,26 +153,28 @@ impl WorkbenchState {
     pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
         persist::flush_for(&runtime.browser_profile_dir());
         if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
-            let (rail, sidebar, maximized) = layout.normalized_widths();
+            let (rail, sidebar, pane, maximized) = layout.normalized_widths();
             InitialLayout {
                 window_mode: layout.window_mode,
                 agent_sidebar_width: f32::from(sidebar.unwrap_or(AGENT_SIDEBAR_BOUNDS.1)),
                 editor_tool_rail_width: f32::from(rail),
                 right_pane_open: layout.agent_pane_open,
                 right_pane_expanded: maximized,
+                agent_right_pane_width: pane.map(f32::from),
             }
         } else {
             InitialLayout {
-                window_mode: WorkbenchWindowMode::Agent,
+                window_mode: WorkbenchWindowMode::Surface,
                 agent_sidebar_width: f32::from(AGENT_SIDEBAR_BOUNDS.1),
                 editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
                 right_pane_open: false,
                 right_pane_expanded: false,
+                agent_right_pane_width: None,
             }
         }
     }
 
-    /// Direct mode switch (TitleBar toggle, Ctrl+1/2, Ctrl+Shift+E): clears any `editor_origin`
+    /// Direct level switch (TitleBar toggle, Ctrl+1/2/3, Ctrl+Shift+E): clears any `editor_origin`
     /// so entering Editor directly never displays a stale Back-to-chat control (`F1`).
     pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
         self.editor_origin = None;
@@ -188,11 +191,7 @@ impl WorkbenchState {
         }
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
-        if mode != WorkbenchWindowMode::Agent
-            && self.overlay == Some(super::ActiveOverlay::SettingsModal)
-        {
-            self.overlay = None;
-        }
+        self.sync_chats_with_level();
         self.record_current_nav_entry();
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
@@ -221,13 +220,7 @@ impl WorkbenchState {
     }
 
     pub fn set_agent_right_pane_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let clamped = if width.is_finite() {
-            width
-                .round()
-                .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_MAX_PX)
-        } else {
-            AGENT_RIGHT_PANE_MIN_PX
-        };
+        let clamped = clamp_bounds(width, AGENT_PANE_BOUNDS);
         if self
             .agent_right_pane_width
             .is_none_or(|prev| (prev - clamped).abs() >= 0.5)
@@ -239,7 +232,7 @@ impl WorkbenchState {
 
     pub fn resolved_agent_right_pane_width(&self, viewport_w: f32) -> f32 {
         let base = self.agent_right_pane_width.unwrap_or_else(|| {
-            (viewport_w * 0.45)
+            (viewport_w * 0.32)
                 .round()
                 .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_DEFAULT_CAP_PX)
         });
@@ -257,11 +250,11 @@ impl WorkbenchState {
     ) -> (f32, AgentLayoutPlan) {
         let panel_w = sidebar_override.unwrap_or(self.agent_sidebar_width);
         let sidebar_w = if self.sidebar_collapsed {
-            ICON_RAIL_PX
+            0.0
         } else if viewport_w <= 960.0 {
-            ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
+            panel_w.min(SIDEBAR_NARROW_CAP_PX)
         } else {
-            ICON_RAIL_PX + panel_w
+            panel_w
         };
         let right_w =
             right_override.unwrap_or_else(|| self.resolved_agent_right_pane_width(viewport_w));
@@ -298,6 +291,7 @@ impl WorkbenchState {
         if opening && self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
         }
+        self.set_overview_popover_open(self.overview_dock.popover_open && !opening, cx);
         self.persist_layout();
         cx.notify();
     }
@@ -307,17 +301,14 @@ impl WorkbenchState {
             self.right_pane_tabs.push(lens);
         }
         self.right_pane_lens = lens;
+        self.set_overview_popover_open(false, cx);
         let active_browser_id = match lens {
             super::RightPaneLens::Browser(id) => Some(id),
             _ => None,
         };
         self.update_active_browser_tab_marker(active_browser_id, cx);
-        let expanded = self.right_pane_expanded;
-        if !self.right_pane_open {
-            self.set_right_pane(true, expanded, cx);
-        } else {
-            cx.notify();
-        }
+        self.set_right_pane(true, self.right_pane_expanded, cx);
+        cx.notify();
     }
 
     pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
@@ -361,17 +352,15 @@ impl WorkbenchState {
         self.open_right_pane_lens(super::RightPaneLens::Artifacts, cx);
     }
 
-    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode,
-    /// bottom dock in Editor mode.
+    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode
+    /// (entered from Surface, which has no terminal), bottom dock in Editor mode.
     pub fn open_terminal_surface(&mut self, cx: &mut Context<Self>) {
-        match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
-            }
-            WorkbenchWindowMode::Editor => {
-                self.terminal_open = true;
-                cx.notify();
-            }
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.terminal_open = true;
+            cx.notify();
+        } else {
+            self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+            self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
         }
     }
 
@@ -380,12 +369,14 @@ impl WorkbenchState {
     /// bottom dock in Editor mode (`T4`).
     pub fn toggle_terminal(&mut self, cx: &mut Context<Self>) {
         match self.window_mode {
-            WorkbenchWindowMode::Agent => {
-                if self.right_pane_open && self.right_pane_lens == super::RightPaneLens::Terminal {
-                    self.set_right_pane(false, false, cx);
-                } else {
-                    self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
-                }
+            WorkbenchWindowMode::Agent
+                if self.right_pane_open
+                    && self.right_pane_lens == super::RightPaneLens::Terminal =>
+            {
+                self.set_right_pane(false, false, cx);
+            }
+            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
+                self.open_terminal_surface(cx);
             }
             WorkbenchWindowMode::Editor => {
                 self.terminal_open = !self.terminal_open;
@@ -407,6 +398,7 @@ impl WorkbenchState {
             ))),
             agent_pane_open: self.right_pane_open,
             agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
+            agent_pane_width: self.agent_right_pane_width.map(f64::from),
         };
         persist::enqueue_layout(self.runtime.clone(), layout);
     }

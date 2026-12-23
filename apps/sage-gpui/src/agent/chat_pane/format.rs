@@ -23,6 +23,7 @@ pub const fn turn_work_bounds(
 ) -> (i64, i64) {
     let ended_at = match terminal_at {
         Some(t) => t,
+        None if created_at == 0 => 0,
         None => fallback_end_ms,
     };
     (created_at, ended_at)
@@ -30,7 +31,8 @@ pub const fn turn_work_bounds(
 
 /// Resolves `(started_ms, ended_ms)` for a turn using `terminal_at`, falling back for legacy
 /// terminal rows with `terminal_at == None` to the max item `terminal_at` (never `updated_at`,
-/// which can move after the turn completes). Running turns use `now_ms`.
+/// which can move after the turn completes). Running turns use `now_ms`,
+/// unless their start is unknown (`0`), which leaves no time to show.
 pub fn resolved_turn_work_bounds(turn: &TurnProjection, now_ms: i64) -> (i64, i64) {
     let ended_at = if let Some(t) = turn.terminal_at {
         t
@@ -41,6 +43,8 @@ pub fn resolved_turn_work_bounds(turn: &TurnProjection, now_ms: i64) -> (i64, i6
             .filter_map(|item| item.terminal_at)
             .max()
             .unwrap_or(turn.created_at)
+    } else if turn.created_at == 0 {
+        0
     } else {
         now_ms
     };
@@ -151,13 +155,12 @@ impl ToolFamily {
     }
 }
 
-pub use super::super::composer::attachment_names::{
-    AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES,
-};
+pub use super::super::composer::attachment_names::AttachmentNameCache;
 pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };
 pub use super::tool_detail::{extract_file_target_hint, format_file_tool_display};
+pub use super::tool_wording::file_tool_line;
 
 /// Returns `true` when a tool label denotes an MCP tool call (including legacy `Execute`
 /// projections whose title starts with `MCP Tool `, `mcp:`, or `mcp/`).
@@ -306,14 +309,25 @@ pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>
     groups
 }
 
-fn change_key(loc: &SafeResourceLocation) -> (bool, &str, &str) {
-    match loc {
-        SafeResourceLocation::Resource { resource } => (
-            true,
-            resource.root_id.as_str(),
-            resource.relative_path.as_str(),
-        ),
-        SafeResourceLocation::Unavailable { label, .. } => (false, "", label.as_str()),
+fn change_key(location: &SafeResourceLocation) -> (Option<&str>, &str) {
+    (
+        location.named().map(|file| file.root_id.as_str()),
+        changed_file_name(location),
+    )
+}
+
+pub fn changed_file_name(location: &SafeResourceLocation) -> &str {
+    match location {
+        SafeResourceLocation::Unavailable {
+            label,
+            display_resource: None,
+            ..
+        } => label.as_str(),
+        SafeResourceLocation::Resource { resource }
+        | SafeResourceLocation::Unavailable {
+            display_resource: Some(resource),
+            ..
+        } => resource.relative_path.as_str(),
     }
 }
 
@@ -334,6 +348,9 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
         let ItemContent::FileChangeDiff { changes, truncated } = &item.content else {
             continue;
         };
+        if !crate::state::is_edit_made(item) {
+            continue;
+        }
         any_truncated |= *truncated;
         for ch in changes.as_slice() {
             let key = change_key(&ch.resource);

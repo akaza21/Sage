@@ -532,26 +532,39 @@ fn plan_mode_allows_user_approved_execute_without_safety_violation() {
     let reply = written(&mut fix.runtime, allow);
     assert_eq!(reply["result"]["outcome"]["optionId"], "allow-1");
 
-    let done = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "tc-plan-exec-1",
-                        "title": "Get-ChildItem -Directory crates",
-                        "kind": "execute",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &Mapper,
+    let has_state = |batch: &sage_acp_core::AdapterBatch, state| {
+        batch.events().iter().any(
+            |e| matches!(e, AdapterEvent::Item { tool_state: Some(shown), .. } if shown == &state),
         )
-        .expect("approved execute completion");
+    };
+    let started = fix.runtime.answers_delivered(&Mapper).unwrap().unwrap();
+    assert!(has_state(&started, ToolState::InProgress));
+    let mut report = |status: &str| {
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": SESSION,
+                        "update": {
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallId": "tc-plan-exec-1",
+                            "title": "Get-ChildItem -Directory crates",
+                            "kind": "execute",
+                            "status": status
+                        }
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("approved execute report")
+    };
+    assert!(!has_state(
+        &report("pending"),
+        ToolState::WaitingForApproval
+    ));
+    let done = report("completed");
     assert!(
         !done
             .events()
@@ -671,4 +684,45 @@ fn resume_session_absorbs_interleaved_session_info_update_and_rejects_foreign_se
             .iter()
             .any(|e| matches!(e, AdapterEvent::SessionReady { .. }))
     );
+}
+
+#[test]
+fn the_agents_warning_about_always_allowing_shows_on_the_card() {
+    let mut fix = agy_runtime("always-warning", false, false);
+    open_agy_session(&mut fix);
+    begin_turn_in_mode(&mut fix, SessionAccessMode::Ask, "m-1");
+    let command = json!({"toolCallId":"tc-1","title":"Run shell","kind":"execute","rawInput":{"command":"make"}});
+    let warned = json!({"agy.security.warning":{"title":"Risky","message":"Untrusted files could run this again."}});
+    let mut ask = |id: u64, option_meta: Value| {
+        let mut request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {"sessionId": SESSION, "toolCall": command, "options": [
+                {"optionId": "once", "kind": "allow_once", "name": "Allow"},
+                {"optionId": "always", "kind": "allow_always", "name": "Allow always"},
+                {"optionId": "deny", "kind": "reject_once", "name": "Deny"}
+            ]}
+        });
+        request["params"]["options"][1]["_meta"] = option_meta;
+        if id == 1 {
+            ingest_tool_and_permission(&mut fix, 100, command.clone());
+        }
+        let batch = fix.runtime.ingest(&frame(request), &Mapper).unwrap();
+        batch.events().iter().find_map(|event| match event {
+            AdapterEvent::PermissionRequest {
+                payload:
+                    sage_acp_protocol::intent::NormalizedPayload::PermissionRequest { reason, .. },
+                ..
+            } => Some(reason.as_ref().map(|reason| reason.as_str().to_owned())),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        ask(1, warned),
+        Some(Some(
+            "If you allow similar actions: Untrusted files could run this again.".to_owned()
+        ))
+    );
+    assert_eq!(ask(2, json!({})), Some(None));
 }

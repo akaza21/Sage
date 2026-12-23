@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::FileDiff;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -12,6 +12,17 @@ use sage_git::diff::GitDiffScope;
 use sage_workspace::Workspace;
 
 use super::BackendRuntime;
+
+fn log_interrupted(error: &AppError) {
+    if matches!(
+        error,
+        AppError::GitTimedOut { .. }
+            | AppError::GitEffectUnknown(_)
+            | AppError::GitContainment { .. }
+    ) {
+        tracing::warn!(%error, "Git did not finish");
+    }
+}
 
 impl BackendRuntime {
     pub fn git_file_diff(&self, project_id: &str, resource: &ResourceRef) -> AppResult<FileDiff> {
@@ -25,9 +36,12 @@ impl BackendRuntime {
         scope: Option<GitDiffScope>,
     ) -> AppResult<FileDiff> {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        self.inner.tokio.block_on(sage_git::diff::scoped_file_diff(
-            &workspace, resource, scope,
-        ))
+        self.inner
+            .tokio
+            .block_on(sage_git::diff::scoped_file_diff(
+                &workspace, resource, scope,
+            ))
+            .inspect_err(log_interrupted)
     }
 
     /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
@@ -38,7 +52,8 @@ impl BackendRuntime {
     {
         let result = self
             .workspace_for_root(project_id, root_id)
-            .and_then(|workspace| self.inner.tokio.block_on(op(workspace)));
+            .and_then(|workspace| self.inner.tokio.block_on(op(workspace)))
+            .inspect_err(log_interrupted);
         self.after_git_mutation(project_id, result)
     }
 
@@ -69,7 +84,7 @@ impl BackendRuntime {
         root_id: &str,
         resources: &[ResourceRef],
         action: GitFileMutationAction,
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         let resources = resources.to_vec();
         self.git_mutation(project_id, root_id, |ws| async move {
             sage_git::batch::mutate_paths(&ws, &resources, action).await
@@ -81,7 +96,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         self.git_batch(project_id, root_id, resources, GitFileMutationAction::Stage)
     }
 
@@ -90,7 +105,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         self.git_batch(
             project_id,
             root_id,
@@ -104,7 +119,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         self.git_batch(
             project_id,
             root_id,
@@ -130,6 +145,7 @@ impl BackendRuntime {
         self.inner
             .tokio
             .block_on(sage_git::list_local_branches(&workspace))
+            .inspect_err(log_interrupted)
     }
 
     pub fn git_checkout_branch(

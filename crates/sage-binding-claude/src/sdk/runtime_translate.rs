@@ -24,7 +24,7 @@ pub(super) mod turn;
 
 pub(in crate::sdk) use permission_text::select_allow_always_id;
 use progress::{map_locations, turn_scoped_key};
-pub(in crate::sdk) use turn::auth_refusal_detail;
+pub(in crate::sdk) use turn::{auth_refusal_detail, conversation_missing};
 
 pub(super) const MAX_TRACKED_TOOLS: usize = 1_024;
 const MAX_OPEN_PLANS_AT_END: usize = 4;
@@ -66,6 +66,7 @@ impl TurnIds<'_> {
 
 #[derive(Debug, Clone)]
 pub(super) struct TrackedTool {
+    pub row: ExternalId,
     pub state: ToolState,
     pub category: ToolCategory,
     pub label: SafeText<512>,

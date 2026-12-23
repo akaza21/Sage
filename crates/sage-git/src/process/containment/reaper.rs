@@ -2,13 +2,13 @@
 //! terminating the Git tree until the root has exited, the tree is empty and
 //! the inherited pipes have closed, and only then releases the call's
 //! admission charge and root handles. An owner it cannot settle is
-//! quarantined with everything it holds.
+//! quarantined with everything it holds, and checked again before later calls.
 
 use super::*;
 
 pub(super) fn handoff_reaper(
     git: GitChild,
-    mut readers: ReaderTasks,
+    readers: ReaderTasks,
     reaper_lease: ReaperLease,
     exit_charge: ExitCharge,
     #[cfg(any(test, feature = "test-support"))] control: Option<Arc<ReaperTestControl>>,
@@ -16,10 +16,14 @@ pub(super) fn handoff_reaper(
 ) {
     let registry = Arc::clone(&exit_charge.registry);
     let active_reaper = ActiveReaper::new(&registry);
-    let GitChild {
-        root: mut child,
-        tree,
-    } = git;
+    let mut owned = ReaperOwner(Some(QuarantinedGitProcess {
+        child: git.root,
+        tree: git.tree,
+        readers,
+        _reaper_lease: reaper_lease,
+        exit_charge,
+        _root_authority: root_authority,
+    }));
     tokio::spawn(async move {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(control) = &control
@@ -28,38 +32,30 @@ pub(super) fn handoff_reaper(
             let _ = timeout(TEST_RELEASE_GATE_TIMEOUT, control.release_wait.notified()).await;
         }
         for _ in 0..GIT_REAPER_ATTEMPTS {
-            if child.id().is_none() {
-                tree.mark_root_reaped();
-            }
-            let _ = tree.terminate();
-            let _ = child.start_kill();
+            let Some(owner) = owned.0.as_mut() else {
+                break;
+            };
+            owner.terminate();
             if registry.abandoning.load(Ordering::Acquire) {
                 break;
             }
             let exited = wait_for_exit(
-                &mut child,
+                &mut owner.child,
                 #[cfg(any(test, feature = "test-support"))]
                 control.as_deref(),
             )
             .await;
             if exited {
-                tree.mark_root_reaped();
+                owner.tree.mark_root_reaped();
             }
             if exited
-                && wait_until_empty(&tree, REAPER_WAIT_TIMEOUT).await
-                && readers.wait_for_eof(REAPER_WAIT_TIMEOUT).await
+                && wait_until_empty(&owner.tree, REAPER_WAIT_TIMEOUT).await
+                && owner.readers.wait_for_eof(REAPER_WAIT_TIMEOUT).await
             {
-                // Close the job and the root handles before reporting the
-                // exit, so a confirmed exit means nothing here is still held.
-                tree.close();
-                drop(root_authority);
-                exit_charge.confirm();
-                drop(active_reaper);
-                #[cfg(any(test, feature = "test-support"))]
-                if let Some(control) = &control {
-                    control.completed.notify_one();
+                if let Some(owner) = owned.0.take() {
+                    owner.confirm_exit();
                 }
-                return;
+                break;
             }
             reaper_pause(
                 #[cfg(any(test, feature = "test-support"))]
@@ -67,14 +63,7 @@ pub(super) fn handoff_reaper(
             )
             .await;
         }
-        quarantine(
-            &registry,
-            GitChild { root: child, tree },
-            readers,
-            reaper_lease,
-            exit_charge,
-            root_authority,
-        );
+        drop(owned);
         drop(active_reaper);
         #[cfg(any(test, feature = "test-support"))]
         if let Some(control) = &control {
@@ -82,6 +71,8 @@ pub(super) fn handoff_reaper(
         }
     });
 }
+
+struct ReaperOwner(Option<QuarantinedGitProcess>);
 
 async fn wait_for_exit(
     child: &mut Child,
@@ -111,82 +102,22 @@ async fn reaper_pause(
     sleep(REAPER_RETRY_DELAY).await;
 }
 
-fn quarantine(
-    registry: &Arc<ContainmentRegistry>,
-    git: GitChild,
-    readers: ReaderTasks,
-    reaper_lease: ReaperLease,
-    exit_charge: ExitCharge,
-    root_authority: Option<GitRootAuthority>,
-) {
-    let mut owners = registry
-        .quarantined
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if registry.abandoning.load(Ordering::Acquire) {
-        if git.root.id().is_none() {
-            git.tree.mark_root_reaped();
-        }
-        let _ = git.tree.terminate();
-        let mut child = git.root;
-        let _ = child.start_kill();
-        let _ = child.try_wait();
-        return;
-    }
-    debug_assert!(owners.len() < GIT_REAPER_CAPACITY);
-    owners.push(QuarantinedGitProcess {
-        _child: git.root,
-        _tree: git.tree,
-        _readers: readers,
-        _reaper_lease: reaper_lease,
-        _exit_charge: exit_charge,
-        _root_authority: root_authority,
-    });
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(in super::super) async fn reap_quarantine(
-    registry: &Arc<ContainmentRegistry>,
-    deadline: Duration,
-) -> AppResult<()> {
-    let mut owners = {
-        let mut quarantine = registry
+impl Drop for ReaperOwner {
+    fn drop(&mut self) {
+        let Some(mut owner) = self.0.take() else {
+            return;
+        };
+        let registry = Arc::clone(&owner.exit_charge.registry);
+        let mut owners = registry
             .quarantined
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        std::mem::take(&mut *quarantine)
-    };
-    let expires = Instant::now() + deadline;
-    let mut retained = Vec::new();
-    for mut owner in owners.drain(..) {
-        let remaining = expires.saturating_duration_since(Instant::now());
-        if matches!(timeout(remaining, owner._child.wait()).await, Ok(Ok(_)))
-            && wait_until_empty(
-                &owner._tree,
-                expires.saturating_duration_since(Instant::now()),
-            )
-            .await
-            && owner
-                ._readers
-                .wait_for_eof(expires.saturating_duration_since(Instant::now()))
-                .await
-        {
-            owner._exit_charge.confirm();
-        } else {
-            retained.push(owner);
+        if registry.abandoning.load(Ordering::Acquire) {
+            owner.terminate();
+            let _ = owner.child.try_wait();
+            return;
         }
-    }
-    let retained_count = retained.len();
-    registry
-        .quarantined
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .extend(retained);
-    if retained_count == 0 {
-        Ok(())
-    } else {
-        Err(AppError::Git(format!(
-            "{retained_count} quarantined Git process exits remain unconfirmed"
-        )))
+        debug_assert!(owners.len() < GIT_REAPER_CAPACITY);
+        owners.push(owner);
     }
 }

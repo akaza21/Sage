@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::ProjectionPublisher;
 use sage_acp_core::{
@@ -58,7 +58,10 @@ pub struct CompletedPumpParts<A, J, R> {
     next_synthetic_item: u64,
     pub(super) idle_decoder: IncrementalFrameDecoder,
     pub(super) turn_started: bool,
+    started_child_turns: HashSet<ExternalId>,
 }
+
+const STARTED_CHILD_TURNS: usize = 64;
 
 type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
 
@@ -141,6 +144,7 @@ pub struct AdapterPump<A, J, R> {
     withdrawn_permissions: std::collections::VecDeque<SageServerRequestId>,
     pending_steer_request: Option<u64>,
     pending_steer_item: Option<Box<(ExternalId, NormalizedPayload)>>,
+    waiting_steers: Vec<(u64, (ExternalId, NormalizedPayload))>,
     steer_response: Option<bool>,
     next_turn_started: bool,
 }
@@ -224,6 +228,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             withdrawn_permissions: std::collections::VecDeque::new(),
             pending_steer_request: None,
             pending_steer_item: None,
+            waiting_steers: Vec::new(),
             steer_response: None,
             next_turn_started: false,
         }

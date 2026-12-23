@@ -1,0 +1,170 @@
+use std::time::Duration;
+
+use gpui::{App, Context, Focusable as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::input::Paste;
+use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_store::{ItemContent, ItemProjection};
+
+use super::ChatPane;
+use super::approval::{default_selection_for_item, latest_pending_permission_item};
+use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
+use crate::state::LoadedChat;
+
+const IGNORE_KEYS: Duration = Duration::from_millis(350);
+
+impl ChatPane {
+    pub(super) fn sync_pending_approval_state(
+        &mut self,
+        chat_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending_info = {
+            let s = self.state.read(cx);
+            chat_id
+                .and_then(|id| s.chat_pages.get(id))
+                .and_then(latest_pending_permission_item)
+                .map(|item| {
+                    (
+                        item.id.as_str().to_owned(),
+                        default_selection_for_item(item),
+                    )
+                })
+        };
+        let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
+        if self.last_approval_request_id != pending_approval_id {
+            let has_new = pending_approval_id.is_some();
+            self.approval_shown_at = cx.background_executor().now();
+            let still_unanswered = chat_id
+                .and_then(|id| self.state.read(cx).chat_pages.get(id))
+                .zip(self.last_approval_request_id.as_deref())
+                .is_some_and(|(loaded, last)| request_still_unanswered(loaded, last));
+            if still_unanswered {
+                self.last_approval_request_id =
+                    pending_approval_id.or(self.last_approval_request_id.take());
+                return;
+            }
+            let own_field_is_empty = self.own_field_is_empty(window, cx);
+            self.last_approval_request_id = pending_approval_id;
+            self.approval_focus = cx.focus_handle();
+            self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
+            self.approval_summary = Default::default();
+            self.question_choices.clear();
+            self.approval_input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+            self.sync_question_inputs(chat_id, window, cx);
+            if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
+                cx.defer_in(window, move |pane, window, cx| {
+                    let writing =
+                        in_a_field(window) || pane.composer.read(cx).is_dictating_slot(cx);
+                    if own_field_is_empty || !writing {
+                        window.focus(&pane.approval_focus, cx);
+                    }
+                });
+            }
+        }
+    }
+
+    fn own_field_is_empty(&self, window: &Window, cx: &App) -> bool {
+        self.composer.read(cx).is_focused_and_empty(window, cx)
+            || std::iter::once(&self.approval_input)
+                .chain(self.question_inputs.values())
+                .any(|input| {
+                    input.focus_handle(cx).is_focused(window) && input.read(cx).value().is_empty()
+                })
+    }
+
+    pub(super) fn too_soon_to_answer(&mut self, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        let too_soon = now.saturating_duration_since(self.approval_shown_at) < IGNORE_KEYS;
+        if too_soon {
+            self.approval_shown_at = now;
+        }
+        too_soon
+    }
+
+    pub(super) fn write_refusal(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let pasted = keystroke.modifiers.secondary(cx) && keystroke.key == "v";
+        let words = typed_words(keystroke).filter(|_| !event.is_held);
+        if words.is_none() && !pasted {
+            return false;
+        }
+        self.approval_input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            if let Some(words) = words {
+                input.insert(words.to_owned(), window, cx);
+            }
+        });
+        if pasted {
+            window.dispatch_action(Box::new(Paste), cx);
+        }
+        true
+    }
+}
+
+fn in_a_field(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| {
+        ["Input", "Terminal", BROWSER_PAGE_KEY_CONTEXT]
+            .iter()
+            .any(|field| context.contains(field))
+    })
+}
+
+fn typed_words(keystroke: &Keystroke) -> Option<&str> {
+    let modifiers = keystroke.modifiers;
+    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        return None;
+    }
+    keystroke.key_char.as_deref().filter(|text| {
+        !text.is_empty()
+            && !text
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || c.is_ascii_digit())
+    })
+}
+
+fn request_still_unanswered(loaded: &LoadedChat, item_id: &str) -> bool {
+    let turns = loaded.page.turns.as_slice().iter();
+    let Some(last) = turns
+        .flat_map(|turn| turn.items.as_slice())
+        .find(|item| item.id.as_str() == item_id)
+    else {
+        return false;
+    };
+    let ItemContent::PermissionRequest { state, .. } = &last.content else {
+        return false;
+    };
+    matches!(
+        state,
+        ServerRequestState::Received | ServerRequestState::Asked | ServerRequestState::Cancelled
+    ) && latest_pending_permission_item(loaded).is_none_or(|open| asked(last) == asked(open))
+}
+
+fn asked(item: &ItemProjection) -> Option<impl PartialEq + '_> {
+    let ItemContent::PermissionRequest {
+        label,
+        summary,
+        offered_option_kinds,
+        always_allow_scopes,
+        category,
+        user_input,
+        ..
+    } = &item.content
+    else {
+        return None;
+    };
+    Some((
+        label,
+        summary,
+        offered_option_kinds,
+        always_allow_scopes,
+        category,
+        user_input,
+    ))
+}

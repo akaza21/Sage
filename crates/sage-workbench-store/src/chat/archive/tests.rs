@@ -140,6 +140,7 @@ fn archive_and_restore_preserve_history_across_restart() {
     assert_eq!(
         archived.archived_chats,
         vec![sage_domain::chat::ArchivedChatSummary {
+            other_chats: 0,
             id: first_chat_id.clone(),
             title: "Chat: remember me".into(),
         }]
@@ -352,8 +353,9 @@ fn foreign_restore_and_storage_failures_leave_authoritative_state_unchanged() {
     let foreign_chat_id = second_snapshot.active_tab_id.clone().unwrap();
     database
         .switch_project(&ProjectSwitchRequest {
-            current_layout: request(&second_project.id, &foreign_chat_id, &second_snapshot)
-                .current_layout,
+            current_layout: Some(
+                request(&second_project.id, &foreign_chat_id, &second_snapshot).current_layout,
+            ),
             target_project_id: first_project.id.clone(),
         })
         .unwrap();

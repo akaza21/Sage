@@ -1,19 +1,17 @@
 //! Window close decision policy, background tray transitions, and calm Linear
 //! quit confirmation modal when explicit quit is requested while agents work.
 
-use gpui::{
-    App, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
-};
-use gpui_component::{h_flex, v_flex};
+use gpui::{App, Entity, FocusHandle, Styled as _, Window, prelude::FluentBuilder as _};
+use gpui_component::{Icon, IconName};
 
 use crate::platform::TargetPlatform;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::{ButtonTone, Dialog};
 
 use super::tray::{
     TrayController, ensure_native_window_visible_on_launch, extract_window_hwnd,
-    hide_native_window, restore_native_window,
+    hide_native_window, hide_native_window_at_once, restore_native_window,
 };
 
 /// Pure outcome of a window-close (`X`) or explicit-quit (`Ctrl+Q` / tray Quit) request.
@@ -73,6 +71,15 @@ pub(crate) fn hide_window_to_tray(window: &Window, active_turns: usize, cx: &App
     hide_native_window(extract_window_hwnd(window));
 }
 
+fn quit(window: &Window, cx: &App) {
+    let hwnd = extract_window_hwnd(window);
+    cx.spawn(async move |cx| {
+        hide_native_window_at_once(hwnd);
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
+
 /// Pure startup window presentation policy: a fresh launch must never remain
 /// minimized (`IsIconic`) or hidden, while preserving a visible normal/maximized window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,12 +136,11 @@ pub fn handle_window_should_close(
             false
         }
         CloseAction::QuitNow => {
-            cx.quit();
+            quit(window, cx);
             true
         }
-        CloseAction::ConfirmQuit { active_turns } => {
+        CloseAction::ConfirmQuit { .. } => {
             state.update(cx, |s, cx| {
-                s.confirm_quit_active_turns = active_turns;
                 s.overlay = Some(ActiveOverlay::ConfirmQuit);
                 cx.notify();
             });
@@ -156,11 +162,10 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
         true,
         TargetPlatform::CURRENT.has_system_tray(),
     ) {
-        CloseAction::QuitNow => cx.quit(),
-        CloseAction::ConfirmQuit { active_turns } => {
+        CloseAction::QuitNow => quit(window, cx),
+        CloseAction::ConfirmQuit { .. } => {
             restore_window_from_tray(window);
             state.update(cx, |s, cx| {
-                s.confirm_quit_active_turns = active_turns;
                 s.overlay = Some(ActiveOverlay::ConfirmQuit);
                 cx.notify();
             });
@@ -171,129 +176,75 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
     }
 }
 
-/// Calm Linear confirmation dialog shown on explicit quit while agents are running.
 pub(crate) fn render_confirm_quit_modal(
     state: &Entity<WorkbenchState>,
     active_turns: usize,
+    focus: FocusHandle,
     palette: SagePalette,
-) -> impl IntoElement {
-    let count = active_turns.max(1);
-    let title = if count == 1 {
-        "1 agent is still working".to_owned()
-    } else {
-        format!("{count} agents are still working")
+) -> Dialog {
+    let title = match active_turns {
+        0 => "The agents have finished".to_owned(),
+        1 => "1 agent is still working".to_owned(),
+        count => format!("{count} agents are still working"),
     };
-    let bg = if palette.is_dark {
-        rgb(0x1A1A1B).into()
+    let has_tray = TargetPlatform::CURRENT.has_system_tray();
+    let detail = if active_turns == 0 {
+        "Quitting Sage now stops no work."
+    } else if has_tray {
+        "Closing Sage completely will stop active turns. You can keep Sage running in the system tray instead."
     } else {
-        palette.popover
+        "Closing Sage will stop active turns."
     };
     let cancel_state = state.clone();
     let quit_state = state.clone();
     let tray_state = state.clone();
-    let danger_border = palette.danger.opacity(0.42);
-    let has_tray = TargetPlatform::CURRENT.has_system_tray();
 
-    v_flex()
-        .id("confirm-quit-modal")
-        .w(px(440.0))
-        .rounded(px(12.0))
-        .bg(bg)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .p(px(20.0))
-        .gap(px(12.0))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .text_size(px(15.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_primary)
-                .child(title),
+    Dialog {
+        id: "confirm-quit-modal",
+        icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
+        title: title.into(),
+        detail: detail.into(),
+        buttons: Vec::new(),
+        focus,
+        palette,
+    }
+    .when(has_tray, |dialog| {
+        dialog.button(
+            "confirm-quit-tray",
+            "Keep in background",
+            ButtonTone::Primary,
+            move |window, cx| {
+                let active = tray_state.update(cx, |s, cx| {
+                    s.overlay = None;
+                    cx.notify();
+                    s.active_turn_count()
+                });
+                hide_window_to_tray(window, active, cx);
+            },
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(19.5))
-                .text_color(palette.text_secondary)
-                .child(if has_tray {
-                    "Closing Sage completely will stop active turns. You can keep Sage running in the system tray instead."
-                } else {
-                    "Closing Sage will stop active turns."
-                }),
-        )
-        .child(
-            h_flex()
-                .pt(px(8.0))
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .child(
-                    h_flex()
-                        .id("confirm-quit-cancel")
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_secondary)
-                        .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
-                        .on_click(move |_, _, cx| {
-                            cancel_state.update(cx, |s, cx| {
-                                s.overlay = None;
-                                cx.notify();
-                            });
-                        })
-                        .child("Cancel"),
-                )
-                .child(
-                    h_flex()
-                        .id("confirm-quit-stop")
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .border_1()
-                        .border_color(danger_border)
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.danger)
-                        .hover(move |s| s.bg(palette.danger_surface))
-                        .on_click(move |_, _, cx| {
-                            quit_state.update(cx, |s, _| {
-                                s.overlay = None;
-                            });
-                            cx.quit();
-                        })
-                        .child("Stop & quit"),
-                )
-                .children(has_tray.then(|| {
-                    h_flex()
-                        .id("confirm-quit-tray")
-                        .h(px(30.0))
-                        .px(px(13.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .bg(palette.accent)
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_inverse)
-                        .hover(move |s| s.bg(palette.accent_hover))
-                        .on_click(move |_, window, cx| {
-                            let active = tray_state.update(cx, |s, cx| {
-                                s.overlay = None;
-                                let n = s.active_turn_count();
-                                cx.notify();
-                                n
-                            });
-                            hide_window_to_tray(window, active, cx);
-                        })
-                        .child("Keep in background")
-                })),
-        )
+    })
+    .button(
+        "confirm-quit-stop",
+        if active_turns == 0 {
+            "Quit"
+        } else {
+            "Stop & quit"
+        },
+        ButtonTone::Danger,
+        move |window, cx| {
+            quit_state.update(cx, |s, _| s.overlay = None);
+            quit(window, cx);
+        },
+    )
+    .button(
+        "confirm-quit-cancel",
+        "Cancel",
+        ButtonTone::Plain,
+        move |_, cx| {
+            cancel_state.update(cx, |s, cx| {
+                s.overlay = None;
+                cx.notify();
+            });
+        },
+    )
 }

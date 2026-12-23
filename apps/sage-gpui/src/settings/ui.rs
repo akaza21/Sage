@@ -12,8 +12,8 @@ pub(super) use super::ui_metrics::{
 };
 use crate::theme::{SagePalette, density_px};
 pub(super) use crate::ui::{
-    SegmentSize, action_button, divider, icon_button, inline_pill, section_header, segment_pill,
-    segmented_bar, status_badge, switch_control,
+    SegmentSize, action_button, divider, icon_button, inline_pill, section_header, section_heading,
+    segment_pill, segmented_bar, status_badge, switch_control,
 };
 
 /// Wrapping page header with right-aligned action controls that never clip at narrow widths.
@@ -35,7 +35,8 @@ pub(super) fn page_header_with_actions(
         .child(
             div()
                 .flex_1()
-                .min_w(px(220.0))
+                .flex_basis(px(220.0))
+                .min_w_0()
                 .child(section_header(title, subtitle, palette).pb(px(0.0))),
         )
         .child(
@@ -50,7 +51,7 @@ pub(super) fn page_header_with_actions(
         )
 }
 
-/// Clean Title Case subsection heading (`14px` Medium) + optional `12px` muted subtitle,
+/// Clean Title Case subsection heading (`15px` SemiBold) + optional `12px` muted subtitle,
 /// placed OUTSIDE and ABOVE each grouped Linear card.
 pub(super) fn subsection_header(
     title: impl Into<SharedString>,
@@ -60,14 +61,7 @@ pub(super) fn subsection_header(
     v_flex()
         .min_w_0()
         .gap(px(2.0))
-        .child(
-            div()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .font_medium()
-                .text_color(palette.text_primary)
-                .child(title.into()),
-        )
+        .child(section_heading(title, &palette))
         .when_some(subtitle, |col, sub| {
             col.child(
                 div()
@@ -97,7 +91,8 @@ pub(super) fn subsection_header_with_right(
         .child(
             div()
                 .flex_1()
-                .min_w(px(180.0))
+                .flex_basis(px(180.0))
+                .min_w_0()
                 .child(subsection_header(title, subtitle, palette)),
         )
         .child(div().flex_shrink_0().child(right))
@@ -149,7 +144,8 @@ pub(super) fn setting_row(
         .child(
             v_flex()
                 .flex_1()
-                .min_w(px(200.0))
+                .flex_basis(px(200.0))
+                .min_w_0()
                 .gap(px(2.0))
                 .child(
                     div()

@@ -121,6 +121,23 @@ impl super::AgentRightPane {
         }
     }
 
+    pub(super) fn reference_artifact_in_chat(&mut self, cx: &mut gpui::Context<Self>) {
+        self.artifact_editor.open_menu = None;
+        let Some((chat_id, artifact)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let Some((title, _, content)) = self.active_artifact_content(cx) else {
+            return;
+        };
+        self.state.update(cx, |s, cx| {
+            let key = format!("art-reference:{}", artifact.id);
+            s.upsert_deduped_context_chip(&chat_id, key, title, content, Vec::new(), cx);
+            s.request_composer_focus();
+            cx.notify();
+        });
+        cx.notify();
+    }
+
     /// Saves the active artifact anywhere on disk through the native Save dialog.
     pub(super) fn export_artifact_file(
         &mut self,

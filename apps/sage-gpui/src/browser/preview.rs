@@ -168,6 +168,10 @@ fn render_live_frame(
                             this.dispatch_open_link_at(x, y, cx);
                         } else {
                             this.pointer_selecting = true;
+                            this.pointer_presses += 1;
+                            if let Some(handler) = this.sandbox_selection.clone() {
+                                handler(None, cx);
+                            }
                             this.last_pointer_css = Some((x, y));
                             this.last_pointer_move = None;
                             let count = ev.click_count.max(1) as u32;
@@ -225,19 +229,26 @@ fn render_live_frame(
                                 let count = ev.click_count.max(1) as u32;
                                 this.dispatch_pointer("mouseReleased", x, y, count, true, cx);
                             }
-                            this.request_sandbox_selection(SelectionIntent::Annotate(ev.position));
+                            this.request_sandbox_selection(SelectionIntent::Annotate {
+                                anchor: ev.position,
+                                press: this.pointer_presses,
+                            });
                         }
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, ev: &MouseUpEvent, _, cx| {
                         this.annotation.bar_drag_start = None;
                         this.comment_drag = None;
                         if std::mem::take(&mut this.pointer_selecting)
                             && let Some((x, y)) = this.last_pointer_css.take()
                         {
-                            this.dispatch_pointer("mouseReleased", x, y, 1, false, cx);
+                            this.dispatch_pointer("mouseReleased", x, y, 1, true, cx);
+                            this.request_sandbox_selection(SelectionIntent::Annotate {
+                                anchor: ev.position,
+                                press: this.pointer_presses,
+                            });
                         } else {
                             this.last_pointer_css = None;
                         }

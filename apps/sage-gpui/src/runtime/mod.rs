@@ -6,6 +6,7 @@
 
 mod acp;
 mod artifacts;
+mod attachment_names;
 mod chats;
 mod delegation;
 mod discovery;
@@ -16,7 +17,7 @@ pub use self::discovery::HarnessSignInAction;
 pub use self::event_batch::coalesce_backend_events;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
-    EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
+    EffortSelection, SaveFirst, SendPromptRequest, SteerTurnRequest, select_effort_option,
 };
 pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
@@ -25,6 +26,8 @@ pub use self::turn_ops::build_command_prompt;
 mod external_vault;
 mod git;
 mod model_discovery;
+mod new_session;
+mod open_requests;
 mod passwords;
 mod preferences;
 mod quota_and_activity;
@@ -37,10 +40,13 @@ mod turn_steer;
 mod voice;
 mod workspace;
 
-pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
+pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
+#[cfg(windows)]
+pub(crate) use self::voice::shutdown_limit;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -51,7 +57,6 @@ use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
-use sage_domain::chat::ProjectLayoutRequest;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
@@ -89,6 +94,7 @@ pub enum BackendEvent {
         project_id: String,
         parent_chat_id: String,
     },
+    OpenRequestsChanged,
     HarnessesUpdated,
     HarnessRefreshFinished {
         error: Option<String>,
@@ -111,6 +117,7 @@ pub enum BackendEvent {
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {
+        session_id: String,
         target_chat_id: String,
         text: String,
         stable_text: String,
@@ -118,6 +125,7 @@ pub enum BackendEvent {
         is_final: bool,
     },
     VoiceDictationEnded {
+        session_id: String,
         error: Option<String>,
     },
     SteerAccepted {
@@ -162,6 +170,7 @@ pub(super) struct RuntimeInner {
     pub profile_dir: PathBuf,
     pub tokio: tokio::runtime::Handle,
     _tokio_rt: BackgroundTokioRuntime,
+    attachment_names: attachment_names::ProfileAttachmentNames,
     pub database: Database,
     pub settings: SettingsStore,
     pub repo_state: sage_repo_state::RepoStateService,
@@ -178,8 +187,9 @@ pub(super) struct RuntimeInner {
     pub vault_provider: Mutex<ExternalVaultProvider>,
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
-    pub last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
-    pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
+    layout_lock: Mutex<()>,
+    chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
+    open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
@@ -208,6 +218,14 @@ impl BackendRuntime {
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
+        if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+            let kept =
+                settings.keep_saved_codex_chats_read_only(&database, sage_core::time::now_millis());
+            sage_acp_core::hold_back_codex_asking(kept.is_err());
+            if let Err(error) = kept {
+                tracing::warn!(?error, "saved Codex chats were not set to Read-only");
+            }
+        }
         sage_acp_service::use_pi_bridge_profile_copy(
             sage_acp_service::pi_bridge_checkout_root(),
             profile_dir.join("pi-bridge"),
@@ -219,13 +237,13 @@ impl BackendRuntime {
         }
         let title_settings = settings.clone();
         let last_acp_project_id = Arc::new(Mutex::new(None));
-        let last_layout = Arc::new(Mutex::new(None));
+        let open_request_watch = Arc::default();
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
             Arc::new(GpuiProjectionSink {
                 tx: events.clone(),
                 active_project_id: Arc::clone(&last_acp_project_id),
-                last_layout: Arc::clone(&last_layout),
+                open_request_watch: Arc::clone(&open_request_watch),
             }),
             registry.clone(),
             ServiceHostConfig {
@@ -261,6 +279,7 @@ impl BackendRuntime {
             profile_dir,
             tokio: tokio_handle,
             _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
+            attachment_names: Default::default(),
             database,
             settings,
             repo_state,
@@ -277,8 +296,9 @@ impl BackendRuntime {
             vault_provider,
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
-            last_layout,
-            rail_limits: Mutex::default(),
+            layout_lock: Mutex::default(),
+            chats_holding_sends: tokio::sync::watch::Sender::default(),
+            open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             voice,
@@ -371,24 +391,13 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        let snap = self
+        let harnesses = &self.inner.harnesses;
+        let mut snapshot = self
             .inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses, &self.rail_limits())?;
-        if let Some(project) = &snap.project {
-            *self
-                .inner
-                .last_layout
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProjectLayoutRequest {
-                project_id: project.id.clone(),
-                tabs: snap.tabs.clone(),
-                active_tab_id: snap.active_tab_id.clone(),
-                selected_root_id: snap.selected_root_id.clone(),
-                selected_resource: snap.selected_resource.clone(),
-            });
-        }
-        Ok(snap)
+            .bootstrap_snapshot_with_catalog(harnesses)?;
+        self.list_archived_threads(&mut snapshot)?;
+        Ok(snapshot)
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

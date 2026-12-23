@@ -3,12 +3,8 @@
 
 use std::ops::Range;
 
-use gpui::{
-    App, ClickEvent, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui::{Div, FontWeight, HighlightStyle, ParentElement as _, Styled as _, StyledText, div, px};
+use gpui_component::h_flex;
 
 use crate::theme::SagePalette;
 
@@ -165,112 +161,36 @@ pub fn find_case_insensitive_match_ranges(text: &str, query: &str) -> Vec<Range<
     ranges
 }
 
-fn highlighted_text(text: &str, query: &str, palette: SagePalette) -> StyledText {
+pub(super) fn highlighted_text(
+    text: &str,
+    matches: &[Range<usize>],
+    palette: &SagePalette,
+) -> StyledText {
     let style = HighlightStyle {
         color: Some(palette.accent_text),
         background_color: Some(palette.accent_surface),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     };
-    let ranges = find_case_insensitive_match_ranges(text, query);
-    let highlights: Vec<_> = ranges.into_iter().map(|r| (r, style)).collect();
+    let highlights = matches.iter().map(|range| (range.clone(), style));
     StyledText::new(text.to_owned()).with_highlights(highlights)
 }
 
-pub(super) fn render_chat_search_row(
-    ix: usize,
-    row: &ChatSearchHitRow,
-    query: &str,
-    selected: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let has_snippet = row.snippet.is_some();
-    v_flex()
-        .id(("chat-search-row", ix))
-        .min_h(if has_snippet { px(48.0) } else { px(34.0) })
-        .justify_center()
-        .gap(px(2.0))
-        .px_2p5()
-        .py(if has_snippet { px(6.0) } else { px(4.0) })
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |d| d.bg(palette.row_selected))
-        .hover(move |s| s.bg(palette.fill_soft))
-        .on_click(on_click)
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            Icon::new(IconName::Bot)
-                                .xsmall()
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.text_primary)
-                                .truncate()
-                                .child(highlighted_text(&row.title, query, palette)),
-                        ),
-                )
-                .when(!row.project_name.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded(px(5.0))
-                            .bg(palette.fill_soft)
-                            .text_xs()
-                            .text_color(palette.text_muted)
-                            .flex_shrink_0()
-                            .child(row.project_name.clone()),
-                    )
-                }),
-        )
-        .when_some(row.snippet.as_ref(), |col, snippet| {
-            col.child(
-                div()
-                    .pl(px(22.0))
-                    .text_size(px(11.0))
-                    .text_color(palette.text_muted)
-                    .truncate()
-                    .child(highlighted_text(snippet, query, palette)),
-            )
-        })
-}
-
-pub(super) fn render_chat_search_loading(
-    id: &'static str,
-    padded: bool,
-    palette: SagePalette,
-) -> gpui::AnyElement {
-    let row = h_flex()
+pub(super) fn render_chat_search_loading(palette: &SagePalette) -> Div {
+    h_flex()
+        .h(px(28.0))
+        .px(px(10.0))
         .gap(px(6.0))
-        .items_center()
         .child(crate::loading::render_spinner(
-            id,
+            "chat-search-spinner",
             crate::loading::SpinnerSize::Xs,
             palette.text_muted,
             true,
         ))
         .child(
             div()
-                .text_xs()
+                .text_size(px(12.0))
                 .text_color(palette.text_muted)
                 .child("Searching transcripts…"),
-        );
-    if padded {
-        row.px_3().py_3().into_any_element()
-    } else {
-        row.px_2p5().py_1().into_any_element()
-    }
+        )
 }

@@ -2,17 +2,18 @@
 //! and R3 Sage-run header bar) shared by `subagent_row.rs` and `subagent_view.rs`.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
-use sage_ui_model::HarnessMark;
+use sage_ui_model::{HarnessMark, SubagentOrigin};
 
 use super::render_subagent_status_chip;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::outlined_button;
 
 /// Renders an overlapped stack of up to 3 distinct `HarnessMark`s plus `+k` for R2 group headers.
 pub(in super::super) fn render_mark_stack(
@@ -187,11 +188,6 @@ pub(in super::super) fn render_sagerun_header_bar(
 ) -> AnyElement {
     let tip = view.identity.tooltip_for_state(view.ui_state);
     let model = view.identity.model_display_name.clone();
-    let open_st = state.clone();
-    let project_id = view.project_id.clone();
-    let parent_id = view.parent_chat_id.clone();
-    let child_id = view.child_thread_id.clone();
-    let hover = palette.row_hover;
 
     h_flex()
         .id(SharedString::from(format!(
@@ -242,32 +238,31 @@ pub(in super::super) fn render_sagerun_header_bar(
             None,
             palette,
         ))
-        .when_some(project_id, |bar, pid| {
-            bar.child(
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "subagent-open-as-chat-{}",
-                        view.child_thread_id
-                    )))
-                    .h(px(24.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .bg(palette.fill_soft)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_secondary)
-                    .on_click(move |_, _, cx| {
-                        open_st.update(cx, |s, cx| {
-                            s.open_sagerun_subthread_as_chat(&pid, &parent_id, &child_id, cx);
-                        });
-                    })
-                    .child("Open as chat"),
-            )
-        })
+        .children(
+            open_as_chat_button(view, state, palette)
+                .map(|button| button.h(px(24.0)).px(px(8.0)).text_size(px(11.5))),
+        )
         .into_any_element()
+}
+
+pub(in super::super) fn open_as_chat_button(
+    view: &SubagentTranscriptView,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> Option<Stateful<Div>> {
+    if view.identity.origin != SubagentOrigin::SageRun {
+        return None;
+    }
+    let project_id = view.project_id.clone()?;
+    let (parent_id, child_id) = (view.parent_chat_id.clone(), view.child_thread_id.clone());
+    let state = state.clone();
+    Some(
+        outlined_button("subagent-open-as-chat", "Open as chat", palette).on_click(
+            move |_, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.open_sagerun_subthread_as_chat(&project_id, &parent_id, &child_id, cx);
+                });
+            },
+        ),
+    )
 }

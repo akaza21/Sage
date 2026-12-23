@@ -32,12 +32,14 @@ pub async fn summaries(
                     running.spawn(async move {
                         let summary = match summary(&repository, &workspace).await {
                             Ok(summary) => summary,
-                            Err(error) => unavailable(repository, error.to_string()),
+                            Err(error) => unavailable(repository, error.public_message()),
                         };
                         (index, summary)
                     });
                 }
-                Err(error) => results[index] = Some(unavailable(repository, error.to_string())),
+                Err(error) => {
+                    results[index] = Some(unavailable(repository, error.public_message()))
+                }
             }
         }
         let Some(joined) = running.join_next().await else {

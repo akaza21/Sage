@@ -5,19 +5,14 @@ use sage_acp_protocol::intent::PermissionOptionKind;
 
 pub(super) const ALLOW_ONCE: &str = "allow_once";
 pub(super) const ANSWER: &str = "answer";
-pub(super) const ALLOW_ALWAYS: &str = "allow_always";
 pub(super) const ALLOW_EDITS: &str = "allow-always-accept-edits";
 pub(super) const REJECT: &str = "reject";
 pub(super) const ALLOW_INTO: &str = "allow-always-";
 
-const DESTINATIONS: [(&str, &str); 4] = [
-    ("session", "Yes, and don't ask again this session"),
+const SESSION: &str = "session";
+const DESTINATIONS: [(&str, &str); 2] = [
+    (SESSION, "Yes, and don't ask again this session"),
     ("localSettings", "Yes, and don't ask again in this project"),
-    (
-        "projectSettings",
-        "Yes, and don't ask again in this project, for everyone",
-    ),
-    ("userSettings", "Yes, and don't ask again in any project"),
 ];
 
 pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
@@ -36,6 +31,9 @@ pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
 ];
 
 pub(super) const DECLINED: &str = "The user declined this tool use.";
+const USER_REPLIED: &str = "The user doesn't want to proceed with this tool use. \
+The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). \
+To tell you how to proceed, the user said:\n";
 pub(super) const KEEP_PLANNING: &str =
     "The user chose to keep planning. Stop and wait for the user to say what to change.";
 
@@ -70,31 +68,17 @@ pub(super) fn always_options(rules: &[Value], accepts_edits: bool) -> Vec<Permis
             kind: PermissionOptionKind::AllowAlways,
         }];
     }
-    let mut options: Vec<PermissionChoice> = Vec::new();
-    for rule in rules {
-        let Some((destination, name)) = DESTINATIONS
-            .iter()
-            .find(|(destination, _)| rule["destination"] == *destination)
-        else {
-            continue;
-        };
-        let id = format!("{ALLOW_INTO}{destination}");
-        if !options.iter().any(|option| option.id == id) {
-            options.push(PermissionChoice {
-                id,
-                label: (*name).to_owned(),
-                kind: PermissionOptionKind::AllowAlways,
-            });
-        }
-    }
-    if options.is_empty() {
-        options.push(PermissionChoice {
-            id: ALLOW_ALWAYS.to_owned(),
-            label: "Yes, and don't ask again".to_owned(),
+    DESTINATIONS
+        .iter()
+        .filter(|(destination, _)| {
+            *destination == SESSION || rules.iter().any(|rule| rule["destination"] == *destination)
+        })
+        .map(|(destination, name)| PermissionChoice {
+            id: format!("{ALLOW_INTO}{destination}"),
+            label: (*name).to_owned(),
             kind: PermissionOptionKind::AllowAlways,
-        });
-    }
-    options
+        })
+        .collect()
 }
 
 pub(super) fn admitted_suggestions(rules: &[Value]) -> Vec<Value> {
@@ -114,21 +98,25 @@ pub(super) fn permission_response_payload(
 ) -> Value {
     match selected {
         Some(ALLOW_ONCE) => json!({"behavior": "allow", "updatedInput": input}),
-        Some(ALLOW_ALWAYS | ALLOW_EDITS) => json!({
-            "behavior": "allow",
-            "updatedInput": input,
-            "updatedPermissions": suggestions.unwrap_or_else(|| json!([])),
-        }),
+        Some(ALLOW_EDITS) => {
+            let mut rules = suggestions.unwrap_or_else(|| json!([]));
+            if let Some(rules) = rules.as_array_mut() {
+                rules.retain(|rule| rule["destination"] == SESSION);
+            }
+            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
+        }
         Some(option) if option.starts_with(ALLOW_INTO) => {
             let destination = &option[ALLOW_INTO.len()..];
-            let rules: Vec<Value> = suggestions
-                .as_ref()
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|rule| rule["destination"] == destination)
-                .cloned()
-                .collect();
+            let mut rules = match suggestions {
+                Some(Value::Array(rules)) => rules,
+                _ => Vec::new(),
+            };
+            if destination == SESSION && !rules.iter().any(|rule| rule["destination"] == SESSION) {
+                for rule in &mut rules {
+                    rule["destination"] = SESSION.into();
+                }
+            }
+            rules.retain(|rule| rule["destination"] == destination);
             if rules.is_empty() {
                 deny(DECLINED)
             } else {
@@ -143,7 +131,14 @@ pub(super) fn permission_response_payload(
             }),
             None => deny(DECLINED),
         },
-        None => deny(reason.unwrap_or(if plan_exit { KEEP_PLANNING } else { DECLINED })),
+        None => refuse(reason, if plan_exit { KEEP_PLANNING } else { DECLINED }),
+    }
+}
+
+pub(super) fn refuse(reply: Option<&str>, unexplained: &str) -> Value {
+    match reply {
+        Some(reply) => deny(&format!("{USER_REPLIED}{reply}")),
+        None => deny(unexplained),
     }
 }
 

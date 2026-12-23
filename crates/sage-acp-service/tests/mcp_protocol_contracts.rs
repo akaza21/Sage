@@ -30,7 +30,7 @@ use sage_acp_service::{
     AGENTS_PROTOCOL_VERSION, AcpService, AdmittedHarness, AdmittedModel, AgentsMcpServer,
     AgentsMcpTcpHost, AgentsOrchestrationPort, ArtifactsMcpServer, BindingRegistry, CallerInfo,
     CancelArgs, CancelResult, CapabilitiesResult, ChildOwnerRef, ChildRunner, ChildSteerRequest,
-    ChildTurnRequest, DelegationError, DelegationLimitsView, DelegationObserver,
+    ChildTurnRequest, DelegationError, DelegationHandle, DelegationLimitsView, DelegationObserver,
     DelegationSupervisor, DeliveryOutcome, DeliveryReceipt, DispatchMode, DispatchReceipt,
     HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities, ListSubthreadsArgs,
     ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
@@ -356,6 +356,14 @@ fn call_agent_tool<P: AgentsOrchestrationPort>(
         }),
     )
     .unwrap()
+}
+
+fn waits_for_subthread(handle: &DelegationHandle) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while handle.waiter_count() != 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    handle.waiter_count() == 1
 }
 
 fn new_chat(db: &Database, project: &str) -> String {
@@ -1990,15 +1998,10 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     client.flush().unwrap();
 
     // Wait until the server registers the waiter on the supervisor.
-    let mut registered = false;
-    for _ in 0..100 {
-        if handle.waiter_count() == 1 {
-            registered = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(registered, "server never entered wait_for");
+    assert!(
+        waits_for_subthread(&handle),
+        "server never entered wait_for"
+    );
 
     // Drop the real TCP client socket (peer EOF): H4 watcher MUST cancel the 30s wait promptly.
     let started = std::time::Instant::now();
@@ -2041,15 +2044,7 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     )
     .unwrap();
     cancel_client.flush().unwrap();
-    let mut cancel_registered = false;
-    for _ in 0..100 {
-        if handle.waiter_count() == 1 {
-            cancel_registered = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(cancel_registered, "second wait never registered");
+    assert!(waits_for_subthread(&handle), "second wait never registered");
     // Send a non-cancel ping mid-wait: waiter MUST stay active!
     writeln!(
         cancel_client,
@@ -2411,9 +2406,7 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
 
     // F8: prepare_parent_chat_purge cancels live descendants via runner so archive+delete succeeds.
     use sage_workbench_store::ChatCreateStore;
-    let snap = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     let layout = ProjectLayoutRequest {
         project_id: project.clone(),
         tabs: snap.tabs,
@@ -2422,9 +2415,7 @@ fn durable_initial_prompt_reconcile_parent_purge_and_send_contracts() {
         selected_root_id: snap.selected_root_id,
     };
     let _keep = db.create_chat_with_parent(&project, &layout, None).unwrap();
-    let snap2 = db
-        .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-        .unwrap();
+    let snap2 = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
     db.archive_chat(&ChatLifecycleRequest {
         project_id: project.clone(),
         chat_id: parent.clone(),
@@ -2583,8 +2574,7 @@ fn tcp_transport_s1_split_frame_and_s2_concurrent_requests_during_wait() {
     )
     .unwrap();
     writer.flush().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    assert_eq!(handle.waiter_count(), 1);
+    assert!(waits_for_subthread(&handle), "the wait never registered");
 
     // S1: write a ping frame in two TCP halves 100ms apart during the active wait.
     writer
@@ -2683,7 +2673,11 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
         "claude-opus-5-5",
         false,
     );
-    let runner = Arc::new(RecordingRunner::new());
+    let mut runner = RecordingRunner::new();
+    let mut native_codex = runner.harnesses[0].clone();
+    native_codex.harness_id = "codex-app-server".into();
+    runner.harnesses.push(native_codex);
+    let runner = Arc::new(runner);
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     let _sup = rt.spawn(supervisor.run());
     let port = ServiceAgentsPort::new(
@@ -2694,7 +2688,7 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
         Arc::new(|| true),
         rt.handle().clone(),
     );
-    let spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
+    let try_spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
         port.spawn_subthread(SpawnArgs {
             client_request_id: Some(req_id.into()),
             title: title.into(),
@@ -2707,8 +2701,25 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
             workspace_mode: Some(ws.into()),
             wake: Some("always".into()),
         })
-        .unwrap()
     };
+    let spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
+        try_spawn(req_id, title, hid, mid, access, ws).unwrap()
+    };
+
+    let refused = try_spawn(
+        "f1-0",
+        "Codex edits",
+        "codex-app-server",
+        "gpt-6.1-sol",
+        "acceptEdits",
+        "shared",
+    )
+    .unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("can't use accessMode 'acceptEdits'")
+    );
 
     // 1. First read-only spawn queues with WaitReason::SpawnApproval and starts 0 turns.
     let first = spawn(
@@ -2878,9 +2889,7 @@ fn q2_child_queued_followup_fifo_drain_and_archive_contract() {
             )
             .unwrap();
         assert_eq!(rows, 0);
-        let snap = db
-            .bootstrap_snapshot_with_catalog(&EmptyCatalog, &Default::default())
-            .unwrap();
+        let snap = db.bootstrap_snapshot_with_catalog(&EmptyCatalog).unwrap();
         let arch = db.archive_chat(&ChatLifecycleRequest {
             project_id: project.clone(),
             chat_id: cid.to_owned(),

@@ -12,6 +12,7 @@ use sage_acp_service::{
     ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt, QueuedPromptStatus,
     RunnerError, SubthreadView, summary_to_view,
 };
+use sage_core::error::AppResult;
 use sage_workbench_store::list_delegated_subthreads;
 
 use super::model_discovery::{SendPromptRequest, SteerTurnRequest};
@@ -59,12 +60,14 @@ impl ChildRunner for GpuiChildRunner {
             &req.chat_id,
             req.binding_id.as_deref(),
         )?;
-        let access_mode = rt.resolve_delegated_access_mode(
-            &req.project_id,
-            &req.chat_id,
-            &binding_id,
-            req.access_mode,
-        );
+        let access_mode = rt
+            .resolve_delegated_access_mode(
+                &req.project_id,
+                &req.chat_id,
+                &binding_id,
+                req.access_mode,
+            )
+            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
         let send_req = SendPromptRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
@@ -165,33 +168,19 @@ impl ChildRunner for GpuiChildRunner {
 
     fn cancel(&self, owner: ChildOwnerRef) -> Result<(), RunnerError> {
         let rt = self.upgrade()?;
-        let _ = rt.cancel_pending_send(&owner.chat_id);
-        let Ok(page) = rt.load_chat_page(&owner.project_id, &owner.chat_id) else {
-            return Ok(());
-        };
-        let Some(turn) = page
-            .turns
-            .as_slice()
-            .iter()
-            .find(|t| !t.state.is_terminal())
-        else {
-            return Ok(());
-        };
-        let Some(session) = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == turn.session_id)
-        else {
-            return Ok(());
-        };
-        let _ = rt.cancel_turn(
-            &owner.project_id,
-            &owner.chat_id,
-            session.id.as_str(),
-            turn.id.as_str(),
-            session.binding_id.as_str(),
-        );
+        if rt.is_send_in_flight(&owner.chat_id) {
+            rt.cancel_pending_send(&owner.chat_id);
+        } else if let Some((session_id, turn_id, binding_id)) =
+            rt.open_turn(&owner.project_id, &owner.chat_id)
+        {
+            let _ = rt.cancel_turn(
+                &owner.project_id,
+                &owner.chat_id,
+                &session_id,
+                &turn_id,
+                &binding_id,
+            );
+        }
         Ok(())
     }
 
@@ -273,19 +262,23 @@ impl BackendRuntime {
         project_id: &str,
         parent_chat_id: &str,
     ) -> Vec<SubthreadView> {
-        let Ok(rows) = list_delegated_subthreads(
-            &self.inner.database,
-            project_id,
-            Some(parent_chat_id),
-            false,
-        ) else {
-            return Vec::new();
-        };
+        self.load_delegated_subthreads(project_id, parent_chat_id)
+            .unwrap_or_default()
+    }
+
+    pub fn load_delegated_subthreads(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+    ) -> AppResult<Vec<SubthreadView>> {
+        let database = &self.inner.database;
+        let rows = list_delegated_subthreads(database, project_id, Some(parent_chat_id), false)?;
         if rows.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let defs = self.harness_definitions();
-        rows.into_iter()
+        Ok(rows
+            .into_iter()
             .map(|summary| {
                 let stalled = self
                     .inner
@@ -299,7 +292,7 @@ impl BackendRuntime {
                 });
                 summary_to_view(summary, brand, None, stalled)
             })
-            .collect()
+            .collect())
     }
 
     fn spawn_delegation_action<F, Fut>(

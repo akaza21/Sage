@@ -1,8 +1,9 @@
 //! Agent Mode chat pane (`sage-ui-refresh` `C01`, `C09–C14`): entity, Find cache, render root.
 
 pub mod annotations;
-mod approval;
+pub(crate) mod approval;
 mod approval_card;
+mod approval_keys;
 mod approval_ui;
 pub mod artifact_card;
 mod cards;
@@ -15,6 +16,7 @@ mod error_match;
 mod file_edits;
 mod find_cache;
 mod find_registry;
+mod finished_work;
 pub mod format;
 mod header;
 mod header_breadcrumb;
@@ -26,9 +28,12 @@ pub mod md_links;
 mod md_preprocess;
 mod md_style;
 mod md_view;
+mod message_as_answer;
 mod pane_ops;
 mod pending_turn;
+mod pinned_request;
 mod plan_card;
+mod proposed_plan;
 mod question_card;
 mod resize_anchor;
 mod resize_reveal;
@@ -42,14 +47,19 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_center;
+mod subagent_group;
 mod subagent_project;
 mod subagent_row;
 mod subagent_view;
+mod summary_box;
+mod thread_links;
 mod tool_detail;
 mod tool_extra;
 mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
+mod tool_wording;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;
@@ -71,6 +81,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub use self::approval_ui::format_resolved_approval_summary;
+pub(crate) use self::approval_ui::render_question_url_row;
+pub(crate) use self::draft::STARTER_PROMPTS;
 use self::draft::{
     ChatPaneRenderSnapshot, SnapshotCaptureArgs, compute_chat_pane_width, make_overflow_toggle,
 };
@@ -104,7 +116,7 @@ pub use self::subagent_project::{
 };
 pub(crate) use self::subagent_row::render_subagent_status_chip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
-pub(crate) use self::tool_extra::resolve_subagent_child_binding;
+pub(crate) use self::summary_box::{Summary, SummaryBox};
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
 pub use self::user_bubble_body::{
     UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
@@ -116,7 +128,7 @@ use crate::state::WorkbenchState;
 
 type FindCacheKey = (Option<String>, u64, u64, u64, String);
 
-pub(super) struct ChatPane {
+pub(crate) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
     pub(super) composer: Entity<ComposerView>,
@@ -138,16 +150,18 @@ pub(super) struct ChatPane {
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
     pub(super) selected_approval_idx: usize,
+    pub(super) approval_summary: SummaryBox,
     pub(super) question_choices: HashMap<String, Vec<String>>,
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
     pub(super) question_input_subs: Vec<Subscription>,
     last_approval_request_id: Option<String>,
+    approval_shown_at: std::time::Instant,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
     pub(super) thought_overrides: HashMap<String, bool>,
     pub(super) expanded_prompts: HashSet<String>,
     pub(super) shell_overrides: HashMap<String, bool>,
-    pub(super) expanded_diffs: HashSet<String>,
+    pub(super) diff_overrides: HashMap<String, bool>,
     pub(super) tool_group_overrides: HashMap<String, bool>,
     pub(super) expanded_turns: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
@@ -179,13 +193,12 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, window, cx));
+        let pane = cx.weak_entity();
+        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, pane, window, cx));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
-        let approval_focus = cx.focus_handle();
-        let selection = selection_overlay::ChatSelectionState::new(cx);
         selection_overlay::wire_composer_citation_edit(&composer, cx);
         draft::register_chat_selection_listener(slot.tag(), cx);
         register_chat_find_invalidator(slot.tag(), cx);
@@ -237,19 +250,21 @@ impl ChatPane {
             find_parse_cache: UnmountedFindParseCache::default(),
             rendered_find_rev: 0,
             was_find_open: false,
-            approval_focus,
+            approval_focus: cx.focus_handle(),
             approval_input,
             selected_approval_idx: 0,
+            approval_summary: SummaryBox::default(),
             question_choices: HashMap::new(),
             question_inputs: HashMap::new(),
             question_input_subs: Vec::new(),
             last_approval_request_id: None,
+            approval_shown_at: cx.background_executor().now(),
             last_chat_id: None,
             follow_bottom: FollowBottomState::new(),
             thought_overrides: HashMap::new(),
             expanded_prompts: HashSet::new(),
             shell_overrides: HashMap::new(),
-            expanded_diffs: HashSet::new(),
+            diff_overrides: HashMap::new(),
             tool_group_overrides: HashMap::new(),
             expanded_turns: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
@@ -270,7 +285,7 @@ impl ChatPane {
             pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             artifact_card_cache: Default::default(),
-            selection,
+            selection: selection_overlay::ChatSelectionState::new(cx),
             _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }
@@ -283,21 +298,14 @@ impl Render for ChatPane {
             return render_right_pane_subagent(self, &pane, window, cx);
         }
         let (slot_tag, find_query) = (self.slot.tag(), self.find_debounced_query.clone());
-        let vp = window.viewport_size();
-        let (viewport_w, viewport_h) = (f32::from(vp.width), f32::from(vp.height));
+        let vp = window.viewport_size().map(f32::from);
         let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let (split, pw) = compute_chat_pane_width(s, viewport_w);
+            let (split, pw) = compute_chat_pane_width(s, vp.width);
             let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
-            (
-                cid,
-                s.projection_revision,
-                split,
-                pw,
-                s.chat_find_open && owns,
-                owns,
-            )
+            let find_open = s.chat_find_open && owns;
+            (cid, s.projection_revision, split, pw, find_open, owns)
         };
         sync_render_lifecycle(
             self,
@@ -316,11 +324,11 @@ impl Render for ChatPane {
         let active_find_query =
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
-        let (has_live_turn, has_pending_send, has_loaded_turns) =
+        let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
-        let shimmer_phase = (has_live_turn || has_pending_send)
+        let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
         let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
@@ -332,7 +340,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                collapse_project_label: effective_pane_w <= 460.0,
+                narrow: effective_pane_w <= 460.0,
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },
@@ -345,7 +353,7 @@ impl Render for ChatPane {
         let body: AnyElement = if let Some(sub) = snap.active_sub {
             self.chat_load_delay.reset();
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
-        } else if has_loaded_turns || has_pending_send {
+        } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),
@@ -396,7 +404,7 @@ impl Render for ChatPane {
                 self,
                 &pane,
                 body,
-                (overview, viewport_h),
+                (overview, vp.height),
                 palette,
                 cx,
             ))

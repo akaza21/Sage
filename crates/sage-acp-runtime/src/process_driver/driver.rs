@@ -227,6 +227,10 @@ where
         self.cancel(intent, DispatchSource::Cancel).await
     }
 
+    pub(crate) fn cancel_unfinished(&self) -> bool {
+        self.pump.cancel_unfinished()
+    }
+
     pub(crate) fn dispatch_steer(
         &mut self,
         prompt: sage_acp_core::Prompt,
@@ -288,7 +292,10 @@ where
         self.pump
             .resolve_permission(request_id, decision, self.clock.now_millis())
             .await
-            .map_err(|error| self.pump_error(error))?;
+            .map_err(|error| match error {
+                AdapterPumpError::PermissionWithdrawn => DriverError::PermissionWithdrawn,
+                error => self.pump_error(error),
+            })?;
         let mut progress = DriverProgress::default();
         self.flush_all_ingress(
             DispatchSource::Ingress,

@@ -11,8 +11,8 @@ use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest, 
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
-use super::approval::{PermissionTarget, latest_pending_permission_item};
-use crate::state::{LoadedChat, WorkbenchState};
+use super::approval::latest_pending_permission_item;
+use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) fn pending_permission_count(loaded: &LoadedChat) -> usize {
@@ -35,22 +35,11 @@ pub(super) fn pending_question_for_chat(
         .and_then(latest_pending_permission_item)
         .and_then(|item| match &item.content {
             ItemContent::PermissionRequest {
-                request_id,
-                accepts_deny_reason,
                 user_input: Some(req),
                 ..
-            } if !req.is_confirmation() => Some((
-                (**req).clone(),
-                PermissionTarget {
-                    project_id: item.project_id.clone(),
-                    chat_id: item.chat_id.clone(),
-                    session_id: item.session_id.clone(),
-                    turn_id: item.turn_id.clone(),
-                    runtime_epoch: item.runtime_epoch,
-                    request_id: request_id.clone(),
-                    accepts_deny_reason: *accepts_deny_reason,
-                },
-            )),
+            } if !req.is_confirmation() => {
+                Some(((**req).clone(), PermissionTarget::from_item(item)?))
+            }
             _ => None,
         })
 }
@@ -233,7 +222,7 @@ fn status_label(state: ServerRequestState) -> &'static str {
     }
 }
 
-pub(super) fn render_question_url_row(
+pub(crate) fn render_question_url_row(
     slot_tag: &str,
     item_id: &str,
     url: &UserInputUrl,
@@ -284,6 +273,7 @@ pub(super) fn render_kbd_badge(
     palette: &SagePalette,
 ) -> AnyElement {
     div()
+        .flex_shrink_0()
         .min_w(px(18.0))
         .h(px(18.0))
         .px(px(4.5))
@@ -355,7 +345,8 @@ pub(super) fn render_primary_submit_button(
     let text_inverse = palette.text_inverse;
     let is_return_key = icon == Some(AssetIcon::CornerDownLeft);
     h_flex()
-        .id(SharedString::from(id))
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
         .h(px(28.0))
         .pl(px(12.0))
         .pr(px(if is_return_key { 8.0 } else { 12.0 }))

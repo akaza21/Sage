@@ -1,12 +1,19 @@
+use std::collections::HashSet;
+
 use sage_acp_core::{
     AdapterEvent, AdapterRuntimeError, EgressTransport, Frame, HarnessAdapter,
     IncrementalFrameDecoder, ResourceMapper,
 };
-use sage_acp_protocol::{intent::session_event::PendingSessionEvents, lifecycle::TurnState};
+use sage_acp_protocol::{
+    intent::{ExternalId, session_event::PendingSessionEvents},
+    lifecycle::TurnState,
+};
 use sage_acp_store::AdapterTurnCursor;
 
+use crate::TurnNotice;
+
 use super::{
-    AdapterPump, CompletedPumpParts, PumpHandoff, SessionPumpIntent,
+    AdapterPump, CompletedPumpParts, PumpHandoff, STARTED_CHILD_TURNS, SessionPumpIntent,
     batch_journal::AdapterBatchJournal,
     error::{AdapterPumpError, NonfatalRefusal},
     events::{DurableAdapterEvent, TurnScope},
@@ -126,6 +133,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                     payload,
                                 } => {
                                     let measured = super::payload::payload_measure(&payload)?;
+                                    let notice = self.child_item_notice(&child_turn_id);
                                     let scope = TurnScope {
                                         project_id: self.session_intent.project_id.clone(),
                                         chat_id: self.session_intent.chat_id.clone(),
@@ -153,7 +161,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                         )
                                         .await
                                         .map_err(AdapterPumpError::Journal)?;
-                                    self.publish_child_epoch(&receipt);
+                                    self.publish_child_epoch(&receipt, notice);
                                 }
                                 AdapterEvent::ChildTurnStatus {
                                     child_thread_id,
@@ -182,7 +190,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                         )
                                         .await
                                         .map_err(AdapterPumpError::Journal)?;
-                                    self.publish_child_epoch(&receipt);
+                                    self.publish_child_epoch(&receipt, TurnNotice::Possible);
                                 }
                                 AdapterEvent::Session { id, event } => {
                                     if self.session_intent.owns(&id) {
@@ -274,23 +282,35 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         Ok(())
     }
 
-    fn publish_child_epoch(&self, receipt: &super::JournalReceipt) {
+    fn child_item_notice(&mut self, child_turn: &ExternalId) -> TurnNotice {
+        if self.started_child_turns.contains(child_turn) {
+            return TurnNotice::None;
+        }
+        if self.started_child_turns.len() == STARTED_CHILD_TURNS {
+            self.started_child_turns.clear();
+        }
+        self.started_child_turns.insert(child_turn.clone());
+        TurnNotice::Possible
+    }
+
+    fn publish_child_epoch(&self, receipt: &super::JournalReceipt, turn_notice: TurnNotice) {
         let Some(child_projection_epoch) = receipt.child_projection_epoch else {
             return;
         };
-        let _ = self
-            .publisher
-            .publish_committed(sage_acp_core::ProjectionChangedV1 {
+        let _ = self.publisher.publish_committed_with(
+            sage_acp_core::ProjectionChangedV1 {
                 project_id: self.session_intent.project_id.clone(),
                 chat_id: self.session_intent.chat_id.clone(),
                 session_id: self.session_intent.session_id.clone(),
                 projection_revision: receipt.projection_revision,
                 child_projection_epoch,
-            });
+            },
+            turn_notice,
+        );
     }
 
-    pub(crate) fn idle_frame_aligned(&self) -> bool {
-        self.idle_decoder.is_frame_aligned()
+    pub(crate) fn ready_to_bind(&self) -> bool {
+        self.idle_decoder.is_frame_aligned() || self.adapter.native_rpc_pending()
     }
     pub(crate) fn terminal_cursor(&self) -> &AdapterTurnCursor {
         &self.terminal_cursor
@@ -388,6 +408,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             next_synthetic_item: self.next_synthetic_item,
             idle_decoder: self.decoder,
             turn_started: self.next_turn_started,
+            started_child_turns: HashSet::new(),
         })
     }
 }
