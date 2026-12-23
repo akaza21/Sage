@@ -2818,7 +2818,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             cx,
         );
         s.set_theme_and_preset(UiTheme::Dark, DarkThemePreset::Original, None, cx);
-        s.toggle_done_chat(&first_chat, cx);
+        s.set_done(&first_chat, true, cx);
         // Seed real Codex (ReadOnly/WorkspaceWrite) & Claude (Plan/Ask) capabilities from curated defs
         // so `effective_access_mode(true)` resolves Codex Plan -> ReadOnly and survives a harness switch.
         use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -3376,6 +3376,7 @@ fn step_0_to_100_selections_git_status_and_persisted_prefs_contract(cx: &mut Tes
         })
         .expect("save defaults");
 
+    runtime.shutdown_background_workers();
     let reopened = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
     assert!(reopened.settings().onboarding_completed().unwrap());
     let view = reopened.settings().agent_rail_view().unwrap();

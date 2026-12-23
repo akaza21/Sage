@@ -9,10 +9,10 @@ use sage_domain::harness::{HarnessBrand, ModelOption};
 use sage_ui_model::{
     HarnessCatalogEntry, HarnessMark, IdentitySource, SageRunIdentityInput, SubagentIdentity,
     SubagentOrigin, SubagentUiState, resolve_native_identity, resolve_sagerun_identity,
+    resolve_subagent_child_binding,
 };
 
 use super::super::format::{format_work_duration, turn_work_bounds};
-use super::super::tool_extra::resolve_subagent_child_binding;
 use super::{SubagentRowProps, render_subagent_row};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;

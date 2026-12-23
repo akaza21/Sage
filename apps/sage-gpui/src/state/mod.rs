@@ -21,6 +21,7 @@ mod layout;
 mod models_cache;
 mod nav_history;
 mod navigation;
+mod open_requests;
 mod overview_ops;
 mod pending_send;
 mod repo_state_ops;
@@ -30,12 +31,13 @@ mod selection_access;
 mod split_ops;
 mod steer;
 mod subagent_ops;
+mod threads;
 mod types;
 mod voice_ops;
 mod workbench_extras;
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::Task;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -76,21 +78,20 @@ pub use layout::{
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
+pub use open_requests::{OpenRequests, PermissionTarget, open_request_attention};
 pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
 };
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
+pub use threads::{ThreadResult, ThreadSummary};
 pub use types::*;
 pub use voice_ops::{
     AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
     append_voice_transcript,
 };
 pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
-
-const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
-const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -226,8 +227,7 @@ pub struct WorkbenchState {
     pub(crate) focused_composer_handle: Option<(&'static str, gpui::FocusHandle)>,
     /// Chats with an active fork/rewind operation in flight so double-clicks never duplicate (`P3-2`).
     pub(crate) fork_rewind_in_flight: HashSet<String>,
-    /// Permission request IDs currently being resolved so Approve/Decline cannot double-submit (`T16`).
-    pub(crate) permissions_in_flight: HashSet<String>,
+    pub open_requests: OpenRequests,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
     pub(crate) harness_refresh_toast_id: Option<u64>,
     pub(crate) quota_refresh_toast_id: Option<u64>,
@@ -397,7 +397,7 @@ impl WorkbenchState {
             composer_focus_seq: 0,
             focused_composer_handle: None,
             fork_rewind_in_flight: HashSet::new(),
-            permissions_in_flight: HashSet::new(),
+            open_requests: OpenRequests::default(),
             harness_refresh_toast_id: None,
             quota_refresh_toast_id: None,
             root_focus_handle: None,

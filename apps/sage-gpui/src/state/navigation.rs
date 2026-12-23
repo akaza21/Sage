@@ -244,27 +244,26 @@ impl WorkbenchState {
         true
     }
 
-    pub fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let now_done = if self.done_chat_ids.remove(chat_id) {
-            false
+    pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
+        let full = self.done_chat_ids.len() >= MAX_DONE_CHATS;
+        if done && full && !self.done_chat_ids.contains(chat_id) {
+            self.push_toast("Done list limit reached; archive old chats first.", true);
         } else {
-            if self.done_chat_ids.len() >= MAX_DONE_CHATS {
-                self.push_toast("Done list limit reached; archive old chats first.", true);
-                cx.notify();
-                return;
+            if done {
+                self.done_chat_ids.insert(chat_id.to_owned());
+            } else {
+                self.done_chat_ids.remove(chat_id);
             }
-            self.done_chat_ids.insert(chat_id.to_owned());
-            true
-        };
-        if let Err(err) = self.runtime.set_chat_done(chat_id, now_done) {
-            self.push_toast(format!("Persist done state failed: {err}"), true);
+            if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
+                self.push_toast(format!("Persist done state failed: {err}"), true);
+            }
         }
         cx.notify();
     }
 
     pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut gpui::App) {
+        self.discard_pending_send(chat_id);
         self.queued_prompts.remove(chat_id);
-        self.pending_sends.remove(chat_id);
         self.chat_selections.remove(chat_id);
         self.composer_attachments.remove(chat_id);
         for mut chip in self
