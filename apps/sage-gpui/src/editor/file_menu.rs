@@ -1,7 +1,7 @@
-use gpui::{AnyElement, App, Context, Entity, Pixels, Point, Window};
+use gpui::{AnyElement, App, Context, Entity, Window};
 use sage_domain::resource::ResourceRef;
 
-use crate::file_actions::system_file_rows;
+use crate::file_actions::{MenuTarget, system_file_rows};
 use crate::platform::label;
 use crate::state::{EditorRailTab, EditorSideAt, SideCommand, WorkbenchState};
 use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
@@ -11,18 +11,6 @@ use super::rail::{EditorRail, project_and_runtime};
 
 const MENU_ID: &str = "editor-file-ctx";
 const MENU_WIDTH: f32 = 260.0;
-
-#[derive(Clone)]
-pub(super) enum MenuTarget {
-    TreeEntry { resource: ResourceRef, is_dir: bool },
-    Tab { at: EditorSideAt, tab_id: String },
-}
-
-#[derive(Clone)]
-pub(super) struct FileMenu {
-    pub target: MenuTarget,
-    pub position: Point<Pixels>,
-}
 
 #[derive(Clone, Copy)]
 enum ClosedTabs {

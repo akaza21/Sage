@@ -11,12 +11,12 @@ use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::file_menu::{FileMenu, MenuTarget};
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 use super::rail_explorer::{ExplorerState, OpenToTheSide};
 use super::rail_rows::{
     notice_text, pane_header, render_no_folder_empty_state, render_tree_row, side_bar_title,
 };
+use crate::file_actions::{FileMenu, MenuTarget};
 use crate::ui::ghost_icon_button;
 
 impl ExplorerState {

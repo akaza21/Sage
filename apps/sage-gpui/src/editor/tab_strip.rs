@@ -13,8 +13,8 @@ use crate::state::{EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::EditorView;
-use super::file_menu::{FileMenu, MenuTarget};
 use super::sides::side_name;
+use crate::file_actions::{FileMenu, MenuTarget};
 use crate::ui::ghost_icon_button;
 
 const MIN_TABS_WIDTH: f32 = 130.0;
