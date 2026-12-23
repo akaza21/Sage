@@ -51,6 +51,7 @@ mod tool_extra;
 mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
+mod tool_wording;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;

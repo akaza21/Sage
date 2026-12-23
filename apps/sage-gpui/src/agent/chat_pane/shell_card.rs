@@ -15,6 +15,7 @@ use super::format::{
 };
 use super::shimmer::render_shimmer_text;
 use super::tool_detail::render_tool_io_drawer;
+use super::tool_wording::tool_state_word;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const MAX_SHELL_OUTPUT_CHARS: usize = 1200;
@@ -255,7 +256,10 @@ fn shell_status(
         (None, Some(ToolState::WaitingForApproval)) => {
             (palette.warning, "Waiting for approval".to_owned())
         }
-        _ => (palette.text_muted, String::new()),
+        _ => (
+            palette.text_muted,
+            tool_state_word(tool_state).unwrap_or_default().to_owned(),
+        ),
     }
 }
 
