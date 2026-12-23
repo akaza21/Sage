@@ -84,6 +84,7 @@ impl SdkBridge {
                 name: name.to_owned(),
                 input: input.clone(),
                 display_title: None,
+                asked_again: false,
             });
         }
         let mut options = if name == "ExitPlanMode" {
@@ -255,6 +256,11 @@ impl SdkBridge {
         let mut inbound = Inbound::default();
         for (request_id, request) in std::mem::take(&mut self.outlived) {
             self.can_use_tool(&request_id, &request, &mut inbound)?;
+        }
+        for event in &mut inbound.events {
+            if let BridgeEvent::ToolStart { asked_again, .. } = event {
+                *asked_again = true;
+            }
         }
         Ok(Some(inbound))
     }
