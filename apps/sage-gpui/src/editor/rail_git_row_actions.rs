@@ -9,8 +9,9 @@ use sage_domain::resource::ResourceRef;
 
 use crate::ui::{confirm_buttons, first_click, panel_icon_button};
 
-use super::git_rules::{is_safe_discard, is_untracked};
+use super::git_rules::{conflict_sides, is_safe_discard, is_untracked};
 use super::rail::EditorRail;
+use super::rail_git_questions::Resolution;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 
 type Cx<'a> = Context<'a, EditorRail>;
@@ -23,7 +24,7 @@ impl ChangeRows<'_> {
         open: Option<&ResourceRef>,
         cx: &mut Cx,
     ) -> Vec<Button> {
-        use GitFileMutationAction::{KeepOurs, KeepTheirs, Stage, Unstage};
+        use GitFileMutationAction::{KeepOurs, KeepTheirs, MarkResolved, Stage, Unstage};
         let is_file = open.is_some();
         let mut buttons = Vec::new();
         if let Some(resource) = open.cloned() {
@@ -53,14 +54,39 @@ impl ChangeRows<'_> {
                 })))
         };
         match self.group {
-            ChangeGroup::Conflicts if is_file => {
-                for (label, action) in [("Ours", KeepOurs), ("Theirs", KeepTheirs)] {
-                    let button = Button::new(SharedString::from(format!("{id}-{label}")));
-                    let button = button.xsmall().ghost().compact().label(label);
-                    buttons.push(change(button, action));
+            ChangeGroup::Conflicts => {
+                let Some(file) = open else {
+                    return buttons;
+                };
+                let resolve = |button: Button, action, version| {
+                    let resolution = Resolution {
+                        file: file.clone(),
+                        action,
+                        version,
+                    };
+                    button
+                        .disabled(self.git.busy)
+                        .on_click(first_click(cx.listener(move |rail, _, _, cx| {
+                            cx.stop_propagation();
+                            rail.git
+                                .resolve_conflict(&rail.state, resolution.clone(), false, cx);
+                        })))
+                };
+                let sides = conflict_sides(self.sequence);
+                for ((label, version), action) in sides.into_iter().zip([KeepOurs, KeepTheirs]) {
+                    let button = Button::new(SharedString::from(format!("{id}-{label}")))
+                        .xsmall()
+                        .ghost()
+                        .compact()
+                        .label(label)
+                        .tooltip(format!("Keep {version}"));
+                    buttons.push(resolve(button, action, version));
                 }
+                let selector = format!("{id}-resolved");
+                let done = panel_icon_button(selector.clone(), IconName::Check, "Mark as Resolved")
+                    .debug_selector(move || selector);
+                buttons.push(resolve(done, MarkResolved, ""));
             }
-            ChangeGroup::Conflicts => {}
             ChangeGroup::Staged => {
                 let label = if is_file {
                     "Unstage Changes"
