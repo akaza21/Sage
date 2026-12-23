@@ -2104,6 +2104,12 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                         "",
                         "<html><head><title>Emptied</title></head><body onload=\"setTimeout(()=>location='about:blank',500)\"></body></html>",
                     )
+                } else if req.starts_with("GET /moving ") {
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Moving</title></head><body onload=\"setTimeout(()=>history.pushState(0,'','#moved'),500)\"></body></html>",
+                    )
                 } else if req.starts_with("GET /prev ") {
                     (
                         "text/html",
@@ -2223,6 +2229,22 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
         Some("about:blank".to_owned()),
         "a page that emptied itself in the background must not keep its old address"
+    );
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/moving"), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Moving");
+    thread::sleep(Duration::from_secs(1));
+    let next = format!("http://127.0.0.1:{port}/page-a");
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(next.clone(), window, cx);
+    });
+    thread::sleep(Duration::from_secs(1));
+    wait_title(&mut vcx, &bp, "Page A");
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some(next),
+        "an address change of the page before must not replace the new address"
     );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/prev"), window, cx);
