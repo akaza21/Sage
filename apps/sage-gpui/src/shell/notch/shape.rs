@@ -20,7 +20,7 @@ pub(super) struct Shape {
     pub height: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct NotchRoom {
     pub viewport: f32,
     pub buttons_left: f32,

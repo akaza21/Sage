@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, MouseButton, Render, ScrollHandle, SpringAnimation, SpringConfig,
+    IntoElement, MouseButton, Render, ScrollHandle, SpringAnimation, SpringConfig, SpringPlayback,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -76,6 +76,7 @@ pub(crate) struct Notch {
     buttons: BoundsCell,
     drawn: Rc<Cell<Shape>>,
     target: Shape,
+    room: Option<NotchRoom>,
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
     _subscriptions: [Subscription; 2],
@@ -129,6 +130,7 @@ impl Notch {
             buttons,
             drawn: Rc::default(),
             target: Shape::default(),
+            room: None,
             springs: (GROW_WIDTH, GROW_HEIGHT),
             measured: Rc::default(),
             _subscriptions: subscriptions,
@@ -190,6 +192,11 @@ impl Render for Notch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = notch_room(&self.buttons, window);
         let target = self.aim(room);
+        let playback = if self.room.replace(room) == Some(room) {
+            SpringPlayback::Running
+        } else {
+            SpringPlayback::Completed
+        };
         let palette: SagePalette = self.state.read(cx).palette();
         let is_open = self.layer.mode == Mode::Open;
         let mut layers = Vec::with_capacity(2);
@@ -221,7 +228,10 @@ impl Render for Notch {
                         this.dismiss(window, cx);
                     }))
             });
-        let spring = |config, to: f32| SpringAnimation::new(config).to(px(to)).with_epsilon(0.1);
+        let spring = |config, to: f32| {
+            let spring = SpringAnimation::new(config).to(px(to));
+            spring.with_epsilon(0.1).playback(playback)
+        };
         let (width_drawn, height_drawn, center_drawn) =
             (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
         frame
