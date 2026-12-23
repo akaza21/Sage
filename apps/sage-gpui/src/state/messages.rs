@@ -8,12 +8,18 @@ const MAX_MESSAGES: usize = 50;
 pub struct MessageList {
     pub messages: Vec<ToastMessage>,
     pub is_open: bool,
-    pub has_unread: bool,
+    first_unread: u64,
+}
+
+impl MessageList {
+    pub fn has_unread(&self) -> bool {
+        let mut messages = self.messages.iter();
+        !self.is_open && messages.any(|message| message.is_error && message.id >= self.first_unread)
+    }
 }
 
 impl WorkbenchState {
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        self.message_list.has_unread |= is_error && !self.message_list.is_open;
         self.add_message(message.into(), is_error, false);
     }
 
@@ -69,7 +75,6 @@ impl WorkbenchState {
         let message = message.into();
         let was_shown = self.toasts.iter().any(|toast| toast.id == id);
         if was_shown || self.message_list.is_open && self.is_in_progress(Some(id)) {
-            self.message_list.has_unread |= is_error && !self.message_list.is_open;
             let listed = self.message_list.messages.iter_mut();
             for toast in listed
                 .chain(&mut self.toasts)
@@ -109,8 +114,8 @@ impl WorkbenchState {
 
     pub fn show_messages(&mut self, open: bool, cx: &mut Context<Self>) {
         self.message_list.is_open = open;
+        self.message_list.first_unread = self.next_toast_id;
         if open {
-            self.message_list.has_unread = false;
             self.toasts.clear();
         }
         cx.notify();
