@@ -44,11 +44,14 @@ mod rail_explorer_keys;
 mod rail_explorer_move;
 mod rail_explorer_view;
 mod rail_git;
+mod rail_git_branches;
 mod rail_git_chrome;
-mod rail_git_folder_rows;
+mod rail_git_commit;
+mod rail_git_discard;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
+mod rail_git_row_actions;
 mod rail_git_rows;
 mod rail_git_sections;
 pub mod rail_git_tree;
@@ -264,7 +267,12 @@ impl EditorView {
             }
             self.review_chat = next_chat;
         }
-        let open = state.editor_tabs_with_live_views();
+        let diffs = self.diff_tabs.iter();
+        let unfinished = diffs
+            .filter(|(_, view)| view.read(cx).is_unfinished(cx))
+            .map(|((_, tab_id), _)| tab_id.clone())
+            .collect();
+        let open = state.editor_tabs_with_live_views(&unfinished);
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);
         self.side_menu_open &= !state.editor_tabs.is_empty() && at == self.keyboard_side;

@@ -75,6 +75,7 @@ pub(super) fn render_conflict_banner(
         .when(can_overwrite, |r| {
             r.child(
                 Button::new(("code-overwrite-disk", eid))
+                    .debug_selector(|| "code-overwrite-disk".into())
                     .xsmall()
                     .primary()
                     .disabled(saving)
@@ -91,6 +92,7 @@ pub(super) fn render_conflict_banner(
         })
         .child(
             Button::new(("code-reload-disk", eid))
+                .debug_selector(|| "code-reload-disk".into())
                 .xsmall()
                 .ghost()
                 .disabled(saving)
