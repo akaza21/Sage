@@ -17,6 +17,7 @@ pub use carried_summary::CarriedLoad;
 pub(super) struct NewThreadDraft {
     chosen_project: Option<Option<String>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
+    pub(super) own_selection: Option<ChatComposerSelection>,
     pub(super) carrying: Option<CarriedLoad>,
     pub(super) wants_focus: bool,
 }
@@ -105,8 +106,12 @@ impl WorkbenchState {
         if started.is_ok() {
             self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
-            if continues {
+            let own = self.new_thread.own_selection.take();
+            if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
+                if own != self.selection_for_chat(NEW_THREAD_KEY) {
+                    self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
+                }
             }
         }
         started

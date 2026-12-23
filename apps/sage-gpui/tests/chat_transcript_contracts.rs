@@ -3601,8 +3601,8 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         codex.wait_turn_complete(&rt, &project, &chat, 3);
         let sent = codex.sent_messages();
         assert!(
-            sent[2].contains("\n\nAssistant: half an")
-                && sent[2].contains("\n\nUser: also this\n")
+            sent[2].contains("\nAssistant: half an")
+                && !sent[2].contains("User: ")
                 && sent[2].ends_with("second"),
             "{sent:?}"
         );

@@ -214,7 +214,7 @@ pub fn load_cut_off_turn_texts(
     let connection = database.connection();
     let mut statement = connection.prepare_cached(concat!(
         "WITH latest AS (
-           SELECT t.id,t.state,t.session_id,t.runtime_epoch
+           SELECT t.id,t.state,t.session_id,t.runtime_epoch,s.binding_id
            FROM agent_sessions current
            JOIN agent_sessions s ON s.id IN (current.id,current.resumes_session_id)
            JOIN turns t ON t.session_id=s.id AND t.delivery_state='correlated'
@@ -227,6 +227,8 @@ pub fn load_cut_off_turn_texts(
            AND NOT (latest.session_id=?1 AND latest.runtime_epoch=?2)
            AND i.origin='primary' AND i.kind='text'
            AND i.payload_bytes<=262144
+           AND NOT (latest.binding_id='codex-app-server'
+                    AND json_extract(i.payload_json,'$.kind')='userPrompt')
          ORDER BY i.ordinal DESC LIMIT 24"
     ))?;
     let rows = statement

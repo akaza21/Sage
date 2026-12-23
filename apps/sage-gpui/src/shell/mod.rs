@@ -60,8 +60,8 @@ pub use self::commands::{
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
-    CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
-    OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
+    CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
     SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
     ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
     workbench_bindings_for,
@@ -293,7 +293,8 @@ impl Render for WorkbenchView {
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
-            || snap.undo_archive.is_some();
+            || snap.undo_archive.is_some()
+            || snap.marked_done_count().is_some();
 
         v_flex()
             .size_full()
