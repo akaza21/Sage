@@ -7,7 +7,7 @@ use super::permission_suggestions::{
 pub(super) use super::permission_suggestions::{ANSWER, REJECT, decision, deny};
 use super::{
     AfterAnswer, BridgeError, BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission,
-    PermissionAsk, PermissionChoice, SdkBridge,
+    PermissionAsk, PermissionChoice, SdkBridge, Withdrawal,
 };
 use crate::option_admitted;
 use sage_acp_core::refused;
@@ -173,34 +173,49 @@ impl SdkBridge {
             .get("request_id")
             .and_then(Value::as_str)
             .ok_or(BridgeError::Frame)?;
-        self.withdraw_where(inbound, |_, permission| permission.request_id == request_id);
+        let asked = (self.permissions.iter())
+            .find(|(_, permission)| permission.request_id == request_id)
+            .map(|(wire_id, _)| wire_id.clone());
+        if let Some(wire_id) = asked
+            && let Some(permission) = self.permissions.remove(&wire_id)
+        {
+            let tool_goes_on = permission.request["tool_use_id"].is_string();
+            if tool_goes_on {
+                self.answered_elsewhere
+                    .insert(permission.tool, permission.agent);
+            }
+            inbound
+                .events
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on,
+                }));
+        }
         Ok(())
     }
 
     pub(super) fn withdraw_subagent(&mut self, key: &str, inbound: &mut Inbound) {
-        self.withdraw_where(inbound, |bridge, permission| {
-            bridge
-                .asking_subagent(permission.agent.as_deref(), &permission.tool)
+        let mut answered_elsewhere = std::mem::take(&mut self.answered_elsewhere);
+        let owned = |agent: &Option<String>, tool: &str| {
+            self.asking_subagent(agent.as_deref(), tool)
                 .is_some_and(|(owner, _)| owner == key)
-        });
-    }
-
-    fn withdraw_where(
-        &mut self,
-        inbound: &mut Inbound,
-        matches: impl Fn(&Self, &Permission) -> bool,
-    ) {
+        };
+        answered_elsewhere.retain(|tool, agent| !owned(agent, tool));
         let withdrawn: Vec<String> = self
             .permissions
             .iter()
-            .filter(|(_, permission)| matches(self, permission))
+            .filter(|(_, permission)| owned(&permission.agent, &permission.tool))
             .map(|(wire_id, _)| wire_id.clone())
             .collect();
+        self.answered_elsewhere = answered_elsewhere;
         for wire_id in withdrawn {
             self.permissions.remove(&wire_id);
             inbound
                 .events
-                .push(BridgeEvent::PermissionWithdrawn(wire_id));
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on: false,
+                }));
         }
     }
 
@@ -209,7 +224,10 @@ impl SdkBridge {
         for wire_id in wires {
             inbound
                 .events
-                .push(BridgeEvent::PermissionWithdrawn(wire_id));
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on: false,
+                }));
         }
     }
 
@@ -245,7 +263,10 @@ impl SdkBridge {
             }
             inbound
                 .events
-                .push(BridgeEvent::PermissionWithdrawn(wire_id));
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on: false,
+                }));
         }
     }
 

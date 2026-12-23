@@ -13,7 +13,7 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    bridge::{PermissionAsk, PermissionChoice},
+    bridge::{PermissionAsk, PermissionChoice, Withdrawal},
     tools::ToolSpec,
 };
 pub(in crate::sdk) use super::permission_text::{DenialRecord, DenialState, PermissionReply};
@@ -331,14 +331,14 @@ impl SdkTranslator {
 
     pub(in crate::sdk) fn resolve_withdrawn(
         &mut self,
-        wire_id: &str,
+        withdrawal: &Withdrawal,
         identity: &TurnIds<'_>,
         denials: &mut BTreeMap<String, DenialRecord>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         let Some(record) = denials
-            .get_mut(wire_id)
+            .get_mut(&withdrawal.wire_id)
             .filter(|record| record.state == DenialState::Pending)
         else {
             return Ok(());
@@ -346,15 +346,18 @@ impl SdkTranslator {
         record.reply = PermissionReply::Cancelled;
         record.state = DenialState::Written;
         let tool_id = record.tool_id.clone();
-        let settled = self.settle_tool_permission(
-            &tool_id,
-            ToolState::Cancelled,
-            "Permission cancelled",
-            identity,
-            resources,
-        )?;
-        out.extend(settled);
-        let request_id = ExternalId::new("permissionRequest", wire_id)
+        if withdrawal.tool_goes_on {
+            self.tool_running_update(&tool_id, identity, out)?;
+        } else {
+            out.extend(self.settle_tool_permission(
+                &tool_id,
+                ToolState::Cancelled,
+                "Permission cancelled",
+                identity,
+                resources,
+            )?);
+        }
+        let request_id = ExternalId::new("permissionRequest", &withdrawal.wire_id)
             .map_err(|_| AdapterRuntimeError::Frame)?;
         out.push(AdapterEvent::PermissionResolved {
             turn_id: identity.turn_id()?,

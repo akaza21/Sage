@@ -255,7 +255,8 @@ impl SdkBridge {
     }
 
     pub(super) fn unfinished_tools(&mut self) -> Vec<BridgeEvent> {
-        let allowed = std::mem::take(&mut self.allowed_tools);
+        let mut allowed = std::mem::take(&mut self.allowed_tools);
+        allowed.append(&mut self.answered_elsewhere);
         std::mem::take(&mut self.tools)
             .into_iter()
             .filter_map(|(tool, (name, _))| {
