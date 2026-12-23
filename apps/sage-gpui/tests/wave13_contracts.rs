@@ -23,14 +23,15 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
-    SageProjectId, SageTurnId,
+    BoundedVec, ClientIntentId, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
+    SageChatId, SageItemId, SageProjectId, SageTurnId,
 };
+use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{
-    ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection, TurnStatus,
-    TurnTerminalReasonProjection, load_chat_status,
+    ItemContent, ItemOrigin, ItemProjection, StartSessionCommand, TextRole, TurnProjection,
+    TurnStatus, TurnTerminalReasonProjection, load_chat_status, start_session,
 };
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::project::AgentRailChat;
@@ -588,4 +589,141 @@ fn s104_s105_newer_page_error_and_exited_background_terminals_kept_until_cap() {
             .any(|(id, _, _, ended)| *id == 4 && *ended),
         "newer exited background tab must remain open"
     );
+}
+
+#[gpui::test]
+fn every_saved_access_mode_is_shown_and_sent_after_a_restart(cx: &mut TestAppContext) {
+    let guard = TempDirGuard::new("access-restart");
+    let rt = guard.open_runtime();
+    let harnesses: Vec<_> = [
+        "claude-code-sdk",
+        "antigravity-acp",
+        "codex-app-server",
+        "pi-rpc",
+        "opencode-acp",
+        "custom-acp",
+    ]
+    .into_iter()
+    .map(|binding| {
+        let mut harness = rt
+            .harness_definitions()
+            .into_iter()
+            .find(|h| h.binding_id.as_deref() == Some(binding))
+            .unwrap_or_else(|| {
+                let mut custom = rt.harness_definitions().remove(0);
+                custom.id = binding.into();
+                custom.binding_id = Some(binding.into());
+                custom
+            });
+        harness.install_state = "unavailable".into();
+        harness.access_modes = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        harness
+    })
+    .collect();
+
+    let mut saved = Vec::new();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    for harness in &harnesses {
+        let repo = guard.0.join(&harness.id);
+        fs::create_dir_all(&repo).unwrap();
+        let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
+        for mode in harness.access_modes.iter().map(|m| m.id) {
+            let binding = harness.binding_id.clone().unwrap();
+            let chat = rt.create_chat(&pid).unwrap();
+            let session_id = start_session(
+                &mut rt.database().write_connection().unwrap(),
+                StartSessionCommand {
+                    project_id: SageProjectId::parse(&pid).unwrap(),
+                    chat_id: SageChatId::parse(&chat).unwrap(),
+                    expected_projection_revision: rt
+                        .load_chat_page(&pid, &chat)
+                        .unwrap()
+                        .projection_revision,
+                    client_intent_id: ClientIntentId::new(),
+                    binding_id: BindingId::new("bindingId", &binding).unwrap(),
+                    binding_digest: "a".repeat(64),
+                    harness_version: None,
+                    model_id: None,
+                    now_millis: 100,
+                },
+            )
+            .unwrap()
+            .session_id;
+            state.update(cx, |s, cx| {
+                s.reload_bootstrap();
+                s.harnesses = harnesses.clone();
+                s.select_chat(chat.clone(), cx);
+                s.select_access_mode_for_chat(&chat, Some(mode), cx);
+            });
+            cx.run_until_parked();
+            saved.push((pid.clone(), chat, session_id, binding, mode));
+        }
+    }
+    drop(state);
+    drop(rt);
+
+    let rt = guard.open_runtime();
+    let mut lost = Vec::new();
+    for (pid, chat, session_id, binding, mode) in &saved {
+        rt.switch_project(pid).unwrap();
+        rt.persist_active_chat_id(pid, chat);
+        let saved_by = Instant::now() + Duration::from_secs(10);
+        while rt.bootstrap().unwrap().active_tab_id.as_ref() != Some(chat) {
+            assert!(Instant::now() < saved_by, "the open chat was never saved");
+            std::thread::yield_now();
+        }
+        let owner = RuntimeOwner {
+            project_id: SageProjectId::parse(pid).unwrap(),
+            chat_id: SageChatId::parse(chat).unwrap(),
+            session_id: session_id.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        };
+        assert_eq!(
+            rt.resolve_harness_turn_access(&owner),
+            Some((*mode, sage_acp_core::session_mode(binding, *mode)))
+        );
+        let unopened = cx.new(|_| WorkbenchState::new(rt.clone()));
+        unopened.update(cx, |s, cx| {
+            s.harnesses = harnesses.clone();
+            s.active_chat_id = None;
+            s.chat_selections.clear();
+            let _ = s.dispatch_prompt_to_chat(Some(chat.clone()), "next".into(), false, cx);
+            let sent = s.effective_access_mode_for(chat, false);
+            if sent != *mode {
+                lost.push(format!(
+                    "{binding} {mode:?}: sent {sent:?} before it was opened"
+                ));
+            }
+        });
+        for restored_at_startup in [true, false] {
+            if restored_at_startup && binding == "custom-acp" {
+                continue;
+            }
+            let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+            state.update(cx, |s, cx| {
+                s.harnesses = harnesses.clone();
+                if !restored_at_startup {
+                    s.active_chat_id = None;
+                    s.chat_selections.clear();
+                    s.select_chat(chat.clone(), cx);
+                }
+            });
+            for page_loaded in [false, true] {
+                state.update(cx, |s, cx| {
+                    assert!(s.queue_prompt(chat, "next".into(), cx));
+                    let sent = s.queued_prompts_for(chat).last().unwrap().access_mode;
+                    let shown = s.effective_access_mode_for(chat, false);
+                    if (shown, sent) != (*mode, *mode) {
+                        lost.push(format!("{binding} {mode:?}: shown {shown:?}, sent {sent:?}, at startup {restored_at_startup}, page loaded {page_loaded}"));
+                    }
+                });
+                if !page_loaded {
+                    state.update(cx, |s, cx| s.flush_pending_chat_loads(cx));
+                    cx.run_until_parked();
+                    assert!(state.read_with(cx, |s, _| s.chat_pages.contains_key(chat)));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
 }

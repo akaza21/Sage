@@ -156,26 +156,27 @@ impl WorkbenchState {
         chat_id: &str,
         read_persisted: bool,
     ) -> Option<super::ChatComposerSelection> {
-        let bid = self
+        let (project_id, chat) = self
             .all_chat_containers()
-            .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == chat_id)?
-            .last_binding_id
-            .as_deref()?;
+            .flat_map(|p| p.rail_chats.iter().map(|c| (p.id.as_str(), c)))
+            .find(|(_, c)| c.id == chat_id)?;
+        let bid = chat.last_binding_id.as_deref()?;
         let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
         let model_id =
             sage_domain::harness::ModelOption::launched(self.cached_models_for_harness(&hid), None)
                 .map(|m| m.id.clone());
         let access_mode = read_persisted
             .then(|| {
-                self.runtime
-                    .settings()
-                    .chat_draft_access(chat_id)
-                    .ok()
-                    .flatten()
+                let head = sage_acp_store::chat_head_session_binding(
+                    self.runtime.database(),
+                    project_id,
+                    chat_id,
+                )
+                .ok()
+                .flatten();
+                self.persisted_access_mode_for(head.as_ref().map(|(id, _)| id.as_str()), chat_id)
             })
-            .flatten()
-            .map(|c| c.mode);
+            .flatten();
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),
             model_id,

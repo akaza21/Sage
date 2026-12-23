@@ -411,6 +411,7 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
     let chat = runtime.create_chat(&pid).expect("create chat");
     let prepared = loaded_chat(synthetic_page(&pid, &chat, &["turn-1"]));
 
+    let held_send = runtime.harnesses().lock_rediscovery();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.harnesses = vec![stub_available_harness()];
@@ -468,6 +469,7 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
         assert!(!s.pending_sends.contains_key(&chat));
     });
 
+    drop(held_send);
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }
