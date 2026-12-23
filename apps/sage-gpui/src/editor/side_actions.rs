@@ -7,7 +7,7 @@ use crate::popover::{
     PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds, bounds_tracker,
     clamp_popover_rect, render_anchored_popover,
 };
-use crate::shell::{COMMANDS, CommandId};
+use crate::shell::{side_command_keys, side_commands};
 use crate::state::{ActiveOverlay, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
@@ -22,13 +22,6 @@ const MENU_WIDTH: f32 = 330.0;
 const MENU_HEIGHT: f32 = 330.0;
 
 type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
-
-fn command_text(command: SideCommand) -> (&'static str, &'static str) {
-    COMMANDS
-        .iter()
-        .find(|spec| spec.id == CommandId::Side(command))
-        .map_or(("", ""), |spec| (spec.label, spec.shortcut))
-}
 
 pub(super) fn with_keys(label: &str, keys: &str) -> SharedString {
     if keys.is_empty() {
@@ -70,8 +63,10 @@ impl EditorView {
                 .text_color(palette.text_secondary)
         };
         let side_button = |id, icon, command| {
-            let (label, keys) = command_text(command);
-            button(id, icon, with_keys(label, keys)).on_click(cx.listener(
+            let label = side_commands().find(|(it, _)| *it == command);
+            let label = label.map_or("", |(_, label)| label);
+            let keys = side_command_keys(command, cx);
+            button(id, icon, with_keys(label, &keys)).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.state
                         .update(cx, |st, cx| st.run_side_command(command, cx));
@@ -237,21 +232,19 @@ impl EditorView {
             })
             .collect();
         let file_rows: Vec<AnyElement> = file_rows.into_iter().chain(diff_rows).collect();
-        let side_rows = COMMANDS.iter().filter_map(|spec| {
-            let CommandId::Side(command) = spec.id else {
-                return None;
-            };
-            self.state.read(cx).can_run_side_command(command).then(|| {
-                MenuRow::new(format!("side-menu-{command:?}"), spec.label)
-                    .shortcut(spec.shortcut)
+        let state = self.state.read(cx);
+        let side_rows = side_commands()
+            .filter(|(command, _)| state.can_run_side_command(*command))
+            .map(|(command, label)| {
+                MenuRow::new(format!("side-menu-{command:?}"), label)
+                    .shortcut(side_command_keys(command, cx))
                     .build_compact(&palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.close_side_menu(cx);
                         this.state
                             .update(cx, |st, cx| st.run_side_command(command, cx));
                     }))
-            })
-        });
+            });
         let card = context_menu_surface(&palette)
             .w(px(MENU_WIDTH))
             .child(
