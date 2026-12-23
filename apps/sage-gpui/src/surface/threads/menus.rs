@@ -9,7 +9,8 @@ use super::super::thread_menu::{
 };
 use super::ThreadsPage;
 use super::board::Grouping;
-use super::filter::{ProjectFilter, ThreadOrder};
+use super::filter::ProjectFilter;
+use super::order::ThreadOrder;
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, popover_surface,
 };

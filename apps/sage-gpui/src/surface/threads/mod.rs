@@ -6,6 +6,7 @@ pub(super) mod inputs;
 mod keys;
 mod layout;
 mod menus;
+mod order;
 mod peeked;
 mod rows;
 mod saved_views;
@@ -30,9 +31,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 pub(super) use self::filter::project_label;
-use self::filter::{ProjectFilter, ThreadFilter, ThreadOrder};
+use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
 use self::menus::OpenMenu;
+use self::order::ThreadOrder;
 use self::saved_views::SavedViews;
 pub(super) use self::table::thread_mark;
 use self::table::{Item, Listing, ThreadTable};
@@ -268,37 +270,6 @@ impl ThreadsPage {
             self.project = project;
             self.show_from_top(cx);
         }
-    }
-
-    fn set_has_pull_request(&mut self, has_pull_request: bool, cx: &mut Context<Self>) {
-        self.has_pull_request = has_pull_request;
-        self.show_from_top(cx);
-    }
-
-    fn load_order(&mut self, cx: &Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let saved = cx.background_spawn(async move { runtime.settings().sidebar_inbox_prefs() });
-        self.load_order = Some(cx.spawn(async move |this, cx| {
-            let Ok((_, order, ..)) = saved.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                let order = ThreadOrder::from_key(order);
-                if this.order != order {
-                    this.order = order;
-                    this.rebuild(cx);
-                }
-            });
-        }));
-    }
-
-    fn set_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {
-        self.load_order = None;
-        self.order = order;
-        self.show_from_top(cx);
-        self.state.update(cx, |state, cx| {
-            state.set_inbox_display_option(None, Some(order.key()), None, None, cx);
-        });
     }
 
     fn show_board(&mut self, shown: bool, cx: &mut Context<Self>) {

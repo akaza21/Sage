@@ -12,7 +12,8 @@ use sage_acp_store::ListedThread;
 use sage_ui_model::HarnessMark;
 
 use super::details::{ThreadDetails, open_question};
-use super::filter::{ProjectFilter, ThreadFilter, ThreadOrder, project_label};
+use super::filter::{ProjectFilter, ThreadFilter, project_label};
+use super::order::ThreadOrder;
 use super::{Status, WorkbenchState};
 use crate::agent::binding_brand;
 use crate::shell::display_chat_title;
