@@ -1248,6 +1248,10 @@ fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppCont
     assert_eq!(shown(vcx), "first idea grows");
     state.update(vcx, |s, cx| {
         assert_eq!(s.selected_access_mode, None);
+        let unsent_chat = s.active_chat_key();
+        s.select_access_mode_for_chat(&unsent_chat, full, cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.selected_access_mode, full, "New chat keeps the choice");
         s.composer_drafts
             .insert(DRAFT_CHAT_KEY.into(), "Typed without a chat".into());
         s.select_chat_in_project(&pid, other_chat.clone(), cx);

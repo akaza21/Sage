@@ -225,31 +225,34 @@ impl WorkbenchState {
     }
 
     fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
-        if self.is_active_project_private()
-            && let Some(cid) = self.active_chat_id.clone()
-            && self.is_unstarted_draft_chat(&cid)
-        {
+        let open_blank_chat = self
+            .active_chat_id
+            .clone()
+            .filter(|cid| self.is_active_project_private() && self.is_unstarted_draft_chat(cid));
+        let reusable = match open_blank_chat {
+            Some(cid) => Some((None, cid)),
+            None => self
+                .find_reusable_empty_private_draft()
+                .map(|(pid, cid)| (Some(pid), cid)),
+        };
+        if let Some((pid_to_open, cid)) = reusable {
             self.subagent_stack.clear();
             self.return_thread = None;
-            if !self.holds_unsent_content(&cid) {
+            let has_content = self.holds_unsent_content(&cid);
+            self.seed_chat_selection_from_page(&cid);
+            let own_choice =
+                self.chat_selections.get(&cid).cloned().filter(|sel| {
+                    has_content || (pid_to_open.is_none() && sel.access_mode.is_some())
+                });
+            if let Some(pid) = pid_to_open {
+                self.select_chat_in_project(&pid, cid.clone(), cx);
+            }
+            if !has_content {
                 self.move_unsent_content_to(&cid);
             }
-            self.apply_new_chat_defaults_to_chat(&cid, cx);
-            self.request_composer_focus();
-            cx.notify();
-            return;
-        }
-        if let Some((pid, cid)) = self.find_reusable_empty_private_draft() {
-            self.subagent_stack.clear();
-            self.return_thread = None;
-            let returns_to_content = self.holds_unsent_content(&cid);
-            let keeps_choice = returns_to_content && self.chat_selections.contains_key(&cid);
-            self.select_chat_in_project(&pid, cid.clone(), cx);
-            if !returns_to_content {
-                self.move_unsent_content_to(&cid);
-            }
-            if !keeps_choice {
-                self.apply_new_chat_defaults_to_chat(&cid, cx);
+            match own_choice {
+                Some(sel) => self.insert_chat_selection(cid, sel),
+                None => self.apply_new_chat_defaults_to_chat(&cid, cx),
             }
             self.request_composer_focus();
             cx.notify();
@@ -263,13 +266,10 @@ impl WorkbenchState {
                 let created = self.finish_created_chat(from_draft, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
-                cx.notify();
             }
-            Err(err) => {
-                self.push_toast(format!("New chat failed: {err}"), true);
-                cx.notify();
-            }
+            Err(err) => self.push_toast(format!("New chat failed: {err}"), true),
         }
+        cx.notify();
     }
 
     /// Attaches an unstarted draft chat to `target_project_id`, ALWAYS keeping the draft active
