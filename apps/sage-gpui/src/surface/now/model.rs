@@ -19,6 +19,7 @@ use crate::ui::Status;
 
 const MAX_LINE_BYTES: usize = 240;
 const MAX_SUBAGENTS: usize = 6;
+pub(super) const SHORT_LIST: usize = 3;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct ThreadRow {
@@ -321,7 +322,8 @@ pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRail
     let rank = |row: &Arc<_>| match s.listed_thread_status(row) {
         status if ThreadFilter::Running.shows(status) => 0,
         status if ThreadFilter::Inbox.shows(status) => 1,
-        _ => 2,
+        Some(_) => 2,
+        None => 3,
     };
     let in_sidebar = s
         .all_chat_containers()
@@ -351,7 +353,10 @@ pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRail
         (rank, thread.project_id.as_str(), Cow::Owned(chat))
     }));
     threads.sort_by_key(|(rank, _, chat)| (*rank, Reverse(chat.updated_at)));
-    threads.truncate(MAX_THREADS_PER_CALL);
+    let mut done = threads.split_off(threads.partition_point(|(rank, ..)| *rank < 2));
+    threads.truncate(MAX_THREADS_PER_CALL - done.len().min(SHORT_LIST));
+    done.truncate(MAX_THREADS_PER_CALL - threads.len());
+    threads.append(&mut done);
     let threads = threads.into_iter();
     threads.map(|(_, project, chat)| (project, chat)).collect()
 }

@@ -1920,27 +1920,37 @@ fn now_puts_requests_first_and_shows_results_only_when_wanted(cx: &mut TestAppCo
 #[gpui::test]
 fn now_offers_finished_threads_the_sidebar_does_not_list(cx: &mut TestAppContext) {
     let finished = now_millis() - 60_000;
-    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, _| {
-        for at in 0..20 {
-            let chat = rt.create_chat(project).unwrap();
-            let ids = seed_turn(rt, project, &chat, "completed", finished + at);
-            seed_item(rt, &chat, &ids, "completed", RESULT, finished + at);
+    let dir = temp_dir("older");
+    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, _, _| {
+        for name in ["a", "b", "c"] {
+            let folder = dir.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let project = rt.create_project(&folder).unwrap().project.unwrap().id;
+            for at in 0..50 {
+                let chat = rt.create_chat(&project).unwrap();
+                let ids = seed_turn(rt, &project, &chat, "completed", finished + at);
+                seed_item(rt, &chat, &ids, "completed", RESULT, finished + at);
+            }
+            rt.create_chat(&project).unwrap();
         }
-        rt.create_chat(project).unwrap();
     });
     bench.play(SETTLED);
-    let listed: Vec<_> = bench.state.read_with(bench.vcx, |s, _| {
+    let in_sidebar: Vec<_> = bench.state.read_with(bench.vcx, |s, _| {
         let chats = s.projects.iter().flat_map(|project| &project.rail_chats);
         chats.map(|chat| chat.id.clone()).collect()
     });
-    assert!((10..20).contains(&listed.len()));
-    bench.state.update(bench.vcx, |s, cx| {
-        for chat in &listed {
-            s.set_done(chat, true, cx);
-        }
-    });
-    bench.play(SETTLED);
-    assert!(bench.shows("now-card"), "older threads still wait");
+    assert!((10..100).contains(&in_sidebar.len()));
+    let (few, rest) = in_sidebar.split_at(5);
+    for (done, part) in [(few, "now-results-all"), (rest, "now-card")] {
+        bench.state.update(bench.vcx, |s, cx| {
+            for chat in done {
+                s.set_done(chat, true, cx);
+            }
+        });
+        bench.play(SETTLED);
+        assert!(bench.shows(part), "{part}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[gpui::test]
