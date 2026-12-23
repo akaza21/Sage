@@ -4,6 +4,7 @@ mod capacity;
 pub(crate) mod graceful_exit;
 mod identity;
 mod manifest;
+pub(crate) mod output_settle;
 mod platform;
 mod supervisor;
 #[cfg(not(windows))]

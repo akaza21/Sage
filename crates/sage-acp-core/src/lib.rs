@@ -209,10 +209,11 @@ pub use process::ProcessIdentityReceipt;
 #[cfg(all(windows, feature = "test-support"))]
 pub use process::batch_launch_plan_for_test;
 pub use process::graceful_exit::{
-    EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before, output_settle_deadline,
+    EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before,
 };
 #[cfg(all(any(test, feature = "test-support"), not(windows)))]
 pub use process::launch_shell_for_test;
+pub use process::output_settle::output_settle_deadline;
 pub use process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchFailure, LaunchRecovery,
     LaunchSpec, ManifestExpectation, ManifestGuard, PlatformSupervisor, ProcessDeadlines,

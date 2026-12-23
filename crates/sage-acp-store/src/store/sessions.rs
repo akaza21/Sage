@@ -335,14 +335,6 @@ pub(super) fn ensure_session_capacity(
     check_add(global, 1, LIMITS.durable.sessions_global, "globalSessions")
 }
 
-pub(super) fn increment_session_usage(
-    transaction: &Transaction<'_>,
-    project: &str,
-) -> Result<(), StoreError> {
-    ensure_one(transaction.execute("UPDATE acp_project_usage SET session_count=session_count+1,revision=revision+1 WHERE project_id=?1",[project])?,"project usage")?;
-    ensure_one(transaction.execute("UPDATE acp_store_usage SET session_count=session_count+1,revision=revision+1 WHERE singleton=1",[])?,"global usage")
-}
-
 #[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(super) fn append_intent_fact(
     transaction: &Transaction<'_>,
