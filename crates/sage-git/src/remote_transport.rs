@@ -66,7 +66,7 @@ pub(crate) async fn ensure_remote_transport_success(
     {
         return Err(AppError::GitCredentialHelper(fail));
     }
-    crate::ensure_success(out)
+    Err(crate::cli::failure(out))
 }
 
 async fn remote_uses_http(ws: &Workspace, target: Result<&str, &str>, push: bool) -> bool {
