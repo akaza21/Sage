@@ -9,6 +9,7 @@ use sage_acp_store::load_chat_statuses;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
+use sage_project::conservative_overlap_key;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore, ChatMoveStore,
@@ -87,7 +88,7 @@ impl BackendRuntime {
             let roots = self.database().root_records(&project.id)?;
             if roots
                 .iter()
-                .any(|root| folder_key(&root.absolute_path) == folder)
+                .any(|root| Path::new(&conservative_overlap_key(&root.absolute_path)) == folder)
             {
                 return Ok(Some(project.id));
             }

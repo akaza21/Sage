@@ -57,13 +57,15 @@ impl WorkbenchView {
     }
 
     pub(super) fn give_keyboard_to_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.read(cx);
-        let is_covered = state.overlay.is_some() || state.lightbox.is_some();
-        if state.window_mode == Editor && !is_covered && self.focus_handle.is_focused(window) {
-            self.state.update(cx, |state, cx| {
-                state.ask_editor_focus();
-                cx.notify();
-            });
-        }
+        cx.defer_in(window, |this, window, cx| {
+            let state = this.state.read(cx);
+            let is_covered = state.overlay.is_some() || state.lightbox.is_some();
+            if state.window_mode == Editor && !is_covered && this.focus_handle.is_focused(window) {
+                this.state.update(cx, |state, cx| {
+                    state.ask_editor_focus();
+                    cx.notify();
+                });
+            }
+        });
     }
 }

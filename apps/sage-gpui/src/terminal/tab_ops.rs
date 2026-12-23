@@ -50,7 +50,11 @@ impl TerminalDock {
             }
             _ if !is_open => {}
             (TerminalCommand::Clear, _) => self.clear_active(cx),
-            (TerminalCommand::Kill, Some(tab_id)) => self.close_tab(tab_id, cx),
+            (TerminalCommand::Kill, Some(tab_id)) => {
+                self.renaming_tab = None;
+                self.close_tab(tab_id, cx);
+                self.pending_focus = self.active_tab_id().is_some();
+            }
             (TerminalCommand::Rename, Some(tab_id)) => {
                 self.start_rename_tab(tab_id, window, cx);
             }
@@ -170,13 +174,6 @@ impl TerminalDock {
         self.context_menu_pos = None;
         self.pending_paste = None;
         self.status = None;
-        if self
-            .renaming_tab
-            .take_if(|renamed| *renamed == tab_id)
-            .is_some()
-        {
-            self.pending_focus = true;
-        }
         if self.registry.project_count(&active_key) == 0 {
             self.state.update(cx, |s, cx| {
                 if s.window_mode == WorkbenchWindowMode::Agent {
