@@ -42,6 +42,7 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_center;
 mod subagent_group;
 mod subagent_project;
 mod subagent_row;

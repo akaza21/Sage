@@ -47,16 +47,20 @@ pub(super) fn render_turn_subagents(
         .map(|subagent| {
             let child_id = subagent.child_thread_id.as_deref();
             let (input, summary) = texts(ctx.turn_items, &subagent.item_id);
-            let identity = match subagent.origin {
-                SubagentOrigin::SageRun => {
-                    known.resolve_sagerun_item_identity(child_id, input, &subagent.label)
-                }
-                SubagentOrigin::Native => known.resolve_native(
-                    &subagent.session_id,
-                    ctx.harness_id,
-                    subagent.model.as_deref(),
-                    subagent.effort.as_deref(),
+            let (identity, summary) = match subagent.origin {
+                SubagentOrigin::SageRun => (
+                    known.resolve_sagerun_item_identity(child_id, input, &subagent.label),
+                    "",
                 ),
+                SubagentOrigin::Native => {
+                    let identity = known.resolve_native(
+                        &subagent.session_id,
+                        ctx.harness_id,
+                        subagent.model.as_deref(),
+                        subagent.effort.as_deref(),
+                    );
+                    (identity, summary)
+                }
             };
             let (start, end) = turn_work_bounds(
                 subagent.created_at,

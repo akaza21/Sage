@@ -6,7 +6,9 @@ mod subagent_ctx;
 #[path = "subagent_parts.rs"]
 mod subagent_parts;
 pub(super) use subagent_ctx::{SubagentRenderCtx, SubagentToolRowInput, render_subagent_tool_item};
-pub(super) use subagent_parts::{render_mark_stack, render_sagerun_header_bar};
+pub(super) use subagent_parts::{
+    open_as_chat_button, render_mark_stack, render_sagerun_header_bar,
+};
 
 use std::borrow::Cow;
 
@@ -274,35 +276,39 @@ pub(super) fn render_subagent_row(
             r.child(status_mark(mark_id, status, palette))
         })
         .child(
-            div()
-                .min_w(px(64.0))
-                .max_w(px(240.0))
-                .truncate()
-                .text_size(px(if props.is_followup { 12.0 } else { 12.5 }))
-                .font_weight(if props.is_followup {
-                    FontWeight::NORMAL
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if props.is_followup {
-                    palette.text_muted
-                } else {
-                    palette.text_secondary
-                })
-                .child(props.role_label.clone().into_owned()),
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .min_w(px(64.0))
+                        .truncate()
+                        .text_size(px(if props.is_followup { 12.0 } else { 12.5 }))
+                        .font_weight(if props.is_followup {
+                            FontWeight::NORMAL
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if props.is_followup {
+                            palette.text_muted
+                        } else {
+                            palette.text_secondary
+                        })
+                        .child(props.role_label.clone().into_owned()),
+                )
+                .when(!props.summary.trim().is_empty(), |name| {
+                    name.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(palette.text_muted)
+                            .child(props.summary.to_owned()),
+                    )
+                }),
         )
-        .when(!props.summary.trim().is_empty(), |r| {
-            r.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(props.summary.to_owned()),
-            )
-        })
-        .when(props.summary.trim().is_empty(), |r| r.child(div().flex_1()))
         .child(harness_mark(&props.identity.mark, 13.0, palette))
         .when_some(model_badge, |r, model| {
             r.child(
@@ -325,7 +331,7 @@ pub(super) fn render_subagent_row(
             r.child(
                 div()
                     .w(px(110.0))
-                    .min_w_0()
+                    .flex_shrink_0()
                     .truncate()
                     .text_size(px(12.0))
                     .text_color(palette.text_muted)

@@ -16,7 +16,7 @@ use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{choice_row, is_cut, request_text, tick};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{status_label, text_button};
+use crate::ui::{outlined_button, status_label, text_button};
 
 const MAX_FILES: usize = 6;
 const CLOSED_TEXT_HEIGHT: f32 = 200.0;
@@ -297,32 +297,11 @@ pub(super) fn render_open_button(
     palette: &SagePalette,
     cx: &Context<Peek>,
 ) -> impl IntoElement + use<> {
-    let (hover, accent) = (palette.fill_soft, palette.accent);
-    h_flex()
-        .id("peek-open-chat")
-        .debug_selector(|| "peek-open-chat".to_owned())
-        .flex_shrink_0()
+    outlined_button("peek-open-chat", "Open the full chat in Agent", palette)
         .self_start()
         .mt(px(18.0))
-        .h(px(32.0))
-        .px(px(13.0))
-        .gap(px(8.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .bg(palette.row_selected)
-        .cursor_pointer()
-        .hover(move |button| button.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |button| button.border_color(accent))
-        .role(Role::Button)
-        .aria_label("Open the full chat in Agent")
-        .text_size(px(13.0))
-        .font_medium()
-        .text_color(palette.text_primary)
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_chat(cx);
         }))
-        .child("Open the full chat in Agent")
         .child(Icon::new(AssetIcon::ArrowUpRight).size(px(13.0)))
 }

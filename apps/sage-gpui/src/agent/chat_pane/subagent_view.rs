@@ -14,6 +14,7 @@ use sage_ui_model::{HarnessMark, SubagentOrigin};
 
 use super::ChatPane;
 use super::earlier_turns::compute_scroll_offset_after_top_change;
+use super::subagent_center::{read_only_footer, subagent_actions, subagent_heading};
 use super::subagent_project::{
     CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key,
 };
@@ -64,6 +65,7 @@ pub(super) fn render_subagent_transcript_view(
     cx: &mut App,
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
+    let in_center = pane_ref.slot != super::ChatSlot::RightSubagent;
     let transcript_display = pane_ref.state.read(cx).transcript_display;
     let harness_display_name = Some(view.identity.harness_display_name.as_str());
     let harness_brand = match view.identity.mark {
@@ -77,7 +79,10 @@ pub(super) fn render_subagent_transcript_view(
         .mx_auto()
         .px(px(16.0))
         .py(px(20.0))
-        .gap(px(20.0));
+        .gap(px(20.0))
+        .when(in_center, |body| {
+            body.child(subagent_heading(view, &pane_ref.state, palette, cx))
+        });
     let mut scroll_handle = ScrollHandle::new();
     let mut auto_load_key: Option<CacheKey> = None;
 
@@ -321,6 +326,10 @@ pub(super) fn render_subagent_transcript_view(
         }
     }
 
+    if in_center {
+        body = body.child(subagent_actions(view, &pane_ref.state, palette));
+    }
+
     let sh_scroll = scroll_handle.clone();
     let pane_scroll = pane.clone();
     let scroll = v_flex()
@@ -347,9 +356,11 @@ pub(super) fn render_subagent_transcript_view(
 
     v_flex()
         .size_full()
-        .when(view.identity.origin == SubagentOrigin::SageRun, |wrap| {
-            wrap.child(render_sagerun_header_bar(view, &pane_ref.state, palette))
-        })
+        .when(
+            !in_center && view.identity.origin == SubagentOrigin::SageRun,
+            |wrap| wrap.child(render_sagerun_header_bar(view, &pane_ref.state, palette)),
+        )
         .child(scroll)
+        .when(in_center, |wrap| wrap.child(read_only_footer(palette)))
         .into_any_element()
 }
