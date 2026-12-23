@@ -5,13 +5,7 @@ use std::sync::{
 use std::time::Duration;
 
 tokio::task_local! {
-    static CANCELLED: Arc<AtomicBool>;
-}
-
-/// Stops `work` soon after `flag` is set. A command that may already have
-/// changed the repository then ends as `GitEffectUnknown`.
-pub async fn cancellable<T>(flag: Arc<AtomicBool>, work: impl Future<Output = T>) -> T {
-    CANCELLED.scope(flag, work).await
+    pub(super) static CANCELLED: Arc<AtomicBool>;
 }
 
 pub(super) async fn cancelled() {
@@ -36,7 +30,7 @@ pub(super) fn ensure_active() -> sage_core::error::AppResult<()> {
 }
 
 pub(super) fn error() -> sage_core::error::AppError {
-    sage_core::error::AppError::Git("the Git command was cancelled".into())
+    sage_core::error::AppError::Git("Git watch window cancelled".into())
 }
 
 pub async fn wait_for_cleanup() -> sage_core::error::AppResult<()> {

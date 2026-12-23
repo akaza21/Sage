@@ -29,7 +29,7 @@ use execution::run_admitted;
 use readers::{ReaderTasks, read_bounded};
 use sage_process::process_tree::{GitChild, ProcessTree};
 
-pub use cancellation::{cancellable, wait_for_cleanup};
+pub use cancellation::wait_for_cleanup;
 pub use containment::abandon_cleanup_on_exit;
 pub use policy::GitProcessPolicy;
 #[cfg(any(test, feature = "test-support"))]
@@ -83,7 +83,9 @@ pub async fn run_cancellable(
 ) -> AppResult<GitOutput> {
     let mut policy = GitProcessPolicy::read(budget::READ);
     policy.stdin = input;
-    cancellable(cancelled, run(root, args, stdout_limit, policy)).await
+    cancellation::CANCELLED
+        .scope(cancelled, run(root, args, stdout_limit, policy))
+        .await
 }
 
 pub(crate) async fn run_with_authority(

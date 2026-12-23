@@ -66,6 +66,26 @@ impl Repository {
     }
 }
 
+fn snapshot(root: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(root).unwrap().display().to_string();
+            if name == ".git" {
+                continue;
+            }
+            files.push((name, fs::read(&path).ok()));
+            if path.is_dir() {
+                folders.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 fn refusal<T: std::fmt::Debug>(result: AppResult<T>) -> String {
     match result {
         Err(AppError::InvalidRequest(message)) => message,
@@ -172,6 +192,120 @@ fn a_new_file_in_the_way_stops_the_pop_before_it_starts() {
     assert_eq!(repository.read("a.txt"), "one\n");
     assert_eq!(repository.read("new.txt"), "mine\n");
     assert_eq!(repository.list().len(), 1);
+}
+
+#[test]
+fn a_refused_pop_leaves_the_index_and_the_folder_alone() {
+    let repository = Repository::new();
+    let root = repository.root();
+    let nothing: fn(&Path) = |_| {};
+    let staged: fn(&Path) = |root| {
+        fs::write(root.join("b.txt"), "staged\n").unwrap();
+        git(root, &["add", "b.txt"]);
+        fs::write(root.join("b.txt"), "later\n").unwrap();
+    };
+    let announced: fn(&Path) = |root| {
+        fs::write(root.join("mine.txt"), "mine\n").unwrap();
+        git(root, &["add", "--intent-to-add", "mine.txt"]);
+    };
+    let edited: fn(&Path) = |root| fs::write(root.join("a.txt"), "mine\n").unwrap();
+    let file_for_folder: fn(&Path) = |root| fs::write(root.join("d"), "mine\n").unwrap();
+    let added_file: fn(&Path) = |root| {
+        fs::create_dir(root.join("d")).unwrap();
+        fs::write(root.join("d/new.txt"), "mine\n").unwrap();
+    };
+    for (stage_the_new_file, block, expected) in [
+        (false, staged, "staged changes"),
+        (false, announced, "staged changes"),
+        (false, edited, "a.txt"),
+        (false, file_for_folder, "d already exists"),
+        (false, added_file, "d/new.txt already exists"),
+        (true, file_for_folder, "d already exists"),
+        (true, added_file, "d/new.txt already exists"),
+        (true, nothing, ""),
+    ] {
+        repository.write("a.txt", "stashed\n");
+        fs::create_dir(root.join("d")).unwrap();
+        repository.write("d/new.txt", "stashed\n");
+        if stage_the_new_file {
+            git(root, &["add", "d/new.txt"]);
+        }
+        repository.save(None, true).unwrap();
+        block(root);
+        let index = || {
+            git_stdout(
+                root,
+                &["ls-files", "--stage", "--debug", "d", "a.txt", "b.txt"],
+            )
+        };
+        let (files, before) = (snapshot(root), index());
+        let oid = repository.list().remove(0).oid;
+        if expected.is_empty() {
+            assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Complete);
+        } else {
+            for _ in 0..2 {
+                let message = refusal(repository.pop(&oid));
+                assert!(message.contains(expected), "{message}");
+                assert!(message.contains("stash is kept"), "{message}");
+                assert_eq!(snapshot(root), files);
+                assert_eq!(index(), before);
+            }
+        }
+        git(root, &["reset", "-q", "--hard"]);
+        git(root, &["clean", "-fdq"]);
+        git(root, &["stash", "clear"]);
+    }
+}
+
+#[test]
+fn a_file_that_became_a_folder_and_back_comes_out_of_the_stash() {
+    let repository = Repository::new();
+    let root = repository.root();
+    fs::remove_file(root.join("a.txt")).unwrap();
+    fs::create_dir(root.join("a.txt")).unwrap();
+    repository.write("a.txt/inside", "folder\n");
+    git(root, &["add", "-A"]);
+    repository.save(None, false).unwrap();
+    let oid = repository.list().remove(0).oid;
+    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Complete);
+    assert_eq!(repository.read("a.txt/inside"), "folder\n");
+    git(root, &["commit", "-qam", "folder"]);
+
+    fs::remove_dir_all(root.join("a.txt")).unwrap();
+    repository.write("a.txt", "file\n");
+    git(root, &["add", "-A"]);
+    repository.save(None, false).unwrap();
+    let oid = repository.list().remove(0).oid;
+    repository.write("a.txt/mine", "mine\n");
+    let message = refusal(repository.pop(&oid));
+    assert!(message.contains("a.txt already exists"), "{message}");
+    fs::remove_file(root.join("a.txt/mine")).unwrap();
+    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Complete);
+    assert_eq!(repository.read("a.txt"), "file\n");
+}
+
+#[test]
+fn a_pop_that_cannot_drop_says_the_changes_are_back() {
+    let repository = Repository::new();
+    repository.write("a.txt", "stashed\n");
+    repository.save(None, false).unwrap();
+    let oid = repository.list().remove(0).oid;
+    let lock = repository.root().join(".git/refs/stash.lock");
+    fs::write(&lock, "").unwrap();
+    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::StillListed);
+    assert_eq!(repository.read("a.txt"), "stashed\n");
+    assert_eq!(repository.list().len(), 1);
+}
+
+#[test]
+fn stashing_needs_a_first_commit() {
+    let dir = TestTempDir::new("sage-git-stash-unborn");
+    git(dir.path(), &["init", "-q"]);
+    fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    let workspace = Workspace::open("project", "root", dir.path()).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let message = refusal(runtime.block_on(save_stash(&workspace, None, true)));
+    assert!(message.contains("first commit"), "{message}");
 }
 
 #[test]

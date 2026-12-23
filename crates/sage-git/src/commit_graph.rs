@@ -31,6 +31,7 @@ pub struct GraphCommit {
     pub oid: String,
     pub parents: Vec<String>,
     pub author: String,
+    /// 0 when the commit has no readable date.
     pub authored_at: i64,
     /// Full names, such as `refs/heads/main`.
     pub refs: Vec<String>,
@@ -175,7 +176,8 @@ fn parse_commit(record: &[&[u8]]) -> Option<GraphCommit> {
             let branch = name.strip_prefix("HEAD -> ");
             is_head |= branch.is_some() || name == "HEAD";
             branch
-                .or((name != "HEAD").then_some(name))
+                .or(Some(name))
+                .filter(|name| name.starts_with("refs/"))
                 .map(str::to_owned)
         })
         .collect();
@@ -183,7 +185,7 @@ fn parse_commit(record: &[&[u8]]) -> Option<GraphCommit> {
         oid: text(0)?.into(),
         parents: text(1)?.split_whitespace().map(str::to_owned).collect(),
         author: admit_subject(record[2]),
-        authored_at: text(3)?.parse().ok()?,
+        authored_at: text(3).and_then(|at| at.parse().ok()).unwrap_or(0),
         refs,
         is_head,
         subject: admit_subject(record[5]),

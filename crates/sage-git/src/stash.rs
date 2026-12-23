@@ -1,6 +1,8 @@
 //! Stashes are named by their commit, never by position, because another
 //! program can add or drop one at any time.
 
+use std::collections::HashSet;
+
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
 
@@ -8,13 +10,14 @@ use crate::{
     GitOutput, GitProcessPolicy, budget, ensure_success,
     history::admit_subject,
     in_progress::{InProgress, in_progress},
+    oid::MAX_GIT_OID_BYTES,
     workspace::{run_git, run_git_with_policy},
 };
 
 const MAX_STASHES: usize = 200;
 const LIST_COUNT: &str = "-n201";
 const MAX_STASH_LIST_BYTES: usize = 1024 * 1024;
-const MAX_UNTRACKED_LIST_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PATH_LIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +38,8 @@ pub enum StashApplied {
     Complete,
     /// The files came back, but not which of the changes were staged.
     NotStaged,
+    /// Everything came back, but the stash could not be dropped.
+    StillListed,
     Conflicts,
 }
 
@@ -83,7 +88,16 @@ pub async fn save_stash(
 ) -> AppResult<()> {
     let message = message.map(crate::commit::normalize_message).transpose()?;
     refuse_unfinished_work(workspace).await?;
-    let before = newest_stash(workspace).await?;
+    let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    if !run_git(workspace, &head, MAX_GIT_OID_BYTES)
+        .await?
+        .succeeded()
+    {
+        return Err(AppError::InvalidRequest(
+            "Make a first commit before you stash".into(),
+        ));
+    }
+    let before = list_stashes(workspace).await?;
     let mut args = vec!["stash", "push", "--quiet"];
     if include_untracked {
         args.push("--include-untracked");
@@ -92,7 +106,7 @@ pub async fn save_stash(
         args.extend(["-m", message]);
     }
     let saved = change(workspace, &args).await?;
-    if newest_stash(workspace).await? != before {
+    if list_stashes(workspace).await? != before {
         return ensure_success(&saved).map_err(|error| {
             AppError::GitEffectUnknown(format!("the stash was saved, but {error}"))
         });
@@ -105,7 +119,7 @@ pub async fn save_stash(
 pub async fn apply_stash(workspace: &Workspace, oid: &str) -> AppResult<StashApplied> {
     position(workspace, oid).await?;
     refuse_unfinished_work(workspace).await?;
-    refuse_untracked_in_the_way(workspace, oid).await?;
+    refuse_what_git_would_leave_half_done(workspace, oid).await?;
     let staged = change(workspace, &["stash", "apply", "--quiet", "--index", oid]).await?;
     if staged.succeeded() {
         return Ok(StashApplied::Complete);
@@ -123,14 +137,25 @@ pub async fn apply_stash(workspace: &Workspace, oid: &str) -> AppResult<StashApp
 /// Drops the stash only after everything in it came back.
 pub async fn pop_stash(workspace: &Workspace, oid: &str) -> AppResult<StashApplied> {
     let applied = apply_stash(workspace, oid).await?;
-    if applied == StashApplied::Complete {
-        drop_stash(workspace, oid).await?;
+    if applied != StashApplied::Complete {
+        return Ok(applied);
     }
-    Ok(applied)
+    match drop_stash(workspace, oid).await {
+        Err(AppError::GitEffectUnknown(problem)) => Err(AppError::GitEffectUnknown(format!(
+            "the changes came back, but {problem}"
+        ))),
+        Err(_) if position(workspace, oid).await.is_ok() => Ok(StashApplied::StillListed),
+        _ => Ok(StashApplied::Complete),
+    }
 }
 
 pub async fn drop_stash(workspace: &Workspace, oid: &str) -> AppResult<()> {
-    let name = format!("stash@{{{}}}", position(workspace, oid).await?);
+    drop_at(workspace, position(workspace, oid).await?, oid).await
+}
+
+/// Another program can add or drop a stash after `position` was read.
+async fn drop_at(workspace: &Workspace, position: usize, oid: &str) -> AppResult<()> {
+    let name = format!("stash@{{{position}}}");
     let dropped = change(workspace, &["stash", "drop", &name]).await?;
     ensure_success(&dropped)?;
     let report = String::from_utf8_lossy(&dropped.stdout);
@@ -142,8 +167,11 @@ pub async fn drop_stash(workspace: &Workspace, oid: &str) -> AppResult<()> {
     if gone == oid {
         return Ok(());
     }
-    let restored = change(workspace, &["stash", "store", "-m", "Restored stash", gone]).await?;
-    ensure_success(&restored)?;
+    put_back(workspace, gone).await.map_err(|error| {
+        AppError::GitEffectUnknown(format!(
+            "another stash was dropped instead and could not be put back. Its commit is {gone}: {error}"
+        ))
+    })?;
     Err(AppError::InvalidRequest(
         "The stashes changed meanwhile. Nothing was dropped".into(),
     ))
@@ -158,11 +186,11 @@ async fn position(workspace: &Workspace, oid: &str) -> AppResult<usize> {
         .ok_or_else(|| AppError::InvalidRequest("This stash no longer exists".into()))
 }
 
-async fn newest_stash(workspace: &Workspace) -> AppResult<Vec<u8>> {
-    let args = ["rev-parse", "--verify", "--quiet", "refs/stash"];
-    Ok(run_git(workspace, &args, crate::oid::MAX_GIT_OID_BYTES)
-        .await?
-        .stdout)
+async fn put_back(workspace: &Workspace, oid: &str) -> AppResult<()> {
+    let args = ["show", "--no-patch", "--format=%s", oid];
+    let subject = run_git(workspace, &args, MAX_OUTPUT_BYTES).await?;
+    let message = admit_subject(subject.stdout.trim_ascii_end());
+    ensure_success(&change(workspace, &["stash", "store", "-m", &message, oid]).await?)
 }
 
 async fn change(workspace: &Workspace, args: &[&str]) -> AppResult<GitOutput> {
@@ -185,34 +213,141 @@ async fn refuse_unfinished_work(workspace: &Workspace) -> AppResult<()> {
     Ok(())
 }
 
-/// Git would bring back the other files first and then stop half way.
-async fn refuse_untracked_in_the_way(workspace: &Workspace, oid: &str) -> AppResult<()> {
+/// Git finds these only after it has reset the index or written some files.
+async fn refuse_what_git_would_leave_half_done(workspace: &Workspace, oid: &str) -> AppResult<()> {
+    let index = ["diff", "--cached", "--quiet", "--ita-visible-in-index"];
+    if !run_git(workspace, &index, MAX_OUTPUT_BYTES)
+        .await?
+        .succeeded()
+    {
+        return Err(kept("Commit or unstage your staged changes first"));
+    }
+    let base = format!("{oid}^1");
+    let diff = |from, to| {
+        let args = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            from,
+            to,
+        ];
+        async move { paths(workspace, &args).await }
+    };
+    let mut stashed = diff(&base, oid).await?;
+    stashed.extend(diff(&base, &format!("{oid}^2")).await?);
+    let edited = ["diff", "-z", "--name-only", "--no-renames", "--no-relative"];
+    let edited = paths(workspace, &edited).await?;
+    if let Some(path) = edited.intersection(&stashed).next() {
+        return Err(kept(&format!(
+            "You changed {path} here and it is also in this stash. Commit or stash it first"
+        )));
+    }
+    let added = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=A",
+        "HEAD",
+        oid,
+    ];
+    let added = paths(workspace, &added).await?;
+    for path in added.intersection(&stashed) {
+        let becomes_file = is_folder_the_stash_replaces(workspace, path, &stashed).await?;
+        if !becomes_file && let Some(taken) = in_the_way(workspace, path, &stashed)? {
+            return Err(already_exists(&taken));
+        }
+    }
+    let parents = ["rev-list", "--parents", "--max-count=1", oid];
+    let parents = run_git(workspace, &parents, MAX_OUTPUT_BYTES).await?;
+    ensure_success(&parents)?;
+    if parents.stdout.split(|byte| *byte == b' ').count() < 4 {
+        return Ok(());
+    }
     let untracked = format!("{oid}^3");
-    let args = ["ls-tree", "-r", "-z", "--name-only", &untracked];
-    let output = run_git(workspace, &args, MAX_UNTRACKED_LIST_BYTES).await?;
-    let in_the_way = output
+    let untracked = ["ls-tree", "-r", "-z", "--name-only", &untracked];
+    for path in paths(workspace, &untracked).await? {
+        if let Some(taken) = in_the_way(workspace, &path, &HashSet::new())? {
+            return Err(already_exists(&taken));
+        }
+    }
+    Ok(())
+}
+
+fn kept(reason: &str) -> AppError {
+    AppError::InvalidRequest(format!("{reason}. The stash is kept"))
+}
+
+fn already_exists(path: &str) -> AppError {
+    kept(&format!("{path} already exists here. Move it away first"))
+}
+
+async fn paths(workspace: &Workspace, args: &[&str]) -> AppResult<HashSet<String>> {
+    let output = run_git(workspace, args, MAX_PATH_LIST_BYTES).await?;
+    ensure_success(&output)?;
+    if output.stdout_truncated {
+        return Err(AppError::ResourceLimit(
+            "This stash or folder has too many changes to bring it back here".into(),
+        ));
+    }
+    output
         .stdout
         .split(|byte| *byte == 0)
-        .filter_map(|path| std::str::from_utf8(path).ok())
-        .find(|path| !path.is_empty() && workspace.root().join(path).symlink_metadata().is_ok());
-    in_the_way.map_or(Ok(()), |path| {
-        Err(AppError::InvalidRequest(format!(
-            "{path} already exists here. Move it away first. The stash is kept"
-        )))
-    })
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            String::from_utf8(path.to_vec())
+                .map_err(|_| kept("A file name here is not readable text"))
+        })
+        .collect()
+}
+
+/// The file at `path`, or the file where `path` needs a folder. A parent in
+/// `replaced` is a file that the stash itself turns into a folder.
+fn in_the_way(
+    workspace: &Workspace,
+    path: &str,
+    replaced: &HashSet<String>,
+) -> AppResult<Option<String>> {
+    let places = path
+        .match_indices('/')
+        .map(|(end, _)| (&path[..end], true))
+        .chain([(path, false)]);
+    for (place, is_parent) in places {
+        match workspace.root().join(place).symlink_metadata() {
+            Ok(found) if is_parent && found.is_dir() => {}
+            Ok(_) if is_parent && replaced.contains(place) => return Ok(None),
+            Ok(_) => return Ok(Some(place.to_owned())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(None)
+}
+
+async fn is_folder_the_stash_replaces(
+    workspace: &Workspace,
+    path: &str,
+    stashed: &HashSet<String>,
+) -> AppResult<bool> {
+    let folder = format!("{path}/");
+    if !stashed.iter().any(|path| path.starts_with(&folder)) {
+        return Ok(false);
+    }
+    let others = ["ls-files", "--others", "-z", "--", &folder];
+    Ok(paths(workspace, &others).await?.is_empty())
 }
 
 async fn unfinished(workspace: &Workspace, output: &GitOutput) -> AppResult<StashApplied> {
     if has_conflicts(workspace).await? {
         return Ok(StashApplied::Conflicts);
     }
-    if String::from_utf8_lossy(&output.stderr).contains("would be overwritten") {
-        return Err(AppError::InvalidRequest(
-            "Files you changed here are also in this stash. Commit or stash them first. The \
-             stash is kept"
-                .into(),
-        ));
-    }
     ensure_success(output)?;
     Ok(StashApplied::Complete)
 }
+
+#[cfg(test)]
+#[path = "stash_tests.rs"]
+mod tests;

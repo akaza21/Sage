@@ -77,11 +77,11 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
+- **Stashes:** A stash is named by its commit. A pop checks the index and every file before it writes, and drops the stash only after everything in it came back.
+- **Commit Graph:** The graph is read in pages that keep the first page's branch tips.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
-  - Stashes are named by commit, and a pop drops the stash only after everything in it came back.
-  - The commit graph is read in pages that keep the first page's branch tips.
   - Worktrees are optional and never replace the project model.
   - Queues, IPC frames, terminal buffers, transcripts, and config options are all statically bounded.
 

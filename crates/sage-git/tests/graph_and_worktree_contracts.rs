@@ -1,12 +1,8 @@
 //! The commit graph pages without gaps, and worktrees list who uses which branch.
 
-use std::{
-    fs,
-    process::Command,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::{fs, process::Command};
 
-use sage_git::{commit_graph::commit_graph, process::cancellable, worktrees::list_worktrees};
+use sage_git::{commit_graph::commit_graph, worktrees::list_worktrees};
 use sage_test_support::{
     factories::{fixture_git_stdout as git_stdout, init_fixture_git_repo, run_fixture_git as git},
     temp_dir::TestTempDir,
@@ -136,14 +132,31 @@ fn an_empty_repository_has_an_empty_graph() {
 }
 
 #[test]
-fn a_cancelled_call_stops() {
-    let repository = committed_repository("sage-git-cancel");
+fn a_commit_with_an_unusable_date_does_not_hide_the_graph() {
+    let repository = committed_repository("sage-git-graph-dates");
     let root = repository.path().to_path_buf();
+    let tree = git_stdout(&root, &["rev-parse", "HEAD^{tree}"]);
+    let mut parent = git_stdout(&root, &["rev-parse", "HEAD"]);
+    for date in ["", "99999999999999999999999 +0000"] {
+        let commit = format!(
+            "tree {}\nparent {}\nauthor Sage <sage@example.com> {date}\n\
+             committer Sage <sage@example.com> 1700000000 +0000\n\nodd date\n",
+            tree.trim(),
+            parent.trim()
+        );
+        fs::write(root.join("commit"), commit).unwrap();
+        let args = ["hash-object", "-w", "--literally", "-t", "commit", "commit"];
+        parent = git_stdout(&root, &args);
+        git(&root, &["update-ref", "refs/heads/main", parent.trim()]);
+    }
     let workspace = Workspace::open("project", "root", &root).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let stop = Arc::new(AtomicBool::new(true));
-    let result = runtime.block_on(cancellable(stop, commit_graph(&workspace, None, 50)));
-    assert!(result.unwrap_err().to_string().contains("cancelled"));
+    let page = runtime
+        .block_on(commit_graph(&workspace, None, 50))
+        .unwrap();
+    assert_eq!(page.commits.len(), 3);
+    assert_eq!(page.commits[1].authored_at, 0);
+    assert!(page.commits[2].authored_at > 0);
 }
 
 #[test]
