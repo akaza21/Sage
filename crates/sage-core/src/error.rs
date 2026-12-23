@@ -125,6 +125,9 @@ pub enum AppError {
     #[error("Git mutation effect is unknown: {0}")]
     GitEffectUnknown(String),
 
+    #[error("Git was stopped after {seconds} seconds: {detail}")]
+    GitTimedOut { seconds: u64, detail: String },
+
     #[error("Git process containment is active: {message}")]
     GitContainment {
         state: GitContainmentState,
@@ -151,6 +154,16 @@ impl AppError {
             Self::InvalidRequest(message) => message.clone(),
             Self::TaskInterrupted(_) => "Sage could not finish this change; try again.".into(),
             Self::Database(_) => "Sage could not save this change; try again.".into(),
+            Self::GitTimedOut { seconds, .. } => format!(
+                "Git took longer than {seconds} seconds, so Sage stopped it. Check the file list \
+                 and try again."
+            ),
+            Self::GitEffectUnknown(_) => {
+                "Git was interrupted before it finished. Check the file list and try again.".into()
+            }
+            Self::GitContainment { .. } => {
+                "An earlier Git command is still closing. Wait a moment and try again.".into()
+            }
             other => other.to_string(),
         }
     }
