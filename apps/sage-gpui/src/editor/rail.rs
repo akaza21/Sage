@@ -159,6 +159,7 @@ impl Render for EditorRail {
             .collect();
         self.git.sync_inputs_and_clears(&root_ids, window, cx);
         self.explorer.sync_crud_input(window, cx);
+        let project_id = self.explorer.tree.project_id().map(str::to_owned);
         let (palette, active_tab, collapsed, rail_width, is_docked, dirty_count) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
@@ -250,7 +251,10 @@ impl Render for EditorRail {
         if !collapsed {
             let panel = match active_tab {
                 EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
-                EditorRailTab::Search => self.search.render(palette, cx),
+                EditorRailTab::Search => {
+                    self.search
+                        .render(palette, project_id.as_deref(), window, cx)
+                }
                 EditorRailTab::Git => self.git.render(self, palette, cx),
                 EditorRailTab::Outline => self.outline.render(palette, cx),
             };

@@ -14,6 +14,7 @@ use crate::state::WorkbenchState;
 use super::rail::EditorRail;
 use super::rail_search_filters::SearchFilters;
 use super::rail_search_model::SearchQueryOptions;
+use super::rail_search_replace::ReplaceState;
 use super::rail_search_results::{ResultScope, SearchResults};
 
 /// Typing pause before a search-as-you-type run starts.
@@ -21,7 +22,9 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 /// How often the live match count repaints while a search runs.
 const PROGRESS_TICK: Duration = Duration::from_millis(100);
 
-actions!(sage_search, [SearchInFiles]);
+actions!(sage_search, [SearchInFiles, ReplaceAllResults]);
+
+pub(super) const SEARCH_KEY_CONTEXT: &str = "EditorSearch";
 
 struct SearchKeybindingsRegistered;
 
@@ -32,11 +35,18 @@ fn ensure_search_keybindings(cx: &mut App) {
         return;
     }
     cx.set_global(SearchKeybindingsRegistered);
-    cx.bind_keys([KeyBinding::new(
-        platform_chord("cmd-shift-f", "ctrl-shift-f"),
-        SearchInFiles,
-        Some("Workbench"),
-    )]);
+    cx.bind_keys([
+        KeyBinding::new(
+            platform_chord("cmd-shift-f", "ctrl-shift-f"),
+            SearchInFiles,
+            Some("Workbench"),
+        ),
+        KeyBinding::new(
+            platform_chord("cmd-alt-enter", "ctrl-alt-enter"),
+            ReplaceAllResults,
+            Some(SEARCH_KEY_CONTEXT),
+        ),
+    ]);
 }
 
 type Cx<'a> = Context<'a, EditorRail>;
@@ -51,6 +61,7 @@ pub(super) struct SearchState {
     pub(super) results: SearchResults,
     pub(super) selected: Option<ResultScope>,
     pub(super) scroll: UniformListScrollHandle,
+    pub(super) replace: ReplaceState,
     pub(super) truncated: bool,
     pub(super) capped: bool,
     pub(super) ran: bool,
@@ -73,6 +84,12 @@ impl SearchState {
             &filters.include_input,
             &filters.exclude_input,
         ];
+        let replace = ReplaceState::new(window, cx);
+        let replace_sub = cx.subscribe(&replace.input, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.search.refresh_preview(cx);
+            }
+        });
         let subs = inputs.map(|input| {
             cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.search.run_search(&this.state, cx),
@@ -88,6 +105,7 @@ impl SearchState {
             results: SearchResults::default(),
             selected: None,
             scroll: UniformListScrollHandle::new(),
+            replace,
             truncated: false,
             capped: false,
             ran: false,
@@ -97,7 +115,7 @@ impl SearchState {
             control: SearchControl::default(),
             search_task: None,
             progress_task: None,
-            _subs: subs.into(),
+            _subs: subs.into_iter().chain([replace_sub]).collect(),
         }
     }
 
@@ -111,6 +129,7 @@ impl SearchState {
         self.control.cancel();
         self.search_task = None;
         self.progress_task = None;
+        self.replace.clear_question();
         self.seq = self.seq.wrapping_add(1);
         self.seq
     }
@@ -127,6 +146,10 @@ impl SearchState {
         self.selected = None;
         [self.truncated, self.capped] = flags;
         self.error = err;
+    }
+
+    pub(super) fn is_searching(&self) -> bool {
+        self.search_task.is_some()
     }
 
     fn query(&self, cx: &Cx) -> String {
@@ -204,6 +227,7 @@ impl SearchState {
                             truncated && search.control.matches_found() >= MAX_SEARCH_MATCHES;
                         search.set_results(hits, [truncated, capped], None);
                         search.active_query = Some(captured_query);
+                        search.refresh_preview(cx);
                     }
                     Err(err) => {
                         search.active_query = None;

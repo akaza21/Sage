@@ -4,7 +4,9 @@ use sage_core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Workspace, file_walk::MAX_WORKSPACE_FILES, path_glob::valid_path_glob};
+use crate::{
+    Workspace, content_fingerprint, file_walk::MAX_WORKSPACE_FILES, path_glob::valid_path_glob,
+};
 use sage_domain::resource::ResourceRef;
 
 pub(crate) const MAX_QUERY_BYTES: usize = 512;
@@ -74,6 +76,7 @@ pub struct WorkspaceSearchMatch {
     pub column_number: u32,
     pub preview: String,
     pub preview_match: Range<usize>,
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,7 +268,7 @@ pub(crate) fn stale_continuation() -> AppError {
 }
 
 fn search_query_hash(query: &str) -> String {
-    format!("{:x}", Sha256::digest(query.as_bytes()))
+    content_fingerprint(query.as_bytes())
 }
 
 fn search_filter_hash(request: &WorkspaceSearchRequest) -> String {

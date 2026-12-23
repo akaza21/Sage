@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, uniform_list};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
@@ -7,14 +7,20 @@ use crate::theme::SagePalette;
 
 use super::code_tab_find_view::{MODES, field, find_button, mode_button};
 use super::rail::EditorRail;
-use super::rail_search::SearchState;
+use super::rail_search::{ReplaceAllResults, SEARCH_KEY_CONTEXT, SearchState};
 use super::rail_search_filters::status_label;
 use super::rail_search_results::ResultScope;
 
 type Cx<'a> = Context<'a, EditorRail>;
 
 impl SearchState {
-    pub(super) fn render(&self, palette: SagePalette, cx: &mut Cx) -> AnyElement {
+    pub(super) fn render(
+        &self,
+        palette: SagePalette,
+        project_id: Option<&str>,
+        window: &Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
         let details_open = self.filters.details_open;
         let count = self.results.count(&ResultScope::All);
         let status = status_label(
@@ -32,8 +38,12 @@ impl SearchState {
             palette.text_secondary
         };
         v_flex()
+            .key_context(SEARCH_KEY_CONTEXT)
             .flex_1()
             .min_h_0()
+            .on_action(cx.listener(|rail, _: &ReplaceAllResults, window, cx| {
+                rail.ask_to_replace(ResultScope::All, window, cx);
+            }))
             .child(self.render_header(palette, cx))
             .child(self.render_fields(palette, cx))
             .when(details_open, |panel| {
@@ -48,6 +58,7 @@ impl SearchState {
                     .text_color(status_color)
                     .children(status),
             )
+            .children(self.render_last_replace(project_id, palette, cx))
             .child(
                 div()
                     .flex_1()
@@ -70,6 +81,7 @@ impl SearchState {
                     )
                     .vertical_scrollbar(&self.scroll),
             )
+            .children(self.render_question(palette, window, cx))
             .into_any_element()
     }
 
@@ -101,9 +113,9 @@ impl SearchState {
                 find_button("search-clear", id, IconName::Eraser, "Clear Search Results")
                     .disabled(!self.ran)
                     .on_click(cx.listener(|rail, _, window, cx| {
-                        rail.search
-                            .search_input
-                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        for input in [&rail.search.search_input, &rail.search.replace.input] {
+                            input.update(cx, |input, cx| input.set_value("", window, cx));
+                        }
                         rail.search.clear();
                         rail.search.focus_input(window, cx);
                         cx.notify();
@@ -139,6 +151,11 @@ impl SearchState {
                     )
                 });
         let query = field(&self.search_input, self.error.is_some(), palette).children(modes);
+        let chevron = if self.replace.open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
         h_flex()
             .flex_shrink_0()
             .items_stretch()
@@ -146,11 +163,23 @@ impl SearchState {
             .pr(px(10.0))
             .gap(px(2.0))
             .child(
+                find_button("search-toggle-replace", id, chevron, "Toggle Replace")
+                    .toggled(self.replace.open)
+                    .w(px(18.0))
+                    .h(px(if self.replace.open { 55.0 } else { 26.0 }))
+                    .on_click(cx.listener(|rail, _, window, cx| {
+                        rail.search.toggle_replace(window, cx);
+                    })),
+            )
+            .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(px(3.0))
                     .child(h_flex().child(query))
+                    .when(self.replace.open, |fields| {
+                        fields.child(self.render_replace_row(palette, cx))
+                    })
                     .child(
                         h_flex().justify_end().child(
                             find_button(

@@ -31,6 +31,7 @@ fn make_hit(path: &str, line: u32, preview: &str) -> SearchHit {
         column_number: 1,
         preview: preview.into(),
         preview_match: 0..preview.len(),
+        fingerprint: String::new(),
     }
 }
 

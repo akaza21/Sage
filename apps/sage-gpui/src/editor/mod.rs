@@ -38,6 +38,7 @@ mod rail_rows;
 mod rail_search;
 mod rail_search_filters;
 pub mod rail_search_model;
+mod rail_search_replace;
 pub mod rail_search_results;
 mod rail_search_rows;
 mod rail_search_view;

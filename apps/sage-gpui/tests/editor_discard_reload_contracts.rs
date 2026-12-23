@@ -181,6 +181,10 @@ const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const SEARCH: &str = "cmd-shift-f";
+#[cfg(target_os = "macos")]
+const REPLACE_ALL: &str = "cmd-alt-enter";
+#[cfg(not(target_os = "macos"))]
+const REPLACE_ALL: &str = "ctrl-alt-enter";
 #[cfg(not(target_os = "macos"))]
 const SEARCH: &str = "ctrl-shift-f";
 #[cfg(target_os = "macos")]
@@ -704,5 +708,65 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
     assert!(vcx.debug_bounds(first).is_some());
     assert!(vcx.debug_bounds(second).is_none());
     assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_undone(
+    cx: &mut TestAppContext,
+) {
+    let files = [
+        ("a.txt", "one foo\r\nfoo two\r\n"),
+        ("changed.txt", "foo\n"),
+        ("unsaved.txt", "foo\n"),
+    ];
+    let (base, repo, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "files", &files);
+    let on_disk = |name: &str| fs::read_to_string(repo.join(name)).unwrap();
+    let unsaved = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "unsaved.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(unsaved, cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_input("typed ");
+    wait_until(&mut vcx, "the typed text is unsaved", |vcx| {
+        tab_is_dirty(&state, vcx, "unsaved.txt")
+    });
+
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let first: &'static str = format!("search-match-{root_id}:a.txt:1:5").leak();
+    wait_until(&mut vcx, "the results", |vcx| {
+        vcx.debug_bounds(first).is_some()
+    });
+    click(&mut vcx, first);
+    click(&mut vcx, format!("dismiss-{first}").leak());
+    assert!(vcx.debug_bounds(first).is_none());
+    fs::write(repo.join("changed.txt"), "foo changed\n").unwrap();
+
+    click(&mut vcx, "search-toggle-replace");
+    vcx.simulate_input("bar");
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    assert_eq!(on_disk("a.txt"), files[0].1, "it asks first");
+    click(&mut vcx, "search-replace-confirm");
+    wait_until(&mut vcx, "the skipped files are named", |vcx| {
+        ["search-skipped-changed.txt", "search-skipped-unsaved.txt"]
+            .into_iter()
+            .all(|skipped| vcx.debug_bounds(skipped).is_some())
+    });
+    assert_eq!(on_disk("a.txt"), "one foo\r\nbar two\r\n");
+    assert_eq!(on_disk("changed.txt"), "foo changed\n");
+    assert_eq!(on_disk("unsaved.txt"), "foo\n");
+    wait_until(&mut vcx, "the open file shows the new text", |vcx| {
+        read_active_editor_text(vcx).contains("bar two")
+    });
+
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "Undo puts the file back", |_| {
+        on_disk("a.txt") == files[0].1
+    });
     let _ = fs::remove_dir_all(&base);
 }

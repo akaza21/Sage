@@ -75,7 +75,8 @@ pub use sage_core::artifacts::{
     CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
 };
 pub use workspace::{
-    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, SearchHit, validate_safe_svg_bytes,
+    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ReplaceReport, ReplacedFile,
+    SearchHit, validate_safe_svg_bytes,
 };
 
 /// Live events pushed from Rust backend services to the GPUI UI layer.

@@ -39,7 +39,9 @@ mod root_open;
 pub mod search;
 mod text_read;
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
-pub use text_read::{decode_text_bytes, open_workspace_text_file, select_text_lines};
+pub use text_read::{
+    content_fingerprint, decode_text_bytes, open_workspace_text_file, select_text_lines,
+};
 
 #[cfg(windows)]
 pub use identity::root_identity_file;

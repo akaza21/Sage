@@ -1,5 +1,6 @@
 //! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
 
+mod replace;
 mod search;
 
 use std::path::Path;
@@ -31,6 +32,8 @@ pub const MAX_GIT_CHANGES: usize = sage_git::MAX_STATUS_CHANGES;
 
 /// Single workspace search match (bounded by `MAX_SEARCH_MATCHES`).
 pub use sage_workspace::search::WorkspaceSearchMatch as SearchHit;
+
+pub use replace::{ReplaceReport, ReplacedFile};
 
 /// Zero-overhead adapter implementing `sage_editor::EditorPersistence` over `Database`.
 struct DbEditorStore<'a>(&'a Database);

@@ -1,6 +1,6 @@
 use std::{io::Read, ops::Range};
 
-use crate::Workspace;
+use crate::{Workspace, content_fingerprint};
 use sage_domain::resource::ResourceRef;
 
 use super::{
@@ -193,7 +193,18 @@ impl SearchEngine {
                 break;
             }
         }
+        stamp_fingerprint(&mut matches, content);
         matches
+    }
+}
+
+pub(super) fn stamp_fingerprint(matches: &mut [WorkspaceSearchMatch], content: &str) {
+    if matches.is_empty() {
+        return;
+    }
+    let fingerprint = content_fingerprint(content.as_bytes());
+    for found in matches {
+        found.fingerprint.clone_from(&fingerprint);
     }
 }
 
@@ -242,6 +253,7 @@ impl<'a> LineMatches<'a> {
             column_number,
             preview,
             preview_match,
+            fingerprint: String::new(),
         }
     }
 }

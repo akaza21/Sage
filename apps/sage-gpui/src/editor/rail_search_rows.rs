@@ -1,20 +1,21 @@
+use std::ops::Range;
+
 use gpui::{
-    AnyElement, Context, Div, FontWeight, HighlightStyle, KeyDownEvent, SharedString, Stateful,
-    StyledText, div, prelude::*, px, transparent_black,
+    AnyElement, Context, Div, FontWeight, HighlightStyle, Hsla, KeyDownEvent, SharedString,
+    Stateful, StrikethroughStyle, StyledText, div, prelude::*, px, transparent_black,
 };
 use gpui_component::button::Button;
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Disableable as _, Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
-use crate::runtime::SearchHit;
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, ghost_icon_button};
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
-use super::rail_search_results::{ResultScope, SearchFileGroup, SearchRow, position};
+use super::rail_search_results::{FoundMatch, ResultScope, SearchFileGroup, SearchRow, position};
 
 const TEXT_BEFORE_MATCH_CHARS: usize = 26;
 
@@ -90,7 +91,7 @@ impl SearchState {
                     .text_color(palette.text_muted)
                     .child(group.dir_path.clone()),
             )
-            .child(self.row_actions(&scope, cx))
+            .child(self.row_actions(&scope, "Replace all in this file", cx))
             .child(
                 div()
                     .flex_shrink_0()
@@ -110,10 +111,11 @@ impl SearchState {
     fn render_match_row(
         &self,
         group: &SearchFileGroup,
-        hit: &SearchHit,
+        found: &FoundMatch,
         palette: SagePalette,
         cx: &mut Cx,
     ) -> AnyElement {
+        let hit = &found.hit;
         let scope = ResultScope::Match(group.key.clone(), position(hit));
         let selected = scope.clone();
         let resource = hit.resource.clone();
@@ -144,9 +146,9 @@ impl SearchState {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(match_text(hit, palette)),
+                    .child(match_text(found, palette)),
             )
-            .child(self.row_actions(&scope, cx))
+            .child(self.row_actions(&scope, "Replace", cx))
             .into_any_element()
     }
 
@@ -183,9 +185,9 @@ impl SearchState {
             }))
     }
 
-    fn row_actions(&self, scope: &ResultScope, cx: &mut Cx) -> Div {
+    fn row_actions(&self, scope: &ResultScope, replace_label: &'static str, cx: &mut Cx) -> Div {
         let name = scope.name();
-        let dismissed = scope.clone();
+        let (replaced, dismissed) = (scope.clone(), scope.clone());
         h_flex()
             .flex_shrink_0()
             .gap(px(2.0))
@@ -193,6 +195,16 @@ impl SearchState {
                 actions
                     .invisible()
                     .group_hover(name.clone(), |actions| actions.visible())
+            })
+            .when(self.replace.open, |actions| {
+                actions.child(
+                    row_button("replace", &name, AssetIcon::Replace, replace_label)
+                        .disabled(!self.can_replace())
+                        .on_click(cx.listener(move |rail, _, window, cx| {
+                            cx.stop_propagation();
+                            rail.ask_to_replace(replaced.clone(), window, cx);
+                        })),
+                )
             })
             .child(
                 row_button("dismiss", &name, AssetIcon::X, "Dismiss (Delete)").on_click(
@@ -223,22 +235,42 @@ fn row_button(action: &str, row: &str, icon: AssetIcon, label: &'static str) -> 
     .size(px(18.0))
 }
 
-fn match_text(hit: &SearchHit, palette: SagePalette) -> StyledText {
-    let (preview, marked) = (&hit.preview, &hit.preview_match);
+fn match_text(found: &FoundMatch, palette: SagePalette) -> StyledText {
+    let (preview, marked) = (&found.hit.preview, &found.hit.preview_match);
     let before = preview[..marked.start].trim_start();
     let cut = before.char_indices().rev().nth(TEXT_BEFORE_MATCH_CHARS);
     let mut text = match cut {
         Some((at, dropped)) => format!("…{}", &before[at + dropped.len_utf8()..]),
         None => before.to_owned(),
     };
-    let start = text.len();
-    text.push_str(&preview[marked.clone()]);
-    let mark = HighlightStyle {
+    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    let mut push_marked = |part: &str, style: HighlightStyle| {
+        let start = text.len();
+        text.push_str(part);
+        highlights.push((start..text.len(), style));
+    };
+    let marked_with = |color: Hsla| HighlightStyle {
         color: Some(palette.text_primary),
-        background_color: Some(palette.warning.opacity(0.3)),
+        background_color: Some(color.opacity(0.3)),
         ..Default::default()
     };
-    let highlights = [(start..text.len(), mark)];
+    let old = &preview[marked.clone()];
+    match &found.new_text {
+        Some(new) => {
+            push_marked(
+                old,
+                HighlightStyle {
+                    strikethrough: Some(StrikethroughStyle {
+                        thickness: px(1.0),
+                        color: None,
+                    }),
+                    ..marked_with(palette.diff_delete)
+                },
+            );
+            push_marked(new, marked_with(palette.diff_add));
+        }
+        None => push_marked(old, marked_with(palette.warning)),
+    }
     text.push_str(preview[marked.end..].trim_end());
     StyledText::new(text).with_highlights(highlights)
 }

@@ -1,17 +1,25 @@
 use std::collections::{HashMap, HashSet};
 
 use sage_domain::resource::ResourceRef;
+use sage_workspace::search::replace::{Replacer, ShownMatches};
 
-use crate::runtime::SearchHit;
+use crate::runtime::{ReplacedFile, SearchHit};
 
 use super::rail_search_model::split_file_name_and_dir;
+
+pub struct FoundMatch {
+    pub hit: SearchHit,
+    /// The text Replace would put in its place, while the replace field is open.
+    pub new_text: Option<String>,
+}
 
 pub struct SearchFileGroup {
     pub key: String,
     pub resource: ResourceRef,
+    pub fingerprint: String,
     pub file_name: String,
     pub dir_path: String,
-    pub matches: Vec<SearchHit>,
+    pub matches: Vec<FoundMatch>,
 }
 
 #[derive(Clone, Copy)]
@@ -20,7 +28,7 @@ pub(super) enum SearchRow {
     Match(usize, usize),
 }
 
-/// The part of the results that Dismiss acts on.
+/// The part of the results that Replace or Dismiss acts on.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum ResultScope {
     All,
@@ -65,13 +73,17 @@ pub fn group_search_hits(hits: Vec<SearchHit>) -> Vec<SearchFileGroup> {
             groups.push(SearchFileGroup {
                 key: key.clone(),
                 resource: hit.resource.clone(),
+                fingerprint: hit.fingerprint.clone(),
                 file_name: file_name.to_owned(),
                 dir_path: dir_path.to_owned(),
                 matches: Vec::new(),
             });
             groups.len() - 1
         });
-        groups[index].matches.push(hit);
+        groups[index].matches.push(FoundMatch {
+            hit,
+            new_text: None,
+        });
     }
     groups
 }
@@ -112,7 +124,7 @@ impl SearchResults {
             let found = group
                 .matches
                 .iter()
-                .filter(|found| scope.includes(&group.key, position(found)))
+                .filter(|found| scope.includes(&group.key, position(&found.hit)))
                 .count();
             counts[0] += found;
             counts[1] += usize::from(found > 0);
@@ -141,7 +153,55 @@ impl SearchResults {
             let key = &group.key;
             group
                 .matches
-                .retain(|found| !scope.includes(key, position(found)));
+                .retain(|found| !scope.includes(key, position(&found.hit)));
+        }
+        self.rebuild_rows();
+    }
+
+    pub(super) fn preview(&mut self, replacer: Option<&Replacer>) {
+        let found = self.groups.iter_mut().flat_map(|group| &mut group.matches);
+        for FoundMatch { hit, new_text } in found {
+            *new_text = replacer.map(|replacer| {
+                replacer
+                    .replacement_at(&hit.preview, &hit.preview_match)
+                    .unwrap_or_else(|_| "…".to_owned())
+            });
+        }
+    }
+
+    /// Every file `scope` touches, with the matches to replace and the ones that stay.
+    pub(super) fn to_replace(&self, scope: &ResultScope) -> Vec<(ShownMatches, String)> {
+        self.groups
+            .iter()
+            .filter_map(|group| {
+                let replaced: HashMap<_, _> = group
+                    .matches
+                    .iter()
+                    .map(|found| position(&found.hit))
+                    .map(|at| (at, scope.includes(&group.key, at)))
+                    .collect();
+                replaced.values().any(|replace| *replace).then(|| {
+                    let resource = group.resource.clone();
+                    let shown = ShownMatches { resource, replaced };
+                    (shown, group.fingerprint.clone())
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn apply_replaced(&mut self, files: &mut [ReplacedFile]) {
+        for file in files {
+            let key = resource_key(&file.resource);
+            if let Some(group) = self.groups.iter_mut().find(|group| group.key == key) {
+                group.fingerprint.clone_from(&file.fingerprint);
+                group.matches = std::mem::take(&mut file.kept)
+                    .into_iter()
+                    .map(|hit| FoundMatch {
+                        hit,
+                        new_text: None,
+                    })
+                    .collect();
+            }
         }
         self.rebuild_rows();
     }

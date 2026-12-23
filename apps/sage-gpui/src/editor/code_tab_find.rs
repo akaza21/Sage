@@ -180,7 +180,6 @@ impl FindWidget {
                     Replacer::keeping_spaces(&spec)?.replace(
                         &before.to_string(),
                         None,
-                        0,
                         MAX_EDITABLE_BYTES as usize,
                     )
                 })
@@ -376,7 +375,7 @@ impl CodeTabView {
     }
 }
 
-fn plain_error(error: AppError) -> String {
+pub(super) fn plain_error(error: AppError) -> String {
     match error {
         AppError::InvalidRequest(reason) | AppError::ResourceLimit(reason) => reason,
         error => error.to_string(),

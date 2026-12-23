@@ -153,11 +153,11 @@ impl SearchFilters {
     }
 }
 
-fn counted(count: usize, one: &str, many: &str) -> String {
+pub(super) fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn counted_results([found, files]: [usize; 2]) -> String {
+pub(super) fn counted_results([found, files]: [usize; 2]) -> String {
     let results = counted(found, "result", "results");
     format!("{results} in {}", counted(files, "file", "files"))
 }
