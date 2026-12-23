@@ -834,13 +834,35 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     vcx.simulate_keystrokes("enter");
     vcx.simulate_input("line");
     vcx.simulate_keystrokes(COMMIT);
-    wait_until(&mut vcx, "both lines are the message", |vcx| {
+    let last_is = |vcx: &mut VisualTestContext, subject: &str| {
         state.read_with(vcx, |s, _| {
-            let commits = &s.repositories.roots[0].recent_commits;
-            commits[0].subject == "Second line"
+            s.repositories.roots[0].recent_commits[0].subject == subject
         })
+    };
+    wait_until(&mut vcx, "both lines are the message", |vcx| {
+        last_is(vcx, "Second line")
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
+
+    vcx.simulate_input("Reworded");
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("down enter");
+    settle(&mut vcx);
+    assert!(last_is(&mut vcx, "Second line"));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the last commit has the new message", |vcx| {
+        last_is(vcx, "Reworded")
+    });
+    click(&mut vcx, format!("scm-more-button-{root_id}").leak());
+    click(&mut vcx, "scm-undo-commit");
+    wait_until(&mut vcx, "its file is staged again", |vcx| {
+        vcx.debug_bounds("scm-group-staged").is_some()
+    });
+    assert!(!last_is(&mut vcx, "Reworded"));
+    click(&mut vcx, "scm-commit");
+    wait_until(&mut vcx, "its message was back in the box", |vcx| {
+        last_is(vcx, "Reworded")
+    });
     let _ = fs::remove_dir_all(&base);
 }
 

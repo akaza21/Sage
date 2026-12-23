@@ -13,6 +13,7 @@ use crate::ui::ghost_icon_button;
 
 use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
+use super::rail_git_questions::Question;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 
 pub(super) fn render_group(
@@ -122,7 +123,7 @@ fn group_actions(
                 .disabled(rows.git.busy)
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     cx.stop_propagation();
-                    rail.git.confirm_discard_all_root = Some(root_id.clone());
+                    rail.git.question = Some((root_id.clone(), Question::DiscardAll));
                     cx.notify();
                 })),
         );

@@ -1,8 +1,8 @@
-//! Message box and Commit button, the bar of a merge or rebase, and the question about staging all.
+//! Message box, Commit button with its menu, and the bar of a merge or rebase.
 
 use gpui::{
-    AnyElement, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, point,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Textarea;
@@ -10,21 +10,27 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_f
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
+use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
+use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _};
 
 use super::git_rules::{
-    ExclusiveSequence, PrimaryTransport, can_start_commit, exclusive_sequence, has_conflicts,
-    primary_transport_action,
+    ExclusiveSequence, PrimaryTransport, Transport, can_change_last_commit, can_start_commit,
+    exclusive_sequence, has_conflicts, has_staged_changes, primary_transport_action, push_remote,
 };
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
+use super::rail_git_questions::{Question, render_question};
+
+pub(super) const COMMIT_MENU: &str = "scm-commit-menu";
+const COMMIT_MENU_WIDTH: f32 = 220.0;
 
 pub(super) fn render_commit(
     git: &GitRailState,
     root_idx: usize,
     root: &RootRepositoryStatus,
     p: SagePalette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> AnyElement {
     let rid = root.root_id.clone();
@@ -74,12 +80,9 @@ pub(super) fn render_commit(
                                 .disabled(git.busy)
                                 .label(format!("Abort {}", active_seq.label()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.git.abort_sequence(
-                                        &this.state,
-                                        rid_abort.clone(),
-                                        active_seq,
-                                        cx,
-                                    );
+                                    let question = Question::Abort(active_seq);
+                                    this.git.question = Some((rid_abort.clone(), question));
+                                    cx.notify();
                                 })),
                         ),
                 ),
@@ -107,52 +110,11 @@ pub(super) fn render_commit(
                 ),
         );
     }
-    box_el = box_el.child(render_main_button(git, root_idx, root, p, cx));
+    box_el = box_el.child(render_main_button(git, root_idx, root, p, window, cx));
 
-    if git.confirm_smart_commit_root.as_deref() == Some(rid.as_str()) {
-        let rid_sc = rid.clone();
-        box_el = box_el.child(
-            v_flex()
-                .p_1p5()
-                .gap_1()
-                .rounded(px(6.0))
-                .bg(p.subcard)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.text_secondary)
-                        .child("No staged changes. Stage all and commit?"),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(
-                            Button::new(("scm-smart-ok", root_idx))
-                                .xsmall()
-                                .primary()
-                                .disabled(git.busy)
-                                .label("Stage & Commit")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.git.commit_root(&this.state, rid_sc.clone(), true, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new(("scm-smart-no", root_idx))
-                                .xsmall()
-                                .ghost()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.git.confirm_smart_commit_root = None;
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        );
-    }
-
-    box_el.into_any_element()
+    box_el
+        .children(render_question(git, root, p, cx))
+        .into_any_element()
 }
 
 fn render_main_button(
@@ -160,6 +122,7 @@ fn render_main_button(
     root_idx: usize,
     root: &RootRepositoryStatus,
     p: SagePalette,
+    window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> AnyElement {
     let rid = root.root_id.clone();
@@ -192,22 +155,28 @@ fn render_main_button(
         }
     };
     let ready = possible && !git.busy;
-    h_flex()
-        .id(("scm-commit-btn", root_idx))
-        .debug_selector(|| "scm-commit".to_owned())
+    let menu_open = git.commit_menu_root.as_ref() == Some(&rid);
+    let (action_root, menu_root) = (rid.clone(), rid);
+    let half = |id: &'static str| {
+        h_flex()
+            .id((id, root_idx))
+            .debug_selector(move || id.to_owned())
+            .h(px(26.0))
+            .justify_center()
+            .bg(p.text_primary)
+            .text_color(p.text_inverse)
+            .border_1()
+            .border_color(p.text_primary)
+    };
+    let action = half("scm-commit")
         .role(Role::Button)
         .aria_label(label.clone())
-        .h(px(26.0))
-        .mb(px(2.0))
-        .justify_center()
+        .flex_1()
+        .min_w_0()
         .gap(px(6.0))
-        .rounded(px(4.0))
-        .bg(p.text_primary)
-        .text_color(p.text_inverse)
+        .rounded_l(px(4.0))
         .text_size(px(13.0))
         .font_weight(FontWeight::MEDIUM)
-        .border_1()
-        .border_color(p.text_primary)
         .when(!ready, |button| button.opacity(0.4))
         .when(ready, |button| {
             button
@@ -216,21 +185,111 @@ fn render_main_button(
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.92))
                 .on_click(cx.listener(move |rail, _, window, cx| {
-                    let (git, state) = (&mut rail.git, &rail.state);
+                    let (git, state, root_id) = (&mut rail.git, &rail.state, action_root.clone());
                     match &transport {
-                        Some(PrimaryTransport::Pull { .. }) => {
-                            git.pull_root(state, rid.clone(), cx)
-                        }
+                        Some(PrimaryTransport::Pull { .. }) => git.pull_root(state, root_id, cx),
                         Some(
                             PrimaryTransport::Push { remote, .. }
                             | PrimaryTransport::Publish { remote },
-                        ) => git.remote_transport(state, rid.clone(), remote.clone(), true, cx),
+                        ) => {
+                            let remote = remote.clone();
+                            git.remote_transport(state, root_id, remote, Transport::Push, cx);
+                        }
                         Some(PrimaryTransport::SyncDiverged { .. }) => {}
-                        None => git.start_commit(state, &rid, window, cx),
+                        None => git.start_commit(state, &root_id, None, window, cx),
                     }
                 }))
         })
         .child(icon.size(px(14.0)))
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().min_w_0().truncate().child(label));
+    let caret = half("scm-commit-menu-button")
+        .labeled("More Commit Actions")
+        .w(px(26.0))
+        .flex_shrink_0()
+        .rounded_r(px(4.0))
+        .tab_index(0)
+        .focus_visible(move |button| button.border_color(p.accent))
+        .cursor_pointer()
+        .hover(|button| button.opacity(0.92))
+        .on_click(cx.listener(move |rail, _, window, cx| {
+            rail.git.toggle_commit_menu(menu_root.clone(), window, cx);
+        }))
+        .child(Icon::new(IconName::ChevronDown).size(px(14.0)));
+    h_flex()
+        .relative()
+        .mb(px(2.0))
+        .gap(px(1.0))
+        .children(
+            git.commit_boxes
+                .get(&root.root_id)
+                .map(|commit_box| bounds_tracker(commit_box.button_bounds.clone())),
+        )
+        .child(action)
+        .child(caret)
+        .when(menu_open, |row| {
+            row.children(render_commit_menu(git, root, p, window, cx))
+        })
         .into_any_element()
+}
+
+fn render_commit_menu(
+    git: &GitRailState,
+    root: &RootRepositoryStatus,
+    p: SagePalette,
+    window: &mut Window,
+    cx: &mut Context<EditorRail>,
+) -> Option<AnyElement> {
+    let host_bounds = &git.commit_boxes.get(&root.root_id)?.button_bounds;
+    let bounds = host_bounds.get()?;
+    let commit = |id, label, then: Option<Transport>| {
+        let (rail, root_id) = (cx.entity(), root.root_id.clone());
+        ContextMenuItem::new(id, label, move |window, cx| {
+            rail.update(cx, |rail, cx| {
+                rail.git
+                    .start_commit(&rail.state, &root_id, then, window, cx);
+            });
+        })
+    };
+    let can_commit = !git.busy && can_start_commit(root);
+    let can_send = can_commit && push_remote(root).is_some();
+    let can_amend = !git.busy
+        && can_change_last_commit(root)
+        && (has_staged_changes(root) || !git.message(&root.root_id, cx).is_empty());
+    let (rail, amend_root) = (cx.entity(), root.root_id.clone());
+    let last = root.recent_commits.first().cloned();
+    let amend = ContextMenuItem::new("scm-c-amend", "Commit (Amend)", move |_, cx| {
+        rail.update(cx, |rail, cx| {
+            let question = last.clone().map(Question::Amend);
+            rail.git.question = question.map(|question| (amend_root.clone(), question));
+            cx.notify();
+        });
+    });
+    let groups = vec![
+        vec![
+            commit("scm-c-commit", "Commit", None)
+                .keys(crate::platform::label("Cmd+Enter", "Ctrl+Enter"))
+                .only_if(can_commit),
+            amend.only_if(can_amend),
+        ],
+        vec![
+            commit("scm-c-push", "Commit & Push", Some(Transport::Push)).only_if(can_send),
+            commit("scm-c-sync", "Commit & Sync", Some(Transport::Sync)).only_if(can_send),
+        ],
+    ];
+    let menu = ContextMenu {
+        id: COMMIT_MENU,
+        width: COMMIT_MENU_WIDTH,
+        groups,
+        at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()),
+        host_bounds,
+    };
+    let rail = cx.entity();
+    let close = move |cx: &mut App| {
+        rail.update(cx, |rail, cx| {
+            if rail.git.commit_menu_root.take().is_some() {
+                cx.notify();
+            }
+        });
+    };
+    Some(menu.render(p, window, close, cx))
 }

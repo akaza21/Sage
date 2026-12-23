@@ -15,12 +15,15 @@ use sage_repo_state::RefreshReason;
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-use super::git_rules::current_local_branch;
+use super::git_rules::{Transport, current_local_branch, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_git_questions::Question;
 use super::rail_git_tree::ScmViewMode;
+use crate::popover::BoundsCell;
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
+    pub(super) button_bounds: BoundsCell,
     branch: Option<String>,
     _enter: Subscription,
 }
@@ -28,7 +31,6 @@ pub(super) struct CommitBox {
 pub(super) struct GitWorkMeta {
     pub(super) success_toast: Option<String>,
     pub(super) err_prefix: &'static str,
-    pub(super) clear_commit_root: Option<String>,
 }
 
 pub(super) struct GitRailState {
@@ -45,14 +47,14 @@ pub(super) struct GitRailState {
     pub(super) branch_create_mode: bool,
     pub(super) branch_confirm_switch: Option<(String, String)>,
     pub(super) more_menu_root: Option<String>,
+    pub(super) commit_menu_root: Option<String>,
     pub(super) recent_commits_root: Option<String>,
     pub(super) collapsed_groups: HashSet<(String, &'static str)>,
     pub(super) confirm_discard: Option<String>,
-    pub(super) confirm_discard_all_root: Option<String>,
-    pub(super) confirm_smart_commit_root: Option<String>,
+    pub(super) question: Option<(String, Question)>,
     pub(super) busy: bool,
     pub(super) committing: bool,
-    clear_commit_pending: Vec<String>,
+    pub(super) pending_messages: Vec<(String, String)>,
     pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
 }
@@ -81,14 +83,14 @@ impl GitRailState {
             branch_create_mode: false,
             branch_confirm_switch: None,
             more_menu_root: None,
+            commit_menu_root: None,
             recent_commits_root: None,
             collapsed_groups: HashSet::new(),
             confirm_discard: None,
-            confirm_discard_all_root: None,
-            confirm_smart_commit_root: None,
+            question: None,
             busy: false,
             committing: false,
-            clear_commit_pending: Vec::new(),
+            pending_messages: Vec::new(),
             clear_branch_input_pending: false,
             git_task: None,
         }
@@ -96,13 +98,13 @@ impl GitRailState {
 
     pub(super) fn reset_ephemeral(&mut self) {
         self.confirm_discard = None;
-        self.confirm_discard_all_root = None;
-        self.confirm_smart_commit_root = None;
+        self.question = None;
         self.folder_collapse_overrides.clear();
         self.branch_picker_root = None;
         self.branch_create_mode = false;
         self.branch_confirm_switch = None;
         self.more_menu_root = None;
+        self.commit_menu_root = None;
         self.recent_commits_root = None;
     }
 
@@ -129,12 +131,14 @@ impl GitRailState {
                         secondary: true, ..
                     } = event
                     {
-                        rail.git.start_commit(&rail.state, &root_id, window, cx);
+                        rail.git
+                            .start_commit(&rail.state, &root_id, None, window, cx);
                     }
                 };
                 CommitBox {
                     _enter: cx.subscribe_in(&message, window, on_event),
                     message,
+                    button_bounds: BoundsCell::default(),
                     branch: branch.clone(),
                 }
             });
@@ -148,11 +152,11 @@ impl GitRailState {
         }
         self.commit_boxes
             .retain(|id, _| roots.iter().any(|(root_id, _)| root_id == id));
-        for root_id in self.clear_commit_pending.drain(..) {
+        for (root_id, text) in self.pending_messages.drain(..) {
             if let Some(commit_box) = self.commit_boxes.get(&root_id) {
                 commit_box
                     .message
-                    .update(cx, |message, cx| message.set_value("", window, cx));
+                    .update(cx, |message, cx| message.set_value(text, window, cx));
             }
         }
         if self.clear_branch_input_pending {
@@ -168,8 +172,17 @@ impl GitRailState {
         work: impl FnOnce() -> Result<(), String> + Send + 'static,
         cx: &mut Context<EditorRail>,
     ) {
+        self.spawn_git_work_then(meta, work, |_, (), _| {}, cx);
+    }
+
+    pub(super) fn spawn_git_work_then<T: Send + 'static>(
+        &mut self,
+        meta: GitWorkMeta,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+        then: impl FnOnce(&mut EditorRail, T, &mut Context<EditorRail>) + 'static,
+        cx: &mut Context<EditorRail>,
+    ) {
         self.busy = true;
-        self.committing = meta.clear_commit_root.is_some();
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx.background_executor().spawn(async move { work() }).await;
             let _ = this.update(cx, |rail, cx| {
@@ -177,10 +190,8 @@ impl GitRailState {
                 rail.git.committing = false;
                 rail.git.git_task = None;
                 match outcome {
-                    Ok(()) => {
-                        if let Some(rid) = meta.clear_commit_root {
-                            rail.git.clear_commit_pending.push(rid);
-                        }
+                    Ok(result) => {
+                        then(rail, result, cx);
                         rail.state.update(cx, |st, cx| {
                             if let Some(msg) = meta.success_toast {
                                 st.push_toast(msg, false);
@@ -205,8 +216,7 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.confirm_discard = None;
-        self.confirm_discard_all_root = None;
-        self.confirm_smart_commit_root = None;
+        self.question = None;
         let st = state.read(cx);
         if let Some(pid) = st.active_project.as_ref().map(|p| p.id.clone()) {
             st.refresh_repo_state(&pid, RefreshReason::UserRefresh);
@@ -218,6 +228,7 @@ impl GitRailState {
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: &str,
+        then: Option<Transport>,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
@@ -231,28 +242,25 @@ impl GitRailState {
             toast(state, "Write a commit message first.", true, cx);
             return;
         }
-        self.commit_root(state, root_id.to_owned(), false, cx);
+        self.commit_root(state, root_id.to_owned(), then, false, cx);
     }
 
     pub(super) fn commit_root(
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: String,
+        then: Option<Transport>,
         stage_all_first: bool,
         cx: &mut Context<EditorRail>,
     ) {
         if self.busy {
             return;
         }
-        let message = self
-            .commit_boxes
-            .get(&root_id)
-            .map(|commit_box| commit_box.message.read(cx).value().trim().to_owned())
-            .unwrap_or_default();
+        let message = self.message(&root_id, cx);
         if message.is_empty() {
             return;
         }
-        let (has_staged, merge_active, stageable_resources) = {
+        let (has_staged, merge_active, stageable_resources, remote) = {
             let st = state.read(cx);
             let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
                 return;
@@ -265,11 +273,11 @@ impl GitRailState {
                 .filter(|change| super::git_rules::is_unstaged(change))
                 .map(|c| c.resource.clone())
                 .collect();
-            (staged, merge, stageable)
+            (staged, merge, stageable, push_remote(root))
         };
         if !has_staged && !merge_active && !stage_all_first {
             if !stageable_resources.is_empty() {
-                self.confirm_smart_commit_root = Some(root_id);
+                self.question = Some((root_id, Question::StageAll(then)));
                 cx.notify();
             }
             return;
@@ -277,14 +285,15 @@ impl GitRailState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
-        self.confirm_smart_commit_root = None;
+        self.question = None;
         self.confirm_discard = None;
+        let next = then.zip(remote);
+        let done_root = root_id.clone();
         let meta = GitWorkMeta {
             success_toast: Some("Committed staged changes".into()),
             err_prefix: "Commit failed",
-            clear_commit_root: Some(root_id.clone()),
         };
-        self.spawn_git_work(
+        self.spawn_git_work_then(
             meta,
             move || {
                 if stage_all_first
@@ -302,8 +311,24 @@ impl GitRailState {
                     .git_commit(&pid, &root_id, &message)
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
+            move |rail, (), cx| {
+                let git = &mut rail.git;
+                git.pending_messages
+                    .push((done_root.clone(), String::new()));
+                if let Some((transport, remote)) = next {
+                    git.remote_transport(&rail.state, done_root, remote, transport, cx);
+                }
+            },
             cx,
         );
+        self.committing = true;
+    }
+
+    pub(super) fn message(&self, root_id: &str, cx: &Context<EditorRail>) -> String {
+        self.commit_boxes
+            .get(root_id)
+            .map(|commit_box| commit_box.message.read(cx).value().trim().to_owned())
+            .unwrap_or_default()
     }
 
     pub(super) fn change_files(
@@ -318,14 +343,13 @@ impl GitRailState {
             return;
         }
         self.confirm_discard = None;
-        self.confirm_discard_all_root = None;
+        self.question = None;
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
         let meta = GitWorkMeta {
             success_toast: None,
             err_prefix: "Git action failed",
-            clear_commit_root: None,
         };
         self.spawn_git_work(
             meta,
@@ -360,7 +384,6 @@ impl GitRailState {
                 files => Some(format!("Moved {} files to Trash", files.len())),
             },
             err_prefix: "Discard failed",
-            clear_commit_root: None,
         };
         self.spawn_git_work(
             meta,
