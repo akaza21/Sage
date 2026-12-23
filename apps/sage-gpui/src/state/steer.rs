@@ -163,25 +163,26 @@ impl WorkbenchState {
         if self.pending_sends.contains_key(chat_id) {
             return;
         }
-        let idle =
-            self.chat_pages.get(chat_id).is_some_and(|l| {
-                let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
-                    turn.items.as_slice().iter().any(|item| {
-                        matches!(
-                            item.content,
-                            ItemContent::PermissionRequest {
-                                state: ServerRequestState::Received | ServerRequestState::Asked,
-                                ..
-                            }
-                        )
-                    })
-                });
-                let stopped_or_failed =
-                    l.page.turns.as_slice().first().is_some_and(|t| {
-                        matches!(t.state, TurnState::Cancelled | TurnState::Failed)
-                    });
-                l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
+        let idle = self.chat_pages.get(chat_id).is_some_and(|l| {
+            let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
+                turn.items.as_slice().iter().any(|item| {
+                    matches!(
+                        item.content,
+                        ItemContent::PermissionRequest {
+                            state: ServerRequestState::Received | ServerRequestState::Asked,
+                            ..
+                        }
+                    )
+                })
             });
+            let stopped_or_failed = l.page.turns.as_slice().first().is_some_and(|t| {
+                matches!(
+                    t.state,
+                    TurnState::Cancelled | TurnState::Failed | TurnState::DeliveryUnknown
+                )
+            });
+            l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
+        });
         if !idle {
             return;
         }
