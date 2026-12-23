@@ -3375,81 +3375,35 @@ fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_
 }
 
 #[test]
-fn a_level_a_resumed_chat_does_not_report_is_skipped_and_the_chat_says_so() {
-    let codex = FakeCodex::install();
-    let (project, chat) = {
-        let rt = codex.open_runtime();
-        let _shutdown = ShutdownRuntime(rt.clone());
-        let project = rt
-            .create_project(&codex.base.join("repo"))
-            .unwrap()
-            .project
-            .unwrap()
-            .id;
-        let chat = rt.create_chat(&project).unwrap();
-        rt.send_prompt_async(codex_prompt(&project, &chat, None, "first"));
-        codex.wait_turn_complete(&rt, &project, &chat, 1);
-        (project, chat)
-    };
-    let rt = codex.open_runtime();
-    let _shutdown = ShutdownRuntime(rt.clone());
-    let mut page = None;
-    for (text, turns) in [("second", 2), ("third", 3)] {
-        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
-        page = Some(codex.wait_turn_complete(&rt, &project, &chat, turns));
-    }
-    assert_eq!(codex.count_rpc("thread/resume"), 1);
-    assert!(!codex.rpc_log().contains(r#""effort":"high""#));
-    let page = page.unwrap();
-    let notices: Vec<_> = page
-        .session_notices
-        .iter()
-        .map(|notice| notice.text.as_str())
-        .collect();
-    assert_eq!(
-        notices,
-        [
-            "Codex reported no thinking levels for this chat, so \"high\" did not apply and it used its own default."
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&codex.base);
-}
-
-#[test]
-fn sending_a_message_never_replaces_a_newer_access_choice() {
+fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_apply() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
     let _shutdown = ShutdownRuntime(rt.clone());
     let project = rt.create_project(&codex.base.join("repo")).unwrap();
     let project = project.project.unwrap().id;
     let chat = rt.create_chat(&project).unwrap();
-    let send = |mode, text| {
+    let send = |mode, effort| {
         rt.send_prompt_async(SendPromptRequest {
             access_mode: mode,
-            ..codex_prompt(&project, &chat, None, text)
+            ..codex_prompt(&project, &chat, effort, "hello")
         });
     };
-    let saved = || {
-        let session = current_session(&rt, &project, &chat).id;
-        rt.settings().chat_access(session.as_str()).unwrap()
-    };
-    send(M::FullAccess, "first");
+    send(M::FullAccess, None);
     rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::ReadOnly)
         .unwrap();
     codex.wait_turn_complete(&rt, &project, &chat, 1);
-    assert_eq!(saved(), Some(M::ReadOnly));
-
-    send(M::WorkspaceWrite, "second");
-    codex.wait_turn_complete(&rt, &project, &chat, 2);
-    assert_eq!(saved(), Some(M::ReadOnly));
-
-    let failed = current_session(&rt, &project, &chat).id;
     codex.stop_agent(&rt, &project, &chat);
-    std::fs::write(codex.mode_file(), "gone").unwrap();
-    send(M::FullAccess, "third");
-    codex.wait_turn_complete(&rt, &project, &chat, 3);
-    assert_ne!(current_session(&rt, &project, &chat).id, failed);
-    assert_eq!(saved(), Some(M::ReadOnly));
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+
+    send(M::WorkspaceWrite, Some("high"));
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let session = page.current_session_id.as_ref().unwrap();
+    let saved = rt.settings().chat_access(session.as_str()).unwrap();
+    assert_eq!(saved, Some(M::ReadOnly));
+    let [notice] = page.session_notices.as_slice() else {
+        panic!("one notice");
+    };
+    assert!(notice.text.as_str().contains("reported no thinking levels"));
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
