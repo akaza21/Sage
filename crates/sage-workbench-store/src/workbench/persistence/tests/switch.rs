@@ -20,7 +20,7 @@ fn switching_back_to_a_project_without_roots_or_chats_restores_its_empty_layout(
     database
         .switch_project(&ProjectSwitchRequest {
             target_project_id: other_id.clone(),
-            current_layout: layout(&before),
+            current_layout: Some(layout(&before)),
         })
         .unwrap();
     let away = database.bootstrap_snapshot().unwrap();
@@ -28,7 +28,7 @@ fn switching_back_to_a_project_without_roots_or_chats_restores_its_empty_layout(
     database
         .switch_project(&ProjectSwitchRequest {
             target_project_id: empty.id.clone(),
-            current_layout: layout(&away),
+            current_layout: Some(layout(&away)),
         })
         .unwrap();
 
@@ -55,7 +55,7 @@ fn switching_to_an_unknown_project_rolls_back_the_outgoing_layout() {
     let error = database
         .switch_project(&ProjectSwitchRequest {
             target_project_id: "missing-project".into(),
-            current_layout: outgoing,
+            current_layout: Some(outgoing),
         })
         .unwrap_err();
 
