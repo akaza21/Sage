@@ -4,6 +4,7 @@
 //! `drag_rail_width` during splitter drags (committing once on drop) and subscribing
 //! directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates.
 
+mod close_question;
 mod code_document;
 mod code_tab;
 mod code_tab_bar;

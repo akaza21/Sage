@@ -1,5 +1,5 @@
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*, px};
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::platform::{TargetPlatform, format_shortcut_for};
@@ -61,6 +61,7 @@ impl EditorView {
         let can_split = state.can_run_side_command(SideCommand::SplitRight);
         let button = |id, icon, label: SharedString| {
             ghost_icon_button(id, icon, label)
+                .small()
                 .size(px(26.0))
                 .text_color(palette.text_secondary)
         };

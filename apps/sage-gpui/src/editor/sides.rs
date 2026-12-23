@@ -8,8 +8,9 @@ use crate::state::{EditorSideAt, SideCommand};
 use crate::theme::SagePalette;
 
 use super::EditorView;
+use super::close_question::render_close_confirm_banner;
 use super::status_bar::ActiveTabMeta;
-use super::tab_strip::{StripPlace, render_close_confirm_banner};
+use super::tab_strip::StripPlace;
 
 const MIN_SIDE_WIDTH: f32 = 220.0;
 const BOTH_SIDES_MIN_WIDTH: f32 = 520.0;
@@ -117,6 +118,9 @@ impl EditorView {
                     .map(|this| match (draws_both, at) {
                         (true, EditorSideAt::Left) => this.w(relative(left_share)),
                         _ => this.flex_1().min_w_0(),
+                    })
+                    .when(draws_both && at == EditorSideAt::Right, |this| {
+                        this.border_l_1().border_color(palette.hairline)
                     })
                     .overflow_hidden()
                     .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
