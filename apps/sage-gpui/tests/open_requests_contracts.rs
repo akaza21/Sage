@@ -1310,3 +1310,39 @@ fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn a_reply_from_now_takes_its_card_away(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[QUESTION]);
+    let chat = now.chats[0].clone();
+    now.state.update(now.cx, |s, cx| {
+        let conn = s.runtime.database().write_connection().unwrap();
+        for sql in [
+            "UPDATE chats SET title='Checkout' WHERE id=?1",
+            "UPDATE turns SET state='completed',terminal_at=99 WHERE chat_id=?1",
+        ] {
+            conn.execute(sql, [&chat]).unwrap();
+        }
+        drop(conn);
+        s.last_send_errors.insert(chat.clone(), "No agent".into());
+        s.handle_backend_event(BackendEvent::Resync, cx);
+    });
+    now.end_request_of(0);
+    now.settle(350);
+    now.settle(350);
+    now.state.update(now.cx, |s, _| {
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+            harness.binding_id = Some("antigravity-acp".into());
+        }
+    });
+    now.click("now-reply");
+    now.cx.simulate_keystrokes("g o enter");
+    now.settle(0);
+    assert!(!now.shows("now-card"));
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.pending_send_turns[&chat].display_text, "go");
+        assert!(!s.last_send_errors.contains_key(&chat));
+    });
+}

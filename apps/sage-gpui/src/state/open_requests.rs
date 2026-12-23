@@ -287,9 +287,15 @@ impl WorkbenchState {
         let latest = page.turns.as_slice().first();
         if latest.is_none_or(|turn| turn.state.is_terminal()) && !self.is_chat_busy(chat_id) {
             let queued = self.queued_prompt(chat_id, prompt, plan_mode, Vec::new());
-            return self
+            let sent = self
                 .dispatch_queued_entry(Some(project_id), chat_id.to_owned(), &queued, cx)
                 .is_ok();
+            if let Some(snapshot) = self.pending_sends.get(chat_id).cloned().filter(|_| sent) {
+                self.last_send_errors.remove(chat_id);
+                let turn = self.build_pending_send_turn(chat_id, &queued.text, &snapshot);
+                self.insert_pending_send(chat_id.to_owned(), snapshot, turn);
+            }
+            return sent;
         }
         let queued = self.queue_prompt_with_plan(chat_id, prompt, plan_mode, cx);
         self.drain_background_queued_chat(&project_id, chat_id, cx);
