@@ -37,7 +37,7 @@ pub(super) fn render_proposed_plan(
         let (turn_id, plan) = (turn.id.as_str().to_owned(), plan.to_owned());
         Button::new(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
-            .xsmall()
+            .small()
             .primary()
             .label("Implement plan")
             .on_click(move |_, _, cx| {

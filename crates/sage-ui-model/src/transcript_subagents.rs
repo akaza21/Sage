@@ -58,13 +58,17 @@ pub fn transcript_subagents<'a>(
                     ..
                 } => match origin {
                     SubagentPresentationOrigin::SageRun => {
+                        let state = SubagentUiState::from_spawn_call(item.tool_state);
+                        if state == SubagentUiState::NotStarted {
+                            continue;
+                        }
                         let child = activity_id.as_ref().map(|id| id.as_str().to_owned());
                         child
                             .as_ref()
                             .is_none_or(|id| seen.insert(id.clone()))
                             .then(|| TranscriptSubagent {
                                 child_thread_id: child,
-                                state: SubagentUiState::Unknown,
+                                state,
                                 origin: SubagentOrigin::SageRun,
                                 ..TranscriptSubagent::from_item(item, label.as_str())
                             })

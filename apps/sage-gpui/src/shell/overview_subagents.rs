@@ -150,7 +150,10 @@ pub(in super::super) fn render_subagents_section(
             });
 
         let row = v_flex()
-            .id(SharedString::from(format!("ov-sub-{idx}")))
+            .id(SharedString::from(format!(
+                "ov-sub-{}-{:?}",
+                sub.item_id, sub.ui_state
+            )))
             .px(px(6.0))
             .py(px(if is_active_row { 5.0 } else { 4.5 }))
             .gap(px(4.0))

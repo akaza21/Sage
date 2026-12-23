@@ -345,7 +345,8 @@ pub(super) fn render_primary_submit_button(
     let text_inverse = palette.text_inverse;
     let is_return_key = icon == Some(AssetIcon::CornerDownLeft);
     h_flex()
-        .id(SharedString::from(id))
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
         .h(px(28.0))
         .pl(px(12.0))
         .pr(px(if is_return_key { 8.0 } else { 12.0 }))

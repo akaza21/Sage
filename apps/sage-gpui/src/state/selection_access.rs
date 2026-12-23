@@ -122,11 +122,11 @@ pub fn repeated_access_mode(
             && (mode, limit) == (M::AcceptEdits, M::WorkspaceWrite);
         access_rank(mode) <= access_rank(limit) && !edits_unasked
     };
-    if fits(current, ran_as) {
-        return current;
-    }
     if ran_as == M::Plan && sage_acp_core::plans_in_read_only(binding) {
         return M::Plan;
+    }
+    if fits(current, ran_as) {
+        return current;
     }
     let modes = || admitted.iter().map(|mode| mode.id);
     modes()

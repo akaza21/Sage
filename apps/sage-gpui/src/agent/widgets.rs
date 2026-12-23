@@ -229,7 +229,8 @@ pub(super) fn render_banner_action_button(
         ),
     };
     h_flex()
-        .id(SharedString::from(id))
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
         .h(px(24.0))
         .px(px(if is_pill { 8.0 } else { 6.5 }))
         .gap(px(4.0))

@@ -1410,6 +1410,7 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
         ("claude-code-sdk", M::ReadOnly, M::Auto, M::Plan),
         ("claude-code-sdk", M::Auto, M::Auto, M::Auto),
         ("antigravity-acp", M::Plan, M::Auto, M::Plan),
+        ("codex-app-server", M::Plan, M::ReadOnly, M::Plan),
         ("pi-rpc", M::Plan, M::FullAccess, M::ReadOnly),
         ("pi-rpc", M::WorkspaceWrite, M::AcceptEdits, M::Ask),
     ] {

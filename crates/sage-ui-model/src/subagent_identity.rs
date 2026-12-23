@@ -85,6 +85,7 @@ pub enum SubagentUiState {
     Cancelled,
     TimedOut,
     Orphaned,
+    NotStarted,
     Unknown,
 }
 
@@ -151,8 +152,18 @@ impl SubagentUiState {
         }
     }
 
+    pub fn from_spawn_call(tool_state: Option<ToolState>) -> Self {
+        match tool_state {
+            Some(ToolState::Failed | ToolState::Declined | ToolState::Cancelled) => {
+                Self::NotStarted
+            }
+            _ => Self::Unknown,
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
+            Self::NotStarted => "Not started",
             Self::Queued => "Queued",
             Self::Starting => "Starting",
             Self::Running => "Running",

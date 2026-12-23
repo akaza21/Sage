@@ -610,3 +610,30 @@ fn user_prompt_projection_and_newest_first_is_latest_contracts() {
         "cached older turn (index 1) must not be latest"
     );
 }
+
+#[test]
+fn a_child_agent_that_never_started_is_not_listed() {
+    for (state, listed) in [
+        (TS::Failed, false),
+        (TS::Declined, false),
+        (TS::Completed, true),
+        (TS::InProgress, true),
+    ] {
+        let spawn = tool(
+            "spawn",
+            1,
+            L::Completed,
+            state,
+            TP::Subagent {
+                label: lbl("Count the files"),
+                activity_id: None,
+                task_lifecycle: None,
+                origin: sage_acp_store::SubagentPresentationOrigin::SageRun,
+            },
+        );
+        let found = sage_ui_model::transcript_subagents([&[spawn][..]], Default::default());
+        assert_eq!(found.len(), usize::from(listed), "{state:?}");
+    }
+    let refused = sage_ui_model::SubagentUiState::from_spawn_call(Some(TS::Failed));
+    assert_eq!(refused.label(), "Not started");
+}

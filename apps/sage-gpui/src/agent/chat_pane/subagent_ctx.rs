@@ -245,11 +245,16 @@ pub(in super::super) fn render_subagent_tool_item(
 
     if input.origin == SubagentPresentationOrigin::SageRun {
         let child_id = input.activity_id.map(|a| a.as_str());
-        let input_summary = match &item.content {
-            ItemContent::ToolCall { input_summary, .. } => {
-                input_summary.as_ref().map(SafeText::as_str)
-            }
-            _ => None,
+        let (input_summary, output_summary) = match &item.content {
+            ItemContent::ToolCall {
+                input_summary,
+                output_summary,
+                ..
+            } => (
+                input_summary.as_ref().map(SafeText::as_str),
+                output_summary.as_ref().map(SafeText::as_str),
+            ),
+            _ => (None, None),
         };
         let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
         let is_followup = input.label.starts_with("Sent follow-up to");
@@ -281,8 +286,8 @@ pub(in super::super) fn render_subagent_tool_item(
                         input_summary,
                         input.label,
                     ),
-                    SubagentUiState::Unknown,
-                    None,
+                    SubagentUiState::from_spawn_call(item.tool_state),
+                    output_summary.filter(|reason| !reason.starts_with('{')),
                     false,
                     None,
                     None,

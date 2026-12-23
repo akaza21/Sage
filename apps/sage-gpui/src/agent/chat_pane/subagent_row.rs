@@ -75,7 +75,10 @@ pub(crate) fn render_subagent_status_chip(
                 None,
                 false,
             ),
-            SubagentUiState::Cancelled | SubagentUiState::TimedOut | SubagentUiState::Unknown => (
+            SubagentUiState::Cancelled
+            | SubagentUiState::TimedOut
+            | SubagentUiState::NotStarted
+            | SubagentUiState::Unknown => (
                 ui_state.label().to_owned(),
                 palette.text_muted,
                 palette.fill_soft,
@@ -183,7 +186,10 @@ pub(super) fn render_subagent_row(
     let chip_id = SharedString::from(format!("{}-chip", props.id));
 
     let row = h_flex()
-        .id(SharedString::from(props.id.clone()))
+        .id(SharedString::from(format!(
+            "{}-{:?}",
+            props.id, props.ui_state
+        )))
         .debug_selector(move || dbg_id.clone())
         .h(px(if props.is_followup { 24.0 } else { 28.0 }))
         .px(px(6.0))
