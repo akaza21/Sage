@@ -17,6 +17,7 @@ use super::rail::MovedFile;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
+use super::welcome::render_welcome;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
 
@@ -296,6 +297,10 @@ impl EditorView {
                 };
                 (view.clone().cached(full_size).into_any_element(), meta)
             }
+            EditorTabKind::Welcome => (
+                render_welcome(&self.state, palette, cx),
+                ActiveTabMeta::default(),
+            ),
             EditorTabKind::Settings => {
                 let view = self
                     .settings_tab

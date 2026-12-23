@@ -95,7 +95,9 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                 resource: resource.clone(),
                 commit: commit.clone(),
             },
-            EditorTabKind::Settings | EditorTabKind::Review { .. } => continue,
+            EditorTabKind::Settings | EditorTabKind::Welcome | EditorTabKind::Review { .. } => {
+                continue;
+            }
         };
         if active_tab_id == Some(tab.id.as_str()) {
             saved.active = Some(saved.tabs.len());

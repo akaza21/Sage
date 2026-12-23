@@ -12,7 +12,7 @@ use super::{ChatTurnFilter, EditorTab, EditorTabKind, RightPaneLens, WorkbenchSt
 
 impl EditorTabKind {
     pub(crate) const fn exists_once(&self) -> bool {
-        matches!(self, Self::Settings | Self::Review { .. })
+        matches!(self, Self::Settings | Self::Welcome | Self::Review { .. })
     }
 
     const fn is_of_commit(&self) -> bool {
@@ -25,7 +25,7 @@ impl EditorTabKind {
         )
     }
 
-    /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings.
+    /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings and Welcome.
     pub fn project_resource(&self) -> Option<(&str, &ResourceRef)> {
         match self {
             Self::File {
@@ -42,7 +42,7 @@ impl EditorTabKind {
                 project_id,
                 resource,
             } => Some((project_id, resource)),
-            Self::Settings => None,
+            Self::Settings | Self::Welcome => None,
         }
     }
 }

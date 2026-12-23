@@ -167,6 +167,12 @@ const TEXT_EDITOR: &[EditorOption] = &[
 
 const WORKBENCH: &[EditorOption] = &[
     option(
+        "workbench.startupEditor",
+        "Startup Editor",
+        "What Editor shows when Sage starts and no file was left open.",
+        OptionControl::Choice(&[("none", "Nothing"), ("welcomePage", "Welcome Page")]),
+    ),
+    option(
         "workbench.sideBar.location",
         "Side Bar: Location",
         "The side of the window that holds the side bar and the activity bar.",
