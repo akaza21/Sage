@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    AppContext as _, Entity, IntoElement, Modifiers, ParentElement as _, Styled as _,
-    TestAppContext, VisualTestContext, div, px,
+    AppContext as _, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
@@ -484,18 +484,35 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
         .update(vcx, |s, cx| s.open_diff_tab(resource.clone(), cx));
     draw_settle(vcx);
 
+    click(vcx, "diff-sc-uns");
+    vcx.simulate_keystrokes("alt-f5 alt-f5");
+    draw_settle(vcx);
+    let stage = vcx.debug_bounds("Stage Block-1").unwrap().center();
+    for click_count in [1, 2] {
+        vcx.simulate_event(MouseDownEvent {
+            position: stage,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position: stage,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        draw_settle(vcx);
+        refresh_repo(&fx, vcx);
+    }
+    assert_eq!(staged(), text(&[20]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[1, 20, 40]));
+
+    click(vcx, "diff-sc-all");
     assert!(vcx.debug_bounds("diff-fold-24").is_some());
     click(vcx, "diff-fold-5");
     assert!(vcx.debug_bounds("diff-fold-5").is_none());
-
-    vcx.simulate_keystrokes("alt-f5 alt-f5");
-    draw_settle(vcx);
-    click(vcx, "Stage Block-1");
-    assert_eq!(staged(), text(&[20]));
-    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[1, 20, 40]));
-    refresh_repo(&fx, vcx);
-
-    vcx.simulate_keystrokes("shift-alt-f5");
+    vcx.simulate_keystrokes("alt-f5");
+    click(vcx, "Revert Block-0");
     fx.state.update(vcx, |s, cx| {
         s.open_file_tab(resource.clone(), cx);
         for tab in &mut s.editor_tabs {
@@ -506,6 +523,8 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
         s.open_diff_tab(resource.clone(), cx);
     });
     draw_settle(vcx);
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[1, 20, 40]));
     click(vcx, "Revert Block-0");
     assert!(vcx.debug_bounds("diff-undo-confirm").is_none());
     let told = |vcx: &mut VisualTestContext, words: &str| {
@@ -536,5 +555,13 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
     click(vcx, "diff-undo-confirm");
     assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20, 40]));
     assert_eq!(staged(), text(&[20]));
+
+    let long: String = (0..2_800).map(|n| format!("old {n}\n")).collect();
+    fs::write(&file, &long).unwrap();
+    git(&fx.repo_a, &["commit", "-am", "long file"]);
+    fs::write(&file, long.replace("old", "new")).unwrap();
+    refresh_repo(&fx, vcx);
+    assert!(vcx.debug_bounds("diff-cmt-1").is_some());
+    assert!(vcx.debug_bounds("Revert Block-0").is_none());
     let _ = fs::remove_dir_all(&fx.base);
 }

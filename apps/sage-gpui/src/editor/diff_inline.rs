@@ -31,6 +31,7 @@ pub(super) fn render_diff_toolbar(
     let scope_btn = |tag: &'static str, lbl: &'static str, target: Option<GitDiffScope>| {
         let active = view.scope == target;
         let btn = Button::new((tag, eid))
+            .debug_selector(move || tag.into())
             .xsmall()
             .label(lbl)
             .on_click(cx.listener(move |this, _, _, cx| this.set_scope(target, cx)));

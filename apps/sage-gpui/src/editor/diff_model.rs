@@ -89,6 +89,7 @@ pub struct PreparedChange {
     pub rows: Range<usize>,
     pub hunk: usize,
     pub lines: Range<usize>,
+    pub fully_shown: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -197,6 +198,7 @@ impl PreparedDiff {
                             rows: first_row..out.diff.rows.len(),
                             hunk: hunk_ix,
                             lines: run,
+                            fully_shown: !out.hit_cap,
                         });
                     }
                     continue;
