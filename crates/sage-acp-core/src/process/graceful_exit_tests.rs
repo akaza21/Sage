@@ -2,7 +2,10 @@ use super::*;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
 };
+
+use sage_test_support::test_wait;
 
 use crate::process::{TreeControl, TreeExit};
 
@@ -24,25 +27,16 @@ impl Scratch {
 /// Reads stdin to its end, then takes about a second (a sign-in refresh still
 /// in flight) before it writes `marker` and exits.
 fn finishes_after_eof_script(marker: &Path) -> String {
-    finishes_after_eof_script_in(marker, 1)
-}
-
-/// Like [`finishes_after_eof_script`], taking about `seconds` after stdin ends.
-fn finishes_after_eof_script_in(marker: &Path, seconds: u32) -> String {
     #[cfg(windows)]
     {
         format!(
-            "%SystemRoot%\\System32\\findstr.exe x >nul & %SystemRoot%\\System32\\PING.EXE -n {} 127.0.0.1 >nul & type nul > {}",
-            seconds + 1,
+            "%SystemRoot%\\System32\\findstr.exe x >nul & %SystemRoot%\\System32\\PING.EXE -n 2 127.0.0.1 >nul & type nul > {}",
             marker.display()
         )
     }
     #[cfg(not(windows))]
     {
-        format!(
-            "cat >/dev/null; sleep {seconds}; : > '{}'",
-            marker.display()
-        )
+        format!("cat >/dev/null; sleep 1; : > '{}'", marker.display())
     }
 }
 
@@ -176,26 +170,23 @@ fn closing_several_harnesses_gives_each_its_grace_at_once() {
     let controls: Vec<_> = markers
         .iter()
         .zip(74..)
-        .map(|(marker, epoch)| tree(epoch, &finishes_after_eof_script_in(marker, 2)))
+        .map(|(marker, epoch)| tree(epoch, &finishes_after_eof_script(marker)))
         .collect();
-    let begun = Instant::now();
+    let being_closed = AtomicUsize::new(0);
     let exits = close_all(&controls, |control| {
+        being_closed.fetch_add(1, Ordering::SeqCst);
+        test_wait::until("every harness being closed at once", || {
+            being_closed.load(Ordering::SeqCst) == controls.len()
+        });
         control
             .request_graceful_termination(TreeExit::ParentShutdown, EXIT_GRACE)
             .and_then(|()| control.wait_zero())
             .map(|(exit, _zero)| exit)
     });
-    let elapsed = begun.elapsed();
     assert_eq!(exits, vec![Ok(TreeExit::ParentShutdown); 3]);
     assert!(
         markers.iter().all(|marker| marker.exists()),
         "every harness saved its work"
-    );
-    // Each needs about two seconds after its stdin closes; one after another
-    // would take six.
-    assert!(
-        elapsed < Duration::from_millis(4_500),
-        "closed in parallel: {elapsed:?}"
     );
 }
 

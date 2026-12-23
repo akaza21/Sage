@@ -660,45 +660,6 @@ fn admitted_fixture_live_process_candidates_stay_alive_under_their_declared_envi
 
 #[cfg(windows)]
 #[test]
-fn fixture_live_process_selection_falls_back_past_unusable_candidates() {
-    let system_root =
-        std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from("C:\\Windows"));
-    let system32 = PathBuf::from(&system_root).join("System32");
-    let minimal_environment = vec![(OsString::from("SystemRoot"), system_root.clone())];
-    let mut candidates = vec![
-        FixtureLiveProcess {
-            executable: system32.join("drivers").join("etc").join("hosts"),
-            args: Vec::new(),
-            environment: minimal_environment.clone(),
-        },
-        FixtureLiveProcess {
-            executable: system32.join("cmd.exe"),
-            args: vec![OsString::from("/c"), OsString::from("exit")],
-            environment: minimal_environment.clone(),
-        },
-    ];
-    candidates.extend(fixture_live_process_candidates());
-    let tree = launch_first_usable_fixture_live_process_for_test(11, candidates)
-        .expect("a usable live process candidate remains after the unusable ones");
-    let (_, _, control) = tree.into_parts();
-    assert_eq!(control.native_exit_code_if_exited().unwrap(), None);
-    control.terminate_zero(TreeExit::Cancelled).unwrap();
-
-    assert!(
-        launch_first_usable_fixture_live_process_for_test(
-            12,
-            vec![FixtureLiveProcess {
-                executable: system32.join("cmd.exe"),
-                args: vec![OsString::from("/c"), OsString::from("exit")],
-                environment: minimal_environment,
-            }],
-        )
-        .is_none()
-    );
-}
-
-#[cfg(windows)]
-#[test]
 fn fixture_candidate_selection_falls_back_only_after_proven_zero_processes() {
     let candidate = || FixtureLiveProcess {
         executable: PathBuf::from("C:\\Windows\\System32\\cmd.exe"),

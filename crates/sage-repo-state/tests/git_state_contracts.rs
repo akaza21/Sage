@@ -3,7 +3,8 @@
 //!    every stored snapshot carries a strictly greater generation.
 //! 2. Focus revalidation spawns no Git while `change_stamp` is unchanged and
 //!    picks up an external commit/checkout once it moves.
-//! 3. Branch hints read `HEAD` without Git for normal, detached and linked
+//! 3. A branch diff runs the same Git commands for one file and for fifty.
+//! 4. Branch hints read `HEAD` without Git for normal, detached and linked
 //!    worktree checkouts, and give none for a folder nested in a repository.
 
 use std::{
@@ -105,6 +106,26 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
         "{generations:?}"
     );
     assert!(!service.is_refreshing("p"));
+}
+
+#[test]
+fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("branch-diff-commands");
+    git(&root, &["checkout", "-q", "-b", "feature"]);
+    let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
+    let commands_for = |files: usize| {
+        for file in 0..files {
+            std::fs::write(root.join(format!("{file}.rs")), "pub fn new() {}\n").unwrap();
+        }
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "files"]);
+        let counts = GitCommandCounts::observe(&root);
+        let diff = runtime.block_on(sage_git::root_branch_diff(&workspace, Some("main")));
+        assert_eq!(diff.changes.len(), files);
+        counts.total()
+    };
+    assert_eq!(commands_for(1), commands_for(50));
 }
 
 #[test]
