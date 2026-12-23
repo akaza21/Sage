@@ -17,7 +17,7 @@ use sage_gpui::shell::close_guard::{
 use sage_gpui::shell::single_instance::{SingleInstanceStatus, try_acquire_or_activate};
 use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
 use sage_gpui::shell::window_placement::load_startup_window_options;
-use sage_gpui::shell::{WorkbenchView, register_keybindings};
+use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::{apply_sage_theme_preset, register_bundled_fonts};
 use sage_gpui::theme_icons::SageAssets;
@@ -93,10 +93,12 @@ fn main() {
             if !register_bundled_fonts(cx) {
                 tracing::warn!("failed to register bundled Google Sans Flex UI font");
             }
+            load_shortcuts(runtime.settings(), cx);
             register_keybindings(cx);
 
             let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
             state.update(cx, |s, _| {
+                s.show_startup_editor();
                 if !s.onboarding_completed
                     && s.projects.is_empty()
                     && s.unscoped_chats.is_empty()
@@ -107,6 +109,7 @@ fn main() {
             });
             let (initial_theme, initial_preset) = {
                 let s = state.read(cx);
+                s.sync_active_line_highlight();
                 (s.theme, s.dark_preset)
             };
             apply_sage_theme_preset(initial_theme, initial_preset, None, cx);

@@ -1,11 +1,11 @@
-//! Disk reload synchronization on repository changes for `CodeTabView`.
+//! Disk reload synchronization on repository changes for `CodeDocument`.
 
 use gpui::Context;
 use sage_domain::editor::{EditorDocument, FileDiff};
 
-use super::code_tab::CodeTabView;
+use super::code_document::{CodeDocument, DocumentEvent};
 
-impl CodeTabView {
+impl CodeDocument {
     /// Synchronizes a visible clean File tab against disk on repository changes (e.g. Git
     /// Discard, checkout, pull), sleeping hidden/Agent tabs and retrying when edits revert clean.
     pub(super) fn sync_from_disk_on_git_change(&mut self, cx: &mut Context<Self>) {
@@ -37,7 +37,7 @@ impl CodeTabView {
         if !self.disk_stale || !active {
             return;
         }
-        if !self.is_clean_for_disk_reload(cx) {
+        if !self.is_clean_for_disk_reload() {
             if git_changed {
                 self.refresh_git_gutter(cx);
             }
@@ -64,18 +64,14 @@ impl CodeTabView {
         }));
     }
 
-    fn is_clean_for_disk_reload(&self, cx: &Context<Self>) -> bool {
+    fn is_clean_for_disk_reload(&self) -> bool {
         let blocked = self.dirty
             || self.loading
             || self.saving
             || self.load_task.is_some()
             || self.conflict_message.is_some()
             || self.load_error.is_some();
-        !blocked
-            && self.pending_editor_content.as_deref().map_or_else(
-                || self.editor.read(cx).value().as_ref() == self.saved_content.as_str(),
-                |pending| pending == self.saved_content,
-            )
+        !blocked && self.text == self.saved_content
     }
 
     fn apply_disk_sync_outcome(
@@ -90,7 +86,7 @@ impl CodeTabView {
             return;
         }
         self.last_diff = diff;
-        if self.is_clean_for_disk_reload(cx) {
+        if self.is_clean_for_disk_reload() {
             self.disk_stale = false;
             if let Some(doc) = doc.filter(|d| !d.dirty && d.conflict.is_none()) {
                 let base_eq = self.doc_base.as_ref().is_some_and(|b| {
@@ -98,19 +94,22 @@ impl CodeTabView {
                 });
                 let changed = !base_eq
                     || self.saved_content != doc.buffer.content
-                    || self.doc_line_ending != doc.line_ending;
+                    || (doc.line_ending != "none" && self.doc_line_ending != doc.line_ending);
                 self.doc_base = Some(doc.base);
                 if changed {
                     self.saved_content = doc.buffer.content.clone();
-                    self.doc_line_ending = doc.line_ending;
+                    self.is_saved_with_crlf = doc.line_ending == "crlf";
+                    if doc.line_ending != "none" {
+                        self.doc_line_ending = doc.line_ending;
+                    }
                     self.doc_revision = doc.buffer.revision;
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;
-                    self.pending_editor_content = Some(doc.buffer.content);
+                    self.replace_text(doc.buffer.content, cx);
                 }
             }
         }
-        self.apply_gutter_decorations(cx);
+        cx.emit(DocumentEvent::GutterChanged);
         cx.notify();
     }
 }

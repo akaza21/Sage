@@ -9,8 +9,8 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 
 use super::shape::NotchRoom;
 use super::{FADE_OUT, Layer, Mode, Notch};
-use crate::platform::label;
 use crate::requests::tick;
+use crate::shell::{OpenChatSearch, OpenInbox, OpenQuickOpen, keys_of};
 use crate::state::{ANSWER_HOLD, ActiveOverlay};
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, Status, text_button};
@@ -132,6 +132,7 @@ impl Notch {
         match (layer.mode, request) {
             (Mode::Rest, _) => vec![self.render_rest(room, palette, cx)],
             (Mode::Search, _) => self.render_search(layer, width, palette, window, cx),
+            (Mode::QuickOpen, _) => vec![div().child(self.quick_open.clone())],
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),
@@ -156,9 +157,9 @@ impl Notch {
     fn render_rest(&self, room: NotchRoom, palette: &SagePalette, cx: &mut Context<Self>) -> Div {
         let waiting = self.count();
         let (shortcut, opens) = if self.seen.is_editor {
-            (label("Cmd+P", "Ctrl+P"), ActiveOverlay::QuickOpen)
+            (keys_of(&OpenQuickOpen, cx), ActiveOverlay::QuickOpen)
         } else {
-            (label("Cmd+K", "Ctrl+K"), ActiveOverlay::ChatSearch)
+            (keys_of(&OpenChatSearch, cx), ActiveOverlay::ChatSearch)
         };
         let text = self.seen.search_label.clone();
         let hover = palette.fill_soft;
@@ -215,7 +216,7 @@ impl Notch {
                 } else {
                     "threads need"
                 };
-                let shortcut = label("Cmd+I", "Ctrl+I");
+                let shortcut = keys_of(&OpenInbox, cx);
                 rest.child(
                     h_flex()
                         .id("notch-count")

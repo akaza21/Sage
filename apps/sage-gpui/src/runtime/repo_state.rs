@@ -37,7 +37,8 @@ pub(super) fn build(
         gh: GhConfig::default(),
         events: Arc::new(move |event| {
             let project_id = match event {
-                RepoStateEvent::GitChanged { project_id, .. } => Some(project_id),
+                RepoStateEvent::GitChanged { project_id, .. }
+                | RepoStateEvent::FilesChanged { project_id } => Some(project_id),
                 RepoStateEvent::PullRequestsChanged => None,
             };
             let _ = events.send(BackendEvent::RepoStateChanged { project_id });

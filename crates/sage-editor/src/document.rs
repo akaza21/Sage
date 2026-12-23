@@ -9,8 +9,8 @@ use crate::{
     content::prepare_snapshot,
     filesystem::{cleanup_recorded_temp, read_disk_document, read_disk_document_if_present},
     persistence::{EditorPersistence, validate_stored_buffer},
-    projection::{buffered_document, clean_document, deleted_document, disk_version},
-    resource::{admits_unbuffered_snapshot, normalized_resource, note_opened},
+    projection::{buffered_document, deleted_document, disk_version},
+    resource::{admits_unbuffered_snapshot, normalized_resource, note_opened, opened_document},
 };
 
 pub fn open_document(
@@ -22,8 +22,7 @@ pub fn open_document(
     let buffer = store.editor_buffer(workspace.project_id(), &resource)?;
     let Some(buffer) = buffer else {
         let disk = read_disk_document(workspace, &resource.relative_path)?;
-        note_opened(workspace, &resource, &disk.version.fingerprint);
-        return Ok(clean_document(resource, disk));
+        return Ok(opened_document(workspace, resource, disk));
     };
     note_opened(workspace, &resource, &buffer.base_fingerprint);
     validate_stored_buffer(&buffer)?;
@@ -34,7 +33,7 @@ pub fn open_document(
     if disk.version.fingerprint == buffer.buffer_fingerprint {
         cleanup_recorded_temp(workspace, &buffer)?;
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
-        return Ok(clean_document(resource, disk));
+        return Ok(opened_document(workspace, resource, disk));
     }
 
     Ok(buffered_document(resource, Some(disk), buffer))
@@ -78,7 +77,7 @@ pub fn discard_document(
     store.delete_editor_buffer(workspace.project_id(), &resource)?;
     Ok(
         match read_disk_document_if_present(workspace, &resource.relative_path)? {
-            Some(disk) => clean_document(resource, disk),
+            Some(disk) => opened_document(workspace, resource, disk),
             None => deleted_document(resource),
         },
     )

@@ -190,7 +190,8 @@ pub(super) fn execute_slash_action(
         });
         return;
     }
-    if slot == ChatSlot::NewThread && matches!(action, SlashAction::Changes | SlashAction::Overview)
+    if matches!(slot, ChatSlot::NewThread | ChatSlot::Editor)
+        && matches!(action, SlashAction::Changes | SlashAction::Overview)
     {
         state.update(cx, |s, cx| {
             s.set_window_mode(WorkbenchWindowMode::Agent, cx)

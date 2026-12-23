@@ -296,7 +296,11 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn open_right_pane_lens(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
+    pub(super) fn prepare_right_pane_lens(
+        &mut self,
+        lens: super::RightPaneLens,
+        cx: &mut Context<Self>,
+    ) {
         if lens != super::RightPaneLens::NewTab && !self.right_pane_tabs.contains(&lens) {
             self.right_pane_tabs.push(lens);
         }
@@ -356,8 +360,7 @@ impl WorkbenchState {
     /// (entered from Surface, which has no terminal), bottom dock in Editor mode.
     pub fn open_terminal_surface(&mut self, cx: &mut Context<Self>) {
         if self.window_mode == WorkbenchWindowMode::Editor {
-            self.terminal_open = true;
-            cx.notify();
+            self.show_editor_panel(cx);
         } else {
             self.set_window_mode(WorkbenchWindowMode::Agent, cx);
             self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);

@@ -1,12 +1,10 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Subscription, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
-use super::keybindings::{
-    DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar, ToggleWindowMode,
-};
+use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -39,6 +37,22 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
         }
         cx.notify();
     });
+}
+
+pub(super) fn note_typed_keys(
+    state: &Entity<WorkbenchState>,
+    window: &Window,
+    cx: &mut App,
+) -> Subscription {
+    let (state, typed_in) = (state.downgrade(), window.window_handle());
+    cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() == typed_in {
+            let now = cx.background_executor().now();
+            let _ = state.update(cx, |s, _| {
+                s.open_requests.numbers.note(&event.keystroke, now);
+            });
+        }
+    })
 }
 
 pub(super) fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
@@ -187,29 +201,7 @@ impl WorkbenchView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
-                let next = !s.right_pane_open;
-                s.set_right_pane(next, false, cx);
-            }
-        });
-    }
-
-    pub(super) fn on_toggle_mode(
-        &mut self,
-        _: &ToggleWindowMode,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| {
-            let next = match s.window_mode {
-                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Surface | WorkbenchWindowMode::Editor => {
-                    WorkbenchWindowMode::Agent
-                }
-            };
-            s.set_window_mode(next, cx);
-        });
+        self.state.update(cx, |s, cx| s.toggle_right_side(cx));
     }
 
     pub(super) fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
@@ -225,7 +217,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let handled = self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
+            if s.window_mode == WorkbenchWindowMode::Agent || s.shows_editor_chat() {
                 s.chat_find_open = !s.chat_find_open;
                 cx.notify();
                 true
@@ -250,20 +242,27 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let agent = self.agent_view.clone();
-        let state = self.state.clone();
-        window.defer(cx, move |window, cx| {
-            let can_focus = {
-                let s = state.read(cx);
-                s.window_mode == WorkbenchWindowMode::Agent
-                    && s.overlay.is_none()
-                    && s.lightbox.is_none()
-            };
-            if can_focus {
-                let ta = agent.read(cx).active_composer_textarea(cx);
-                ta.update(cx, |st, cx| st.focus(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            let s = this.state.read(cx);
+            if s.overlay.is_some() || s.lightbox.is_some() {
+                return;
+            }
+            if let Some(composer) = this.shown_composer(cx) {
+                window.focus(&composer, cx);
             }
         });
+    }
+
+    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+        let s = self.state.read(cx);
+        if s.shows_editor_chat() {
+            Some(self.editor_view.read(cx).chat_composer_focus(cx))
+        } else if s.window_mode == WorkbenchWindowMode::Agent {
+            let composer = self.agent_view.read(cx).active_composer_textarea(cx);
+            Some(composer.focus_handle(cx))
+        } else {
+            None
+        }
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,7 +397,7 @@ impl WorkbenchView {
             let saved = self.saved_focus.take();
             self.focus_saved_or_root(saved, terminal_open, window, cx);
         } else if terminal_closed {
-            if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
+            if self.terminal_dock.read(cx).has_focus(window, cx) || window.focused(cx).is_none() {
                 self.restore_focus_before_terminal(window, cx);
             }
         } else if find_closed && overlay.is_none() {
@@ -406,7 +405,7 @@ impl WorkbenchView {
         }
         if composer_focus_seq != self.last_composer_focus_seq {
             self.last_composer_focus_seq = composer_focus_seq;
-            if mode == WorkbenchWindowMode::Agent && overlay.is_none() && !lightbox_open {
+            if mode != WorkbenchWindowMode::Surface && overlay.is_none() && !lightbox_open {
                 self.schedule_focus_active_composer(window, cx);
             }
         }
@@ -426,7 +425,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let target = saved.unwrap_or_else(|| self.focus_handle.clone());
-        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target) {
+        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target, cx) {
             self.restore_focus_before_terminal(window, cx);
         } else {
             window.focus(&target, cx);

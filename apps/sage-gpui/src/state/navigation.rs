@@ -1,6 +1,8 @@
 //! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
 //! and Done/Undo archive transitions.
 
+use std::path::Path;
+
 use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
@@ -24,39 +26,7 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                 if let Some(folder) = paths.into_iter().next() {
                     cx.update(|cx| {
                         state.update(cx, |s, cx| {
-                            let from_surface = s.window_mode == WorkbenchWindowMode::Surface;
-                            let attach_private = (!from_surface && s.is_active_project_private())
-                                .then(|| s.active_chat_id.clone())
-                                .flatten()
-                                .filter(|cid| {
-                                    s.chat_pages
-                                        .get(cid)
-                                        .is_none_or(|l| l.page.sessions.as_slice().is_empty())
-                                });
-                            match s.runtime.create_project(&folder) {
-                                Ok(snap) => {
-                                    let new_pid = snap.project.as_ref().map(|p| p.id.clone());
-                                    if let (Some(cid), Some(pid)) =
-                                        (attach_private, new_pid.as_deref())
-                                    {
-                                        let _ = s.runtime.set_private_chat_project(&cid, Some(pid));
-                                        s.reload_bootstrap_selecting(Some(cid));
-                                    } else {
-                                        s.active_chat_id = None;
-                                        s.reload_bootstrap();
-                                    }
-                                    if from_surface {
-                                        s.choose_new_thread_project(new_pid.as_deref(), cx);
-                                    } else if let Some(pid) = new_pid {
-                                        s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
-                                    }
-                                    s.push_toast(format!("Opened {}", folder.display()), false);
-                                }
-                                Err(err) => {
-                                    s.push_toast(format!("Open folder failed: {err}"), true);
-                                }
-                            }
-                            cx.notify();
+                            s.open_new_folder(&folder, cx);
                         });
                     });
                 }
@@ -182,6 +152,52 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub(crate) fn open_new_folder(
+        &mut self,
+        folder: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
+        let attach_private = (!from_surface && self.is_active_project_private())
+            .then(|| self.active_chat_id.clone())
+            .flatten()
+            .filter(|cid| {
+                self.chat_pages
+                    .get(cid)
+                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
+            });
+        cx.notify();
+        let snap = match self.runtime.create_project(folder) {
+            Ok(snap) => snap,
+            Err(err) => {
+                self.push_toast(format!("Open folder failed: {err}"), true);
+                return None;
+            }
+        };
+        let new_pid = snap.project.map(|p| p.id);
+        if let (Some(cid), Some(pid)) = (attach_private, new_pid.as_deref()) {
+            let _ = self.runtime.set_private_chat_project(&cid, Some(pid));
+            self.reload_bootstrap_selecting(Some(cid));
+        } else {
+            self.active_chat_id = None;
+            self.reload_bootstrap();
+        }
+        if from_surface {
+            self.choose_new_thread_project(new_pid.as_deref(), cx);
+        } else if let Some(pid) = &new_pid {
+            self.refresh_repo_state(pid, RefreshReason::ProjectActivated);
+        }
+        self.push_toast(format!("Opened {}", folder.display()), false);
+        new_pid
+    }
+
+    pub fn open_project_folder(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        if self.ensure_project_active(project_id, cx) {
+            self.record_current_nav_entry();
+            cx.notify();
+        }
+    }
+
     pub(super) fn ensure_project_active(
         &mut self,
         project_id: &str,
@@ -286,41 +302,6 @@ impl WorkbenchState {
         self.open_right_pane_lens(RightPaneLens::Files, cx);
     }
 
-    pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        let id = self.next_toast_id;
-        self.next_toast_id += 1;
-        if self.toasts.len() >= super::MAX_TOASTS {
-            self.toasts.remove(0);
-        }
-        self.toasts.push(super::ToastMessage {
-            id,
-            message: message.into(),
-            is_error,
-            in_progress: false,
-        });
-    }
-
-    /// Pushes a persistent progress toast that stays visible until `finish_progress_toast` (`D4`).
-    pub fn push_progress_toast(
-        &mut self,
-        message: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        let id = self.next_toast_id;
-        self.next_toast_id += 1;
-        if self.toasts.len() >= super::MAX_TOASTS {
-            self.toasts.remove(0);
-        }
-        self.toasts.push(super::ToastMessage {
-            id,
-            message: message.into(),
-            is_error: false,
-            in_progress: true,
-        });
-        cx.notify();
-        id
-    }
-
     /// Starts harness refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_harness_refresh_with_toast(
         &mut self,
@@ -328,48 +309,19 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.runtime.spawn_refresh_harnesses_and_caches();
-        let active_exists = self
-            .harness_refresh_toast_id
-            .is_some_and(|id| self.toasts.iter().any(|t| t.id == id && t.in_progress));
-        if !active_exists {
+        if !self.is_in_progress(self.async_refresh.harness_toast_id) {
             let id = self.push_progress_toast(message, cx);
-            self.harness_refresh_toast_id = Some(id);
+            self.async_refresh.harness_toast_id = Some(id);
         }
     }
 
     /// Starts manual provider usage refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_quota_refresh_with_toast(&mut self, cx: &mut Context<Self>) {
         self.runtime.spawn_quota_probe();
-        let active_exists = self
-            .quota_refresh_toast_id
-            .is_some_and(|id| self.toasts.iter().any(|t| t.id == id && t.in_progress));
-        if !active_exists {
+        if !self.is_in_progress(self.async_refresh.quota_toast_id) {
             let id = self.push_progress_toast("Refreshing provider usage…", cx);
-            self.quota_refresh_toast_id = Some(id);
+            self.async_refresh.quota_toast_id = Some(id);
         }
-    }
-
-    /// Completes an in-progress toast, converting it into a normal auto-dismissing toast (`D4`).
-    pub fn finish_progress_toast(
-        &mut self,
-        id: u64,
-        message: impl Into<String>,
-        is_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
-            t.message = message.into();
-            t.is_error = is_error;
-            t.in_progress = false;
-        } else {
-            self.push_toast(message, is_error);
-        }
-        cx.notify();
-    }
-
-    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.toasts.retain(|t| t.id != id);
-        cx.notify();
     }
 
     pub fn set_transcript_display(

@@ -6367,7 +6367,6 @@ dependencies = [
 name = "sage-binding-pi"
 version = "0.1.0"
 dependencies = [
- "libc",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
@@ -6460,7 +6459,6 @@ dependencies = [
  "sage-test-support",
  "sage-workbench-store",
  "sage-workspace",
- "sha2 0.10.9",
  "tracing",
  "uuid",
  "windows-sys 0.61.2",

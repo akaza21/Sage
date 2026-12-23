@@ -153,6 +153,14 @@ pub fn resolve_harness_id_for_binding(
         .map(|h| h.id.clone())
 }
 
+pub(crate) fn file_mention(path: &str) -> String {
+    if path.contains(char::is_whitespace) {
+        format!("@\"{path}\" ")
+    } else {
+        format!("@{path} ")
+    }
+}
+
 impl WorkbenchState {
     pub(super) fn selection_from_rail_binding(
         &self,

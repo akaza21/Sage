@@ -1,20 +1,24 @@
 //! Row renderers for the Explorer rail panel.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role,
+    SharedString, Stateful, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::resource::ResourceRef;
 
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::EditorRail;
-use crate::ui::Labeled as _;
-use crate::ui::ghost_icon_button;
+use super::rail::{EditorRail, EditorRailEvent};
+use super::rail_explorer::{CHANGE_INSIDE, ExplorerState};
+use super::rail_explorer_move::folder_of;
+use super::rail_git_rows::INDENT_PER_FOLDER;
+use super::tab_drag::{DraggedTitle, EditorDrag};
+use crate::file_actions::{FileMenu, MenuTarget};
+use crate::ui::panel_icon_button;
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
@@ -25,46 +29,68 @@ pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn section_header(
-    title: &str,
-    btn_id: &'static str,
-    tip: &'static str,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+/// `35px` title row at the top of every side bar view. Callers add the view's buttons.
+pub(super) fn side_bar_title(title: impl Into<SharedString>) -> Div {
     h_flex()
-        .h(px(44.0))
-        .px_3()
-        .items_center()
+        .h(px(35.0))
+        .flex_shrink_0()
+        .pl(px(14.0))
+        .pr(px(8.0))
+        .gap(px(4.0))
         .justify_between()
-        .border_b_1()
-        .border_color(palette.hairline)
         .child(
             div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_muted)
+                .min_w_0()
                 .truncate()
-                .child(title.to_owned()),
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+}
+
+/// `28px` header that opens and closes one section of a side bar view.
+pub(super) fn pane_header(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    open: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    let title = title.into();
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .aria_expanded(open)
+        .h(px(28.0))
+        .flex_shrink_0()
+        .mx(px(4.0))
+        .px(px(3.0))
+        .gap(px(4.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus_visible(move |header| header.border_color(palette.accent))
+        .cursor_pointer()
+        .hover(move |header| header.bg(palette.row_hover))
+        .child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(px(14.0))
+            .text_color(palette.text_secondary),
         )
         .child(
-            h_flex()
-                .id(btn_id)
-                .size(px(26.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .labeled(tip)
-                .child(
-                    Icon::new(AssetIcon::RefreshCw)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .on_click(on_click),
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
         )
-        .into_any_element()
 }
 
 pub(super) fn render_no_folder_empty_state(
@@ -74,13 +100,6 @@ pub(super) fn render_no_folder_empty_state(
     v_flex()
         .p_3()
         .gap_2p5()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_secondary)
-                .child("No Folder Opened"),
-        )
         .child(
             div()
                 .text_xs()
@@ -116,106 +135,180 @@ pub(super) fn render_no_folder_empty_state(
         .into_any_element()
 }
 
-pub(super) fn render_tree_row(
-    idx: usize,
-    row: TreeRow,
-    active_res: Option<&ResourceRef>,
-    selected_res: Option<&ResourceRef>,
-    palette: SagePalette,
-    cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    let is_dir = row.entry.kind == "directory";
-    let is_active = !is_dir && active_res == Some(&row.entry.resource);
-    let is_selected = selected_res == Some(&row.entry.resource);
-    let dir_icon = if row.expanded {
-        IconName::FolderOpen
-    } else {
-        IconName::Folder
-    };
-    let resource = row.entry.resource.clone();
-    let res_ren = row.entry.resource.clone();
-    let res_trash = row.entry.resource.clone();
-    let name_for_ren = row.entry.name.clone();
-    let color = if row.entry.ignored {
-        palette.text_dim
-    } else if is_active || is_selected {
-        palette.text_primary
-    } else {
-        palette.text_secondary
-    };
-    let chevron = if row.expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
-    let leading_icon: AnyElement = if is_dir {
-        Icon::new(dir_icon)
-            .xsmall()
-            .text_color(palette.accent_text)
-            .into_any_element()
-    } else {
-        render_file_icon(&row.entry.resource.relative_path, 13.0, &palette)
-    };
-    let rel_for_dbg = row.entry.resource.relative_path.clone();
-    h_flex()
-        .id(("explorer-row", idx))
-        .debug_selector(move || format!("explorer-entry-{rel_for_dbg}"))
-        .h(px(26.0))
-        .mx(px(4.0))
-        .pl(px(6.0 + (row.depth as f32) * 14.0))
-        .pr_1()
-        .gap_1()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .when(is_active || is_selected, |this| {
-            this.bg(palette.row_selected)
-        })
-        .hover(move |s| s.bg(palette.row_hover))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.explorer.selected_resource = Some(resource.clone());
-            if is_dir {
-                this.explorer.toggle_dir(
-                    &this.state,
-                    resource.root_id.clone(),
-                    resource.relative_path.clone(),
-                    cx,
-                );
+impl ExplorerState {
+    pub(super) fn render_tree_row(
+        &self,
+        idx: usize,
+        row: TreeRow,
+        is_active: bool,
+        has_focus: bool,
+        palette: SagePalette,
+        cx: &mut Context<EditorRail>,
+    ) -> AnyElement {
+        let is_dir = row.entry.kind == "directory";
+        let resource = &row.entry.resource;
+        let is_active = !is_dir && is_active;
+        let is_selected = self.selected_resource.as_ref() == Some(resource);
+        let is_cut = self.cut_file.as_ref() == Some(resource);
+        let folder = if is_dir {
+            resource.clone()
+        } else {
+            folder_of(resource)
+        };
+        let is_landing =
+            cx.has_active_drag() && self.is_landing_on(&folder) && !folder.relative_path.is_empty();
+        let dir_icon = if row.expanded {
+            IconName::FolderOpen
+        } else {
+            IconName::Folder
+        };
+        let resource = row.entry.resource.clone();
+        let res_ren = row.entry.resource.clone();
+        let res_trash = row.entry.resource.clone();
+        let for_menu = row.entry.resource.clone();
+        let dragged = row.entry.resource.clone();
+        let title = SharedString::from(row.entry.name.clone());
+        let name_for_ren = row.entry.name.clone();
+        let change = self.change_of(&row.entry.resource);
+        let change_color = change.map(|(_, tone)| tone.color(&palette));
+        let color = if row.entry.ignored || is_cut {
+            palette.text_dim
+        } else if let Some(color) = change_color {
+            color
+        } else {
+            palette.text_primary
+        };
+        let chevron = if row.expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let leading_icon: AnyElement = if is_dir {
+            Icon::new(dir_icon)
+                .size(px(14.0))
+                .text_color(palette.text_secondary)
+                .into_any_element()
+        } else {
+            render_file_icon(&row.entry.resource.relative_path, 14.0, &palette)
+        };
+        let rel_for_dbg = row.entry.resource.relative_path.clone();
+        h_flex()
+            .id(("explorer-row", idx))
+            .debug_selector(move || format!("explorer-entry-{rel_for_dbg}"))
+            .relative()
+            .h(px(22.0))
+            .flex_shrink_0()
+            .border_1()
+            .border_color(if is_selected && has_focus {
+                palette.accent
             } else {
-                let r = resource.clone();
-                this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
-            }
-        }))
-        .when(is_dir, |this| {
-            this.child(Icon::new(chevron).xsmall().text_color(palette.text_muted))
-        })
-        .child(leading_icon)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_xs()
-                .text_color(color)
-                .truncate()
-                .child(row.entry.name),
-        )
-        .when(is_selected && !is_dir, |this| {
-            this.child(
-                ghost_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file").on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.explorer
-                            .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
-                    }),
-                ),
+                gpui::transparent_black()
+            })
+            .mx(px(4.0))
+            .pl(px(6.0 + row.depth as f32 * INDENT_PER_FOLDER))
+            .pr_1()
+            .gap(px(5.0))
+            .rounded(px(4.0))
+            .text_size(px(13.0))
+            .cursor_pointer()
+            .when(is_active || is_selected, |this| {
+                this.bg(palette.row_selected)
+            })
+            .hover(move |s| s.bg(palette.row_hover))
+            .when(is_landing, |this| this.bg(palette.accent.opacity(0.16)))
+            .on_drag_move(cx.listener(move |this, event, _, cx| {
+                this.explorer.drag_over_row(&folder, event, cx);
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.explorer.focus, cx);
+                this.explorer.selected_resource = Some(resource.clone());
+                if is_dir {
+                    this.explorer.toggle_dir(
+                        &this.state,
+                        resource.root_id.clone(),
+                        resource.relative_path.clone(),
+                        cx,
+                    );
+                } else {
+                    let r = resource.clone();
+                    this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.explorer.selected_resource = Some(for_menu.clone());
+                    cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+                        target: MenuTarget::TreeEntry {
+                            resource: for_menu.clone(),
+                            is_dir,
+                        },
+                        position: event.position,
+                    }));
+                    cx.notify();
+                }),
             )
-        })
-        .when(is_selected, |this| {
-            this.child(
-                ghost_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash").on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.explorer.request_trash(res_trash.clone(), is_dir, cx);
-                    }),
-                ),
+            .when(!is_dir, |this| {
+                this.on_drag(EditorDrag::File(dragged), move |_, _, _, cx| {
+                    cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
+                })
+            })
+            .children((0..row.depth).map(|level| {
+                div()
+                    .absolute()
+                    .top(px(-1.0))
+                    .bottom(px(-1.0))
+                    .left(px(13.0 + level as f32 * INDENT_PER_FOLDER))
+                    .w(px(1.0))
+                    .bg(palette.hairline)
+            }))
+            .child(div().size(px(16.0)).flex_shrink_0().when(is_dir, |slot| {
+                slot.child(
+                    Icon::new(chevron)
+                        .size(px(16.0))
+                        .text_color(palette.text_secondary),
+                )
+            }))
+            .child(leading_icon)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(color)
+                    .truncate()
+                    .child(row.entry.name),
             )
-        })
-        .into_any_element()
+            .when_some(change, |this, (badge, tone)| {
+                let color = tone.color(&palette);
+                let mark = div().flex_shrink_0().mx(px(6.0));
+                this.child(if badge == CHANGE_INSIDE {
+                    mark.size(px(6.0)).rounded_full().bg(color)
+                } else {
+                    mark.text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color)
+                        .child(badge)
+                })
+            })
+            .when(is_selected && !is_dir, |this| {
+                this.child(
+                    panel_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.explorer
+                                .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
+                        })),
+                )
+            })
+            .when(is_selected, |this| {
+                this.child(
+                    panel_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.explorer
+                                .request_trash(&this.state, res_trash.clone(), is_dir, cx);
+                        })),
+                )
+            })
+            .into_any_element()
+    }
 }

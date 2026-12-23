@@ -17,7 +17,7 @@ use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
 };
 use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
-use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
+use sage_ui_model::EditorChatPopoverMode;
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -333,7 +333,7 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         );
     });
 
-    // 3. Editor review enters Editor mode with per-file Diff tab + bounded review popover.
+    // 3. Editor review enters Editor mode with the Review tab + bounded review popover.
     let res = ResourceRef {
         root_id: root_id.clone(),
         relative_path: "lib.rs".into(),
@@ -346,12 +346,12 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(
             s.editor_tabs
                 .iter()
-                .any(|t| matches!(t.kind, EditorTabKind::Diff { .. }))
+                .any(|t| matches!(t.kind, EditorTabKind::Review { .. }))
         );
     });
 
     entity.update(cx, |s, cx| {
-        s.dispatch_review_intent(EditorReviewIntent::TogglePopover, cx);
+        s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
     });
     entity.read_with(cx, |s, _| {
         assert_eq!(

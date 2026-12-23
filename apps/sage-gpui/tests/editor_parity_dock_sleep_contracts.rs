@@ -6,12 +6,16 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext,
+};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::state::{EditorRailTab, PendingTerminalCommand, RightPaneLens, WorkbenchState};
-use sage_gpui::{shell::WorkbenchView, terminal::TerminalDock};
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{ActiveOverlay, PendingTerminalCommand, RightPaneLens, WorkbenchState};
+use sage_gpui::terminal::{TerminalCommand, TerminalDock};
 
 fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -38,7 +42,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     let projects = rt.bootstrap().unwrap().projects;
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
-        (s.projects, s.active_project, s.window_mode) = (projects, Some(a), Editor);
+        (s.projects, s.active_project, s.window_mode) = (projects, Some(a.clone()), Editor);
         s.terminal_open = true;
         s
     });
@@ -83,6 +87,24 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
         2,
         "agent shell outlives an editor round trip",
     );
+    state.update(vcx, |s, cx| s.set_window_mode(Editor, cx));
+    settle(vcx);
+    let new = vcx.debug_bounds("term-new-session").unwrap();
+    vcx.simulate_click(new.center(), Modifiers::default());
+    step(vcx, None, 3, "a second shell in the project");
+    state.update(vcx, |s, cx| {
+        s.active_project = Some(a);
+        cx.notify();
+    });
+    settle(vcx);
+    let menu = vcx.debug_bounds("term-other-projects-btn").unwrap();
+    vcx.simulate_click(menu.center(), Modifiers::default());
+    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    settle(vcx);
+    step(vcx, None, 2, "the menu's first key press closes one shell");
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
@@ -121,10 +143,8 @@ fn explorer_follows_active_diff_and_outline_jump_from_diff_opens_file(cx: &mut T
     let row = vcx.debug_bounds("explorer-entry-src/nested/deep.rs");
     assert!(row.is_some(), "explorer reveals the active diff's folder");
 
-    state.update(vcx, |s, cx| {
-        s.editor_rail_tab = EditorRailTab::Outline;
-        cx.notify();
-    });
+    let outline = vcx.debug_bounds("rail-pane-outline").expect("outline pane");
+    vcx.simulate_click(outline.center(), Modifiers::default());
     settle(vcx);
     let sym = vcx
         .debug_bounds("outline-sym-L2")
@@ -139,5 +159,243 @@ fn explorer_follows_active_diff_and_outline_jump_from_diff_opens_file(cx: &mut T
             "File tab consumed the jump line"
         );
     });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "editor-panel");
+    fs::create_dir_all(base.join("repo")).unwrap();
+    fs::write(base.join("repo/a.rs"), "fn a() {}\n").unwrap();
+    let proj = rt
+        .create_project(&base.join("repo"))
+        .unwrap()
+        .project
+        .unwrap();
+    let root_id = proj.roots[0].id.clone();
+    let file = ResourceRef {
+        root_id,
+        relative_path: "a.rs".into(),
+    };
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (Some(proj), Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    state.update(vcx, |s, cx| s.open_file_tab(file.clone(), cx));
+    settle(vcx);
+    let height = |vcx: &mut gpui::VisualTestContext| {
+        f32::from(vcx.debug_bounds("editor-panel").unwrap().size.height)
+    };
+    assert_eq!(height(vcx), 264.0);
+
+    let edge = vcx.debug_bounds("editor-panel-edge").unwrap().center();
+    let higher = edge - gpui::point(gpui::px(0.0), gpui::px(60.0));
+    vcx.simulate_mouse_down(edge, gpui::MouseButton::Left, Modifiers::default());
+    for at in [edge - gpui::point(gpui::px(0.0), gpui::px(20.0)), higher] {
+        vcx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
+    }
+    vcx.simulate_mouse_up(higher, gpui::MouseButton::Left, Modifiers::default());
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0);
+
+    let fill = vcx.debug_bounds("term-fill-center").unwrap().center();
+    vcx.simulate_click(fill, Modifiers::default());
+    settle(vcx);
+    assert!(height(vcx) > 700.0);
+    assert!(vcx.debug_bounds("editor-panel-edge").is_none());
+
+    state.update(vcx, |s, cx| s.open_file_tab(file, cx));
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0, "an opened file shows above the panel");
+
+    let fill = vcx.debug_bounds("term-fill-center").unwrap().center();
+    vcx.simulate_click(fill, Modifiers::default());
+    settle(vcx);
+    assert!(height(vcx) > 700.0);
+    state.update(vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        cx.notify();
+    });
+    settle(vcx);
+    vcx.simulate_input(":1");
+    settle(vcx);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    assert_eq!(height(vcx), 324.0, "a line of the open file shows too");
+    let _ = rt.terminals().shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "output");
+    cx.update(sage_gpui::shell::register_keybindings);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&repo)
+        .status();
+    assert!(init.unwrap().success());
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let pid = proj.id.clone();
+    let file = |path: &str| ResourceRef {
+        root_id: proj.roots[0].id.clone(),
+        relative_path: path.into(),
+    };
+    let (shown, later) = (file("shown-file.rs"), file("later-file.rs"));
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (Some(proj), Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    let click = |vcx: &mut VisualTestContext, selector| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    let copied = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        settle(vcx);
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        vcx.simulate_keystrokes("secondary-a secondary-c");
+        vcx.simulate_keystrokes("right");
+        vcx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default()
+    };
+    settle(vcx);
+    let _ = rt.git_file_diff(&pid, &shown);
+    click(vcx, "panel-tab-output");
+    assert!(copied(vcx).contains("shown-file.rs"));
+    let _ = rt.git_file_diff(&pid, &later);
+    assert!(copied(vcx).contains("later-file.rs"), "lists it while open");
+    vcx.simulate_input("typed");
+    assert!(!copied(vcx).contains("typed"));
+
+    click(vcx, "output-clear");
+    assert!(!copied(vcx).contains("file.rs"));
+
+    for (keys, shows_output) in [
+        ("secondary-shift-u", false),
+        ("secondary-j", false),
+        ("secondary-shift-u", true),
+        ("secondary-shift-u", false),
+        ("secondary-shift-u", true),
+    ] {
+        vcx.simulate_keystrokes(keys);
+        settle(vcx);
+        assert_eq!(vcx.debug_bounds("panel-output").is_some(), shows_output);
+    }
+    assert!(!copied(vcx).contains("file.rs"));
+    click(vcx, "panel-tab-terminal");
+    let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !vcx.update(|window, _| terminal.is_focused(window)) {
+        assert!(
+            Instant::now() < deadline,
+            "the shell gets the keyboard back"
+        );
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = rt.terminals().shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "terminals");
+    cx.update(sage_gpui::shell::register_keybindings);
+    fs::create_dir_all(base.join("repo")).unwrap();
+    let project = rt.create_project(&base.join("repo")).unwrap().project;
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (project, Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
+    let wait_for = |vcx: &mut VisualTestContext, shells: usize, active: &'static str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.terminals().active_session_count().unwrap() != shells
+            || vcx.debug_bounds(active).is_none()
+        {
+            assert!(Instant::now() < deadline, "{shells} shells with {active}");
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(vcx.debug_bounds("term-tab-list").is_some(), shells > 1);
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    wait_for(vcx, 1, "term-tab-close-1");
+
+    vcx.update(|window, cx| window.focus(&terminal, cx));
+    vcx.simulate_keystrokes("secondary-shift-`");
+    wait_for(vcx, 2, "term-tab-close-2");
+    click(vcx, "term-shells");
+    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    wait_for(vcx, 3, "term-tab-close-3");
+    click(vcx, "term-shells");
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
+
+    click(vcx, "term-row-1");
+    wait_for(vcx, 3, "term-tab-close-1");
+    let top = |vcx: &mut VisualTestContext, row| vcx.debug_bounds(row).unwrap().top();
+    vcx.dispatch_action(TerminalCommand::MoveDown);
+    settle(vcx);
+    assert!(top(vcx, "term-row-2") < top(vcx, "term-row-1"));
+    vcx.dispatch_action(TerminalCommand::Rename);
+    settle(vcx);
+    click(vcx, "term-row-1");
+    assert!(vcx.update(|window, _| !terminal.is_focused(window)));
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.update(|window, _| terminal.is_focused(window)));
+    let row = vcx.debug_bounds("term-row-2").unwrap().center();
+    vcx.simulate_mouse_move(row, None, Modifiers::default());
+    settle(vcx);
+    let bin = vcx.debug_bounds("term-row-kill-2").unwrap().center();
+    for click_count in 1..=2 {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        vcx.simulate_event(MouseDownEvent {
+            position: bin,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position: bin,
+            modifiers,
+            button,
+            click_count,
+        });
+        settle(vcx);
+    }
+    wait_for(vcx, 2, "term-tab-close-1");
+    assert!(vcx.debug_bounds("term-row-2").is_none());
+    click(vcx, "term-tab-close-1");
+    wait_for(vcx, 1, "term-tab-close-3");
+    click(vcx, "term-tab-close-3");
+    assert!(!state.read_with(vcx, |s, _| s.terminal_open));
+
+    let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }

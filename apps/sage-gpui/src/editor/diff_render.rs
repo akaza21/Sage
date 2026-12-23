@@ -2,21 +2,29 @@
 //! over the hosting view so Editor Diff tabs and Agent right-pane diffs render identically
 //! (line-number columns, hover `+` comment gutter, selected-row Copy chip, inline comment box).
 
-use gpui::{AnyElement, Div, Entity, Hsla, SharedString, canvas, div, list, prelude::*, px};
+use gpui::{
+    AnyElement, Div, Entity, Hsla, SharedString, canvas, div, list, pattern_slash, prelude::*, px,
+};
 use gpui_component::{h_flex, v_flex};
 use sage_domain::editor::FileDiff;
 
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 
-use super::diff_inline::render_prepared_spans;
+use super::diff_blocks::{
+    CHANGE_BUTTONS_GROUP, CHANGE_BUTTONS_SPACE_PX, render_change_mark, render_fold_row,
+};
+use super::diff_inline::{change_sign, copy_line_chip, render_prepared_spans};
 use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
-use super::diff_surface::{DiffHost, render_inline_comment_box};
+use super::diff_surface::{DiffHost, render_inline_comment_box, with_open_comment};
+use super::diff_syntax::DiffSyntax;
+
+pub(super) const MONO_CHAR_WIDTH: f32 = 0.617;
 
 /// Host-specific chrome around the shared virtual diff list.
 pub(crate) struct DiffListChrome {
     pub(crate) hscroll_id: SharedString,
     pub(crate) bg: Option<Hsla>,
+    pub(crate) code_px: f32,
     pub(crate) bottom_pad: f32,
 }
 
@@ -46,13 +54,19 @@ pub(crate) fn render_diff_body<V: DiffHost>(
                 .into_any_element();
         }
         Some(Err(err)) => {
-            return empty_notice(format!("Unable to load diff: {err}"), palette, true);
+            let notice = empty_notice(format!("Unable to load diff: {err}"), palette, true);
+            return with_open_comment(host, &ent, notice, palette);
         }
         Some(Ok(d)) if d.binary => "Binary file — inline diff unavailable.",
         Some(Ok(d)) if d.hunks.is_empty() => empty_msg,
         Some(Ok(_)) => return render_diff_list(host, ent, chrome, palette, mono),
     };
-    empty_notice(msg.into(), palette, false)
+    with_open_comment(
+        host,
+        &ent,
+        empty_notice(msg.into(), palette, false),
+        palette,
+    )
 }
 
 fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyElement {
@@ -92,18 +106,28 @@ fn render_diff_list<V: DiffHost>(
     mono: SharedString,
 ) -> AnyElement {
     let surface = host.diff_surface();
+    let code_px = chrome.code_px;
+    let char_px = code_px * MONO_CHAR_WIDTH;
     let min_content_w = surface.prepared.as_ref().map_or(0.0, |p| {
         if p.split {
-            p.max_chars as f32 * 14.5 + 160.0
+            p.max_chars as f32 * char_px * 2.0 + 180.0
         } else {
-            p.max_chars as f32 * 7.4 + 140.0
+            p.max_chars as f32 * char_px + 140.0
         }
     });
     let virtual_list = list(surface.list_state.clone(), move |ix, _, cx| {
-        render_diff_row(ent.read(cx), &ent, ix, palette, &mono)
+        render_diff_row(ent.read(cx), &ent, ix, code_px, palette, &mono)
     })
     .size_full();
     let viewport_w = surface.viewport_w.clone();
+    let visible_right = surface.visible_right.clone();
+    let measure_visible_right = canvas(
+        move |bounds, window, _| {
+            let mask = window.content_mask().bounds;
+            visible_right.set((mask.right() - bounds.left()).into());
+        },
+        |_, _, _, _| {},
+    );
     let measure = canvas(
         move |b, window, _| {
             if (viewport_w.replace(b.size.width.into()) - f32::from(b.size.width)).abs() > 0.5 {
@@ -113,6 +137,7 @@ fn render_diff_list<V: DiffHost>(
         |_, _, _, _| {},
     );
     v_flex()
+        .group(CHANGE_BUTTONS_GROUP)
         .relative()
         .flex_1()
         .min_h_0()
@@ -126,7 +151,9 @@ fn render_diff_list<V: DiffHost>(
                 .min_w(px(min_content_w))
                 .w_full()
                 .h_full()
+                .relative()
                 .pb(px(chrome.bottom_pad))
+                .child(measure_visible_right.absolute().inset_0())
                 .child(virtual_list)
                 .into_any_element(),
         ))
@@ -138,6 +165,7 @@ fn render_diff_row<V: DiffHost>(
     host: &V,
     ent: &Entity<V>,
     virtual_idx: usize,
+    code_px: f32,
     palette: SagePalette,
     mono: &SharedString,
 ) -> AnyElement {
@@ -145,12 +173,11 @@ fn render_diff_row<V: DiffHost>(
     let Some(prepared) = &surface.prepared else {
         return div().into_any_element();
     };
-    let anchor = prepared.comment_anchor_index(surface.comment_line);
+    let anchor = surface.comment.as_ref().map(|comment| comment.row);
     if let Some(anchor_idx) = anchor
         && virtual_idx == anchor_idx + 1
     {
-        let line_no = surface.comment_line.map_or(1, |(_, ln)| ln);
-        return render_inline_comment_box(host, ent, line_no, palette);
+        return render_inline_comment_box(host, ent, palette);
     }
     let row_idx = match anchor {
         Some(anchor_idx) if virtual_idx > anchor_idx + 1 => virtual_idx - 1,
@@ -159,54 +186,63 @@ fn render_diff_row<V: DiffHost>(
     let Some(row) = prepared.rows.get(row_idx) else {
         return div().into_any_element();
     };
-    let (row_key, line_no) = match row {
+    let row_key = match row {
         PreparedDiffRow::Banner { message } => {
             return section_row(message, palette.warning, None, palette);
         }
         PreparedDiffRow::HunkHeader { header } => {
             return section_row(header, palette.accent_text, Some(mono), palette);
         }
-        PreparedDiffRow::Unified {
-            row_key, line_no, ..
+        PreparedDiffRow::Fold { first_line, hidden } => {
+            return render_fold_row(ent, *first_line, *hidden, palette);
         }
-        | PreparedDiffRow::Split {
-            row_key, line_no, ..
-        } => (*row_key, *line_no),
+        PreparedDiffRow::Unified { row_key, .. } | PreparedDiffRow::Split { row_key, .. } => {
+            *row_key
+        }
     };
     let selected = surface.selected_row == Some(row_idx);
-    let commented = surface.comment_line == Some((row_key, line_no));
+    let commented = anchor == Some(row_idx);
     let row_grp = SharedString::from(format!("diff-row-grp-{row_idx}"));
     let (id_tag, body): (&'static str, Vec<AnyElement>) = match row {
         PreparedDiffRow::Split { left, right, .. } => (
             "diff-sbs",
             vec![
-                render_split_cell(left.as_ref(), true, palette),
+                render_split_cell(left.as_ref(), true, &surface.syntax, palette),
                 div()
                     .w(px(1.0))
-                    .h_full()
                     .bg(palette.hairline)
                     .flex_shrink_0()
                     .into_any_element(),
-                render_split_cell(right.as_ref(), false, palette),
+                render_split_cell(right.as_ref(), false, &surface.syntax, palette),
             ],
         ),
-        _ => ("diff-uni", unified_line_cells(row, true, palette)),
+        _ => (
+            "diff-uni",
+            unified_line_cells(row, true, &surface.syntax, palette),
+        ),
     };
     let bg = unified_row_bg(row, palette);
     let hover = palette.row_hover;
     let e_sel = ent.clone();
+    let change_parts = render_change_mark(host, ent, row_idx, palette);
+    let copy_right = if change_parts.is_empty() {
+        4.0
+    } else {
+        CHANGE_BUTTONS_SPACE_PX
+    };
     let copy = selected
         .then(|| prepared.row_raw_text(row_idx))
         .flatten()
-        .map(|text| copy_line_chip((id_tag, row_idx), text, ent, palette));
+        .map(|text| copy_line_chip((id_tag, row_idx), text, copy_right, ent, palette));
     h_flex()
         .id((id_tag, row_idx))
         .group(row_grp.clone())
+        .relative()
         .w_full()
         .min_h(px(20.0))
         .items_stretch()
         .font_family(mono.clone())
-        .text_xs()
+        .text_size(px(code_px))
         .line_height(px(20.0))
         .when_some(bg, |this, color| this.bg(color))
         .when(selected, |this| this.bg(palette.row_selected))
@@ -218,10 +254,11 @@ fn render_diff_row<V: DiffHost>(
             });
         })
         .child(comment_gutter_btn(
-            row_key, line_no, commented, row_grp, ent, palette,
+            row_key, row_idx, commented, row_grp, ent, palette,
         ))
         .children(body)
         .when_some(copy, |row, chip| row.child(chip))
+        .children(change_parts)
         .into_any_element()
 }
 
@@ -263,6 +300,7 @@ pub(crate) fn unified_row_bg(row: &PreparedDiffRow, p: SagePalette) -> Option<Hs
 pub(crate) fn unified_line_cells(
     row: &PreparedDiffRow,
     dual_gutter: bool,
+    syntax: &DiffSyntax,
     p: SagePalette,
 ) -> Vec<AnyElement> {
     let PreparedDiffRow::Unified {
@@ -270,67 +308,72 @@ pub(crate) fn unified_line_cells(
         new_line,
         kind,
         spans,
+        raw_text,
         ..
     } = row
     else {
         return Vec::new();
     };
-    let (marker, marker_color, is_add) = match kind {
-        DiffLineKind::Added => ("+", p.success, Some(true)),
-        DiffLineKind::Removed => ("-", p.danger, Some(false)),
-        DiffLineKind::Context => (" ", p.text_muted, None),
+    let colors = if *kind == DiffLineKind::Removed {
+        syntax.old_line(*old_line)
+    } else {
+        syntax.new_line(*new_line)
     };
     let mut cells = Vec::with_capacity(4);
     if dual_gutter {
         cells.push(line_num(*old_line, 40.0, false, p).into_any_element());
-        cells.push(line_num(*new_line, 40.0, true, p).into_any_element());
-        cells.push(
-            div()
-                .w(px(18.0))
-                .text_center()
-                .text_color(marker_color)
-                .flex_shrink_0()
-                .child(marker)
-                .into_any_element(),
-        );
+        cells.push(line_num(*new_line, 40.0, false, p).into_any_element());
+        cells.push(change_sign(*kind, p));
     } else {
         cells.push(line_num(new_line.or(*old_line), 40.0, true, p).into_any_element());
     }
-    cells.push(render_prepared_spans(spans, is_add, p));
+    cells.push(render_prepared_spans(
+        raw_text,
+        spans,
+        colors,
+        kind.is_added(),
+        p,
+    ));
     cells
 }
 
 fn render_split_cell(
     cell: Option<&PreparedSplitCell>,
     is_left: bool,
+    syntax: &DiffSyntax,
     palette: SagePalette,
 ) -> AnyElement {
     let Some(cell) = cell else {
         return div()
             .flex_1()
             .min_w_0()
-            .h_full()
-            .bg(palette.subcard)
+            .bg(pattern_slash(palette.hairline, 1.0, 5.0))
             .into_any_element();
     };
-    let (bg, is_add) = match (is_left, cell.kind) {
-        (true, DiffLineKind::Removed) => (Some(palette.diff_del_bg), Some(false)),
-        (false, DiffLineKind::Added) => (Some(palette.diff_add_bg), Some(true)),
-        _ => (None, None),
+    let (bg, colors) = if is_left {
+        (palette.diff_del_bg, syntax.old_line(cell.line_no))
+    } else {
+        (palette.diff_add_bg, syntax.new_line(cell.line_no))
     };
     h_flex()
         .flex_1()
         .min_w_0()
-        .h_full()
-        .when_some(bg, |this, color| this.bg(color))
-        .child(line_num(cell.line_no, 38.0, true, palette))
-        .child(render_prepared_spans(&cell.spans, is_add, palette))
+        .when(cell.kind != DiffLineKind::Context, |this| this.bg(bg))
+        .child(line_num(cell.line_no, 40.0, false, palette))
+        .child(change_sign(cell.kind, palette))
+        .child(render_prepared_spans(
+            &cell.raw_text,
+            &cell.spans,
+            colors,
+            cell.kind.is_added(),
+            palette,
+        ))
         .into_any_element()
 }
 
 fn comment_gutter_btn<V: DiffHost>(
     row_key: usize,
-    line_no: u32,
+    row_idx: usize,
     commented: bool,
     row_grp: SharedString,
     ent: &Entity<V>,
@@ -358,39 +401,11 @@ fn comment_gutter_btn<V: DiffHost>(
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             ent.update(cx, |v, cx| {
-                v.diff_surface_mut().toggle_comment(row_key, line_no);
+                v.diff_surface_mut().toggle_comment(row_idx, cx);
                 cx.notify();
             });
         })
         .child("+")
-        .into_any_element()
-}
-
-fn copy_line_chip<V: DiffHost>(
-    id: (&'static str, usize),
-    text: String,
-    ent: &Entity<V>,
-    p: SagePalette,
-) -> AnyElement {
-    let ent = ent.clone();
-    div()
-        .id(SharedString::from(format!("{}-cpy-{}", id.0, id.1)))
-        .px_1p5()
-        .mr_1()
-        .my(px(2.0))
-        .rounded(px(4.0))
-        .bg(p.fill_soft)
-        .text_size(px(10.0))
-        .line_height(px(16.0))
-        .text_color(p.text_secondary)
-        .cursor_pointer()
-        .flex_shrink_0()
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            let state = ent.read(cx).workbench().clone();
-            copy_and_toast(&state, text.clone(), "Copied diff line.", cx);
-        })
-        .child("Copy")
         .into_any_element()
 }
 

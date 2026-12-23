@@ -79,15 +79,11 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 
-use sage_domain::chat::WorkbenchWindowMode;
-
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub use self::approval_ui::format_resolved_approval_summary;
 pub(crate) use self::approval_ui::render_question_url_row;
 pub(crate) use self::draft::STARTER_PROMPTS;
-use self::draft::{
-    ChatPaneRenderSnapshot, SnapshotCaptureArgs, compute_chat_pane_width, make_overflow_toggle,
-};
+use self::draft::{ChatPaneRenderSnapshot, SnapshotCaptureArgs, make_overflow_toggle};
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
     MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
@@ -133,7 +129,7 @@ type FindCacheKey = (Option<String>, u64, u64, u64, String);
 pub(crate) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
-    pub(super) composer: Entity<ComposerView>,
+    pub(crate) composer: Entity<ComposerView>,
     pub(super) scroll_handle: ScrollHandle,
     pub(super) find_input: Entity<InputState>,
     pub(super) find_debounced_query: String,
@@ -188,7 +184,7 @@ pub(crate) struct ChatPane {
 }
 
 impl ChatPane {
-    pub(super) fn new(
+    pub(crate) fn new(
         state: Entity<WorkbenchState>,
         slot: ChatSlot,
         window: &mut Window,
@@ -206,7 +202,7 @@ impl ChatPane {
 
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
             let snap = st.read(cx);
-            if snap.window_mode != WorkbenchWindowMode::Agent {
+            if !this.slot.is_on_screen(snap) {
                 this.shimmer_task = None;
                 this.pending_shimmer_task = None;
                 return;
@@ -302,7 +298,7 @@ impl Render for ChatPane {
         let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let (split, pw) = compute_chat_pane_width(s, vp.width);
+            let (split, pw) = pane_ops::slot_width(s, self.slot, vp.width);
             let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
             let find_open = s.chat_find_open && owns;
             (cid, s.projection_revision, split, pw, find_open, owns)
@@ -325,7 +321,7 @@ impl Render for ChatPane {
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
         let (has_live_turn, has_pending_send, has_messages) =
-            pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
+            pending_turn::pane_activity_flags(self.state.read(cx), self.slot, chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
         let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
@@ -385,7 +381,7 @@ impl Render for ChatPane {
             .on_click(move |_, w, cx| {
                 handle_pane_focus_click(&st, cid.as_deref(), slot_tag, &comp, w, cx);
             })
-            .child(snap.hdr)
+            .children(snap.hdr)
             .when_some(snap.return_pill, |this, o| {
                 this.child(render_return_thread_banner(o.title, &self.state, &palette))
             })

@@ -6,6 +6,8 @@
 //! 3. A branch diff runs the same Git commands for one file and for fifty.
 //! 4. Branch hints read `HEAD` without Git for normal, detached and linked
 //!    worktree checkouts, and give none for a folder nested in a repository.
+//! 5. A ref moved by an outside Git refreshes a watched checkout and a watched
+//!    linked worktree, whose refs live outside its own folder.
 
 use std::{
     collections::HashMap,
@@ -113,7 +115,7 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
         .iter()
         .filter_map(|event| match event {
             RepoStateEvent::GitChanged { generation, .. } => Some(*generation),
-            RepoStateEvent::PullRequestsChanged => None,
+            RepoStateEvent::FilesChanged { .. } | RepoStateEvent::PullRequestsChanged => None,
         })
         .collect();
     assert!(
@@ -178,6 +180,58 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
         service.project_branch_hint("p").unwrap().branch.as_deref(),
         Some("feature/outside")
     );
+}
+
+#[test]
+fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-files-only");
+    let (service, events) = service(
+        &runtime,
+        HashMap::from([("files-only".into(), root.clone())]),
+    );
+    let counts = GitCommandCounts::observe(&root);
+    service.refresh_git_on_file_changes(false);
+    service.watch_project(Some("files-only"));
+    let write_until = |seen: fn(&RepoStateEvent) -> bool| {
+        (0..200).any(|round| {
+            std::fs::write(root.join("readme.txt"), format!("{round}\n")).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            events.lock().unwrap().iter().any(seen)
+        })
+    };
+    assert!(write_until(|e| matches!(
+        e,
+        RepoStateEvent::FilesChanged { .. }
+    )));
+    assert_eq!(counts.count("status"), 0);
+    service.refresh_git_on_file_changes(true);
+    assert!(write_until(|e| matches!(
+        e,
+        RepoStateEvent::GitChanged { .. }
+    )));
+}
+
+#[test]
+fn refs_moved_outside_reach_a_checkout_and_its_linked_worktree() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let main = repo("repo-state-watch");
+    let linked = main.with_extension("wt");
+    let linked_path = linked.to_str().unwrap();
+    git(&main, &["worktree", "add", "-q", "-b", "wt", linked_path]);
+    for (index, root) in [&main, &linked].into_iter().enumerate() {
+        let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+        runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
+        let before = service.snapshot("p").unwrap().generation;
+        service.watch_project(Some("p"));
+        let noticed = (0..20).any(|attempt| {
+            git(&main, &["branch", &format!("made/{index}/{attempt}")]);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            service.snapshot("p").unwrap().generation > before
+        });
+        assert!(noticed, "a new branch never reached {}", root.display());
+        service.watch_project(None);
+    }
 }
 
 #[test]

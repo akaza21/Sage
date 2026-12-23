@@ -216,6 +216,17 @@ where
     })
 }
 
+pub(in crate::file_rename) fn move_file_noreplace(
+    from: ParentAuthority<'_>,
+    to: ParentAuthority<'_>,
+    name: &str,
+) -> AppResult<()> {
+    let source_path = parent_path(from.root, from.relative_path).join(name);
+    let target_path = parent_path(to.root, to.relative_path).join(name);
+    let _held_folders = (open_parent(from)?, open_parent(to)?);
+    rename_held(&open_source(&source_path)?, &target_path)
+}
+
 pub(in crate::file_rename) fn observe_recovery<L>(
     authority: Arc<FileRenameAuthority>,
     root: &Path,

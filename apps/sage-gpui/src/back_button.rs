@@ -62,8 +62,8 @@ impl BackButton {
         }
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = icon;
+    pub fn arrow(mut self) -> Self {
+        self.icon = IconName::ArrowLeft;
         self
     }
 

@@ -17,7 +17,7 @@ use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
 use sage_gpui::ui::Status;
 use sage_workbench_store::{
-    PullRequestRecord, SavedThreadView, SideChatStore as _, WorkbenchStore as _,
+    EditorValue, PullRequestRecord, SavedThreadView, SideChatStore as _, WorkbenchStore as _,
 };
 
 struct Bench<'a> {
@@ -478,6 +478,60 @@ fn settings_open_from_every_level_and_escape_goes_back(cx: &mut TestAppContext) 
     assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
     bench.press("escape");
     assert_eq!(bench.place().0, Editor);
+}
+
+#[gpui::test]
+fn the_editor_settings_tab_finds_changes_and_resets_an_option(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-3", "ctrl-3"));
+    let settings = label("cmd-,", "ctrl-,");
+    bench.press(settings);
+    let tab_size = |bench: &mut Bench| {
+        bench.read(|s| s.editor_settings.get("editor.tabSize") == Some(&EditorValue::Int(8)))
+    };
+    bench.vcx.simulate_input("tab size");
+    bench.settle();
+    assert!(!bench.shows("option-editor.fontSize-false"));
+    bench.click("option-choice-editor.tabSize");
+    bench.press("up enter");
+    assert!(tab_size(&mut bench));
+
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.press(label("cmd-3", "ctrl-3"));
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.vcx.simulate_input("@modified");
+    bench.settle();
+    assert!(!bench.shows("option-toggle-editor.wordWrap"));
+    bench.click("option-choice-editor.tabSize");
+    bench.press("escape");
+    bench.tab_and_press_enter(1);
+    bench.press("down enter");
+    assert!(!tab_size(&mut bench), "reset from the gear menu");
+    assert!(!bench.shows("option-editor.tabSize-true"));
+
+    let bar = "editor-activity-bar";
+    let place = |bench: &mut Bench| bench.vcx.debug_bounds(bar).unwrap();
+    let left = place(&mut bench);
+    bench.right_click(bar);
+    bench.press("down enter");
+    assert!(place(&mut bench).size.width < left.size.width);
+    bench.right_click(bar);
+    bench.press("down down enter");
+    assert!(place(&mut bench).left() > left.right() * 4.0);
+
+    bench.press(settings);
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.vcx.simulate_input("files: file");
+    bench.settle();
+    bench.click("option-patterns");
+    bench.press("end");
+    bench.vcx.simulate_input(", *.log");
+    bench.state.update(bench.vcx, |state, cx| {
+        state.save_editor_setting("editor.wordWrap", true.into(), cx);
+    });
+    bench.press("enter");
+    let excluded = bench.read(|s| s.editor_settings["files.exclude"].clone());
+    assert!(matches!(excluded, EditorValue::Globs(globs) if globs.contains(&"*.log".to_owned())));
 }
 
 #[gpui::test]

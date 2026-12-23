@@ -11,7 +11,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use super::{ComposerPopover, ComposerView};
 use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
-use crate::state::WorkbenchState;
+use crate::state::{WorkbenchState, composer::file_mention};
 use crate::theme::SagePalette;
 
 const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
@@ -48,11 +48,7 @@ pub(super) fn replace_mention_at_cursor(
     cursor_byte: usize,
     rel_path: &str,
 ) -> (String, usize) {
-    let token = if rel_path.chars().any(char::is_whitespace) {
-        format!("@\"{rel_path}\" ")
-    } else {
-        format!("@{rel_path} ")
-    };
+    let token = file_mention(rel_path);
     if let Some((start, end, _)) = super::dispatch::extract_mention_at_cursor(cur, cursor_byte) {
         let mut out = String::with_capacity(cur.len() - (end - start) + token.len());
         out.push_str(&cur[..start]);

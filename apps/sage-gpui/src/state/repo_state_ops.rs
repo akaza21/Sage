@@ -45,7 +45,7 @@ pub fn extract_github_pr_urls(page: &sage_acp_store::AcpChatPage) -> Vec<String>
 }
 
 impl WorkbenchState {
-    fn active_repo_project(&self) -> Option<String> {
+    pub(crate) fn active_repo_project(&self) -> Option<String> {
         if self.is_active_project_private() {
             return None;
         }
@@ -65,12 +65,23 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn refreshes_git_itself(&self) -> bool {
+        self.is_editor_option_on("git.autoRefresh")
+    }
+
+    pub(crate) fn watch_repo_changes(&self) {
+        let repo_state = self.runtime.repo_state();
+        repo_state.refresh_git_on_file_changes(self.refreshes_git_itself());
+        repo_state.watch_project(self.active_repo_project().as_deref());
+    }
+
     /// The active project changed: adopt its cached snapshot (or none), ask for
     /// a fresh one, and move the single workspace watch onto it.
     pub(crate) fn activate_repo_state(&mut self) {
         let project = self.active_repo_project();
+        self.load_editor_settings();
+        self.watch_repo_changes();
         let repo_state = self.runtime.repo_state();
-        repo_state.watch_project(project.as_deref());
         let cached = project.as_deref().and_then(|pid| repo_state.snapshot(pid));
         self.async_refresh.repo_project = project.clone();
         self.async_refresh.repo_generation = cached.as_ref().map_or(0, |snap| snap.generation);
@@ -101,7 +112,9 @@ impl WorkbenchState {
             return false;
         };
         if snapshot.generation <= self.async_refresh.repo_generation {
-            return false;
+            let files_changed = !self.refreshes_git_itself();
+            self.git_revision += u64::from(files_changed);
+            return files_changed;
         }
         self.async_refresh.repo_generation = snapshot.generation;
         self.repositories = snapshot.status.clone();
@@ -115,7 +128,10 @@ impl WorkbenchState {
     pub fn repo_window_focus(&self, focused: bool) {
         let repo_state = self.runtime.repo_state();
         if focused {
-            repo_state.window_focused(self.active_repo_project().as_deref());
+            let project = self
+                .active_repo_project()
+                .filter(|_| self.refreshes_git_itself());
+            repo_state.window_focused(project.as_deref());
         } else {
             repo_state.set_window_focused(false);
         }

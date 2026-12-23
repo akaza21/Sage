@@ -1,7 +1,8 @@
 //! Background async loaders for scoped diffs, pinned apps, and Git status.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
 };
 use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::repository::FileChange;
@@ -55,7 +56,8 @@ fn scope_to_git(scope: ChangeScope) -> (Option<GitDiffScope>, u8) {
 
 impl AgentRightPane {
     pub(super) fn clear_diff_cache(&mut self) {
-        self.diff_cache = None;
+        let shown = self.diff_cache.take().and_then(|(_, diff)| diff.ok());
+        self.diff_surface.follow_comment(shown, None);
         self.diff_surface.set_prepared(None);
         self.diff_requested_key = None;
         self.diff_loading = false;
@@ -114,10 +116,17 @@ impl AgentRightPane {
         }));
     }
 
-    pub(super) fn sync_active_diff(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
+    pub(super) fn sync_active_diff(
+        &mut self,
+        changes: &[FileChange],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_commented_file(changes, cx);
         if changes.is_empty() {
             self.selected_change_idx = 0;
             self.last_change_count = 0;
+            self.swap_unsent_comment(changes, window, cx);
             self.clear_diff_cache();
             return;
         }
@@ -136,6 +145,7 @@ impl AgentRightPane {
         }
         self.last_change_count = changes.len();
         self.selected_change_idx = self.selected_change_idx.min(changes.len() - 1);
+        self.swap_unsent_comment(changes, window, cx);
 
         let Some(pid) = pid else {
             self.clear_diff_cache();
@@ -177,6 +187,8 @@ impl AgentRightPane {
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.diff_requested_key.as_ref() == Some(&key) {
+                    let old = pane.diff_cache.take().and_then(|(_, diff)| diff.ok());
+                    pane.diff_surface.follow_comment(old, result.as_ref().ok());
                     pane.diff_cache = Some((key, result));
                     pane.diff_surface.prepared = None;
                     pane.diff_loading = false;
@@ -188,7 +200,10 @@ impl AgentRightPane {
     }
 
     pub(super) fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        self.clear_diff_cache();
+        self.diff_requested_key = None;
+        if let Some((shown, _)) = &mut self.diff_cache {
+            shown.3 = u64::MAX;
+        }
         self.open_popover = None;
         let s = self.state.read(cx);
         if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
@@ -208,7 +223,7 @@ impl AgentRightPane {
     pub(super) fn open_browser_url(
         &mut self,
         url: String,
-        window: &mut gpui::Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self
@@ -226,7 +241,7 @@ impl AgentRightPane {
         app_id: String,
         url: String,
         scope: sage_workbench_store::PinnedAppScope,
-        window: &mut gpui::Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self

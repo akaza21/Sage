@@ -136,7 +136,7 @@ pub enum WorkbenchWindowMode {
     Editor,
 }
 
-pub const EDITOR_TOOL_RAIL_BOUNDS: (u16, u16, u16) = (200, 272, 420);
+pub const EDITOR_TOOL_RAIL_BOUNDS: (u16, u16, u16) = (200, 300, 420);
 pub const AGENT_SIDEBAR_BOUNDS: (u16, u16, u16) = (256, 256, 456);
 pub const AGENT_PANE_BOUNDS: (u16, u16, u16) = (280, 280, 1200);
 

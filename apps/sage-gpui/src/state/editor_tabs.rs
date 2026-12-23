@@ -1,4 +1,6 @@
-//! Bounded Editor tab strip (`File | Diff | Settings` only) and `EditorReviewState` bridge.
+//! Bounded Editor tab strip (`File | Diff | Settings | Welcome | Review`) and `EditorReviewState` bridge.
+
+mod pages;
 
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -7,6 +9,7 @@ use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, EditorReviewOrigin,
     EditorReviewScope, EnterEditorReviewPayload, reduce_editor_review,
 };
+use sage_workbench_store::EditorPlace;
 
 use super::editor_resource_ops::editor_tab_id;
 use super::{
@@ -15,25 +18,32 @@ use super::{
 };
 
 impl WorkbenchState {
-    /// Evicts the oldest clean, non-Settings tab if at capacity; refuses if all tabs are dirty.
-    fn ensure_editor_tab_slot(&mut self) -> bool {
-        if self.editor_tabs.len() < MAX_EDITOR_TABS {
+    /// Closes the oldest File or Diff tab without unsaved text. Unsaved tabs always stay.
+    pub(super) fn evict_editor_tab(&mut self, keep_active: bool) -> bool {
+        let active = self.active_editor_tab_id.as_deref().filter(|_| keep_active);
+        let oldest = self.editor_tabs.iter().position(|tab| {
+            Some(tab.id.as_str()) != active
+                && match &tab.kind {
+                    EditorTabKind::File { dirty, .. } => !dirty,
+                    EditorTabKind::Diff { .. } | EditorTabKind::Welcome => true,
+                    EditorTabKind::Settings | EditorTabKind::Review { .. } => false,
+                }
+        });
+        oldest.map(|index| self.editor_tabs.remove(index)).is_some()
+    }
+
+    pub(super) fn ensure_editor_tab_slot(&mut self) -> bool {
+        if self.editor_tabs.len() < MAX_EDITOR_TABS
+            || self.evict_editor_tab(true)
+            || self.evict_editor_tab(false)
+        {
             return true;
         }
-        if let Some(idx) = self.editor_tabs.iter().position(|tab| match &tab.kind {
-            EditorTabKind::File { dirty, .. } => !dirty,
-            EditorTabKind::Diff { .. } => true,
-            EditorTabKind::Settings => false,
-        }) {
-            self.editor_tabs.remove(idx);
-            true
-        } else {
-            self.push_toast(
-                "All open tabs have unsaved edits. Save or close a tab first.",
-                true,
-            );
-            false
-        }
+        self.push_toast(
+            "All open tabs have unsaved edits. Save or close a tab first.",
+            true,
+        );
+        false
     }
 
     pub fn open_file_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -51,6 +61,9 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
         let (id, _) = editor_tab_id("file", &project_id, &resource);
         let title = self.disambiguated_tab_title(&resource, false);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
@@ -58,22 +71,26 @@ impl WorkbenchState {
                 cx.notify();
                 return false;
             }
+            let dirty = self.has_dirty_editor_tab(&project_id, &resource);
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
                 title,
                 kind: EditorTabKind::File {
                     project_id,
                     resource,
-                    dirty: false,
+                    dirty,
                 },
+                place: EditorPlace::default(),
             });
         }
         self.activate_resource_tab(id, cx);
         true
     }
 
-    fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
+        self.save_editor_tabs_soon(cx);
+        self.show_editor_code();
         if self.window_mode == WorkbenchWindowMode::Editor {
             self.ensure_nav_history_seeded();
             self.record_current_nav_entry();
@@ -98,29 +115,57 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (id, _) = editor_tab_id("diff", &project_id, &resource);
-        let title = self.disambiguated_tab_title(&resource, true);
-        if !self.editor_tabs.iter().any(|t| t.id == id) {
+        self.open_changes_tab(project_id, resource, None, cx)
+    }
+
+    /// Shows a file of the open review in the one Review tab.
+    pub fn review_file(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        let Some(session) = self.editor_review.session.as_mut() else {
+            return;
+        };
+        session.active_resource = Some(resource.clone());
+        let project_id = session.project_id.clone();
+        self.show_in_review_tab(project_id, resource, cx);
+    }
+
+    fn show_in_review_tab(
+        &mut self,
+        project_id: String,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
+        self.use_side_of_tab(EditorTab::REVIEW_ID);
+        let review = EditorTab::review(project_id, resource);
+        if let Some(tab) = self
+            .editor_tabs
+            .iter_mut()
+            .find(|tab| tab.id == EditorTab::REVIEW_ID)
+        {
+            *tab = review;
+        } else {
+            self.remove_editor_tab(EditorTab::REVIEW_ID);
             if !self.ensure_editor_tab_slot() {
                 cx.notify();
                 return false;
             }
-            self.editor_tabs.push(EditorTab {
-                id: id.clone(),
-                title,
-                kind: EditorTabKind::Diff {
-                    project_id,
-                    resource,
-                },
-            });
+            self.editor_tabs.push(review);
         }
-        self.activate_resource_tab(id, cx);
+        self.activate_resource_tab(EditorTab::REVIEW_ID.into(), cx);
         true
+    }
+
+    pub fn finish_review(&mut self, cx: &mut Context<Self>) {
+        self.use_side_of_tab(EditorTab::REVIEW_ID);
+        self.close_tab_on_active_side(EditorTab::REVIEW_ID, cx);
+        self.dispatch_review_intent(EditorReviewIntent::Clear, cx);
     }
 
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.window_mode == WorkbenchWindowMode::Editor {
-            self.open_editor_settings_tab(cx);
+            self.open_tab_once(EditorTab::settings(), cx);
         } else {
             self.open_settings_page(cx);
         }
@@ -134,37 +179,6 @@ impl WorkbenchState {
     pub(super) fn open_settings_page(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
         self.open_surface_page(SurfacePage::Settings, cx);
-    }
-
-    pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
-        let id = "settings".to_owned();
-        if !self.editor_tabs.iter().any(|t| t.id == id) {
-            if !self.ensure_editor_tab_slot() {
-                cx.notify();
-                return;
-            }
-            self.editor_tabs.push(EditorTab {
-                id: id.clone(),
-                title: "Settings".into(),
-                kind: EditorTabKind::Settings,
-            });
-        }
-        self.active_editor_tab_id = Some(id);
-        cx.notify();
-    }
-
-    pub fn close_editor_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if let Some(pos) = self.editor_tabs.iter().position(|t| t.id == tab_id) {
-            self.editor_tabs.remove(pos);
-            if self.active_editor_tab_id.as_deref() == Some(tab_id) {
-                self.active_editor_tab_id = self
-                    .editor_tabs
-                    .get(pos.saturating_sub(1))
-                    .or_else(|| self.editor_tabs.first())
-                    .map(|t| t.id.clone());
-            }
-            cx.notify();
-        }
     }
 
     /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.
@@ -206,7 +220,7 @@ impl WorkbenchState {
             return;
         };
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
-        let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
+        let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), Some(l)));
         if self.open_file_tab_for_project(project_id, resource, cx) {
             self.editor_pending_line = pending_line;
             if let Some(origin) = pending_origin {
@@ -255,7 +269,7 @@ impl WorkbenchState {
         self.enter_editor_review_for_file_in_chat(None, None, resource, cx);
     }
 
-    /// Opens a per-file Diff tab in Editor mode scoped to `(chat_id, turn_id, resource)`,
+    /// Opens the Review tab in Editor mode scoped to `(chat_id, turn_id, resource)`,
     /// focusing `chat_id` first when invoked from an unfocused pane in 2-chat split mode.
     pub fn enter_editor_review_for_file_in_chat(
         &mut self,
@@ -274,18 +288,26 @@ impl WorkbenchState {
             }
         }
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
+        let shown_as = Some(self.editor_chat_mode())
+            .filter(|mode| *mode != EditorChatPopoverMode::Closed)
+            .unwrap_or(EditorChatPopoverMode::Floating);
         let Some(project) = self.active_project.clone() else {
             self.push_toast("Open a project before opening a diff.", true);
             cx.notify();
             return;
         };
-        if !self.open_diff_tab_for_project(project.id.clone(), resource.clone(), cx) {
+        let target_chat_id = chat_id.or_else(|| self.active_chat_id.clone());
+        let is_open = if target_chat_id.is_some() {
+            self.show_in_review_tab(project.id.clone(), resource.clone(), cx)
+        } else {
+            self.open_diff_tab_for_project(project.id.clone(), resource.clone(), cx)
+        };
+        if !is_open {
             return;
         }
         if let Some(origin) = pending_origin {
             self.editor_origin = Some(origin);
         }
-        let target_chat_id = chat_id.or_else(|| self.active_chat_id.clone());
         if let Some(cid) = target_chat_id {
             let (latest_editing_turn_id, _) =
                 self.chat_edited_files_for(&cid, ChatTurnFilter::LatestEditingTurn);
@@ -324,7 +346,7 @@ impl WorkbenchState {
                     turn_files: Some(turn_files),
                     chat_files: Some(chat_files),
                     active_resource: Some(resource),
-                    popover_mode: Some(EditorChatPopoverMode::Floating),
+                    popover_mode: Some(shown_as),
                     ..Default::default()
                 })),
             );
@@ -333,18 +355,7 @@ impl WorkbenchState {
     }
 
     pub fn prune_project_editor_state(&mut self, project_id: &str) {
-        self.editor_tabs.retain(|tab| {
-            tab.kind
-                .project_resource()
-                .is_none_or(|(p, _)| p != project_id)
-        });
-        if self
-            .active_editor_tab_id
-            .as_deref()
-            .is_some_and(|aid| !self.editor_tabs.iter().any(|t| t.id == aid))
-        {
-            self.active_editor_tab_id = self.editor_tabs.first().map(|t| t.id.clone());
-        }
+        self.forget_folder_tabs(project_id);
         if self
             .editor_origin
             .as_ref()
@@ -370,6 +381,7 @@ impl WorkbenchState {
             .is_some_and(|s| s.chat_id == chat_id)
         {
             self.editor_review.session = None;
+            self.remove_editor_tab(EditorTab::REVIEW_ID);
         }
         if self
             .right_pane_diff_turn_id
@@ -382,6 +394,7 @@ impl WorkbenchState {
 
     pub fn dispatch_review_intent(&mut self, intent: EditorReviewIntent, cx: &mut Context<Self>) {
         self.editor_review = reduce_editor_review(&self.editor_review, intent);
+        self.end_review_out_of_sight();
         cx.notify();
     }
 }

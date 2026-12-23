@@ -8,13 +8,13 @@ use gpui::{
     SvgRenderer, Task, Window, div, hsla, img, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{StyledExt as _, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::code_tab_bar::file_basename;
+use super::path_bar::PathBar;
 use crate::ui::{SegmentSize, segment_pill, segmented_bar};
 
 pub(crate) fn image_format_for_path(path: &str) -> Option<ImageFormat> {
@@ -224,6 +224,7 @@ pub(crate) fn render_checkerboard_backdrop(p: SagePalette) -> AnyElement {
 }
 
 pub(super) struct ImageTabView {
+    path_bar: Entity<PathBar>,
     state: Entity<WorkbenchState>,
     project_id: String,
     resource: ResourceRef,
@@ -250,7 +251,10 @@ impl ImageTabView {
             }
         })
         .detach();
+        let path_bar =
+            cx.new(|_| PathBar::new(state.clone(), project_id.clone(), resource.clone()));
         let mut view = Self {
+            path_bar,
             state,
             project_id,
             resource,
@@ -333,12 +337,10 @@ impl ImageTabView {
         let p_100 = btn("100%", is_100, |t, cx| t.set_zoom(Some(1.0), cx));
         let p_200 = btn("200%", is_200, |t, cx| t.set_zoom(Some(2.0), cx));
         let pills = pills.child(p_fit).child(p_100).child(p_200);
-        let name = div().text_xs().font_medium().truncate();
-        let name = name.child(file_basename(&self.resource.relative_path).to_owned());
         let fmt = image_format_label(self.format);
         let badge = div().px_1p5().rounded(px(4.0)).bg(p.row_selected);
         let badge = badge.text_xs().text_color(p.text_secondary).child(fmt);
-        let left = h_flex().flex_1().min_w_0().gap_2().child(name).child(badge);
+        let left = h_flex().flex_1().min_w_0().gap_2().child(badge);
         let left = left.when(!meta.is_empty(), |d| d.child(muted(meta, p)));
         let zoom_out = btn("−", false, |t, cx| t.scale_zoom(0.8, cx));
         let zoom_in = btn("+", false, |t, cx| t.scale_zoom(1.25, cx));
@@ -387,7 +389,8 @@ impl Render for ImageTabView {
         let bg = self.checkerboard.then(|| render_checkerboard_backdrop(p));
         let vp = vp.overflow_hidden().bg(p.window).children(bg);
         let root = v_flex().size_full().overflow_hidden();
-        root.child(self.render_toolbar(p, cx))
+        root.child(self.path_bar.clone())
+            .child(self.render_toolbar(p, cx))
             .child(vp.child(div().relative().size_full().child(body)))
     }
 }

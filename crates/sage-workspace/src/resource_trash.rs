@@ -148,7 +148,7 @@ impl Workspace {
                 .is_some()
             {
                 return Err(AppError::InvalidRequest(format!(
-                    "only physically empty folders can be moved to the {TRASH_NAME}"
+                    "only empty folders can be moved to the {TRASH_NAME}, and this one holds hidden files"
                 )));
             }
         }

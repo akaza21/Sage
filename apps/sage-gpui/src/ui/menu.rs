@@ -1,7 +1,7 @@
 use gpui::{
-    Div, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Toggled, div, prelude::FluentBuilder as _, px,
-    transparent_black,
+    App, Div, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
@@ -18,6 +18,8 @@ pub struct MenuRow {
     submenu: bool,
     disabled: bool,
 }
+
+impl gpui::prelude::FluentBuilder for MenuRow {}
 
 impl MenuRow {
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
@@ -127,6 +129,8 @@ impl MenuRow {
         let label_color = self.label_color(palette);
         let icon_color = self.icon_color(palette);
         let hover = palette.row_pressed;
+        let is_checked = self.checked == Some(true);
+        let check = is_checked.then(|| Icon::new(IconName::Check));
         let keys_color = if self.disabled {
             palette.text_disabled
         } else {
@@ -147,7 +151,7 @@ impl MenuRow {
                     .w(px(26.0))
                     .flex_shrink_0()
                     .justify_center()
-                    .when_some(self.icon, |slot, icon| {
+                    .when_some(self.icon.or(check), |slot, icon| {
                         slot.child(icon.size(px(13.0)).text_color(icon_color))
                     }),
             )
@@ -168,6 +172,13 @@ impl MenuRow {
                         .text_size(px(12.0))
                         .text_color(keys_color)
                         .child(keys),
+                )
+            })
+            .when(self.submenu, |row| {
+                row.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(14.0))
+                        .text_color(label_color),
                 )
             })
     }
@@ -235,4 +246,22 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div
         .text_size(px(11.0))
         .text_color(palette.text_muted)
         .child(text.into())
+}
+
+pub(crate) fn step_menu_focus(
+    menu: &FocusHandle,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let before = window.focused(cx);
+    match event.keystroke.key.as_str() {
+        "down" => window.focus_next(cx),
+        "up" => window.focus_prev(cx),
+        _ => return,
+    }
+    cx.stop_propagation();
+    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
+        window.focus(&before, cx);
+    }
 }

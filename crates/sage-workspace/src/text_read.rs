@@ -4,6 +4,7 @@ use std::{fs::File, io::Read, path::Path};
 pub(crate) mod test_hook;
 
 use sage_core::error::{AppError, AppResult};
+use sha2::{Digest, Sha256};
 
 use crate::{RootIdentity, leaf_identity};
 
@@ -345,4 +346,8 @@ mod tests {
 #[test]
 fn decode_text_bytes_rejects_invalid_utf8() {
     assert!(decode_text_bytes(vec![0xff, 0xfe]).is_err());
+}
+
+pub fn content_fingerprint(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }

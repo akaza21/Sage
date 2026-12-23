@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::ModelOption;
+use sage_domain::resource::ResourceRef;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -25,7 +27,7 @@ use sage_gpui::state::{
     SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::{RailAttention, SubagentUiState};
+use sage_ui_model::{EditorChatPopoverMode, RailAttention, SubagentUiState};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
@@ -1114,6 +1116,45 @@ fn another_default_agent_counts_for_new_chats_only(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_status_bar_opens_the_chat_that_works_in_the_folder(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let [_, turn] = seed_turn(&rt, &project, &chat, "running", 10);
+    let show_editor = |now: &mut NowBench| {
+        now.state.update(now.cx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+            let changed = BackendEvent::ProjectionChanged {
+                project_id: project.clone(),
+                chat_id: chat.clone(),
+            };
+            s.handle_backend_event(changed, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+    };
+    show_editor(&mut now);
+    now.click("editor-status-agent");
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_deref(), Some(&*chat));
+    });
+
+    let finish = "UPDATE turns SET state='completed',terminal_at=11,updated_at=11 WHERE id=?1";
+    let changed = rt
+        .database()
+        .write_connection()
+        .unwrap()
+        .execute(finish, [turn]);
+    assert_eq!(changed.unwrap(), 1);
+    show_editor(&mut now);
+    assert!(!now.shows("editor-status-agent"));
+}
+
+#[gpui::test]
 fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, _) = finished_chat(&mut now, &"One more line.\\n\\n".repeat(80));
@@ -2111,6 +2152,7 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
     bench.ask(0, PERMISSION);
     for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
         bench.state.update(bench.vcx, |s, cx| {
+            s.confirm_quit_active_turns = 1;
             s.overlay = Some(overlay);
             cx.notify();
         });
@@ -2156,6 +2198,34 @@ fn a_request_that_ends_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) 
     bench.play(SETTLED);
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+}
+
+#[gpui::test]
+fn a_request_beside_the_code_takes_the_keyboard_only_from_its_chat(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    std::fs::write(bench.dirs[1].join("notes.txt"), "text").unwrap();
+    for (chat, is_writing) in [(0, false), (1, true)] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.open_chat_in_agent(&bench.project, bench.chats[chat].clone(), cx);
+            let file = ResourceRef {
+                root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+                relative_path: "notes.txt".into(),
+            };
+            s.open_file_in_editor(file, cx);
+            s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+        });
+        bench.play(SETTLED);
+        bench.press(label("cmd-alt-b", "ctrl-alt-b"));
+        bench.play(SETTLED);
+        if !is_writing {
+            bench.click("explorer-entry-notes.txt");
+        }
+        let focus = bench.vcx.update(|w, cx| w.focused(cx));
+        bench.ask(chat, PERMISSION);
+        bench.play(SETTLED);
+        let has_moved = bench.vcx.update(|w, cx| w.focused(cx)) != focus;
+        assert_eq!(has_moved, is_writing);
+    }
 }
 
 #[gpui::test]
@@ -3513,4 +3583,67 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     assert_eq!(open.as_ref(), Some(&chat));
     let status = now.state.read_with(now.cx, |s, _| s.thread_status(&chat));
     assert_eq!(status, Some(Status::Failed), "Inbox on Threads lists it");
+}
+
+#[test]
+fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit() {
+    let (profile, repo) = (temp_dir("edits"), temp_dir("edits-repo"));
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap();
+    let file = ResourceRef {
+        root_id: project.roots[0].id.clone(),
+        relative_path: "src/a.rs".into(),
+    };
+    let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
+    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+        let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
+        for at in times {
+            let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
+            let connection = rt.database().write_connection().unwrap();
+            connection
+                .execute(
+                    "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,
+                       turn_id,runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,
+                       old_blob,new_blob,old_bytes,new_bytes,content_digest,created_at)
+                     SELECT id,project_id,chat_id,session_id,turn_id,1,0,1,?2,?3,X'61',X'62',1,1,
+                       payload_digest,updated_at FROM items WHERE id=?1",
+                    [&item, &file.root_id, &file.relative_path],
+                )
+                .unwrap();
+        }
+    }
+    let edits = rt.file_edits(&project.id, &file, 10).unwrap();
+    let edits: Vec<_> = edits
+        .iter()
+        .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
+        .collect();
+    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.args(["-c", "user.name=Sage", "-c", "user.email=test@sage.local"]);
+        assert!(
+            command
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/a.rs"), "fn a() {}\n").unwrap();
+    git(&["init", "-q"]);
+    let changed = HashSet::from([file.relative_path.clone()]);
+    let marked = || {
+        let edits = rt.uncommitted_agent_edits(&project.id, &file.root_id, &changed);
+        let edits = edits.unwrap().into_iter();
+        edits
+            .map(|(path, edit)| (path, edit.chat_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(), [(file.relative_path.clone(), first)]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Commit the edit"]);
+    assert!(marked().is_empty());
 }

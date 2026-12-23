@@ -15,11 +15,17 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Left: the open thread with its main chat and side threads. Projects and all threads are in Surface.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
-  - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
+  - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
-  - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
-  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
-  - Bottom dock: integrated PTY terminal.
+  - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace (results as a list or a folder tree), and Source Control (repositories with branches, stashes and worktrees, changes, and the Graph of all commits). A click on the open view hides the side bar. A right-click on the left bar makes it compact or moves both to the right; the same is in View > Appearance and in the settings.
+  - Center: one side, or two side by side, each with its own File / Diff tab strip. Only the user splits; Sage never does. Tabs are reordered, moved or copied between sides by dragging or by shortcut (besides files and changes only `Settings`, `Welcome` and the temporary Review open as tabs, once each and never saved; `Welcome` starts a file, opens a folder or a recent one, and can open by itself at the start; `Settings` holds the editing options with search, a filter for changed ones and a reset, for the person (`User`) or for one project (`Workspace`), and links to the full Settings page).
+  - The same file on both sides is one document: one text, one unsaved state, and undo follows the side that was edited last. In a narrow window only the active side shows, with a button to the other. Tabs move and change order by keyboard, menu, and Command Palette.
+  - A path bar above each file opens the folders along its path.
+  - Bottom panel: Terminal, the integrated PTY terminal, and Output, up to 500 Git commands Sage ran, each with its folder and time. From the second terminal on, a list beside the shell shows them, to switch, rename (`F2`), reorder (drag, or `Shift` with an arrow key) or kill; the arrow beside New Terminal opens one with another shell. A repeated check replaces its earlier line, and checks leave the list before commits and pushes. Passwords and tokens in addresses and headers and commit messages are left out, and the list is kept in memory only. The panel can fill the center until a file is opened.
+  - Right-click menus on files, folders, and tabs. Closing one or many tabs asks about each file with unsaved text first, and a tab whose text changed while its file was renamed or deleted stays open.
+  - Moving a file to another folder never replaces a file. Its tabs follow it on both sides, and a file with unsaved text is not moved.
+  - Status bar: branch, cursor position, indentation, encoding, line ending, language, and a bell that opens the last 50 messages.
+  - Every project keeps its own open tabs, their order, the active tab, and each file's cursor and scroll place, also after a restart. Unsaved text stays in memory when another project is shown. The tab strip then names the project that holds it, quitting asks first, and removing that project is refused.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**
   - Files, per-file diffs, and previews opened from Agent mode are the exact same workbench resources used in Editor mode.
@@ -45,7 +51,7 @@ crates/
   sage-images/            Bounded prompt/artifact image normalization and admission
   sage-project/           Project registry roots, root authority, and path identity keys
   sage-workspace/         Bounded workspace walks and search helper
-  sage-workspace-notify/  Native project file watcher (workspace-notify-v2)
+  sage-workspace-notify/  Native watcher of project files and their Git folders (workspace-notify-v2)
   sage-voice/             Out-of-process offline voice dictation worker
   sage-resource-monitor/  On-demand process-tree CPU, memory and I/O telemetry (sysinfo, no threads)
   sage-acp-core/          ACP adapter contract, transport, host intents, harness discovery
@@ -68,6 +74,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 3. Durable and Disposable State
 
 - **Durable Truth in Rust & SQLite:** Projects, multi-root resource identities, sessions, turns, transcripts, file snapshots, dirty-buffer recovery, settings, and provider usage ledgers persist in SQLite (WAL) owned by Rust.
+- **Editor Settings:** `settings.db` holds the person's own values (`editor_settings`) and those of a project (`project_editor_settings`), which win while that project is open and for its files. Both are set only in Sage; files inside a project cannot change them. Removing a project from Sage removes its values.
 - **Unsent Work:** Unsent text, attachments, context chips and queued messages of each chat are saved in `settings.db` (`unsent_work`, one row for each) about one second after a change, in the background and on a connection of its own, and once more when Sage quits. They return to their chats at the next start, a queued message with the access mode it was written with, text on Now with the project and agent chosen for it, and a chat that has not started with its agent. When that project or agent is gone, the composer says so and sends nothing until another one is chosen. Rows of chats that are no longer in `sage.db` are dropped. A mark written in the background just before a prompt goes out, compared with the chat's turns at the next start, keeps text the agent already has from coming back. Rows over `1 MiB` are kept only while the table stays under `64 MiB`. What is not kept is told once in a notice and saved later when there is room.
 - **Disposable UI:** Views read bounded projections through `BackendRuntime` and reload them on `BackendEvent`. Work that can take time runs in the background, and nothing a view holds has to survive it.
 
@@ -87,14 +94,18 @@ docs/                     Architecture notes, render contracts, engineering spec
 - **Stop As An Answer Starts Or Ends:** What the agent still reports after Stop never fails the turn. An answer that finishes anyway counts as stopped.
 - **Agents That Ignore Stop:** An agent that has not stopped 5 seconds after Stop is ended for that chat only (`STOP_OBEY_LIMIT`). The chat says so, and the next message resumes the same conversation. If an agent dies while a message waits for its settings, the message fails at once.
 - **Codex Background Commands:** A command that Codex leaves running can report under its old turn after later answers. The adapter remembers ended turns (`older_turns`, at most 1024) and ignores such reports. Output Sage cannot place still ends the agent, and if no answer was running, the chat says so.
+- **Replace In Files:** `replace_in_files` in `sage-gpui` writes each file through `replace_on_disk` in `sage-editor`, only while its text still has the fingerprint the search saw. Line endings and matches that were left out stay. Files with an unsaved Editor tab are skipped. The text before is kept in memory for Undo, at most 64 MB, until the next replacement.
 - **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
 
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
+  - One changed block can be staged, unstaged or undone. Each action names the version of the file it was shown at and is refused once the file, the index, or HEAD differs. Undo keeps the line endings the file has on disk.
   - Sage's Git ignores global, system and included config. Only the credential helpers for remotes, `core.autocrlf`, `core.eol`, and the name and email of the person are read from there and passed on. Sage never writes or logs them.
   - When Sage stops its own Git, that Git's lock files go with it: on macOS and Linux Git gets a moment to remove them itself, and on Windows Sage removes `index.lock` once its Git has ended, if it saw that Git holding exactly that file. Any other lock stays, and except for fetch, pull and push the message names the file.
   - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
+- **Stashes:** A stash is named by its commit. A pop checks the index and every file before it writes, and drops the stash only after everything in it came back.
+- **Commit Graph:** The graph is read in pages that keep the first page's branch tips.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - Lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
