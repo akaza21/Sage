@@ -33,9 +33,11 @@ pub(super) fn switch_row(
         .child(switch_control(id, on, palette, click))
 }
 
+type ConfirmCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub(crate) struct ProjectMenuHost {
     pub(crate) close: Rc<dyn Fn(&mut App)>,
-    pub(crate) confirm_remove: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) confirm_remove: ConfirmCallback,
 }
 
 pub(crate) fn render_project_menu(
@@ -87,7 +89,7 @@ pub(crate) fn render_project_menu(
         .child(
             MenuRow::new("pa-new", "New chat in project")
                 .icon(IconName::Plus)
-                .build(&palette)
+                .build_focusable(0, &palette)
                 .on_click(move |_, _, cx| {
                     close_new(cx);
                     create_chat_in_project(&new_st, Some(new_pid.clone()), cx);
@@ -96,7 +98,7 @@ pub(crate) fn render_project_menu(
         .child(
             MenuRow::new("pa-open", "Open project")
                 .icon(IconName::FolderOpen)
-                .build(&palette)
+                .build_focusable(1, &palette)
                 .on_click(move |_, _, cx| {
                     open_st.update(cx, |s, cx| {
                         match s.runtime.switch_project(&open_pid) {
@@ -117,7 +119,7 @@ pub(crate) fn render_project_menu(
             MenuRow::new("pa-rm", "Remove project…")
                 .icon(IconName::Delete)
                 .color(palette.danger)
-                .build(&palette)
+                .build_focusable(2, &palette)
                 .on_click(move |_, window, cx| confirm_remove(window, cx)),
         )
 }

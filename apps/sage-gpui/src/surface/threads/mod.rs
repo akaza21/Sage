@@ -60,6 +60,7 @@ pub(super) struct ThreadsPage {
 
 pub(super) struct Inputs {
     revision: u64,
+    loaded: bool,
     error: Option<String>,
     done: HashSet<String>,
     requests: Arc<[OpenRequest]>,
@@ -70,6 +71,7 @@ impl Inputs {
         let list = state.thread_list();
         Self {
             revision: list.revision(),
+            loaded: list.loaded(),
             error: list.error().map(str::to_owned),
             done: state.done_chat_ids.clone(),
             requests: state.open_requests.list().clone(),
@@ -79,6 +81,7 @@ impl Inputs {
     pub(super) fn still_match(&self, state: &WorkbenchState) -> bool {
         let list = state.thread_list();
         self.revision == list.revision()
+            && self.loaded == list.loaded()
             && self.error.as_deref() == list.error()
             && self.done == state.done_chat_ids
             && Arc::ptr_eq(&self.requests, state.open_requests.list())
@@ -248,14 +251,14 @@ impl ThreadsPage {
         }
     }
 
-    pub(super) fn show_project(&mut self, project_id: String, cx: &mut Context<Self>) {
-        self.set_filter(ThreadFilter::All, cx);
-        self.set_project(ProjectFilter::Project(project_id), cx);
-    }
-
-    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_all_in(
+        &mut self,
+        project: ProjectFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.filter = ThreadFilter::All;
-        self.project = ProjectFilter::All;
+        self.project = project;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.show_from_top(cx);

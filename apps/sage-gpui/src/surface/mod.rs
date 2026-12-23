@@ -24,6 +24,7 @@ use self::page::render_now;
 use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
 use self::threads::ThreadsPage;
+use self::threads::filter::ProjectFilter;
 use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
@@ -110,14 +111,18 @@ impl SurfaceView {
         let _subscriptions = [
             cx.observe(&state, |this, _, cx| this.sync(cx)),
             cx.observe(&apps, |_, _, cx| cx.notify()),
-            cx.subscribe(&projects, |this, _, ShowThreads(project_id), cx| {
-                this.threads.update(cx, |threads, cx| {
-                    threads.show_project(project_id.clone(), cx)
-                });
-                this.state.update(cx, |state, cx| {
-                    state.open_surface_page(SurfacePage::Threads, cx);
-                });
-            }),
+            cx.subscribe_in(
+                &projects,
+                window,
+                |this, _, ShowThreads(project_id), window, cx| {
+                    this.threads.update(cx, |threads, cx| {
+                        threads.show_all_in(ProjectFilter::Project(project_id.clone()), window, cx);
+                    });
+                    this.state.update(cx, |state, cx| {
+                        state.open_surface_page(SurfacePage::Threads, cx);
+                    });
+                },
+            ),
         ];
         let mut view = Self {
             last_sig: None,

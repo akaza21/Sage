@@ -9,8 +9,8 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::page::{page_column, page_error, page_frame, page_note};
-use super::row_list::{ListPage, RowList, row_text};
+use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::row_list::{ListPage, RowList};
 use super::threads::Inputs;
 use super::threads::filter::ThreadFilter;
 use crate::agent::{ProjectMenuHost, create_chat_in_project, render_project_menu};
@@ -32,7 +32,6 @@ pub(super) struct ProjectsPage {
     projects: Vec<Project>,
     drawn_from: Option<(Inputs, u64)>,
     list: RowList,
-    removing: Option<String>,
     _state_sub: Subscription,
 }
 
@@ -52,7 +51,6 @@ impl ProjectsPage {
             projects: Vec::new(),
             drawn_from: None,
             list: RowList::new(cx),
-            removing: None,
             _state_sub,
         };
         page.sync(cx);
@@ -97,27 +95,21 @@ impl ProjectsPage {
     fn render_project_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_menu(
             MENU_SIZE,
-            |id, cx| {
+            |id, confirming, cx| {
                 let project = self.projects.iter().find(|project| project.id == id)?;
-                let (page, ask, removing) = (cx.weak_entity(), cx.weak_entity(), id.to_owned());
+                let (page, ask) = (cx.weak_entity(), cx.weak_entity());
                 let host = ProjectMenuHost {
                     close: Rc::new(move |cx: &mut App| {
-                        let _ = page.update(cx, |this, cx| {
-                            this.removing = None;
-                            this.close_menu(cx);
-                        });
+                        let _ = page.update(cx, Self::close_menu);
                     }),
-                    confirm_remove: Rc::new(move |_, cx| {
-                        let _ = ask.update(cx, |this, cx| {
-                            this.removing = Some(removing.clone());
-                            cx.notify();
-                        });
+                    confirm_remove: Rc::new(move |window, cx| {
+                        let _ = ask.update(cx, |this, cx| this.confirm_in_menu(window, cx));
                     }),
                 };
                 Some(render_project_menu(
                     id,
                     &project.name,
-                    self.removing.as_deref() == Some(id),
+                    confirming,
                     &self.state,
                     &host,
                     self.state.read(cx).palette(),
@@ -145,14 +137,17 @@ impl ListPage for ProjectsPage {
     }
 
     fn open(&mut self, id: &str, cx: &mut Context<Self>) {
-        let has_threads = self
-            .projects
-            .iter()
-            .any(|project| project.id == id && project.counts[0] > 0);
-        if has_threads {
-            cx.emit(ShowThreads(id.to_owned()));
-        } else {
+        let threads = self.state.read(cx).thread_list();
+        let empty = threads.loaded()
+            && threads.error().is_none()
+            && self
+                .projects
+                .iter()
+                .any(|project| project.id == id && project.counts[0] == 0);
+        if empty {
             create_chat_in_project(&self.state, Some(id.to_owned()), cx);
+        } else {
+            cx.emit(ShowThreads(id.to_owned()));
         }
     }
 
@@ -218,9 +213,6 @@ impl ListPage for ProjectsPage {
 impl Render for ProjectsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus(window, cx);
-        if self.list.menu.is_none() {
-            self.removing = None;
-        }
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
         let error = state.bootstrap_error.clone();
@@ -234,6 +226,7 @@ impl Render for ProjectsPage {
             move |_, _, cx| prompt_open_project_folder(new_state.clone(), cx),
         );
         let menu = self.render_project_menu(window, cx);
+        let threads_error = threads_error("surface-projects-threads", &self.state, palette, cx);
         page_frame("projects", "Projects", Some(new_project), palette).map(|page| {
             if let Some(error) = error {
                 let message = format!("Couldn't load your projects: {error}");
@@ -257,7 +250,8 @@ impl Render for ProjectsPage {
                     .track_focus(&self.list.focus),
                 ))
             } else {
-                page.child(div().h(px(26.0)).flex_shrink_0())
+                page.children(threads_error.map(|error| page_column(error).flex_shrink_0()))
+                    .child(div().h(px(26.0)).flex_shrink_0())
                     .child(self.render_list("surface-projects", menu, cx))
             }
         })

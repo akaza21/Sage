@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, h_flex};
 
-use super::page::{page_column, page_frame, page_note, search_field};
-use super::row_list::{ListPage, RowList, row_text};
+use super::page::{page_column, page_frame, page_note, row_text, search_field};
+use super::row_list::{ListPage, RowList};
 use crate::agent::{delete_archived_chat_confirmed, restore_archived_chat};
 use crate::shell::display_chat_title;
 use crate::state::{SettingsSection, SurfacePage, WorkbenchState};

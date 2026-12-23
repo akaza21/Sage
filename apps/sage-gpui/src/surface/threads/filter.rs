@@ -61,7 +61,7 @@ impl ThreadFilter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) enum ProjectFilter {
+pub(in crate::surface) enum ProjectFilter {
     #[default]
     All,
     Project(String),

@@ -9,6 +9,7 @@ use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
 use super::super::rail::rail_width;
 use super::ThreadsPage;
+use super::filter::ProjectFilter;
 use super::layout::Layout;
 use super::table::THREAD_ROW_PX;
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
@@ -145,7 +146,9 @@ impl ThreadsPage {
                 false,
                 palette,
                 move |_, window, cx| {
-                    let _ = page.update(cx, |page, cx| page.clear_filters(window, cx));
+                    let _ = page.update(cx, |page, cx| {
+                        page.show_all_in(ProjectFilter::All, window, cx)
+                    });
                 },
             ))
             .into_any_element()

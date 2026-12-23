@@ -50,6 +50,24 @@ impl Bench<'_> {
         self.settle();
     }
 
+    fn tab_and_press_enter(&mut self, tabs: usize) {
+        for _ in 0..tabs {
+            self.vcx.update(|w, cx| w.focus_next(cx));
+        }
+        self.press("enter");
+        let keystroke = Keystroke::parse("enter").unwrap();
+        self.vcx.simulate_event(KeyUpEvent { keystroke });
+        self.settle();
+    }
+
+    fn right_click(&mut self, selector: &'static str) {
+        let at = self.vcx.debug_bounds(selector).expect(selector).center();
+        let (button, keys) = (MouseButton::Right, Modifiers::default());
+        self.vcx.simulate_mouse_down(at, button, keys);
+        self.vcx.simulate_mouse_up(at, button, keys);
+        self.settle();
+    }
+
     fn double_click(&mut self, selector: &'static str) {
         let position = self.vcx.debug_bounds(selector).expect(selector).center();
         for click_count in [1, 2] {
@@ -513,11 +531,7 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 3);
     bench.open_threads();
     bench.press("home");
-    bench.vcx.update(|window, cx| window.focus_next(cx));
-    bench.press("enter");
-    let keystroke = Keystroke::parse("enter").unwrap();
-    bench.vcx.simulate_event(KeyUpEvent { keystroke });
-    bench.settle();
+    bench.tab_and_press_enter(1);
     assert_eq!(bench.done(), ["t-3"]);
     bench.press("down");
     bench.click("thread-done-t-1");
@@ -677,4 +691,71 @@ fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
         SurfacePage::Apps,
         "unpinning opens nothing"
     );
+}
+
+#[gpui::test]
+fn a_project_whose_threads_are_not_known_starts_no_chat(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    let rename = |bench: &Bench, from: &str, to: &str| {
+        let conn = bench.rt.database().write_connection().unwrap();
+        conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .unwrap();
+    };
+    rename(&bench, "delegated_subthreads", "unreadable");
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+    assert!(bench.shows("surface-projects-threads"));
+    bench.click(format!("surface-row-{project_id}").leak());
+    assert_eq!(
+        bench.place(),
+        (WorkbenchWindowMode::Surface, SurfacePage::Threads)
+    );
+    rename(&bench, "unreadable", "delegated_subthreads");
+    bench.press(label("cmd-[", "alt-left"));
+    bench.wait_for_refresh();
+    assert!(!bench.shows("surface-projects-threads"));
+}
+
+#[gpui::test]
+fn a_project_shows_its_threads_after_an_old_search(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.open_threads();
+    bench.press("/");
+    bench.vcx.simulate_input("t 1");
+    bench.settle();
+    assert_eq!(bench.row_top("t-2"), None);
+    bench.click("surface-rail-projects");
+    bench.click(format!("surface-row-{project_id}").leak());
+    assert!(bench.row_top("t-2").is_some());
+}
+
+#[gpui::test]
+fn a_project_can_be_removed_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let repo = bench.base.join("other");
+    std::fs::create_dir_all(&repo).unwrap();
+    let other = bench.rt.create_project(&repo).unwrap().project.unwrap().id;
+    let here = bench.project_id.clone();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+
+    bench.click(format!("surface-more-{other}").leak());
+    bench.click("pa-rm");
+    assert!(bench.shows("proj-rm-ok"));
+    bench.right_click(format!("surface-row-{here}").leak());
+    bench.right_click(format!("surface-row-{other}").leak());
+    assert!(!bench.shows("proj-rm-ok"), "the menu starts over");
+
+    bench.tab_and_press_enter(3);
+    assert!(bench.shows("proj-rm-ok"));
+    bench.tab_and_press_enter(2);
+    assert_eq!(bench.page_row_top(&other), None);
+    assert!(bench.page_row_top(&here).is_some());
 }

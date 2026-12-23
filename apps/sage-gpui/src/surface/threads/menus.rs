@@ -52,6 +52,8 @@ impl ThreadsPage {
                 self.selected = Some(thread_id.clone());
             }
             self.menu = Some(menu);
+            self.focus_list = false;
+            window.prevent_default();
             window.focus(&self.menu_focus, cx);
             cx.notify();
         } else {

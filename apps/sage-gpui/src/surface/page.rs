@@ -89,18 +89,62 @@ pub(super) fn page_note(line: impl Into<SharedString>, palette: SagePalette) -> 
         .child(line.into())
 }
 
+pub(super) fn row_text(
+    title: SharedString,
+    detail: impl IntoElement,
+    palette: &SagePalette,
+) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .truncate()
+                .text_size(px(14.0))
+                .line_height(px(21.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_primary)
+                .child(title),
+        )
+        .child(
+            h_flex()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(palette.text_muted)
+                .child(detail),
+        )
+}
+
 pub(super) fn page_error(
     id: &'static str,
     message: String,
     palette: SagePalette,
     retry: impl Fn(&mut App) + 'static,
 ) -> Div {
-    div().pt(px(26.0)).child(render_load_error_box(
-        id,
-        message,
-        palette,
-        Some(Box::new(retry)),
-    ))
+    div()
+        .debug_selector(move || id.to_owned())
+        .pt(px(26.0))
+        .child(render_load_error_box(
+            id,
+            message,
+            palette,
+            Some(Box::new(retry)),
+        ))
+}
+
+pub(super) fn threads_error(
+    id: &'static str,
+    state: &Entity<WorkbenchState>,
+    palette: SagePalette,
+    cx: &App,
+) -> Option<Div> {
+    let error = state.read(cx).thread_list().error()?;
+    let message = format!("Couldn't load your threads: {error}");
+    let state = state.clone();
+    Some(page_error(id, message, palette, move |cx| {
+        state.update(cx, |state, cx| state.ensure_thread_list(cx));
+    }))
 }
 
 pub(super) fn render_now(state: &Entity<WorkbenchState>, palette: SagePalette) -> Div {

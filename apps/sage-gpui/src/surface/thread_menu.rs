@@ -1,7 +1,6 @@
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
-    transparent_black,
 };
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ListedThread;
@@ -178,11 +177,6 @@ pub(super) fn menu_item<V: 'static>(
     cx: &Context<V>,
     run: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
-    let accent = palette.accent;
-    row.build(palette)
-        .tab_index(order as isize)
-        .border_1()
-        .border_color(transparent_black())
-        .focus_visible(move |style| style.border_color(accent))
+    row.build_focusable(order, palette)
         .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
 }

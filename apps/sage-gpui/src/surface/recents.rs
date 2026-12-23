@@ -10,8 +10,8 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
-use super::page::{page_column, page_error, page_frame, page_note};
-use super::row_list::{ListPage, RowList, row_text, selectable_row};
+use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::row_list::{ListPage, RowList, selectable_row};
 use super::thread_menu::{THREAD_MENU_SIZE, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::ThreadDetails;
@@ -31,7 +31,8 @@ const MAX_RECENT: usize = 30;
 pub(super) struct RecentsPage {
     state: Entity<WorkbenchState>,
     items: Vec<Item>,
-    opened: Vec<String>,
+    opened: Option<Vec<String>>,
+    opened_error: Option<String>,
     load_opened: Option<Task<()>>,
     details: HashMap<String, ThreadDetails>,
     drawn_from: Option<(Inputs, u64)>,
@@ -62,7 +63,8 @@ impl RecentsPage {
         let mut page = Self {
             state,
             items: Vec::new(),
-            opened: Vec::new(),
+            opened: None,
+            opened_error: None,
             load_opened: None,
             details: HashMap::new(),
             drawn_from: None,
@@ -133,11 +135,15 @@ impl RecentsPage {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.load_opened = None;
+                this.opened_error = marks.as_ref().err().map(ToString::to_string);
                 match marks {
                     Ok(marks) => {
-                        this.opened = marks.marks.into_iter().map(|mark| mark.chat_id).collect();
+                        let opened = marks.marks.into_iter().map(|mark| mark.chat_id);
+                        this.opened = Some(opened.collect());
                     }
-                    Err(error) => tracing::warn!(%error, "Couldn't read which chats were opened"),
+                    Err(_) => {
+                        this.opened.get_or_insert_default();
+                    }
                 }
                 this.rebuild(cx);
                 this.sync(cx);
@@ -148,7 +154,10 @@ impl RecentsPage {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         self.drawn_from = Some((Inputs::capture(state), state.rail_revision));
-        let rows = state.thread_list().rows();
+        let rows = match self.opened {
+            Some(_) => state.thread_list().rows(),
+            None => &[],
+        };
         let by_chat: HashMap<&str, &Arc<ThreadRow>> = rows
             .iter()
             .flat_map(|row| row.chat_ids.iter().map(move |id| (id.as_str(), row)))
@@ -157,6 +166,7 @@ impl RecentsPage {
         let recent: Vec<_> = self
             .opened
             .iter()
+            .flatten()
             .filter_map(|id| by_chat.get(id.as_str()).copied())
             .chain(rows)
             .filter(|row| !row.thread.pinned && listed.insert(&row.thread.thread_id))
@@ -334,15 +344,18 @@ impl Render for RecentsPage {
         let palette = state.palette();
         let threads = state.thread_list();
         let empty = self.items.len() <= 1;
-        let notice = if let Some(error) = threads.error() {
-            let state = self.state.clone();
-            let message = format!("Couldn't load your threads: {error}");
+        let threads_error = threads_error("surface-recents-error", &self.state, palette, cx);
+        let notice = if threads_error.is_some() {
+            threads_error
+        } else if let Some(error) = &self.opened_error {
+            let page = cx.weak_entity();
+            let message = format!("Couldn't read which threads you opened last: {error}");
             Some(page_error(
-                "surface-recents-error",
+                "surface-recents-opened",
                 message,
                 palette,
                 move |cx| {
-                    state.update(cx, |state, cx| state.ensure_thread_list(cx));
+                    let _ = page.update(cx, Self::load_opened);
                 },
             ))
         } else if empty && self.load_opened.is_none() && threads.loaded() {
@@ -361,7 +374,7 @@ impl Render for RecentsPage {
         };
         let menu = self.render_menu(
             THREAD_MENU_SIZE,
-            |id, cx| {
+            |id, _, cx| {
                 let thread = &self.thread(id)?.row.thread;
                 Some(thread_menu(
                     thread,

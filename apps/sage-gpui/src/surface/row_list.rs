@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
     ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px, size, transparent_black,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
+use gpui_component::{Icon, VirtualListScrollHandle, h_flex, v_virtual_list};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -24,7 +24,7 @@ const ROWS_PER_PAGE_KEY: usize = 8;
 
 pub(super) struct RowList {
     pub(super) focus: FocusHandle,
-    pub(super) menu: Option<(String, PopoverAnchor)>,
+    menu: Option<RowMenu>,
     menu_focus: FocusHandle,
     bounds: BoundsCell,
     scroll: VirtualListScrollHandle,
@@ -33,6 +33,12 @@ pub(super) struct RowList {
     selected: Option<String>,
     refocus: bool,
     showing: bool,
+}
+
+struct RowMenu {
+    key: String,
+    anchor: PopoverAnchor,
+    confirming: bool,
 }
 
 pub(super) trait ListPage: Render + Sized {
@@ -74,8 +80,8 @@ pub(super) trait ListPage: Render + Sized {
             let end = list.keys.len().min(old + 1);
             list.selected = list.keys[..end].iter().rev().flatten().next().cloned();
         }
-        if let Some((key, _)) = &list.menu
-            && !list.keys.iter().flatten().any(|known| known == key)
+        if let Some(menu) = &list.menu
+            && !list.keys.iter().flatten().any(|key| *key == menu.key)
         {
             self.close_menu(cx);
         }
@@ -113,10 +119,16 @@ pub(super) trait ListPage: Render + Sized {
         cx: &mut Context<Self>,
     ) {
         let list = self.list_mut();
-        let was_open = list.menu.as_ref().is_some_and(|(open, _)| open == key);
+        let was_open = list.menu.as_ref().is_some_and(|menu| menu.key == key);
         list.selected = Some(key.to_owned());
         if PopoverDismissRegistry::should_open_on_toggle(&menu_id(key), was_open, window, cx) {
-            list.menu = Some((key.to_owned(), anchor));
+            list.menu = Some(RowMenu {
+                key: key.to_owned(),
+                anchor,
+                confirming: false,
+            });
+            list.refocus = false;
+            window.prevent_default();
             window.focus(&list.menu_focus, cx);
         } else {
             self.close_menu(cx);
@@ -124,13 +136,22 @@ pub(super) trait ListPage: Render + Sized {
         cx.notify();
     }
 
+    fn confirm_in_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.list_mut();
+        if let Some(menu) = &mut list.menu {
+            menu.confirming = true;
+            window.focus(&list.menu_focus, cx);
+            cx.notify();
+        }
+    }
+
     fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let list = self.list_mut();
-        let Some((key, _)) = list.menu.take() else {
+        let Some(menu) = list.menu.take() else {
             return false;
         };
         list.refocus = true;
-        PopoverDismissRegistry::unregister(&menu_id(&key), cx);
+        PopoverDismissRegistry::unregister(&menu_id(&menu.key), cx);
         cx.notify();
         true
     }
@@ -138,16 +159,16 @@ pub(super) trait ListPage: Render + Sized {
     fn render_menu(
         &self,
         (width, height): (f32, f32),
-        content: impl FnOnce(&str, &mut Context<Self>) -> Option<Div>,
+        content: impl FnOnce(&str, bool, &mut Context<Self>) -> Option<Div>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let list = self.list();
-        let (key, anchor) = list.menu.as_ref()?;
-        let content = content(key, cx)?;
+        let menu = list.menu.as_ref()?;
+        let content = content(&menu.key, menu.confirming, cx)?;
         PageMenu {
-            id: menu_id(key),
-            anchor: *anchor,
+            id: menu_id(&menu.key),
+            anchor: menu.anchor,
             width,
             height,
             page: &list.bounds,
@@ -335,33 +356,6 @@ impl RowList {
         }
         true
     }
-}
-
-pub(super) fn row_text(
-    title: SharedString,
-    detail: impl IntoElement,
-    palette: &SagePalette,
-) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .truncate()
-                .text_size(px(14.0))
-                .line_height(px(21.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(title),
-        )
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(palette.text_muted)
-                .child(detail),
-        )
 }
 
 pub(super) fn selectable_row(
