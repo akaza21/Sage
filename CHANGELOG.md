@@ -65,6 +65,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
+- Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 
 ## [0.1.0] - Initial Architecture Milestone
 

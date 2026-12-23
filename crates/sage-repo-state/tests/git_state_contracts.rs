@@ -6,6 +6,8 @@
 //! 3. A branch diff runs the same Git commands for one file and for fifty.
 //! 4. Branch hints read `HEAD` without Git for normal, detached and linked
 //!    worktree checkouts, and give none for a folder nested in a repository.
+//! 5. A ref moved by an outside Git refreshes a watched checkout and a watched
+//!    linked worktree, whose refs live outside its own folder.
 
 use std::{
     collections::HashMap,
@@ -205,6 +207,28 @@ fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
         e,
         RepoStateEvent::GitChanged { .. }
     )));
+}
+
+#[test]
+fn refs_moved_outside_reach_a_checkout_and_its_linked_worktree() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let main = repo("repo-state-watch");
+    let linked = main.with_extension("wt");
+    let linked_path = linked.to_str().unwrap();
+    git(&main, &["worktree", "add", "-q", "-b", "wt", linked_path]);
+    for (index, root) in [&main, &linked].into_iter().enumerate() {
+        let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+        runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
+        let before = service.snapshot("p").unwrap().generation;
+        service.watch_project(Some("p"));
+        let noticed = (0..20).any(|attempt| {
+            git(&main, &["branch", &format!("made/{index}/{attempt}")]);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            service.snapshot("p").unwrap().generation > before
+        });
+        assert!(noticed, "a new branch never reached {}", root.display());
+        service.watch_project(None);
+    }
 }
 
 #[test]

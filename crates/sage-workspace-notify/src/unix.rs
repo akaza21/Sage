@@ -7,28 +7,24 @@ use std::{
 };
 
 use super::{
-    WorkspaceNotifyError, apply_unwatch_if_generation, batch::NoticeSink, reject, unix_events,
-    watch::root_delivery,
+    WorkspaceNotifyError, reject,
+    unix_events::{self, SkipFolder},
+    watch::WatchedFolder,
 };
 
-pub(super) fn spawn_workspace_root_watch(
-    sink: Arc<NoticeSink>,
-    project_id: String,
-    generation: u32,
-    root_id: String,
+pub(super) fn spawn_folder_watch(
+    folder: WatchedFolder,
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
+    mut deliver: impl FnMut(String, u32) + Send + 'static,
+    failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
-    let (directories, truncated) = unix_events::bounded_watch_directories(&path)?;
-    let prepared = prepare_watch(&directories).map_err(|_| reject("notify-substituted"))?;
-    let mut deliver = root_delivery(
-        project_id.clone(),
-        generation,
-        root_id,
-        &path,
-        Arc::clone(&cancelled),
-        sink,
-    );
+    let skip = match folder {
+        WatchedFolder::Checkout => unix_events::skip_checkout_folder,
+        WatchedFolder::Git => unix_events::skip_git_folder,
+    };
+    let (directories, truncated) = unix_events::bounded_watch_directories(&path, skip)?;
+    let prepared = prepare_watch(&directories, skip).map_err(|_| reject("notify-substituted"))?;
     std::thread::Builder::new()
         .name("sage-workspace-notify".into())
         .spawn(move || {
@@ -40,7 +36,7 @@ pub(super) fn spawn_workspace_root_watch(
             }
             let result = run_prepared(prepared, &cancelled, &mut deliver);
             if result.is_err() && !cancelled.load(Ordering::Acquire) {
-                let _ = apply_unwatch_if_generation(&project_id, generation);
+                failed();
             }
         })
         .map(|_| ())
@@ -48,13 +44,19 @@ pub(super) fn spawn_workspace_root_watch(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn prepare_watch(directories: &[PathBuf]) -> std::io::Result<macos::Prepared> {
+pub(crate) fn prepare_watch(
+    directories: &[PathBuf],
+    _skip: SkipFolder,
+) -> std::io::Result<macos::Prepared> {
     macos::prepare(directories)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn prepare_watch(directories: &[PathBuf]) -> std::io::Result<linux::Prepared> {
-    linux::prepare(directories, true)
+pub(crate) fn prepare_watch(
+    directories: &[PathBuf],
+    skip: SkipFolder,
+) -> std::io::Result<linux::Prepared> {
+    linux::prepare(directories, Some(skip))
 }
 
 #[cfg(target_os = "macos")]
@@ -88,12 +90,12 @@ pub fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<linux::Pr
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "editor watch parent")
     })?;
-    linux::prepare(&[parent.to_path_buf()], false)
+    linux::prepare(&[parent.to_path_buf()], None)
 }
 
 #[cfg(target_os = "linux")]
 pub mod linux {
-    use super::{AtomicBool, Ordering, unix_events};
+    use super::{AtomicBool, Ordering, SkipFolder, unix_events};
     use sage_workspace::file_walk::walk_over_cap;
     use std::{
         collections::VecDeque,
@@ -148,7 +150,7 @@ pub mod linux {
         /// A rewatch that finds anything else at the root's path stops the watch.
         root_id: Option<FolderId>,
         folders: unix_events::InotifyFolders,
-        max_entries: u64,
+        subfolders: Option<SkipFolder>,
     }
 
     impl Drop for Prepared {
@@ -158,14 +160,9 @@ pub mod linux {
         }
     }
 
-    pub(super) fn prepare(directories: &[PathBuf], subfolders: bool) -> std::io::Result<Prepared> {
-        prepare_within(directories, subfolders, unix_events::MAX_UNIX_WATCH_ENTRIES)
-    }
-
-    pub(super) fn prepare_within(
+    pub(super) fn prepare(
         directories: &[PathBuf],
-        subfolders: bool,
-        max_entries: u64,
+        subfolders: Option<SkipFolder>,
     ) -> std::io::Result<Prepared> {
         // SAFETY: inotify_init1 takes only flags and returns a new descriptor or -1.
         let fd = unsafe { inotify_init1(IN_CLOEXEC | IN_NONBLOCK) };
@@ -176,11 +173,11 @@ pub mod linux {
             fd,
             root: directories.first().cloned().unwrap_or_default(),
             root_id: None,
-            folders: unix_events::InotifyFolders::new(subfolders),
-            max_entries,
+            folders: unix_events::InotifyFolders::new(subfolders.is_some()),
+            subfolders,
         };
-        if subfolders {
-            let (folders, root_id) = watch_tree(&prepared, true)?;
+        if let Some(skip) = subfolders {
+            let (folders, root_id) = watch_tree(&prepared, skip, true)?;
             prepared.folders = folders;
             prepared.root_id = Some(root_id);
             return Ok(prepared);
@@ -203,6 +200,7 @@ pub mod linux {
     /// Initial setup fails on descendant-watch errors; rewatch tolerates them.
     fn watch_tree(
         prepared: &Prepared,
+        skip: SkipFolder,
         strict: bool,
     ) -> std::io::Result<(unix_events::InotifyFolders, FolderId)> {
         let root = OpenOptions::new()
@@ -225,13 +223,14 @@ pub mod linux {
             };
             while let Some((name, kind)) = listing.next_entry() {
                 examined += 1;
-                if walk_over_cap(examined, prepared.max_entries) {
+                if walk_over_cap(examined, unix_events::MAX_UNIX_WATCH_ENTRIES) {
                     return Ok((folders, root_id));
                 }
                 if !matches!(kind, libc::DT_DIR | libc::DT_UNKNOWN)
-                    || unix_events::skip_unix_watch_directory_name(OsStr::from_bytes(
-                        name.to_bytes(),
-                    ))
+                    || skip(
+                        relative.as_deref() == Some(""),
+                        OsStr::from_bytes(name.to_bytes()),
+                    )
                 {
                     continue;
                 }
@@ -319,8 +318,8 @@ pub mod linux {
         }
     }
 
-    fn rewatch(prepared: &mut Prepared) -> std::io::Result<()> {
-        let (next, _) = watch_tree(prepared, false)?;
+    fn rewatch(prepared: &mut Prepared, skip: SkipFolder) -> std::io::Result<()> {
+        let (next, _) = watch_tree(prepared, skip, false)?;
         for watch in prepared.folders.dropped_from(&next) {
             // SAFETY: `prepared.fd` is a live inotify descriptor and `watch` came from it.
             unsafe { inotify_rm_watch(prepared.fd, watch) };
@@ -367,8 +366,10 @@ pub mod linux {
             );
             // Watch the new tree before the resync goes out, so a rescan
             // that follows it cannot miss a change in a new folder.
-            if batch.rewatch && prepared.folders.subfolders() {
-                rewatch(&mut prepared)?;
+            if batch.rewatch
+                && let Some(skip) = prepared.subfolders
+            {
+                rewatch(&mut prepared, skip)?;
             }
             for (relative, action) in batch.deliveries {
                 deliver(relative, action);
@@ -405,10 +406,12 @@ mod tests {
         let (completed, receive_completion) = mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
             let result = (|| {
-                let (directories, _truncated) =
-                    unix_events::bounded_watch_directories(&worker_directory)
-                        .map_err(|error| std::io::Error::other(error.code()))?;
-                let prepared = prepare_watch(&directories)?;
+                let (directories, _truncated) = unix_events::bounded_watch_directories(
+                    &worker_directory,
+                    unix_events::skip_checkout_folder,
+                )
+                .map_err(|error| std::io::Error::other(error.code()))?;
+                let prepared = prepare_watch(&directories, unix_events::skip_checkout_folder)?;
                 run_prepared(prepared, &worker_cancelled, &mut |relative, action| {
                     notices
                         .send((relative, action))
