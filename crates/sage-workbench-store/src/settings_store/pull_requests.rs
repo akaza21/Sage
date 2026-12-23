@@ -61,6 +61,22 @@ impl PullRequestState {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestChecks {
+    pub passed: u32,
+    pub failed: u32,
+    pub running: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestReview {
+    Approved,
+    ChangesRequested,
+    Required,
+}
+
 /// One pull request as the forge last reported it. `repo` is `owner/name`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -91,6 +107,10 @@ pub struct PullRequestRecord {
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<PullRequestChecks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<PullRequestReview>,
 }
 
 fn validate_chat_id(chat_id: &str) -> AppResult<&str> {
@@ -151,6 +171,7 @@ fn record_from_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<P
         updated_at_ms: row.get(offset + 12)?,
         last_error: row.get(offset + 13)?,
         fetched_at_ms: row.get(offset + 14)?,
+        ..PullRequestRecord::default()
     })
 }
 
