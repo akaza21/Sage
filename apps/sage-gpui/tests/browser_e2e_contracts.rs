@@ -755,7 +755,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                         ("", "exfil".to_owned())
                     } else if path.starts_with("/login") {
                         (
-                            "Set-Cookie: sid=bp7ok; Path=/; Max-Age=3600; HttpOnly\r\n",
+                            "Set-Cookie: sid=bp7ok; Path=/; Max-Age=3600; HttpOnly\r\nSet-Cookie: team=bp7ok; Domain=sage.localhost; Path=/whoami\r\n",
                             "<!doctype html><title>LoggedIn</title><script>localStorage.draft='1'</script>ok".to_owned(),
                         )
                     } else if path.starts_with("/draft") {
@@ -765,7 +765,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                         )
                     } else if path.starts_with("/whoami") {
                         let signed_in = req.lines().any(|l| {
-                            l.to_ascii_lowercase().starts_with("cookie:") && l.contains("sid=bp7ok")
+                            l.to_ascii_lowercase().starts_with("cookie:") && l.contains("=bp7ok")
                         });
                         let title = if signed_in { "signed-in" } else { "signed-out" };
                         ("", format!("<!doctype html><title>{title}</title>{title}"))
@@ -900,7 +900,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    let origin = format!("http://127.0.0.1:{port}");
+    let origin = format!("http://app.sage.localhost:{port}");
     pane_ent.update_in(&mut vcx, |bp, w, cx| {
         bp.load_url(format!("{origin}/login"), w, cx)
     });
@@ -924,7 +924,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     assert_eq!(
         pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
         Some("signed-out".to_owned()),
-        "BP-7: clear_site_data_for_origin must clear HttpOnly cookies in real Chromium"
+        "BP-7: clearing a site must clear its HttpOnly and parent domain cookies in real Chromium"
     );
 
     for (path, title) in [("login", "LoggedIn"), ("draft", "draft-kept")] {
@@ -941,17 +941,21 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     for n in 0..120 {
         hist.record_visit("browser-9", &format!("https://later.example/{n}"), None);
     }
-    let cleared = sage_gpui::browser::clear_browsing_data(
-        &sage_gpui::browser::ClearBrowsingDataRequest {
-            range: sage_gpui::browser::ClearTimeRange::AllTime,
-            clear_history: false,
-            clear_cookies: true,
-            clear_cache: true,
-        },
-        &hist,
-        &bprof,
-    )
-    .unwrap();
+    let everything = sage_gpui::browser::ClearBrowsingDataRequest {
+        range: sage_gpui::browser::ClearTimeRange::AllTime,
+        clear_history: false,
+        clear_cookies: true,
+        clear_cache: true,
+    };
+    let held_profile = bprof.with_file_name("held-by-another-window");
+    std::fs::create_dir_all(&held_profile).unwrap();
+    let held = std::fs::File::create(held_profile.join(".sage-browser-profile.lock")).unwrap();
+    held.lock().unwrap();
+    assert!(
+        sage_gpui::browser::clear_browsing_data(&everything, &hist, &held_profile).is_err(),
+        "a browser on a temporary profile must not stand in for the profile another window holds"
+    );
+    let cleared = sage_gpui::browser::clear_browsing_data(&everything, &hist, &bprof).unwrap();
     assert!(cleared.cookies_cleared && cleared.cache_cleared);
     pane_ent.update_in(&mut vcx, |bp, w, cx| {
         bp.load_url(format!("{origin}/draft"), w, cx)
@@ -1188,6 +1192,7 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     let bprof = rt.browser_profile_dir();
     let default_dir = bprof.join("Default");
     std::fs::create_dir_all(default_dir.join("Cache")).unwrap();
+    std::fs::create_dir_all(default_dir.join("File System")).unwrap();
     std::fs::write(default_dir.join("Cookies"), b"cookie-bytes").unwrap();
     std::fs::write(default_dir.join("Cache").join("entry"), b"cache").unwrap();
 
@@ -1233,6 +1238,7 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     assert_eq!(all.history_removed, 1);
     assert!(all.cookies_cleared && all.cache_cleared);
     assert!(!default_dir.join("Cookies").exists());
+    assert!(!default_dir.join("File System").exists());
     assert!(!default_dir.join("Cache").exists());
 
     hist.record_visit("browser-1", "https://delta.example/", Some("Delta"));

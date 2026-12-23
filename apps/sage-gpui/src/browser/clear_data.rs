@@ -10,10 +10,11 @@ use std::fs::OpenOptions;
 use std::path::Path;
 
 use sage_browser::BrowsingHistory;
-use serde_json::json;
+use serde_json::{Value, json};
+use url::Url;
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::shared_host::run_on_live_shared_host;
+use super::shared_host::{live_shared_host_profile_dir, run_on_live_shared_host};
 
 const HISTORY_PAGE: u32 = 100;
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -115,11 +116,34 @@ fn clear_origin_storage(bus: &CdpPipeBus, sid: &str, origin: &str) -> Result<(),
     .map(drop)
 }
 
+fn clear_parent_domain_cookies(bus: &CdpPipeBus, sid: &str, origin: &str) -> Result<(), CdpError> {
+    let Some(host) = Url::parse(origin)
+        .ok()
+        .and_then(|url| url.host_str().map(|host| format!(".{host}")))
+    else {
+        return Ok(());
+    };
+    let reply = bus.send_command(Some(sid), "Network.getAllCookies", json!({}))?;
+    for cookie in reply["cookies"].as_array().into_iter().flatten() {
+        let reaches_host = cookie["domain"]
+            .as_str()
+            .is_some_and(|domain| domain.starts_with('.') && host.ends_with(domain));
+        if reaches_host {
+            let target: serde_json::Map<String, Value> = ["name", "domain", "path", "partitionKey"]
+                .into_iter()
+                .filter_map(|key| Some((key.to_owned(), cookie.get(key)?.clone())))
+                .collect();
+            bus.send_command(Some(sid), "Network.deleteCookies", Value::Object(target))?;
+        }
+    }
+    Ok(())
+}
+
 /// Clears browsing history (by time range) and all-time cookies/site data/cache (`BP-7`).
 ///
 /// Uses live CDP (`Storage.clearDataForOrigin`, `Network.clearBrowserCookies`,
 /// `Network.clearBrowserCache`) when the shared Chromium host is running, and removes
-/// offline profile storage directories under the profile lock when all tabs are unloaded.
+/// offline profile storage directories under the profile lock when no running browser uses them.
 pub fn clear_browsing_data(
     req: &ClearBrowsingDataRequest,
     history: &BrowsingHistory,
@@ -134,6 +158,11 @@ pub fn clear_browsing_data(
     };
     let mut report = ClearBrowsingDataReport::default();
     if want_cookies || want_cache {
+        let live_on_profile =
+            live_shared_host_profile_dir().as_deref() == Some(browser_profile_dir);
+        if !live_on_profile {
+            clear_offline_profile_storage(browser_profile_dir, want_cookies, want_cache)?;
+        }
         let cleared_live = run_on_live_shared_host(|bus, sid| {
             if want_cookies {
                 bus.send_command(Some(sid), "Network.clearBrowserCookies", json!({}))?;
@@ -146,7 +175,7 @@ pub fn clear_browsing_data(
             }
             Ok(())
         })?;
-        if !cleared_live {
+        if live_on_profile && !cleared_live {
             clear_offline_profile_storage(browser_profile_dir, want_cookies, want_cache)?;
         }
         super::snapshot_cache::scrub_profile_snapshots(browser_profile_dir);
@@ -157,8 +186,9 @@ pub fn clear_browsing_data(
         let now_ms = sage_core::time::now_millis();
         report.history_removed = match req.range.cutoff_ms(now_ms) {
             None => {
+                let removed = history.clear().map_err(|e| e.to_string())?;
                 super::favicons::clear_cached_favicons();
-                history.clear().map_err(|e| e.to_string())?
+                removed
             }
             Some(from_ms) => history
                 .remove_range(from_ms, i64::MAX)
@@ -173,8 +203,11 @@ pub fn clear_browsing_data(
 pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<(), String> {
     let origin = origin_of_url(raw_url_or_origin)
         .ok_or_else(|| "Only http:// and https:// sites have clearable site data.".to_owned())?;
-    let profile_dir = super::shared_host::live_shared_host_profile_dir();
-    let ran = run_on_live_shared_host(|bus, sid| clear_origin_storage(bus, sid, &origin))?;
+    let profile_dir = live_shared_host_profile_dir();
+    let ran = run_on_live_shared_host(|bus, sid| {
+        clear_origin_storage(bus, sid, &origin)?;
+        clear_parent_domain_cookies(bus, sid, &origin)
+    })?;
     if !ran {
         return Err(
             "No live browser session is running; use Settings -> Browser -> Clear browsing data."
@@ -202,8 +235,7 @@ fn clear_offline_profile_storage(
             .open(&lock_path)
             .map_err(|e| format!("Failed to open browser profile lock: {e}"))?;
         file.try_lock().map_err(|_| {
-            "Another Sage window is using the browser profile; close it to clear offline cookies."
-                .to_owned()
+            "Another Sage window is using the browser profile. Close it and try again.".to_owned()
         })?;
         Some(file)
     } else {
@@ -223,6 +255,7 @@ fn clear_offline_profile_storage(
         "IndexedDB",
         "Service Worker",
         "WebStorage",
+        "File System",
     ];
     let cache_targets: &[&str] = &["Cache", "Code Cache", "GPUCache"];
     let targets = clear_cookies
