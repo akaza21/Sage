@@ -7,6 +7,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::EditorValue;
 
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::theme::SagePalette;
@@ -58,7 +59,15 @@ pub(super) fn render_git_rail(
     let multi_root = roots.len() > 1;
     let all_changes: Vec<&sage_domain::repository::FileChange> =
         roots.iter().flat_map(|r| r.changes.iter()).collect();
-    let view_mode = resolve_scm_view_mode(git.view_mode_override, &all_changes);
+    let view_mode = resolve_scm_view_mode(
+        git.view_mode_override
+            .or(match st.editor_settings.get("scm.defaultViewMode") {
+                Some(EditorValue::Text("tree")) => Some(ScmViewMode::Tree),
+                Some(EditorValue::Text("list")) => Some(ScmViewMode::Flat),
+                _ => None,
+            }),
+        &all_changes,
+    );
     let filter_query = git.filter_input.read(cx).value().trim().to_owned();
     let header_title = format_scm_header_title(&roots, project_truncated, MAX_GIT_CHANGES);
     let header = render_scm_header(header_title, view_mode, palette, cx);

@@ -58,6 +58,7 @@ gpui_kit_assets::icon_assets!(
         Hand,
         House,
         Images,
+        ListFilter,
         Laptop,
         Layers,
         LayoutGrid,

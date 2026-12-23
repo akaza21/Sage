@@ -88,7 +88,7 @@ fn spec(key: &str) -> Option<&'static SettingSpec> {
     EDITOR_SETTINGS.iter().find(|spec| spec.key == key)
 }
 
-fn defaults() -> EditorSettings {
+pub fn default_editor_settings() -> EditorSettings {
     EDITOR_SETTINGS
         .iter()
         .map(|spec| (spec.key, spec.default.into()))
@@ -218,7 +218,7 @@ fn upsert(connection: &Connection, key: &str, value: &Value) -> AppResult<()> {
 }
 
 fn read(connection: &Connection) -> AppResult<EditorSettings> {
-    let mut settings = defaults();
+    let mut settings = default_editor_settings();
     let mut statement = connection
         .prepare("SELECT key, value FROM editor_settings")
         .db()?;

@@ -1,96 +1,240 @@
-pub(super) const FONT_SIZES: &[i64] = &[12, 13, 14, 16];
-pub(super) const TERMINAL_FONT_SIZES: &[i64] = &[11, 12, 13, 14, 16];
-pub(super) const TAB_SIZES: &[i64] = &[2, 4, 8];
-pub(super) const LINE_HEIGHTS: &[(&str, &str)] = &[
-    ("1.35", "1.35"),
-    ("1.5", "1.5"),
-    ("1.65", "1.65"),
-    ("1.8", "1.8"),
-];
-pub(super) const FONT_FAMILIES: &[(&str, &str)] = &[
-    ("system", "System"),
-    ("cascadiaCode", "Cascadia"),
-    ("consolas", "Consolas"),
-    ("jetbrainsMono", "JetBrains"),
-    ("firaCode", "Fira Code"),
-];
-pub(super) const AUTO_SAVE_MODES: &[(&str, &str)] =
-    &[("off", "Off"), ("afterDelay", "After Delay")];
+//! Every code-editing option, in the order the settings screen shows them.
 
-pub(super) const DISPLAY_BOOLS: &[(&str, &str, &str, bool)] = &[
-    (
-        "Word Wrap",
-        "Wrap long lines to fit the editor viewport.",
+use super::editor_option_row::{EditorOption, OptionControl};
+
+pub(super) const GROUPS: [&str; 5] = [
+    "Text Editor",
+    "Workbench",
+    "Files",
+    "Source Control",
+    "Terminal",
+];
+
+const fn option(
+    key: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    control: OptionControl,
+) -> EditorOption {
+    EditorOption {
+        key,
+        title,
+        detail,
+        control,
+    }
+}
+
+const TOGGLE: OptionControl = OptionControl::Toggle;
+
+const TEXT_EDITOR: &[EditorOption] = &[
+    option(
+        "editor.fontSize",
+        "Font Size",
+        "The size of code in pixels, in files and diffs.",
+        OptionControl::Number(&[(12, "12"), (13, "13"), (14, "14"), (16, "16")]),
+    ),
+    option(
+        "editor.fontFamily",
+        "Font Family",
+        "The font of code. System is used when the font is not installed.",
+        OptionControl::Choice(&[
+            ("system", "System"),
+            ("cascadiaCode", "Cascadia Code"),
+            ("consolas", "Consolas"),
+            ("jetbrainsMono", "JetBrains Mono"),
+            ("firaCode", "Fira Code"),
+        ]),
+    ),
+    option(
+        "editor.lineHeight",
+        "Line Height",
+        "The height of a line, as a multiple of the font size.",
+        OptionControl::Choice(&[
+            ("1.35", "1.35"),
+            ("1.5", "1.5"),
+            ("1.65", "1.65"),
+            ("1.8", "1.8"),
+        ]),
+    ),
+    option(
         "editor.wordWrap",
-        false,
+        "Word Wrap",
+        "Wrap long lines to the width of the editor.",
+        TOGGLE,
     ),
-    (
-        "Line Numbers",
-        "Display line numbers in the editor gutter.",
+    option(
         "editor.lineNumbers",
-        true,
+        "Line Numbers",
+        "Show line numbers.",
+        TOGGLE,
     ),
-    (
-        "Highlight Active Line",
-        "Highlight the current cursor line across the buffer.",
+    option(
         "editor.highlightActiveLine",
-        true,
+        "Highlight Active Line",
+        "Highlight the line of the cursor.",
+        TOGGLE,
     ),
-    (
-        "Render Whitespace",
-        "Show subtle dots and arrows for spaces and tabs.",
+    option(
         "editor.renderWhitespace",
-        false,
+        "Render Whitespace",
+        "Show spaces as dots and tabs as arrows.",
+        TOGGLE,
     ),
-];
-
-pub(super) const EDITING_BOOLS: &[(&str, &str, &str, bool)] = &[
-    (
-        "Insert Spaces",
-        "Insert spaces instead of tab characters on Tab.",
-        "editor.insertSpaces",
-        true,
-    ),
-    (
-        "Indent Guides",
-        "Display subtle vertical guides for indentation levels.",
+    option(
         "editor.indentGuides",
-        true,
+        "Indent Guides",
+        "Show a vertical line for each indentation level.",
+        TOGGLE,
     ),
-    (
-        "Match & Auto-Close Brackets",
-        "Highlight matching brackets and auto-close pairs while typing.",
+    option(
+        "editor.tabSize",
+        "Tab Size",
+        "The number of spaces in one indentation level.",
+        OptionControl::Number(&[(2, "2"), (4, "4"), (8, "8")]),
+    ),
+    option(
+        "editor.insertSpaces",
+        "Insert Spaces",
+        "Insert spaces when you press Tab.",
+        TOGGLE,
+    ),
+    option(
         "editor.autoClosingBrackets",
-        true,
+        "Auto Closing Brackets",
+        "Add the closing bracket or quote when you type the opening one.",
+        TOGGLE,
     ),
-    (
-        "Code Folding",
-        "Enable collapsible fold regions in the gutter.",
+    option(
+        "editor.matchBrackets",
+        "Match Brackets",
+        "Frame the bracket at the cursor and its partner.",
+        TOGGLE,
+    ),
+    option(
+        "editor.occurrencesHighlight",
+        "Occurrences Highlight",
+        "Mark every use of the word at the cursor.",
+        TOGGLE,
+    ),
+    option(
         "editor.folding",
-        true,
+        "Folding",
+        "Fold code from the arrows beside the line numbers.",
+        TOGGLE,
     ),
-    (
-        "Git Gutter",
-        "Show added, modified, and deleted line markers in the gutter.",
-        "editor.gitGutter",
-        true,
+    option(
+        "diffEditor.renderSideBySide",
+        "Diff: Render Side By Side",
+        "Show the old and the new text side by side instead of inline.",
+        TOGGLE,
     ),
 ];
 
-pub(super) const FILE_BOOLS: &[(&str, &str, &str, bool)] = &[
-    (
-        "Trim Trailing Whitespace",
-        "Cut trailing spaces when you save a file. Auto Save leaves them alone.",
-        "files.trimTrailingWhitespace",
-        false,
+const WORKBENCH: &[EditorOption] = &[
+    option(
+        "breadcrumbs.enabled",
+        "Breadcrumbs: Enabled",
+        "Show the path of the open file above it.",
+        TOGGLE,
     ),
-    (
+    option(
+        "editor.statusBar",
+        "Status Bar: Visible",
+        "Show the branch, the cursor position and the encoding below the editor.",
+        TOGGLE,
+    ),
+    option(
+        "explorer.showIgnored",
+        "Explorer: Ignored Files",
+        "How the Explorer shows files that Git ignores.",
+        OptionControl::Choice(&[("dimmed", "Dimmed"), ("hidden", "Hidden")]),
+    ),
+];
+
+const FILES: &[EditorOption] = &[
+    option(
+        "files.autoSave",
+        "Auto Save",
+        "Save a changed file one second after you stop typing. A file that also changed on disk is never overwritten without asking.",
+        OptionControl::Choice(&[("off", "Off"), ("afterDelay", "After Delay")]),
+    ),
+    option(
+        "files.trimTrailingWhitespace",
+        "Trim Trailing Whitespace",
+        "Cut spaces at the end of lines when you save a file. Auto Save leaves them alone.",
+        TOGGLE,
+    ),
+    option(
+        "files.insertFinalNewline",
         "Insert Final Newline",
         "End a file with a new line when you save it. Auto Save leaves it alone.",
-        "files.insertFinalNewline",
-        false,
+        TOGGLE,
+    ),
+    option(
+        "files.exclude",
+        "Exclude",
+        "Files and folders to leave out of the Explorer and search, separated by commas. Press Enter to apply.",
+        OptionControl::Patterns,
+    ),
+    option(
+        "search.useIgnoreFiles",
+        "Search: Use Ignore Files",
+        "Leave out what .gitignore and .ignore files list when you search.",
+        TOGGLE,
     ),
 ];
+
+const SOURCE_CONTROL: &[EditorOption] = &[
+    option(
+        "scm.defaultViewMode",
+        "Default View Mode",
+        "How changed files are listed. Auto picks a tree when there are many.",
+        OptionControl::Choice(&[("auto", "Auto"), ("list", "List"), ("tree", "Tree")]),
+    ),
+    option(
+        "editor.gitGutter",
+        "Change Bars",
+        "Mark added, changed and removed lines beside the line numbers.",
+        TOGGLE,
+    ),
+    option(
+        "git.decorations",
+        "Decorations",
+        "Show the color and letter of a change in the Explorer.",
+        TOGGLE,
+    ),
+    option(
+        "git.autoRefresh",
+        "Auto Refresh",
+        "Follow changes that other programs make to the repository.",
+        TOGGLE,
+    ),
+];
+
+const TERMINAL: &[EditorOption] = &[
+    option(
+        "terminal.fontSize",
+        "Font Size",
+        "The size of terminal text in pixels.",
+        OptionControl::Number(&[
+            (11, "11"),
+            (12, "12"),
+            (13, "13"),
+            (14, "14"),
+            (16, "16"),
+            (18, "18"),
+        ]),
+    ),
+    option(
+        "terminal.shell",
+        "Shell",
+        "The shell of new terminals.",
+        OptionControl::Choice(TERMINAL_SHELLS),
+    ),
+];
+
+pub(super) const OPTIONS: [&[EditorOption]; 5] =
+    [TEXT_EDITOR, WORKBENCH, FILES, SOURCE_CONTROL, TERMINAL];
 
 pub(crate) const TERMINAL_SHELLS: &[(&str, &str)] = &[
     ("auto", "Auto"),

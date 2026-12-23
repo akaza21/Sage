@@ -209,6 +209,9 @@ impl EditorRail {
         if repo_changed || settings_changed {
             self.explorer.read_changes(self.state.read(cx));
         }
+        if settings_changed {
+            self.git.view_mode_override = None;
+        }
         let reveal = in_editor && active.is_some() && active != self.revealed_resource;
         if in_editor {
             self.revealed_resource = active;

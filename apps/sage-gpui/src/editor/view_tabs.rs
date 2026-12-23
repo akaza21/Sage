@@ -2,12 +2,13 @@ use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*
 
 use sage_domain::resource::ResourceRef;
 
-use crate::settings::EditorSettingsTab;
+use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
 
 use super::EditorView;
 use super::code_document::CodeDocument;
+use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path};
@@ -154,7 +155,8 @@ impl EditorView {
         window: &Window,
         cx: &App,
     ) -> bool {
-        let mut split_mode = false;
+        let settings = &self.state.read(cx).editor_settings;
+        let mut split_mode = shows_side_by_side(settings);
         if let Some(view) = self.diff_tabs.get(key).cloned() {
             let left = view.read(cx);
             split_mode = left.split_mode;
@@ -290,7 +292,7 @@ impl EditorView {
             EditorTabKind::Settings => {
                 let view = self
                     .settings_tab
-                    .get_or_insert_with(|| cx.new(|cx| EditorSettingsTab::new(state, cx)));
+                    .get_or_insert_with(|| cx.new(|cx| EditorOptions::in_tab(state, window, cx)));
                 (view.clone().into_any_element(), ActiveTabMeta::default())
             }
         }
