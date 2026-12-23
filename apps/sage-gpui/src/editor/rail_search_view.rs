@@ -12,10 +12,20 @@ use super::rail_search::SearchState;
 use super::rail_search_filters::status_label;
 use super::rail_search_results::ResultScope;
 
+const WIDTH_WITHOUT_TEXT_BEFORE_MATCH: f32 = 150.0;
+const CHAR_WIDTH: f32 = 6.0;
+
 type Cx<'a> = Context<'a, EditorRail>;
 
 impl SearchState {
-    pub(super) fn render(&self, palette: SagePalette, window: &Window, cx: &mut Cx) -> AnyElement {
+    pub(super) fn render(
+        &self,
+        width: f32,
+        palette: SagePalette,
+        window: &Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let before_match = ((width - WIDTH_WITHOUT_TEXT_BEFORE_MATCH) / CHAR_WIDTH) as usize;
         let details_open = self.filters.details_open;
         let count = self.results.count(&ResultScope::All);
         let status = status_label(
@@ -62,7 +72,9 @@ impl SearchState {
                                 let search = &rail.search;
                                 range
                                     .filter_map(|index| search.results.rows.get(index).copied())
-                                    .filter_map(|row| search.render_row(row, palette, cx))
+                                    .filter_map(|row| {
+                                        search.render_row(row, before_match, palette, cx)
+                                    })
                                     .map(|row| div().w_full().px(px(6.0)).child(row))
                                     .collect::<Vec<_>>()
                             }),
