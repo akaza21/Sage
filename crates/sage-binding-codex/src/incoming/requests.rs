@@ -49,12 +49,12 @@ pub(super) fn server_request(
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
     }
     adapter.expect_turn(turn).map_err(identity)?;
-    let offered = offered_approval_kinds(method, params);
+    let always = super::super::state::always::choices(method, params);
+    let offered = offered_approval_kinds(params, !always.is_empty());
     let requested_permissions = (method == "item/permissions/requestApproval")
         .then(|| params.get("permissions").cloned())
         .flatten();
     let operation = approval_text::summary(adapter, method, params, workspace_roots);
-    let always = offered.contains(&sage_acp_protocol::intent::PermissionOptionKind::AllowAlways);
     let payload = NormalizedPayload::PermissionRequest {
         category,
         summary: operation,
@@ -62,7 +62,7 @@ pub(super) fn server_request(
             sage_acp_protocol::contract::BoundedVec::new("permissionOptionKinds", offered)
                 .expect("fixed permission choices"),
         ),
-        always_allow_scopes: super::super::state::always::scopes(method, always),
+        always_allow_scopes: super::super::state::always::scopes(method, &always),
         accepts_deny_reason: false,
         reason: approval_text::reason(params),
         user_input: None,
@@ -87,7 +87,7 @@ pub(super) fn server_request(
 struct PendingServerRequest<'a> {
     object: &'a Map<String, Value>,
     method: &'a str,
-    always: bool,
+    always: Vec<super::super::state::always::CodexAlways>,
     turn: &'a str,
     item: &'a str,
     bytes: Vec<u8>,
@@ -158,17 +158,17 @@ mod elicitation;
 mod user_input;
 
 fn offered_approval_kinds(
-    method: &str,
     params: &Map<String, Value>,
+    always: bool,
 ) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
     use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
     let decisions = params.get("availableDecisions").and_then(Value::as_array);
     if decisions.is_some_and(|decisions| !decisions.iter().any(|decision| decision == "accept")) {
         vec![RejectOnce]
-    } else if method == "item/permissions/requestApproval" {
-        vec![AllowOnce, RejectOnce]
-    } else {
+    } else if always {
         vec![AllowOnce, AllowAlways, RejectOnce]
+    } else {
+        vec![AllowOnce, RejectOnce]
     }
 }
 

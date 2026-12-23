@@ -15,7 +15,7 @@ pub(super) struct PermissionRequestEntry {
     pub(super) id: String,
     pub(super) fingerprint: u64,
     pub(super) method: String,
-    pub(super) always: bool,
+    pub(super) always: Vec<always::CodexAlways>,
     pub(super) turn_id: String,
     pub(super) item_id: String,
     pub(super) response: Vec<u8>,
@@ -28,7 +28,7 @@ pub(crate) struct PermissionRequestParams<'a> {
     pub request_id: &'a str,
     pub fingerprint: u64,
     pub method: &'a str,
-    pub always: bool,
+    pub always: Vec<always::CodexAlways>,
     pub turn_id: &'a str,
     pub item_id: &'a str,
     pub response: &'a [u8],
@@ -213,14 +213,11 @@ impl CodexAdapter {
             | PermissionDecision::Answer(_) => {
                 let accepted_decision = match decision {
                     PermissionDecision::AllowAlways(scope) => {
-                        if !entry.always
-                            || !always::names_session(scope.as_ref().map(|scope| scope.as_str()))
-                        {
-                            return Err(AdapterError::PermissionTeardownRequired);
-                        }
-                        always::SESSION_DECISION
+                        always::chosen(&entry.always, scope.as_ref().map(|scope| scope.as_str()))
+                            .ok_or(AdapterError::PermissionTeardownRequired)?
+                            .decision()
                     }
-                    _ => "accept",
+                    _ => "accept".into(),
                 };
                 if asks_user != matches!(decision, PermissionDecision::Answer(_)) {
                     return Err(AdapterError::PermissionTeardownRequired);

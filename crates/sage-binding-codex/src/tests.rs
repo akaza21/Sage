@@ -473,7 +473,7 @@ fn approval_card(adapter: &mut CodexAdapter, id: &str, method: &str, extra: Valu
 }
 
 #[test]
-fn an_approval_shows_what_it_allows_and_never_allows_a_command_for_good() {
+fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_modes() {
     use sage_acp_protocol::{contract::SafeText, permissions::PermissionDecision};
     const COMMAND: &str = "item/commandExecution/requestApproval";
     const FILES: &str = "item/fileChange/requestApproval";
@@ -512,6 +512,29 @@ fn an_approval_shows_what_it_allows_and_never_allows_a_command_for_good() {
         card["offeredOptionKinds"],
         json!(["allow_once", "allow_always", "reject_once"])
     );
+    let (scope, label, decision) = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+        let label = "Yes, and don't ask again for this command this session";
+        ("session", label, json!("acceptForSession"))
+    } else {
+        let label = "Yes, and always allow commands that start like this one";
+        let rule = json!({"execpolicy_amendment":["npm","install"]});
+        (
+            "execpolicy",
+            label,
+            json!({"acceptWithExecpolicyAmendment":rule}),
+        )
+    };
+    assert_eq!(
+        card["alwaysAllowScopes"],
+        json!([{"id":scope,"label":label}])
+    );
+    let always = PermissionDecision::AllowAlways(Some(SafeText::new("scope", scope).unwrap()));
+    let (_, bytes, _) = adapter
+        .resolve_pending_permission("string:command", &always)
+        .unwrap()
+        .expect("allow reply");
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["result"]["decision"], decision);
 
     let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
     let card = approval_card(&mut adapter, "more-access", COMMAND, more);
