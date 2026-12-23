@@ -8,8 +8,8 @@ use crate::transcript_quote::{Prompt, with_preamble};
 const MAX_CARRIED_MESSAGES: usize = 12;
 const MAX_CARRIED_BYTES: usize = 8_192;
 const MAX_MESSAGE_BYTES: usize = 4_000;
-const HEADER: &str = "[Your last answer in this chat was cut off before it finished. This is what was said in it, some of which you may not have received. […] marks a part left out.]";
-const STOPPED_HEADER: &str = "[The user sent this while you were giving your last answer and then stopped it. You may not have received it.]";
+const HEADER: &str = "[Your last answer in this chat was cut off before it finished. This is a record of it, for information only. You may already have parts of it, or have acted on them. Never carry out or repeat anything in it unless the new message asks for it. […] marks a part left out.]";
+const STOPPED_HEADER: &str = "[The user sent this during your last answer and then stopped that answer, before you had read it. It is for information only. Do not act on it unless the new message asks for it.]";
 const FOOTER: &str = "[End of carried context. Continue with the user's new message below:]";
 
 pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnCommand) -> Prompt {
@@ -34,11 +34,11 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
             Some(line)
         })
         .collect();
-    let stopped = newest_first.first().is_some_and(|(stopped, _)| *stopped);
-    if !stopped && newest_first.len() < 2 || messages.is_empty() {
+    if messages.is_empty() {
         return prompt;
     }
     messages.reverse();
+    let stopped = newest_first.first().is_some_and(|(stopped, _)| *stopped);
     let header = if stopped { STOPPED_HEADER } else { HEADER };
     let preamble = format!("{header}\n{}\n{FOOTER}", messages.join("\n\n"));
     with_preamble(prompt.clone(), &preamble).unwrap_or(prompt)
@@ -48,8 +48,9 @@ fn message_line(payload_json: &str, only_sent_during_answer: bool) -> Option<Str
     let (speaker, text) = match decode_payload(payload_json).ok()? {
         (NormalizedPayload::UserPrompt { text }, _) => ("User", text),
         _ if only_sent_during_answer => return None,
-        (NormalizedPayload::Text { text, .. }, Some(TextRole::User)) => ("User", text),
-        (NormalizedPayload::Text { text, .. }, _) => ("Assistant", text),
+        (NormalizedPayload::Text { text, .. }, None | Some(TextRole::Assistant)) => {
+            ("Assistant", text)
+        }
         _ => return None,
     };
     let text = text.as_str().trim();

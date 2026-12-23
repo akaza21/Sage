@@ -70,6 +70,11 @@ pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, b
     install_harness_turn_access(&rt.inner);
 }
 
+pub(super) fn record_delivery(rt: &BackendRuntime, req: &SendPromptRequest) {
+    let key = Arc::as_ptr(&rt.inner) as usize;
+    grants().message_delivered(key, &req.project_id, &req.chat_id);
+}
+
 pub(super) fn keep_chat_access_choice(
     rt: &BackendRuntime,
     owner: &RuntimeOwner,

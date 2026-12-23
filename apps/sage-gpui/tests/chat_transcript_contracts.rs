@@ -3587,8 +3587,8 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
             .filter_map(|turn| turn["input"][0]["text"].as_str())
             .collect();
         assert!(
-            sent[2].contains("\n\nAssistant: half an")
-                && sent[2].contains("\n\nUser: also this\n")
+            sent[2].contains("\nAssistant: half an")
+                && !sent[2].contains("User: ")
                 && sent[2].ends_with("second"),
             "{sent:?}"
         );
@@ -3600,7 +3600,7 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
 }
 
 #[test]
-fn a_message_sent_just_before_stop_reaches_the_agent_with_the_next_one() {
+fn after_stop_codex_gets_no_message_it_already_has() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
     let _shutdown = ShutdownRuntime(rt.clone());
@@ -3626,12 +3626,7 @@ fn a_message_sent_just_before_stop_reaches_the_agent_with_the_next_one() {
         codex.wait_turn_complete(&rt, &project, &chat, completed);
     }
     let turns = codex.sent_turns();
-    let carried = turns[2]["input"][0]["text"].as_str().unwrap();
-    assert!(
-        carried.contains("]\nUser: also this\n[") && carried.ends_with("second"),
-        "{carried}"
-    );
-    assert!(!carried.contains("half an answer"), "{carried}");
+    assert_eq!(turns[2]["input"][0]["text"], "second");
     assert_eq!(turns[3]["input"][0]["text"], "third");
     let _ = std::fs::remove_dir_all(&codex.base);
 }

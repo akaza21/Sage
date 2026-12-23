@@ -8,7 +8,14 @@ type TurnAccessKey = (usize, String, String);
 struct TurnAccessEntry {
     mode: SessionAccessMode,
     binding_id: String,
-    chosen_since_message: bool,
+    choice: ModeChoice,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModeChoice {
+    Delivered,
+    BeingSent,
+    SinceMessage,
 }
 
 /// Bounded per-chat registry of `(SessionAccessMode, binding_id)` grants
@@ -34,15 +41,22 @@ impl HarnessTurnAccessRegistry {
         mode: SessionAccessMode,
     ) {
         let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
-        let entry = TurnAccessEntry {
-            mode,
-            binding_id: binding_id.to_owned(),
-            chosen_since_message: false,
-        };
         let mut map = self
             .grants
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let undelivered = map
+            .get(&key)
+            .is_some_and(|entry| entry.choice != ModeChoice::Delivered);
+        let entry = TurnAccessEntry {
+            mode,
+            binding_id: binding_id.to_owned(),
+            choice: if undelivered {
+                ModeChoice::BeingSent
+            } else {
+                ModeChoice::Delivered
+            },
+        };
         if !map.contains_key(&key)
             && map.len() >= Self::CAP
             && let Some(evict) = map.keys().next().cloned()
@@ -50,6 +64,18 @@ impl HarnessTurnAccessRegistry {
             map.remove(&evict);
         }
         map.insert(key, entry);
+    }
+
+    pub fn message_delivered(&self, runtime_key: usize, project_id: &str, chat_id: &str) {
+        let mut map = self
+            .grants
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = map.get_mut(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
+            && entry.choice == ModeChoice::BeingSent
+        {
+            entry.choice = ModeChoice::Delivered;
+        }
     }
 
     /// Updates a chat's active access mode immediately (e.g. when the user lowers
@@ -83,7 +109,7 @@ impl HarnessTurnAccessRegistry {
             TurnAccessEntry {
                 mode,
                 binding_id: preserved,
-                chosen_since_message: true,
+                choice: ModeChoice::SinceMessage,
             },
         );
     }
@@ -112,7 +138,7 @@ impl HarnessTurnAccessRegistry {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
-            .is_none_or(|entry| entry.chosen_since_message)
+            .is_none_or(|entry| entry.choice != ModeChoice::Delivered)
     }
 
     pub fn lookup_binding(

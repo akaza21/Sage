@@ -344,7 +344,7 @@ impl Drop for AttrList {
     }
 }
 
-fn query_job_member_pids(job: HANDLE) -> Vec<u32> {
+pub(crate) fn query_job_member_pids(job: HANDLE) -> Vec<u32> {
     const MAX_PIDS: usize = 64;
     #[repr(C)]
     struct PidListBuf {

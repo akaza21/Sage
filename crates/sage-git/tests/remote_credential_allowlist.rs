@@ -52,6 +52,14 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
     g(&["config", "--unset", "http.sslVerify"]);
     pull(&ws).await.unwrap();
     assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "2\n");
+    std::fs::write(repo.join("a.txt"), "3\n").unwrap();
+    g(&["commit", "-qam", "v"]);
+    let server_lock = rem.join("refs/heads/main.lock");
+    std::fs::write(&server_lock, "").unwrap();
+    let refused = push(&ws, "origin").await.unwrap_err();
+    assert!(refused.to_string().contains("main.lock"), "{refused}");
+    assert!(!pub_err(&refused).contains("main.lock"));
+    std::fs::remove_file(server_lock).unwrap();
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     l.set_nonblocking(true).unwrap();
     let (port, stop) = (

@@ -18,6 +18,8 @@ mod filters;
 mod history;
 mod identity;
 mod in_progress;
+#[cfg(test)]
+mod leftover_lock_tests;
 mod merge_commit;
 pub mod mutation;
 mod oid;

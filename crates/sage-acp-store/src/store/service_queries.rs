@@ -227,6 +227,7 @@ pub fn load_cut_off_turn_texts(
                 AND NOT (latest.session_id=?1 AND latest.runtime_epoch=?2))
            AND i.origin='primary' AND i.kind='text'
            AND i.payload_bytes<=262144
+           AND (i.lifecycle='cancelled' OR json_extract(i.payload_json,'$.kind')<>'userPrompt')
          ORDER BY i.ordinal DESC LIMIT 24"
     ))?;
     let rows = statement

@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::VecDeque};
 
 use serde_json::{Value, json};
 
-use super::{BridgeError, Inbound, MAX_PENDING, Pending, SdkBridge};
+use super::{BridgeError, Inbound, MAX_PENDING, Pending, SdkBridge, SteerState};
 
 #[derive(Debug)]
 enum StopStep {
@@ -157,7 +157,7 @@ impl SdkBridge {
         let cancelled = reply.and_then(|reply| reply.get("cancelled")) == Some(&Value::Bool(true));
         if self.steers.iter().any(|steer| steer == uuid) {
             self.steers.retain(|steer| steer != uuid);
-            inbound.steers.push((uuid.to_owned(), false));
+            inbound.steers.push((uuid.to_owned(), SteerState::Dropped));
         }
         if !self.interrupted || self.prompt.is_none() {
             return;
@@ -184,16 +184,16 @@ impl SdkBridge {
             return;
         }
         match state {
-            Some("queued") => inbound.steers.push((uuid.to_owned(), true)),
+            Some("queued") => inbound.steers.push((uuid.to_owned(), SteerState::Waiting)),
             Some("started") => {
-                inbound.steers.push((uuid.to_owned(), true));
+                inbound.steers.push((uuid.to_owned(), SteerState::Read));
                 self.steers.retain(|steer| steer != uuid);
                 if self.held.take().is_some() {
                     self.streamed.clear();
                 }
             }
             Some("completed" | "cancelled" | "discarded" | "refused") => {
-                inbound.steers.push((uuid.to_owned(), false));
+                inbound.steers.push((uuid.to_owned(), SteerState::Dropped));
                 self.steers.retain(|steer| steer != uuid);
                 if let Some(held) = self.release_held() {
                     self.result(&held, inbound);
@@ -284,7 +284,7 @@ impl SdkBridge {
         self.prompt_failure = None;
         self.forget_stop();
         for uuid in std::mem::take(&mut self.steers) {
-            inbound.steers.push((uuid, false));
+            inbound.steers.push((uuid, SteerState::Dropped));
         }
     }
 }

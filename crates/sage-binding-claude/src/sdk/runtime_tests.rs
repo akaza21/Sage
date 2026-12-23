@@ -910,17 +910,13 @@ fn a_message_sent_while_claude_works_is_accepted_and_keeps_the_turn_open() {
     let queued = feed(&mut runtime, lifecycle("queued", "e1"));
     assert!(matches!(
         queued[..],
-        [AdapterEvent::SteerResponse { request_id: id, accepted: true }] if id == request_id
+        [AdapterEvent::SteerWaiting { request_id: id }] if id == request_id
     ));
     let first = feed(&mut runtime, finished());
     assert!(!turn_ended(&first), "the waiting message runs in this turn");
     let started = feed(&mut runtime, lifecycle("started", "e2"));
-    assert!(
-        !started
-            .iter()
-            .any(|event| matches!(event, AdapterEvent::SteerResponse { .. })),
-        "accepted once"
-    );
+    assert!(started.iter().any(|event| matches!(event,
+        AdapterEvent::SteerResponse { request_id: id, accepted: true } if *id == request_id)));
     assert!(completed(&feed(&mut runtime, finished())));
 }
 

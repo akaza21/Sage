@@ -248,7 +248,7 @@ impl GitRailState {
                     && !stageable_resources.is_empty()
                     && let Err(err) = runtime.git_stage_paths(&pid, &root_id, &stageable_resources)
                 {
-                    return Err(err.to_string());
+                    return Err(err.public_message());
                 }
                 runtime
                     .git_commit(&pid, &root_id, &message)
@@ -282,7 +282,7 @@ impl GitRailState {
             move || {
                 runtime
                     .git_mutate_file(&pid, &resource, action)
-                    .map_err(|err| err.to_string())
+                    .map_err(|err| err.public_message())
             },
             cx,
         );
@@ -325,7 +325,7 @@ impl GitRailState {
                     }
                     _ => return Err("Unsupported batch action".into()),
                 };
-                res.map_err(|err| err.to_string())
+                res.map_err(|err| err.public_message())
             },
             cx,
         );
