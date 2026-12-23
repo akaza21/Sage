@@ -66,7 +66,9 @@ impl EditorOptions {
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
             let revision = state.read(cx).editor_settings_revision;
             if std::mem::replace(&mut this.shown_revision, revision) != revision {
-                this.show_excluded(window, cx);
+                if excluded_text(this.shown_settings(cx)) != this.shown_excluded {
+                    this.show_excluded(window, cx);
+                }
                 cx.notify();
             }
             let state = state.read(cx);
@@ -146,7 +148,6 @@ impl EditorOptions {
         if let Some(tab) = &mut self.tab {
             tab.layer = layer;
         }
-        self.shown_excluded.clear();
         self.show_excluded(window, cx);
         cx.notify();
     }
@@ -188,12 +189,10 @@ impl EditorOptions {
     }
 
     fn show_excluded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let excluded = excluded_text(self.shown_settings(cx));
-        if excluded != self.shown_excluded {
-            self.shown_excluded.clone_from(&excluded);
-            self.patterns
-                .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
-        }
+        self.shown_excluded = excluded_text(self.shown_settings(cx));
+        let excluded = self.shown_excluded.clone();
+        self.patterns
+            .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
     }
 
     fn save_excluded(&mut self, cx: &mut Context<Self>) {

@@ -15,7 +15,8 @@ use sage_gpui::shell::close_guard::confirm_quit_text;
 use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
-    EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
+    EditorBufferStore as _, EditorPlace, EditorValue, SavedEditorSide, SavedEditorTab,
+    SavedEditorTabs,
 };
 use uuid::Uuid;
 
@@ -1069,12 +1070,24 @@ fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
     );
     state.update(&mut vcx, |s, cx| {
         s.save_project_editor_setting("files.autoSave", Some(&"afterDelay".into()), cx);
+        s.save_user_editor_setting("files.exclude", Vec::<String>::new().into(), cx);
+        s.save_project_editor_setting("files.exclude", Some(&vec!["src"].into()), cx);
     });
+    for layer in [
+        "editor-options-workspace",
+        "editor-options-user",
+        "editor-options-workspace",
+    ] {
+        settle(&mut vcx);
+        click(layer, &mut vcx);
+    }
 
     open(&state, api.file("one.txt"), &mut vcx);
     type_text("x", &mut vcx);
     switch(&state, &web, &mut vcx);
     assert!(!final_newline(&vcx));
+    let excluded = state.read_with(&vcx, |s, _| s.editor_settings["files.exclude"].clone());
+    assert_eq!(excluded, EditorValue::Globs(Vec::new()));
     vcx.executor().advance_clock(Duration::from_secs(2));
     wait_until(&mut vcx, "the file of the other project is saved", |_| {
         fs::read_to_string(api.path.join("one.txt")).unwrap() != "one\n"
