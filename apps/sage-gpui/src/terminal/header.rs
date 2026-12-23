@@ -108,6 +108,7 @@ pub(super) fn render_header(
 ) -> impl IntoElement {
     let state = dock.state.clone();
     let size_state = dock.state.clone();
+    let focus = dock.focus_handle.clone();
     let fills_center = dock.state.read(cx).editor_panel_fills_center;
     let active_project = dock.active_project_key();
     let spawn_capacity = dock.registry.can_spawn_for(&active_project);
@@ -141,7 +142,8 @@ pub(super) fn render_header(
                 },
             )
             .debug_selector(|| "term-fill-center".to_owned())
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
+                window.focus(&focus, cx);
                 size_state.update(cx, |s, cx| {
                     s.editor_panel_fills_center = !s.editor_panel_fills_center;
                     cx.notify();
