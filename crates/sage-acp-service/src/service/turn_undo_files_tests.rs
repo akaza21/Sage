@@ -169,6 +169,14 @@ impl Written {
     }
 
     fn edited_in_turns(turns: &[&[(&str, &str)]]) -> Self {
+        let turns: Vec<_> = turns
+            .iter()
+            .map(|edits| (*edits, edits.last().unwrap().1))
+            .collect();
+        Self::left_by_turns(&turns)
+    }
+
+    fn left_by_turns(turns: &[(&[(&str, &str)], &str)]) -> Self {
         let mut written = written(AGENT, PREVIEWS, false);
         let root = sage_workbench_store::ProjectRegistryStore::root_records(
             &written.history.fixture.database,
@@ -179,9 +187,9 @@ impl Written {
         written.file = root.absolute_path.join("c.rs");
         written.planned = vec![written.file.clone()];
         let file = SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), "c.rs").unwrap();
-        for edits in turns {
-            written.history.turn_editing(&file, edits);
-            std::fs::write(&written.file, edits.last().unwrap().1).unwrap();
+        for (edits, left) in turns {
+            written.history.turn_editing(&file, edits, left);
+            std::fs::write(&written.file, left).unwrap();
         }
         written
     }
@@ -309,15 +317,22 @@ fn a_cut_failing_after_files_are_restored_says_the_files_were_restored() {
     assert_eq!(steps, ["dry run", "restore", "dry run", "cut"]);
 }
 
-fn assert_refused_as_changed(outcome: &Outcome) {
+fn assert_refused(outcome: &Outcome, reason: &str) {
     assert!(
         matches!(
             outcome,
-            Err(SessionControlError::Refused(Some(text)))
-                if text.as_str().starts_with("1 of the files changed since the agent wrote them")
+            Err(SessionControlError::Refused(Some(text))) if text.as_str().starts_with(reason)
         ),
         "{outcome:?}"
     );
+}
+
+fn assert_refused_as_changed(outcome: &Outcome) {
+    assert_refused(outcome, "1 of the files changed since the agent wrote them");
+}
+
+fn assert_unverified(outcome: &Outcome) {
+    assert_refused(outcome, "Sage can't verify 1 of the files");
 }
 
 const FROM_HERE: Rewind = Rewind::Conversation { files: true };
@@ -375,5 +390,35 @@ fn an_edit_by_hand_after_an_undo_refuses_the_next_one() {
     written.undo_from(2, AGENT, UNDO).unwrap();
     std::fs::write(&written.file, PERSON).unwrap();
     assert_refused_as_changed(&written.undo_from(1, BEFORE, UNDO));
+    assert_eq!(written.on_disk(), PERSON);
+}
+
+#[test]
+fn a_large_file_stored_as_passages_refuses_undoing_several_turns_at_once() {
+    let large = "fn filler() {}\n".repeat(20_000);
+    let first = format!("{large}{AGENT}");
+    let second = format!("{PERSON}{large}{SECOND}");
+    let mut written =
+        Written::left_by_turns(&[(&[(BEFORE, AGENT)], &first), (&[(AGENT, SECOND)], &second)]);
+    assert_unverified(&written.undo_from(1, BEFORE, FROM_HERE));
+    assert_eq!(written.on_disk(), second);
+}
+
+#[test]
+fn a_large_file_the_agent_then_made_small_refuses_undoing_several_turns_at_once() {
+    for rewritten_from in ["", PERSON] {
+        let mut written = Written::left_by_turns(&[
+            (&[(BEFORE, AGENT)], AGENT),
+            (&[(AGENT, SECOND), (rewritten_from, THIRD)], THIRD),
+        ]);
+        assert_unverified(&written.undo_from(1, BEFORE, FROM_HERE));
+        assert_eq!(written.on_disk(), THIRD);
+    }
+}
+
+#[test]
+fn a_failed_edit_recorded_by_an_older_sage_does_not_pass_as_the_agents_write() {
+    let mut written = Written::left_by_turns(&[(&[(BEFORE, AGENT)], AGENT), (&[], PERSON)]);
+    assert_unverified(&written.undo_from(1, BEFORE, FROM_HERE));
     assert_eq!(written.on_disk(), PERSON);
 }

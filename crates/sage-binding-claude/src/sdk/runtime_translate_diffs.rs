@@ -203,7 +203,12 @@ impl DiffStore {
                     && orig.len() > diff.old_text.len()
                     && orig.contains(&diff.old_text)
                 {
-                    let updated = orig.replace(&diff.old_text, &diff.new_text);
+                    let line = format!("{}\n", diff.old_text);
+                    let removes_line = diff.new_text.is_empty()
+                        && !diff.old_text.ends_with('\n')
+                        && orig.contains(&line);
+                    let removed = if removes_line { &line } else { &diff.old_text };
+                    let updated = orig.replace(removed, &diff.new_text);
                     if updated.len() <= DIFF_SIDE_BYTES_MAX {
                         diff.old_text = orig.to_owned();
                         diff.new_text = updated;

@@ -45,17 +45,12 @@ impl History {
     }
 
     pub fn turn_with_native(&mut self, prompt: Prompt, steer: Option<&str>, native: Option<&str>) {
-        self.record_turn(prompt, steer, native, &[]);
+        self.record_turn(prompt, steer, native, None);
     }
 
-    pub fn turn_editing(&mut self, file: &SafeResourceRef, edits: &[(&str, &str)]) {
-        let edits: Vec<_> = edits.iter().map(|(old, new)| (file, *old, *new)).collect();
-        self.record_turn(
-            Prompt::new("prompt", "edit it").unwrap(),
-            None,
-            None,
-            &edits,
-        );
+    pub fn turn_editing(&mut self, file: &SafeResourceRef, edits: &[(&str, &str)], left: &str) {
+        let prompt = Prompt::new("prompt", "edit it").unwrap();
+        self.record_turn(prompt, None, None, Some((file, edits, left)));
     }
 
     fn record_turn(
@@ -63,7 +58,7 @@ impl History {
         prompt: Prompt,
         steer: Option<&str>,
         native: Option<&str>,
-        edits: &[(&SafeResourceRef, &str, &str)],
+        edited: Option<Edited<'_>>,
     ) {
         let fixture = &self.fixture;
         let session_id = SageAgentSessionId::parse("session-a").unwrap();
@@ -144,8 +139,15 @@ impl History {
                 now_millis: 13,
             }));
         }
-        for (index, (file, old, new)) in edits.iter().enumerate() {
-            events.extend(edit(&owner, index, file, old, new));
+        if let Some((file, edits, left)) = edited {
+            for (index, (old, new)) in edits.iter().enumerate() {
+                events.extend(edit(&owner, index, file, old, new));
+            }
+            events.push(AdapterInboundEvent::AgentWrite {
+                resource: file.clone(),
+                digest: Some(<sha2::Sha256 as sha2::Digest>::digest(left).into()),
+                now_millis: 13,
+            });
         }
         events.push(AdapterInboundEvent::Turn {
             state: TurnState::Completed,
@@ -244,13 +246,15 @@ impl History {
     }
 }
 
+type Edited<'a> = (&'a SafeResourceRef, &'a [(&'a str, &'a str)], &'a str);
+
 fn edit(
     owner: &AdapterStoreOwner,
     index: usize,
     file: &SafeResourceRef,
     old: &str,
     new: &str,
-) -> [AdapterInboundEvent; 3] {
+) -> [AdapterInboundEvent; 2] {
     let PairAdmission::Admitted {
         old_bytes,
         new_bytes,
@@ -302,11 +306,6 @@ fn edit(
             new_text: new.to_owned(),
             now_millis: 13,
         }),
-        AdapterInboundEvent::AgentWrite {
-            resource: file.clone(),
-            digest: Some(<sha2::Sha256 as sha2::Digest>::digest(new).into()),
-            now_millis: 13,
-        },
     ]
 }
 

@@ -101,6 +101,8 @@ pub fn record(
 }
 
 /// What the agent wrote to `files` in the turns an undo of `undone` removes.
+/// A stored text may be only the passage that changed, so going back from the
+/// newest one it counts as the whole file while each text meets the next.
 pub fn agent_writes(
     database: &Database,
     session: &str,
@@ -108,40 +110,49 @@ pub fn agent_writes(
     files: &HashSet<FileKey>,
 ) -> Result<HashMap<FileKey, AgentWrites>, StoreError> {
     let connection = database.connection();
-    let mut writes = HashMap::new();
-    let mut left_by_turn = HashMap::new();
+    let mut recorded = recorded(&connection, session)?;
+    recorded.retain(|file, _| files.contains(file));
+    let mut writes: HashMap<FileKey, AgentWrites> = HashMap::new();
+    let mut found_later: HashMap<FileKey, TurnDigest> = HashMap::new();
     for change in changes_since(&connection, session, undone)? {
         if !files.contains(&change.file) {
             continue;
         }
-        let texts = change.texts(&connection)?;
-        let entry: &mut AgentWrites = writes.entry(change.file.clone()).or_default();
-        if let Some((turn, left)) = left_by_turn.get(&change.file)
-            && *turn != change.turn
-            && entry.between_turns == BetweenTurns::Untouched
-        {
-            entry.between_turns = match (left, &texts) {
-                (Some(left), Some((found, _))) if *left == text_digest(found) => {
-                    BetweenTurns::Untouched
-                }
-                (Some(_), Some(_)) => BetweenTurns::Changed,
-                _ => BetweenTurns::Unknown,
-            };
-        }
-        let written = texts.map(|(_, written)| written);
-        entry.expected = written.as_deref().map(on_disk).unwrap_or_default();
-        left_by_turn.insert(
-            change.file,
-            (change.turn, written.as_deref().map(text_digest)),
-        );
+        let (found, written) = change.texts(&connection)?.unzip();
+        let entry = writes.entry(change.file.clone()).or_default();
+        let whole = if let Some((turn, later)) = found_later.get(&change.file) {
+            let written = written.as_deref().map(text_digest);
+            let meets = later.is_some() && written == *later;
+            if !meets && *turn != change.turn && entry.between_turns == BetweenTurns::Untouched {
+                entry.between_turns = match later.and(written) {
+                    Some(_) => BetweenTurns::Changed,
+                    None => BetweenTurns::Unknown,
+                };
+            }
+            meets
+        } else {
+            let left = written.as_deref().map(on_disk).unwrap_or_default();
+            let (turn, expected) = recorded.remove(&change.file).map_or_else(
+                || (change.turn.clone(), left.clone()),
+                |(turn, digest)| (turn, digest.into_iter().collect()),
+            );
+            let whole = expected.iter().any(|digest| left.contains(digest));
+            if !whole && turn != change.turn {
+                entry.between_turns = BetweenTurns::Unknown;
+            }
+            entry.expected = expected;
+            whole
+        };
+        let found = found.filter(|_| whole).as_deref().map(text_digest);
+        found_later.insert(change.file, (change.turn, found));
     }
-    for (file, digest) in recorded(&connection, session)? {
-        if files.contains(&file) {
-            writes.entry(file).or_default().expected = digest.into_iter().collect();
-        }
+    for (file, (_, digest)) in recorded {
+        writes.entry(file).or_default().expected = digest.into_iter().collect();
     }
     Ok(writes)
 }
+
+type TurnDigest = (String, Option<[u8; 32]>);
 
 struct Change {
     turn: String,
@@ -186,7 +197,7 @@ fn changes_since(
              AND ",
         super::turn_undo::visible_turn!("t.session_id", "t.id"),
         ") WHERE root IS NOT NULL AND (snapshot IS NOT NULL OR truncated)
-         ORDER BY turn_ordinal, item_ordinal"
+         ORDER BY turn_ordinal DESC, item_ordinal DESC"
     ))?;
     let rows = statement.query_map([session, undone], |row| {
         Ok(Change {
@@ -202,9 +213,9 @@ fn changes_since(
 fn recorded(
     connection: &Connection,
     session: &str,
-) -> Result<HashMap<FileKey, Option<[u8; 32]>>, StoreError> {
+) -> Result<HashMap<FileKey, TurnDigest>, StoreError> {
     let mut statement = connection.prepare(concat!(
-        "SELECT w.root_id, w.relative_path, w.digest FROM acp_agent_file_writes w
+        "SELECT w.root_id, w.relative_path, w.digest, w.turn_id FROM acp_agent_file_writes w
          WHERE w.session_id=?1 AND ",
         super::turn_undo::visible_turn!("w.session_id", "w.turn_id"),
         " LIMIT ?2"
@@ -213,15 +224,16 @@ fn recorded(
         Ok((
             (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
             row.get::<_, Option<Vec<u8>>>(2)?,
+            row.get::<_, String>(3)?,
         ))
     })?;
     rows.map(|row| {
-        let (file, digest) = row?;
+        let (file, digest, turn) = row?;
         let digest = digest
             .map(|digest| <[u8; 32]>::try_from(digest.as_slice()))
             .transpose()
             .map_err(|_| StoreError::Corrupt("agent write digest"))?;
-        Ok((file, digest))
+        Ok((file, (turn, digest)))
     })
     .collect()
 }

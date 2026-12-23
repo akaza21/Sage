@@ -248,6 +248,13 @@ fn a_change_is_stored_with_the_whole_file_before_and_after_it() {
     );
     assert_eq!(
         stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"two","new_string":""}}),
+            json!({"filePath":"/w/a.rs","originalFile":"one\ntwo\nthree\n"}),
+        ),
+        whole("one\ntwo\nthree\n", "one\nthree\n")
+    );
+    assert_eq!(
+        stored_texts(
             json!({"type":"tool_use","id":"edit","name":"Write","input":{"file_path":"/w/a.rs","content":"new\n"}}),
             json!({"type":"update","filePath":"/w/a.rs","content":"new\n","originalFile":"old\n"}),
         ),
