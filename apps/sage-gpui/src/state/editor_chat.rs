@@ -3,7 +3,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 
-use super::composer::file_mention;
+use super::composer::{file_mention, mention_path};
 use super::{SurfacePage, WorkbenchState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +106,8 @@ impl WorkbenchState {
         if !draft.is_empty() && !draft.ends_with(char::is_whitespace) {
             draft.push(' ');
         }
-        draft.push_str(&file_mention(&file.relative_path));
+        let path = mention_path(self.active_project.as_ref(), file);
+        draft.push_str(&file_mention(&path));
         self.set_composer_draft(&chat_id, draft, cx);
         let mode = match self.editor_chat_mode() {
             EditorChatPopoverMode::Floating => EditorChatPopoverMode::Floating,

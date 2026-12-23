@@ -19,6 +19,7 @@ use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
+use crate::state::composer::mention_path;
 use crate::ui::toast;
 
 impl ComposerView {
@@ -237,9 +238,11 @@ impl ComposerView {
                     .unwrap_or("");
                 let picked = filtered_mention_files(q, &self.mention_files)
                     .get(self.inline_selected_idx)
-                    .map(|e| e.resource.relative_path.clone());
-                if let Some(rel) = picked {
-                    self.insert_mention_at_cursor(&rel, win, cx);
+                    .map(|e| {
+                        mention_path(self.state.read(cx).active_project.as_ref(), &e.resource)
+                    });
+                if let Some(path) = picked {
+                    self.insert_mention_at_cursor(&path, win, cx);
                 } else {
                     self.send_or_queue(false, win, cx);
                 }

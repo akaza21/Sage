@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_core::NativeControl;
-use sage_domain::project::WorkspaceEntry;
+use sage_domain::project::{ProjectSummary, WorkspaceEntry};
 
 #[path = "slash_format.rs"]
 mod slash_format;
@@ -23,6 +23,7 @@ use crate::agent::ChatSlot;
 use crate::popover::popover_surface;
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
+use crate::state::composer::mention_path;
 use crate::theme::SagePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +273,7 @@ fn render_slash_row(
 pub(super) struct MentionPopoverProps<'a> {
     pub query: &'a str,
     pub has_project: bool,
+    pub project: Option<&'a ProjectSummary>,
     pub files: &'a [WorkspaceEntry],
     pub loading: bool,
     pub selected_idx: usize,
@@ -286,6 +288,7 @@ pub(super) fn render_mention_popover(
     let MentionPopoverProps {
         query,
         has_project,
+        project,
         files,
         loading,
         selected_idx,
@@ -327,13 +330,10 @@ pub(super) fn render_mention_popover(
     };
 
     for (idx, entry) in matches.iter().enumerate() {
-        let rel = &entry.resource.relative_path;
-        let dir = rel
-            .rsplit_once('/')
-            .map(|(d, _)| d.to_owned())
-            .unwrap_or_default();
+        let path = mention_path(project, &entry.resource);
+        let dir = path.strip_suffix(entry.name.as_str()).unwrap_or_default();
+        let dir = dir.trim_end_matches(['/', ':']).to_owned();
         let comp = composer.clone();
-        let path = rel.clone();
         let active = idx == clamped_sel;
         box_el = box_el.child(
             h_flex()

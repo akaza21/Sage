@@ -254,6 +254,7 @@ pub(super) fn render_active_popover(
             &MentionPopoverProps {
                 query: extract_mention_query(ctx.draft).unwrap_or(""),
                 has_project: !ctx.is_projectless,
+                project: ctx.active_project,
                 files: ctx.mention_files,
                 loading: ctx.mention_loading,
                 selected_idx: ctx.inline_selected_idx,
