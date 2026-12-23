@@ -660,9 +660,10 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
         if width < 1240.0 {
             click(vcx, "editor-menu-View");
         }
-        click(vcx, "editor-menu-Appearance");
-        let row = vcx.debug_bounds("editor-menu-Side Bar").unwrap();
+        click(vcx, "editor-menu-Editor Layout");
+        let row = vcx.debug_bounds("editor-menu-Split Editor").unwrap();
         assert!(row.right() < gpui::px(width), "{row:?}");
+        click(vcx, "editor-menu-Appearance");
         click(vcx, "editor-menu-Side Bar");
         assert_ne!(state.read_with(vcx, |s, _| s.sidebar_open()), was_open);
         assert!(vcx.debug_bounds("editor-menu-Appearance").is_none());

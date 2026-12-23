@@ -146,11 +146,12 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         bindings.push(KeyBinding::new("cmd-]", NavigateForward, nav_in_input));
         bindings.push(KeyBinding::new("cmd-f", FindInChat, find_in_input));
     } else {
-        bindings.push(KeyBinding::new(
+        let close_tab = KeyBinding::new(
             "ctrl-f4",
             CloseEditorTab,
             Some(WORKBENCH_NON_TERMINAL_CONTEXT),
-        ));
+        );
+        bindings.insert(0, close_tab);
         bindings.push(KeyBinding::new("ctrl-f4", BrowserCloseTab, br));
         bindings.push(KeyBinding::new("alt-d", BrowserFocusAddressBar, br));
     }

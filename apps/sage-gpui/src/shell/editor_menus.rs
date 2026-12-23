@@ -22,8 +22,8 @@ use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, MenuRow, context_menu_separator, context_menu_surface};
 
 const POPOVER: &str = "editor-menu";
-const MENU_WIDTH: f32 = 272.0;
-const TITLES_WIDTH: f32 = 160.0;
+const SUBMENU_OVERLAP: f32 = 5.0;
+const WINDOW_MARGIN: f32 = 8.0;
 pub(super) const ALL_TITLES_VIEWPORT: f32 = 1240.0;
 
 struct OpenMenu {
@@ -277,7 +277,7 @@ impl EditorMenus {
         &self,
         depth: usize,
         level: &Level,
-        width: f32,
+        overlap: f32,
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -319,9 +319,9 @@ impl EditorMenus {
         context_menu_surface(&palette)
             .id(("editor-menu-level", depth))
             .role(Role::Menu)
-            .w(px(width))
+            .w(px(level.width()))
             .mt(px(level.top))
-            .when(depth > 0, |menu| menu.ml(px(-5.0)))
+            .when(depth > 0, |menu| menu.ml(px(-overlap)))
             .children(rows)
     }
 
@@ -332,16 +332,16 @@ impl EditorMenus {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let open = self.open.as_ref()?;
-        let width = |depth| match open.title {
-            None if depth == 0 => TITLES_WIDTH,
-            _ => MENU_WIDTH,
-        };
         let bar = self.bar.get()?.origin;
         let viewport = window.viewport_size();
         let bottom = |level: &Level| level.top + level.height_above(level.items.len()) + 10.0;
+        let submenus = (open.levels.len() - 1) as f32;
+        let widths: f32 = open.levels.iter().map(Level::width).sum();
+        let too_wide = widths + WINDOW_MARGIN - f32::from(viewport.width);
+        let overlap = SUBMENU_OVERLAP.max(too_wide / submenus.max(1.0));
         let placed = clamp_popover_rect(PopoverPlacement {
             anchor: anchor_from_button_bounds(&self.buttons[open.title.unwrap_or(0)], bar),
-            width: (0..open.levels.len()).map(width).sum(),
+            width: overlap.mul_add(-submenus, widths),
             height: open.levels.iter().map(bottom).fold(0.0, f32::max),
             viewport_w: f32::from(viewport.width),
             viewport_h: f32::from(viewport.height),
@@ -354,7 +354,7 @@ impl EditorMenus {
         });
         let levels = open.levels.iter().enumerate();
         let levels: Vec<_> = levels
-            .map(|(depth, level)| self.render_level(depth, level, width(depth), palette, cx))
+            .map(|(depth, level)| self.render_level(depth, level, overlap, palette, cx))
             .collect();
         let content = h_flex()
             .items_start()

@@ -4,6 +4,9 @@ use super::items::{MenuItem, Run};
 
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 11.0;
+const MIN_WIDTH: f32 = 200.0;
+const CHARACTER_WIDTH: f32 = 7.0;
+const ROOM_AROUND_TEXT: f32 = 64.0;
 
 pub(super) struct Level {
     pub(super) items: Rc<[MenuItem]>,
@@ -17,6 +20,17 @@ impl Level {
             .then(|| items.iter().position(MenuItem::is_enabled))
             .flatten();
         Self { items, at, top }
+    }
+
+    pub(super) fn width(&self) -> f32 {
+        let characters = |item: &MenuItem| match item {
+            MenuItem::Separator => 0,
+            MenuItem::Row { label, keys, .. } => {
+                label.chars().count() + keys.as_ref().map_or(0, |keys| keys.chars().count())
+            }
+        };
+        let longest = self.items.iter().map(characters).max().unwrap_or(0);
+        MIN_WIDTH.max(longest.min(48) as f32 * CHARACTER_WIDTH + ROOM_AROUND_TEXT)
     }
 
     pub(super) fn height_above(&self, index: usize) -> f32 {
