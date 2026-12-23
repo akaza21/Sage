@@ -6,7 +6,7 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 use crate::{
-    content::prepare_snapshot,
+    content::{encode_materialized, materialize_content, prepare_snapshot},
     filesystem::{cleanup_recorded_temp, read_disk_document, read_disk_document_if_present},
     persistence::{EditorPersistence, validate_stored_buffer},
     projection::{buffered_document, deleted_document, disk_version},
@@ -30,7 +30,7 @@ pub fn open_document(
         return Ok(buffered_document(resource, None, buffer));
     };
 
-    if disk.version.fingerprint == buffer.buffer_fingerprint {
+    if disk.text_fingerprint == buffer.buffer_fingerprint {
         cleanup_recorded_temp(workspace, &buffer)?;
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
         return Ok(opened_document(workspace, resource, disk));
@@ -58,8 +58,15 @@ pub fn snapshot_buffer(
             "snapshot base no longer matches disk and no durable buffer exists".into(),
         ));
     }
-    if disk_matches_base && buffer_fingerprint == request.base.fingerprint {
-        return store.apply_clean_editor_snapshot(workspace.project_id(), &request);
+    if let Some(disk) = disk
+        && disk_matches_base
+        && disk.text_fingerprint == buffer_fingerprint
+    {
+        if disk.encoding == request.encoding {
+            return store.apply_clean_editor_snapshot(workspace.project_id(), &request);
+        }
+        let materialized = materialize_content(&request.content, &request.line_ending);
+        encode_materialized(&materialized, request.encoding)?;
     }
 
     store.persist_editor_buffer(workspace.project_id(), &request, &buffer_fingerprint)

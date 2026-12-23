@@ -24,6 +24,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Replace in files from the Editor's Search: each result shows the new text before anything changes, one result, one file, or all of them can be replaced, and Undo puts the files back. Files with unsaved changes and files that changed since the search are skipped and named.
 - Search in the Editor lists every match, not only one per line, and a match, a file, or all results can be left out of the list or folded. The results show as a list or as a folder tree, where a whole folder can also be replaced or left out. `Ctrl/Cmd+Shift+F` opens it.
 - Source Control in the Editor has a new look: sections for repositories and changes, new files listed with the other changes, a commit message of several lines (`Ctrl/Cmd+Enter` commits), and one main button that commits, or publishes, pushes or pulls when nothing changed. Discarding a folder can also move its new files to the Trash. A file with unsaved text is not discarded, and a typed message stays with its repository.
+- Pull Request in the Editor's left bar and View menu: the title, state, checks and review of the open branch's pull request on GitHub, and who wrote it. Sage only reads it.
 - Source Control marks each changed file with the agent that edited it, and the Editor's status bar says which agent is working in the open project; a click opens its thread.
 - The branch in the Editor's status bar opens a branch picker: find and switch, create a branch from any other one, delete a merged one, or open the worktree that uses it.
 - Branches and stashes under each repository in Source Control: switch the branch, stash all changes with a message, and apply, pop or drop a stash. Dropping one asks first.
@@ -31,8 +32,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first.
 - Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it.
 - Settings in the Editor as one searchable list with a sign on changed options and a reset. New options: Auto Save, side by side diffs, a side bar on the left or right, a compact activity bar, relative line numbers, commit all changes when nothing is staged, and ask before a sync. A project can have its own values.
-- Choose the line ending, the indentation and the language of the open file in the Editor's status bar or from the Command Palette.
-- Welcome page in Editor (Help > Welcome): new file, open folder, recent folders. It can open by itself when Sage starts with no file open. The first setup is now under Help > Set Up Sage.
+- Choose the line ending, the indentation, the encoding and the language of the open file in the Editor's status bar or from the Command Palette.
+- Open and save files in UTF-8 with BOM, UTF-16 LE and Western (Windows 1252). Text that an encoding cannot hold is never written.
+- Clone a Git repository from the Welcome page, the File menu or the Command Palette, with its progress and Cancel. Git signs in by itself, Sage keeps no password, and an existing folder is never touched.
+- Welcome page in Editor (Help > Welcome): new file, open folder, clone, recent folders. It can open by itself when Sage starts with no file open. The first setup is now under Help > Set Up Sage.
 - One search place at every level: `Ctrl/Cmd+P` opens in the notch with recent files and threads. Add `:12` to a name to go to a line, or start with `>` for every command that works at this place with its shortcut (`Ctrl/Cmd+Shift+P` or `F1`, the last used first), `:` for a line of the open file (`Ctrl/Cmd+G`), `@` for its symbols (`Ctrl/Cmd+Shift+O`), `%` for the text of all files, and `?` for the list. File search now matches parts of a name and puts recent files first.
 - "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
@@ -72,6 +75,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Text you typed in the Editor and did not save is still there when Sage crashes or is stopped from outside. The file opens with it, marked as not saved.
+- The cursor stays in the open file when you come back to Editor from Surface or Agent, and `Ctrl/Cmd+S` saves the open file from anywhere in Editor.
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.

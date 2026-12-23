@@ -415,6 +415,7 @@ impl super::BackendRuntime {
     }
 
     pub fn shutdown_background_workers(&self) {
+        self.cancel_clones();
         self.cancel_voice_download();
         self.inner.voice.stop_dictation(false);
         let _ = self.inner.acp.shutdown_blocking();

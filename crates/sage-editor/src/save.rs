@@ -1,12 +1,12 @@
 use sage_core::error::{AppError, AppResult};
 use sage_domain::{
-    editor::{EditorSaveResult, PersistedEditorBuffer, RecoveredEditorBuffer},
+    editor::{EditorSaveResult, PersistedEditorBuffer, RecoveredEditorBuffer, TextEncoding},
     resource::ResourceRef,
 };
 use sage_workspace::{Workspace, file_create::admit_created_path};
 
 use crate::{
-    content::{materialize_content, reject_oversized_materialized},
+    content::{encode_materialized, fingerprint, materialize_content},
     filesystem::{
         HeldParent, cleanup_failed_save, cleanup_recorded_temp, ensure_path_names, is_not_found,
         read_disk_document, read_disk_document_if_present, split_contract_path,
@@ -21,6 +21,7 @@ pub fn save_document(
     store: &dyn EditorPersistence,
     workspace: &Workspace,
     resource: &ResourceRef,
+    encoding: TextEncoding,
 ) -> AppResult<EditorSaveResult> {
     let resource = normalized_resource(workspace, resource)?;
     let path = resource.relative_path.clone();
@@ -32,12 +33,12 @@ pub fn save_document(
     };
     validate_stored_buffer(&buffer)?;
     let materialized = materialize_content(&buffer.content, &buffer.line_ending);
-    reject_oversized_materialized(&materialized)?;
+    let encoded = encode_materialized(&materialized, encoding)?;
 
     let disk = read_disk_document_if_present(workspace, &path)?;
     if buffer.base_fingerprint == ABSENT_FINGERPRINT {
         return match disk {
-            None => create_document(store, workspace, resource, buffer, &materialized),
+            None => create_document(store, workspace, resource, buffer, &encoded),
             Some(disk) => Ok(conflict_result(resource, Some(disk), buffer)),
         };
     }
@@ -46,7 +47,7 @@ pub fn save_document(
         disk => return Ok(conflict_result(resource, disk, buffer)),
     };
 
-    if buffer.buffer_fingerprint == buffer.base_fingerprint {
+    if disk.holds(&buffer.buffer_fingerprint, encoding) {
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
         return Ok(EditorSaveResult {
             outcome: "unchanged".into(),
@@ -64,14 +65,13 @@ pub fn save_document(
     let abandon =
         || cleanup_failed_save(store, workspace.project_id(), &resource, &parent, temp_name);
 
-    let installed =
-        match parent.write_temporary_file(temp_name, permissions, materialized.as_bytes()) {
-            Ok(identity) => identity,
-            Err(error) => {
-                abandon();
-                return Err(error);
-            }
-        };
+    let installed = match parent.write_temporary_file(temp_name, permissions, &encoded) {
+        Ok(identity) => identity,
+        Err(error) => {
+            abandon();
+            return Err(error);
+        }
+    };
 
     let (latest_disk, target_identity, target) = match parent.read_document_with_identity(file_name)
     {
@@ -107,7 +107,7 @@ pub fn save_document(
         parent
             .read_document_with_identity(file_name)
             .and_then(|(saved, identity, handle)| {
-                if identity != installed || saved.version.fingerprint != buffer.buffer_fingerprint {
+                if identity != installed || saved.version.fingerprint != fingerprint(&encoded) {
                     return Err(AppError::InvalidRequest(
                         "the saved file was replaced".into(),
                     ));
@@ -142,13 +142,13 @@ fn create_document(
     workspace: &Workspace,
     resource: ResourceRef,
     buffer: PersistedEditorBuffer,
-    materialized: &str,
+    encoded: &[u8],
 ) -> AppResult<EditorSaveResult> {
     let path = resource.relative_path.clone();
     admit_created_path(&path)?;
     let (parent_path, _) = split_contract_path(&path);
     let created_folders = ensure_folders(workspace, parent_path)?;
-    let result = create_in_folder(store, workspace, resource, buffer, materialized);
+    let result = create_in_folder(store, workspace, resource, buffer, encoded);
     if !matches!(&result, Ok(saved) if saved.outcome == "saved") {
         remove_folders(workspace, &created_folders);
     }
@@ -160,7 +160,7 @@ fn create_in_folder(
     workspace: &Workspace,
     resource: ResourceRef,
     buffer: PersistedEditorBuffer,
-    materialized: &str,
+    encoded: &[u8],
 ) -> AppResult<EditorSaveResult> {
     let path = resource.relative_path.clone();
     let (parent_path, file_name) = split_contract_path(&path);
@@ -168,7 +168,7 @@ fn create_in_folder(
     let temp_path = temporary_contract_path(&path)?;
     let (_, temp_name) = split_contract_path(&temp_path);
     store.set_editor_pending_temp(workspace.project_id(), &resource, &temp_path)?;
-    let created = parent.create_document(file_name, temp_name, materialized.as_bytes());
+    let created = parent.create_document(file_name, temp_name, encoded);
     cleanup_failed_save(store, workspace.project_id(), &resource, &parent, temp_name);
     if !created? {
         let disk = read_disk_document_if_present(workspace, &path)?;
@@ -176,7 +176,7 @@ fn create_in_folder(
     }
     parent.sync()?;
     let saved = read_disk_document(workspace, &path)?;
-    if saved.version.fingerprint != buffer.buffer_fingerprint {
+    if saved.version.fingerprint != fingerprint(encoded) {
         return Err(AppError::InvalidRequest(
             "the file was created, but it changed before it could be verified; the unsaved \
              buffer is kept"
@@ -256,7 +256,7 @@ pub fn recover_pending_saves(
         validate_stored_buffer(&buffer)?;
         cleanup_recorded_temp(workspace, &buffer)?;
         if read_disk_document(workspace, &buffer.resource.relative_path)
-            .is_ok_and(|disk| disk.version.fingerprint == buffer.buffer_fingerprint)
+            .is_ok_and(|disk| disk.text_fingerprint == buffer.buffer_fingerprint)
         {
             store.delete_editor_buffer(workspace.project_id(), &buffer.resource)?;
         } else {

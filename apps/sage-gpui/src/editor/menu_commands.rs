@@ -215,6 +215,13 @@ impl EditorView {
         }
     }
 
+    pub(crate) fn save_shown_file(&self, cx: &mut Context<Self>) {
+        if let Some(code) = self.active_code_view(cx) {
+            let document = code.read(cx).document.clone();
+            document.update(cx, |document, cx| document.save_now(cx));
+        }
+    }
+
     fn revert_active_file(&self, cx: &mut Context<Self>) {
         if let Some(code) = self.active_code_view(cx) {
             self.show_center(cx);

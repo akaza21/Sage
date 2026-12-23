@@ -24,6 +24,13 @@ pub(super) const COMMANDS: &[Command] = &[
         &[],
     ),
     command(
+        "change-file-encoding",
+        "Change File Encoding",
+        &PickFileOption(FileOption::Encoding),
+        EVERYWHERE,
+        &[],
+    ),
+    command(
         "change-indentation",
         "Change Indentation",
         &PickFileOption(FileOption::Indentation),

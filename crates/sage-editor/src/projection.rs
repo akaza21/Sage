@@ -2,7 +2,7 @@ use crate::filesystem::DiskDocument;
 use sage_domain::{
     editor::{
         DocumentVersion, EditorBufferVersion, EditorConflict, EditorDocument, EditorSaveResult,
-        PersistedEditorBuffer,
+        PersistedEditorBuffer, TextEncoding,
     },
     resource::ResourceRef,
 };
@@ -34,6 +34,7 @@ pub(super) fn clean_document(resource: ResourceRef, disk: DiskDocument) -> Edito
             content: disk.canonical_content,
         },
         line_ending: disk.line_ending,
+        encoding: disk.encoding,
         dirty: false,
         conflict: None,
         disk: disk.version,
@@ -45,6 +46,7 @@ pub(super) fn buffered_document(
     disk: Option<DiskDocument>,
     buffer: PersistedEditorBuffer,
 ) -> EditorDocument {
+    let encoding = disk.as_ref().map(|disk| disk.encoding).unwrap_or_default();
     let disk = disk_version(disk.as_ref());
     let conflict = (disk.fingerprint != buffer.base_fingerprint).then(|| {
         if disk.fingerprint == ABSENT_FINGERPRINT {
@@ -68,6 +70,7 @@ pub(super) fn buffered_document(
             content: buffer.content,
         },
         line_ending: buffer.line_ending,
+        encoding,
         dirty: true,
         conflict,
     }
@@ -105,6 +108,7 @@ pub(super) fn deleted_document(resource: ResourceRef) -> EditorDocument {
             content: String::new(),
         },
         line_ending: "none".into(),
+        encoding: TextEncoding::default(),
         dirty: false,
         conflict: Some(deleted_conflict()),
     }

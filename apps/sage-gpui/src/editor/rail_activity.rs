@@ -18,7 +18,7 @@ use super::rail::{EditorRail, EditorRailEvent};
 const WIDTH_PX: f32 = 44.0;
 const COMPACT_WIDTH_PX: f32 = 36.0;
 
-const VIEWS: [(EditorRailTab, &str, AssetIcon, &str); 3] = [
+const VIEWS: [(EditorRailTab, &str, AssetIcon, &str); 4] = [
     (
         EditorRailTab::Explorer,
         "editor-rail-explorer",
@@ -36,6 +36,12 @@ const VIEWS: [(EditorRailTab, &str, AssetIcon, &str); 3] = [
         "editor-rail-git",
         AssetIcon::GitBranch,
         "Source Control",
+    ),
+    (
+        EditorRailTab::PullRequest,
+        "editor-rail-pull-request",
+        AssetIcon::GitPullRequest,
+        "Pull Request",
     ),
 ];
 

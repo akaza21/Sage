@@ -12,11 +12,11 @@ use crate::editor::{
 };
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
-    CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane, ToggleSidebar,
-    ToggleTerminal, ToggleTheme, keys_of,
+    CloneRepository, CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette,
+    OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, keys_of,
 };
-use crate::state::{SettingsSection, WorkbenchState};
+use crate::state::{EditorRailTab, SettingsSection, WorkbenchState};
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
@@ -179,6 +179,7 @@ impl Contents<'_> {
             self.run("New File…", EditorCommand::NewFile),
             MenuItem::Separator,
             self.action("Open Folder…", OpenProjectFolder),
+            self.action("Clone Repository…", CloneRepository),
             MenuItem::submenu("Open Recent", recent),
             self.run("Reopen Closed Tab", EditorCommand::ReopenClosedTab),
             MenuItem::Separator,
@@ -264,6 +265,9 @@ impl Contents<'_> {
             self.run("Explorer", EditorCommand::ShowExplorer),
             self.action("Search", SearchInFiles),
             self.run("Source Control", EditorCommand::ShowSourceControl),
+            self.change_state("Pull Request", |state, cx| {
+                state.show_editor_side_bar(EditorRailTab::PullRequest, cx);
+            }),
             self.action("Output", OutputCommand::Toggle),
             MenuItem::Separator,
             self.setting(

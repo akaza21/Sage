@@ -61,6 +61,16 @@ impl WorkbenchState {
         Ok(stored.pop())
     }
 
+    pub(crate) fn quit_without_saving(&self) {
+        let files: Vec<_> = self
+            .every_editor_tab()
+            .filter(|tab| tab.is_unsaved())
+            .filter_map(|tab| tab.kind.project_resource())
+            .map(|(id, resource)| (id.to_owned(), resource.clone()))
+            .collect();
+        self.runtime.quit_without_saving(&files);
+    }
+
     pub fn unsaved_files_in_other_folders(&self) -> UnsavedFiles {
         let parked = self.editor_folders.parked.iter();
         self.summarize_unsaved(parked.flat_map(|(_, tabs)| tabs.tabs()))

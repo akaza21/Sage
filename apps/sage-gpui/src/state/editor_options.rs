@@ -17,6 +17,7 @@ const SIDE_BAR_LOCATION: &str = "workbench.sideBar.location";
 pub enum FileOption {
     Indentation,
     LineEnding,
+    Encoding,
     Language,
 }
 
