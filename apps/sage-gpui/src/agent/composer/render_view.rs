@@ -279,6 +279,7 @@ impl Render for ComposerView {
                 context_pct: usage.pct(),
                 attachments: &attachments,
                 chips: &chips,
+                workbench: s,
                 carried_load: s.carried_load().filter(|_| starts_thread),
             },
             &self.textarea,

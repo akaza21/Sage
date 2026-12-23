@@ -14,8 +14,8 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ANSWER_HOLD, ActiveOverlay, PendingSendSnapshot, PermissionTarget, SurfacePage, UnsentPrompt,
-    WorkbenchState, open_request_attention,
+    ANSWER_HOLD, ActiveOverlay, NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SurfacePage,
+    UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
@@ -521,6 +521,10 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     let asked =
         |text: &str| format!(r#"{{"kind":"text","payload":{{"role":"user","text":"{text}"}}}}"#);
     let answer = |text: &str| format!(r#"{{"kind":"text","payload":{{"text":"{text}"}}}}"#);
+    let long_answer = format!(
+        "I read /a first. {}The test passes",
+        "More work. ".repeat(600)
+    );
     let edit = format!(
         r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
     );
@@ -529,7 +533,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         answer("Looking at it"),
         edit,
         asked("Now add a test"),
-        answer("The test passes"),
+        answer(&long_answer),
     ]) {
         seed_item(&rt, &old, &ids, "completed", &payload, at);
     }
@@ -542,6 +546,8 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     let before = stored();
 
     now.state.update(now.cx, |s, cx| {
+        s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
         s.continue_in_surface(&old, cx);
         let unsent = UnsentPrompt {
             prompt: "Too early".into(),
@@ -556,6 +562,15 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         assert!(s.start_thread(unsent, false, cx).is_err(), "still loading");
     });
     now.settle(0);
+    let agent = |s: &WorkbenchState| s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+    let chosen = now.state.read_with(now.cx, |s, _| agent(s));
+    assert_eq!(chosen.as_deref(), Some("antigravity"), "the old agent");
+    assert!(!now.shows("carried-goes-to"));
+    now.state.update(now.cx, |s, cx| {
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+    });
+    now.settle(0);
+    assert!(now.shows("carried-goes-to"), "another agent is named");
     now.click("carried-summary");
     now.settle(0);
     now.cx.simulate_input("Mind the timeout. ");
@@ -568,12 +583,14 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
 
     let prompt = sent_prompt(&mut now).expect("sent");
     let parts = [
+        "Go on",
         "Mind the timeout. This is a summary of an earlier Sage thread",
         "First request:\nFix the login",
         "Latest request:\nNow add a test",
-        "Last answer:\nThe test passes",
+        "Last answer:\nI read [redacted] first.",
+        "[…]",
+        "The test passes",
         "src/login.rs",
-        "Go on",
     ];
     let found: Vec<_> = parts.iter().map(|part| prompt.find(part)).collect();
     assert!(
@@ -582,6 +599,46 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     );
     assert!(now.cx.debug_bounds("carried-summary").is_none());
     assert_eq!(stored(), before, "the old thread is unchanged");
+}
+
+#[gpui::test]
+fn a_summary_changed_after_a_failed_send_is_the_one_sent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    now.state.update(now.cx, |s, cx| {
+        let old = only_chat(&s.runtime);
+        s.continue_in_surface(&old, cx);
+    });
+    now.settle(0);
+    now.click("carried-by-hand");
+    now.settle(0);
+    now.cx.simulate_input("private line");
+    now.cx.simulate_keystrokes("escape");
+    now.settle(0);
+    now.cx.simulate_input("Go on");
+    now.cx.simulate_keystrokes("ctrl-enter");
+    now.settle(0);
+    let chat = now.state.update(now.cx, |s, cx| {
+        let chat = s.active_chat_id.clone().unwrap();
+        s.handle_backend_event(
+            BackendEvent::SendFailed {
+                chat_id: chat.clone(),
+                prompt: "Go on".into(),
+                error: "offline".into(),
+            },
+            cx,
+        );
+        chat
+    });
+    now.settle(0);
+    now.click("carried-summary");
+    now.settle(0);
+    now.cx.simulate_keystrokes("ctrl-a backspace");
+    now.cx.simulate_input("The login is done");
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.context_chips_for(&chat)[0].payload, "The login is done");
+    });
 }
 
 #[gpui::test]

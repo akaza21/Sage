@@ -1,7 +1,9 @@
+use std::fmt::Write as _;
+
 use gpui::{
     AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
@@ -10,13 +12,14 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::pill::PillProps;
 use super::queued::set_textarea_value_at_cursor;
 use super::{ComposerPopover, ComposerView};
-use crate::popover::popover_surface;
+use crate::popover::{PopoverDismissRegistry, popover_surface};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, ghost_icon_button};
 
 pub(super) struct CarriedEditor {
     state: Entity<WorkbenchState>,
+    chip_id: String,
     input: Entity<TextareaState>,
     _changes: Subscription,
 }
@@ -24,6 +27,7 @@ pub(super) struct CarriedEditor {
 impl CarriedEditor {
     fn new(
         state: Entity<WorkbenchState>,
+        chat_key: String,
         chip_id: String,
         text: String,
         window: &mut Window,
@@ -38,13 +42,14 @@ impl CarriedEditor {
         let changes = cx.subscribe(&input, move |editor, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
-                editor
-                    .state
-                    .update(cx, |s, cx| s.edit_carried_summary(&chip_id, text, cx));
+                editor.state.update(cx, |s, cx| {
+                    s.edit_carried_summary(&chat_key, &editor.chip_id, text, cx);
+                });
             }
         });
         Self {
             state,
+            chip_id,
             input,
             _changes: changes,
         }
@@ -90,6 +95,11 @@ impl Render for CarriedEditor {
 
 impl ComposerView {
     fn edit_carried(&mut self, chip_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.carried_editor.as_ref();
+        if shown.is_some_and(|editor| editor.read(cx).chip_id != chip_id) {
+            PopoverDismissRegistry::clear_outside_dismiss(cx);
+            self.close_popover_silent(cx);
+        }
         self.toggle_popover(ComposerPopover::Carried, window, cx);
         let s = self.state.read(cx);
         let mut chips = s.context_chips_for(&self.active_chat_key).iter();
@@ -99,15 +109,16 @@ impl ComposerView {
         if self.active_popover != Some(ComposerPopover::Carried) {
             return;
         }
-        let (state, id, text) = (self.state.clone(), chip.id.clone(), chip.payload.clone());
-        let editor = cx.new(|cx| CarriedEditor::new(state, id, text, window, cx));
+        let (state, key) = (self.state.clone(), self.active_chat_key.clone());
+        let (id, text) = (chip.id.clone(), chip.payload.clone());
+        let editor = cx.new(|cx| CarriedEditor::new(state, key, id, text, window, cx));
         let focus = editor.read(cx).input.focus_handle(cx);
         window.focus(&focus, cx);
         self.carried_editor = Some(editor);
     }
 }
 
-fn carried_row(id: String, label: String, p: &SagePalette) -> Stateful<Div> {
+fn carried_row(id: String, label: &str, detail: &str, p: &SagePalette) -> Stateful<Div> {
     h_flex()
         .id(SharedString::from(id))
         .mx(px(10.0))
@@ -126,7 +137,19 @@ fn carried_row(id: String, label: String, p: &SagePalette) -> Stateful<Div> {
                 .size(px(13.0))
                 .text_color(p.text_muted),
         )
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().min_w_0().truncate().child(label.to_owned()))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(relative(0.6))
+                        .truncate()
+                        .child(detail.to_owned()),
+                ),
+        )
 }
 
 fn row_action(id: &'static str, label: &'static str, p: &SagePalette) -> Stateful<Div> {
@@ -161,7 +184,15 @@ pub(super) fn render_carried_rows(
             let (editor, id) = (composer.clone(), chip.id.clone());
             let (state, key, removed) = (state.clone(), props.chat_key.to_owned(), id.clone());
             let (hover, accent) = (p.row_hover, p.accent);
-            carried_row(format!("carried-{id}"), chip.label.clone(), p)
+            let (title, detail) = chip.label.rsplit_once(" · ").unwrap_or((&chip.label, ""));
+            let detail = format!(" · {detail}");
+            let goes_to = (props.workbench.new_agent_for_carried(props.chat_key, chip))
+                .map(|agent| format!("Goes to {agent}"));
+            let mut spoken = format!("Read or change: {}", chip.label);
+            if let Some(goes_to) = &goes_to {
+                let _ = write!(spoken, ". {goes_to}");
+            }
+            carried_row(format!("carried-{id}"), title, &detail, p)
                 .debug_selector(|| "carried-summary".to_owned())
                 .border_1()
                 .border_color(gpui::transparent_black())
@@ -169,10 +200,17 @@ pub(super) fn render_carried_rows(
                 .hover(move |s| s.bg(hover))
                 .tab_index(0)
                 .focus_visible(move |s| s.border_color(accent))
-                .labeled(format!("Read or change: {}", chip.label))
+                .labeled(spoken)
                 .on_click(move |_, window, cx| {
                     editor.update(cx, |c, cx| c.edit_carried(&id, window, cx));
                 })
+                .children(goes_to.map(|goes_to| {
+                    div()
+                        .debug_selector(|| "carried-goes-to".to_owned())
+                        .flex_shrink_0()
+                        .text_color(p.text_muted)
+                        .child(goes_to)
+                }))
                 .child(
                     ghost_icon_button(
                         format!("carried-remove-{removed}"),
@@ -193,7 +231,7 @@ pub(super) fn render_carried_rows(
         };
         let (retry, by_hand, stop) = (state.clone(), composer.clone(), state.clone());
         rows.push(
-            carried_row("carried-load".to_owned(), label, p)
+            carried_row("carried-load".to_owned(), &label, "", p)
                 .debug_selector(|| "carried-load".to_owned())
                 .when(!load.is_loading(), |row| {
                     row.child(row_action("carried-retry", "Try again", p).on_click(
