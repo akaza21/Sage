@@ -92,6 +92,25 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.commit_browsed_harness(chat_key, cx);
+        self.state
+            .update(cx, |s, cx| s.select_model_for_chat(chat_key, model_id, cx));
+        self.close_popover(window, cx);
+    }
+
+    pub(super) fn commit_effort_selection(
+        &mut self,
+        chat_key: &str,
+        effort: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_browsed_harness(chat_key, cx);
+        self.state
+            .update(cx, |s, cx| s.select_effort_for_chat(chat_key, effort, cx));
+        self.set_model_flyout(ModelFlyout::None, false, cx);
+    }
+
+    fn commit_browsed_harness(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         if let Some(target_hid) = self.browsing_harness_id.take() {
             let current_hid = self
                 .state
@@ -105,9 +124,6 @@ impl ComposerView {
                 self.access_change_notice = notice;
             }
         }
-        self.state
-            .update(cx, |s, cx| s.select_model_for_chat(chat_key, model_id, cx));
-        self.close_popover(window, cx);
     }
 
     pub(in crate::agent) fn toggle_popover(

@@ -307,7 +307,6 @@ pub(super) fn render_effort_rows(
     chat_key: &str,
     slot_tag: &str,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> Vec<AnyElement> {
     let mut rows = Vec::with_capacity(effort_levels.len() + 1);
@@ -318,21 +317,15 @@ pub(super) fn render_effort_rows(
             |lv| format!("m-eff-{slot_tag}-{lv}"),
         );
         let label = opt.map_or_else(|| "Default".to_owned(), |lv| cap_effort(lv));
-        let (st, comp, next_eff, ckey) = (
-            state.clone(),
-            composer.clone(),
-            opt.cloned(),
-            chat_key.to_owned(),
-        );
+        let (comp, next_eff, ckey) = (composer.clone(), opt.cloned(), chat_key.to_owned());
         let dbg = id.clone();
         rows.push(
             popover_menu_row_shell(SharedString::from(id), palette)
                 .debug_selector(move || dbg.clone())
                 .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| {
-                        s.select_effort_for_chat(&ckey, next_eff.clone(), cx)
+                    comp.update(cx, |c, cx| {
+                        c.commit_effort_selection(&ckey, next_eff.clone(), cx)
                     });
-                    comp.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
                 })
                 .child(
                     h_flex()
