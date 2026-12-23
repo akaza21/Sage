@@ -17,6 +17,7 @@ pub use command_counts::GitCommandCounts;
 mod containment;
 pub(crate) mod credential_helpers;
 mod execution;
+mod line_endings;
 mod parallel_limits;
 mod policy;
 mod readers;
@@ -172,7 +173,7 @@ fn configured_command(
     }
     for s in repository
         .into_iter()
-        .flat_map(repository_config::AdmittedRepository::parallel_overrides)
+        .flat_map(repository_config::AdmittedRepository::config_overrides)
     {
         command.args(["-c", &s]);
     }
