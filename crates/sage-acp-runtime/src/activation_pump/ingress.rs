@@ -226,6 +226,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 AdapterEvent::Error(_)
                 | AdapterEvent::Unsupported(_)
                 | AdapterEvent::Acknowledged
+                | AdapterEvent::SteerWaiting { .. }
                 | AdapterEvent::SteerResponse { .. }
                 | AdapterEvent::Turn { .. }
                 | AdapterEvent::TurnStarted { .. }

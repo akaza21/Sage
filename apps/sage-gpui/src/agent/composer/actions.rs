@@ -22,13 +22,14 @@ impl ComposerView {
         self.plan_mode = !self.plan_mode;
         let on = self.plan_mode;
         let slot = self.slot;
-        self.state.update(cx, |s, _| {
+        self.state.update(cx, |s, cx| {
             let key = slot_chat_key(s, slot);
             if on {
                 s.composer_plan_modes.insert(key, true);
             } else {
                 s.composer_plan_modes.remove(&key);
             }
+            cx.notify();
         });
         self.close_popover(window, cx);
     }

@@ -26,6 +26,7 @@ impl WorkbenchState {
             .newest_chat_access(chat_id, session.map_or(&[], |s| &s.chat_session_ids))
             .ok()
             .flatten()
+            .map(|saved| sage_acp_core::usable_saved_mode(binding, saved))
             .or_else(|| {
                 session
                     .filter(|s| s.chat_is_used)

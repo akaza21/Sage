@@ -1,6 +1,20 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 pub const CODEX_ASK_NATIVE_APPROVAL_PROVEN: bool = false;
+pub const CODEX_REFUSES_EDITS: &str = if CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+    "Codex can't edit files here in this mode, because its own Windows sandbox is off. Accept edits asks you first instead."
+} else {
+    "Codex can't edit files here in this mode, because its own Windows sandbox is off."
+};
+pub const CODEX_ASKS_FOR_EDITS: &str = "Codex asks before each edit and command here, because its own Windows sandbox is off. What you allow runs without a sandbox.";
+pub const CODEX_REVIEWS_EDITS: &str = "Codex reviews each edit and command here itself, because its own Windows sandbox is off. What it approves runs without a sandbox.";
+pub const CODEX_ASKING_MODES: [SessionAccessMode; 3] = [
+    SessionAccessMode::Ask,
+    SessionAccessMode::AcceptEdits,
+    SessionAccessMode::Auto,
+];
 pub const BRIDGE_PI_VERSION: &str = "1.5.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -11,6 +25,27 @@ pub enum Unavailable {
     Missing,
     #[error("this Sage build's Pi bridge resource does not match the pinned bytes")]
     Modified,
+}
+
+static CODEX_ASKING_HELD_BACK: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_back_codex_asking(held: bool) {
+    CODEX_ASKING_HELD_BACK.store(held, Ordering::Release);
+}
+
+pub fn codex_offers_asking() -> bool {
+    CODEX_ASK_NATIVE_APPROVAL_PROVEN && !CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
+}
+
+pub fn usable_saved_mode(binding: &str, saved: SessionAccessMode) -> SessionAccessMode {
+    if binding == "codex-app-server"
+        && CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
+        && CODEX_ASKING_MODES.contains(&saved)
+    {
+        SessionAccessMode::ReadOnly
+    } else {
+        saved
+    }
 }
 
 const PI_READ_ONLY: &[(SessionAccessMode, &str, &str)] = &[(
@@ -117,7 +152,7 @@ pub fn admitted_modes(
     characterised: bool,
     pi_bridge: Result<(), Unavailable>,
 ) -> Vec<AccessModeCapability> {
-    use SessionAccessMode::{Ask, FullAccess, ReadOnly, WorkspaceWrite};
+    use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite};
     let native = native_access_modes(binding);
     if !native.is_empty() {
         // A harness that offers Auto starts new chats in it; any other starts in its first mode.
@@ -152,7 +187,17 @@ pub fn admitted_modes(
             (
                 Ask,
                 "Ask each time",
-                "Review native approval requests; read-only sandbox with no network.",
+                "Codex asks before each command and edit.",
+            ),
+            (
+                AcceptEdits,
+                "Accept edits",
+                "Edits and commands inside the workspace and temp folders run without asking; Codex asks before anything else.",
+            ),
+            (
+                Auto,
+                "Auto",
+                "Like Accept edits, but Codex reviews anything else itself instead of asking.",
             ),
             (
                 FullAccess,
@@ -222,7 +267,9 @@ pub fn admitted_modes(
     };
     rows.iter()
         .filter(|(id, _, _)| {
-            binding != "codex-app-server" || *id != Ask || CODEX_ASK_NATIVE_APPROVAL_PROVEN
+            binding != "codex-app-server"
+                || !CODEX_ASKING_MODES.contains(id)
+                || codex_offers_asking()
         })
         .enumerate()
         .map(|(index, (id, label, description))| AccessModeCapability {

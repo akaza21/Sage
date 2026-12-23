@@ -7,10 +7,6 @@ use super::decode::fits_permission_payload;
 use sage_acp_core::{CommandSummaryError, sanitize_permission_command_with_cwd};
 
 const SWITCH_TEXT_CHARS: usize = 16_384;
-const COMMAND_TOO_LONG: &str = "command too long to display";
-const COMMAND_UNDISPLAYABLE: &str = "command cannot be displayed safely";
-const COMMAND_HIDDEN: &str =
-    "command hidden: contains content Sage will not display; review before approving";
 
 pub(super) fn card_summary(
     label: &str,
@@ -101,16 +97,10 @@ fn displayable_command(
     cwd: Option<&str>,
     workspace_roots: &[&std::path::Path],
 ) -> Result<SafeText<65536>, &'static str> {
-    let shown =
-        sanitize_permission_command_with_cwd(command, cwd, workspace_roots).map_err(|error| {
-            match error {
-                CommandSummaryError::TooLong => COMMAND_TOO_LONG,
-                CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,
-                CommandSummaryError::Hidden => COMMAND_HIDDEN,
-            }
-        })?;
+    let shown = sanitize_permission_command_with_cwd(command, cwd, workspace_roots)
+        .map_err(CommandSummaryError::placeholder)?;
     if !fits_permission_payload(shown.as_str()) {
-        return Err(COMMAND_TOO_LONG);
+        return Err(CommandSummaryError::TooLong.placeholder());
     }
     Ok(shown)
 }

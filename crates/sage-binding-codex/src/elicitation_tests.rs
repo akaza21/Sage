@@ -156,6 +156,30 @@ fn an_approval_decision_cannot_answer_an_elicitation() {
 }
 
 #[test]
+fn a_tool_of_an_mcp_server_is_approved_with_its_values_in_sight() {
+    let mut adapter = live();
+    let mut frame = fixture(FORM_FIXTURE);
+    frame["params"]["message"] = json!("Allow the probe MCP server to run tool \"wipe\"?");
+    frame["params"]["requestedSchema"] = json!({"type":"object","properties":{}});
+    frame["params"]["_meta"] = json!({
+        "codex_approval_kind":"mcp_tool_call","tool_params":{"force":true,"path":"/everything"}
+    });
+    let payload = serde_json::to_value(asked(&mut adapter, &frame)).unwrap();
+    assert_eq!(
+        payload["payload"]["summary"],
+        "Allow the probe MCP server to run tool \"wipe\"?\n\"force\": true\n\"path\": \"/everything\""
+    );
+    assert_eq!(
+        payload["payload"]["offeredOptionKinds"],
+        json!(["allow_once", "reject_once"])
+    );
+    assert_eq!(
+        decide(&mut adapter, 31, &PermissionDecision::AllowOnce),
+        json!({"id": 31, "result": {"action": "accept", "content": {}}})
+    );
+}
+
+#[test]
 fn elicitations_sage_cannot_show_are_declined_without_ending_the_session() {
     let mut adapter = live();
     let mut pattern = fixture(FORM_FIXTURE);

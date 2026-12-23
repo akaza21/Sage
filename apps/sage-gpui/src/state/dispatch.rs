@@ -117,14 +117,11 @@ impl WorkbenchState {
                 self.selected_model_id = None;
                 self.selected_effort = None;
                 if let Some(prev_mode) = self.selected_access_mode {
-                    let (admitted, name) = next_id
+                    let target = next_id
                         .as_deref()
-                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-                        .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
-                        .unwrap_or((&[], ""));
-                    let outcome = super::composer::resolve_harness_switch_access_mode(
-                        prev_mode, admitted, name,
-                    );
+                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id));
+                    let outcome =
+                        super::composer::resolve_harness_switch_access_mode(prev_mode, target);
                     self.selected_access_mode = Some(outcome.resolved_mode);
                 }
             }

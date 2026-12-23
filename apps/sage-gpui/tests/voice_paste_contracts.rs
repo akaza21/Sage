@@ -185,10 +185,14 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
     let snap = runtime.create_project(&repo).expect("create project");
     let pid = snap.project.expect("project").id;
     let cid = runtime.create_chat(&pid).expect("create chat");
+    let refused_before_discovery = HarnessDefinition {
+        binding_id: Some(String::new()),
+        ..stub_available_harness()
+    };
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
-        s.harnesses = vec![stub_available_harness()];
+        s.harnesses = vec![refused_before_discovery];
         s.selected_harness_id = Some("test-harness".into());
         s.select_chat(cid.clone(), cx);
         s.composer_drafts

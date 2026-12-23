@@ -241,38 +241,41 @@ pub(super) async fn resolve_launch_model_for_session(
         binding_id: binding_id.clone(),
     };
     let manager = acp.codex_discovery_manager();
-    let prepared = loop {
+    loop {
         let owned_root = admitted.project_root(database, roots).map_err(|e| {
             AppError::InvalidRequest(format!("codex project root unavailable: {e:?}"))
         })?;
         let BindingProjectRoot::Codex(codex_root) = owned_root else {
             return Ok((requested, false));
         };
-        match manager.prepare(request.clone(), codex_root, deadline) {
+        let prepared = match manager.prepare(request.clone(), codex_root, deadline) {
             Err(CodexRunError::Busy) => {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                continue;
             }
             Err(CodexRunError::Timeout) => {
                 return Err(AppError::InvalidRequest(
                     "Codex is still busy starting another chat. Try again in a moment.".into(),
                 ));
             }
-            prepared => {
-                break prepared.map_err(model_discovery_failed)?;
+            prepared => prepared.map_err(model_discovery_failed)?,
+        };
+        let joined = prepared.joins_another();
+        let _cancelled_with_the_message = manager.cancel_on_drop(&prepared);
+        let discovering = std::sync::Arc::clone(&manager);
+        let task = tokio::task::spawn_blocking(move || discovering.discover(prepared));
+        let cleanup_end = tokio::time::Instant::from_std(deadline.cleanup_end());
+        match tokio::time::timeout_at(cleanup_end, task).await {
+            Ok(Ok(Ok(_))) => break,
+            Ok(Ok(Err(error))) if joined => {
+                tracing::debug!(
+                    ?error,
+                    "the Codex start this message waited for ended early"
+                );
             }
-        }
-    };
-    let on_timeout = manager.cancellation(&prepared);
-    let task = tokio::task::spawn_blocking(move || manager.discover(prepared));
-    match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline.cleanup_end()), task)
-        .await
-    {
-        Ok(Ok(Ok(_))) => {}
-        Ok(Ok(Err(error))) => return Err(model_discovery_failed(error)),
-        Ok(Err(error)) => return Err(model_discovery_failed(error)),
-        Err(error) => {
-            on_timeout();
-            return Err(model_discovery_failed(error));
+            Ok(Ok(Err(error))) => return Err(model_discovery_failed(error)),
+            Ok(Err(error)) => return Err(model_discovery_failed(error)),
+            Err(error) => return Err(model_discovery_failed(error)),
         }
     }
     let offered = acp

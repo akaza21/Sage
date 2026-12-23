@@ -5,6 +5,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+pub(crate) const ELICITATION_METHOD: &str = "mcpServer/elicitation/request";
 pub(crate) const USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
 
 use super::{AdapterError, CodexAdapter, ExternalKind, PermissionRegistration, always};
@@ -36,6 +37,19 @@ pub(crate) struct PermissionRequestParams<'a> {
 }
 
 impl CodexAdapter {
+    pub(crate) fn runs_without_sandbox(&self) -> bool {
+        self.refuses_edits
+    }
+
+    pub(crate) fn note_files_awaiting_approval(&mut self, item_id: &str, files: Option<String>) {
+        self.files_awaiting_approval = files.map(|files| (item_id.to_owned(), files));
+    }
+
+    pub(crate) fn files_awaiting_approval(&self, item_id: &str) -> Option<&str> {
+        let (item, files) = self.files_awaiting_approval.as_ref()?;
+        (item == item_id).then_some(files.as_str())
+    }
+
     pub(crate) fn register_permission_request(
         &mut self,
         params: PermissionRequestParams<'_>,
@@ -197,16 +211,13 @@ impl CodexAdapter {
             PermissionDecision::AllowOnce
             | PermissionDecision::AllowAlways(_)
             | PermissionDecision::Answer(_) => {
-                let always = match decision {
-                    PermissionDecision::AllowAlways(scope) => Some(
-                        super::always::chosen(
-                            &entry.always,
-                            scope.as_ref().map(|scope| scope.as_str()),
-                        )
-                        .ok_or(AdapterError::PermissionTeardownRequired)?
-                        .decision(),
-                    ),
-                    _ => None,
+                let accepted_decision = match decision {
+                    PermissionDecision::AllowAlways(scope) => {
+                        always::chosen(&entry.always, scope.as_ref().map(|scope| scope.as_str()))
+                            .ok_or(AdapterError::PermissionTeardownRequired)?
+                            .decision()
+                    }
+                    _ => "accept".into(),
                 };
                 if asks_user != matches!(decision, PermissionDecision::Answer(_)) {
                     return Err(AdapterError::PermissionTeardownRequired);
@@ -227,7 +238,10 @@ impl CodexAdapter {
                             .unwrap_or_else(|| serde_json::json!({}));
                         serde_json::json!({"permissions": granted})
                     }
-                    _ => serde_json::json!({"decision": always.unwrap_or_else(|| "accept".into())}),
+                    _ if entry.method == ELICITATION_METHOD => {
+                        serde_json::json!({"action": "accept", "content": {}})
+                    }
+                    _ => serde_json::json!({"decision": accepted_decision}),
                 };
                 value
                     .as_object_mut()

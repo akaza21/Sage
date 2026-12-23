@@ -68,8 +68,11 @@ struct ActiveState {
 }
 
 impl ActiveState {
-    fn has(&self, class: OperationClass) -> bool {
-        self.running.iter().any(|slot| slot.class == class)
+    fn count(&self, class: OperationClass) -> usize {
+        self.running
+            .iter()
+            .filter(|slot| slot.class == class)
+            .count()
     }
 
     fn slot_mut(&mut self, id: u64) -> Option<&mut OperationSlot> {
@@ -170,8 +173,10 @@ impl CodexOperationGate {
                 .admission
                 .lock()
                 .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-            let admitted = admission.occupied() < LIVE_OPERATIONS
-                && (class == OperationClass::Live || !admission.ephemeral);
+            let admitted = match class {
+                OperationClass::Ephemeral => !admission.ephemeral,
+                OperationClass::Live => admission.live < LIVE_OPERATIONS,
+            };
             if !admitted {
                 return Err(CodexDiscoveryRunError::Busy);
             }
@@ -208,8 +213,11 @@ impl CodexOperationGate {
         if self.shutting_down.load(Ordering::Acquire) {
             return Err(CodexDiscoveryRunError::Unavailable);
         }
-        let admitted = active.running.len() < LIVE_OPERATIONS
-            && (prepared.class == OperationClass::Live || !active.has(OperationClass::Ephemeral));
+        let admitted = active.count(prepared.class)
+            < match prepared.class {
+                OperationClass::Ephemeral => 1,
+                OperationClass::Live => LIVE_OPERATIONS,
+            };
         if !admitted {
             return Err(CodexDiscoveryRunError::Busy);
         }

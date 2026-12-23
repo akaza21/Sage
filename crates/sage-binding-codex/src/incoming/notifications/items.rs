@@ -2,7 +2,7 @@ use super::super::super::state::ExternalKind;
 use super::super::items::normalize_file_changes;
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode, ResourceMapper,
-    normalize_item, normalize_materialized_command,
+    files_to_approve, normalize_item, normalize_materialized_command,
     support::{expect_thread_and_turn, identity, text},
 };
 use super::{child_thread, provisional};
@@ -50,6 +50,10 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
                 .and_then(Value::as_array)
                 .is_some_and(|changes| !changes.is_empty()));
     if file_change {
+        let files = (!requested.is_terminal())
+            .then(|| files_to_approve(item, &mapper.lexical_roots()))
+            .flatten();
+        adapter.note_files_awaiting_approval(external, files);
         let entries = normalize_file_changes(item, mapper, requested.is_terminal())?;
         let first_lifecycle = entries
             .first()
