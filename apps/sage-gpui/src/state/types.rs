@@ -3,6 +3,7 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 use sage_workbench_store::EditorPlace;
 
@@ -238,6 +239,7 @@ pub enum EditorRailTab {
     Explorer,
     Search,
     Git,
+    PullRequest,
 }
 
 /// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.
@@ -251,7 +253,7 @@ pub enum EditorTabKind {
     Diff {
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        scope: Option<GitDiffScope>,
     },
     Review {
         project_id: String,

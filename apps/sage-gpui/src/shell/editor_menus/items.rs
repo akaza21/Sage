@@ -256,6 +256,7 @@ impl Contents<'_> {
             self.show_side_bar("Explorer", EditorRailTab::Explorer),
             self.show_side_bar("Search", EditorRailTab::Search),
             self.show_side_bar("Source Control", EditorRailTab::Git),
+            self.show_side_bar("Pull Request", EditorRailTab::PullRequest),
             self.action("Output", OutputCommand::Toggle),
             MenuItem::Separator,
             self.setting("Word Wrap", "editor.wordWrap"),

@@ -5,7 +5,9 @@
 
 use std::ffi::OsString;
 
-use sage_workbench_store::{PullRequestRecord, PullRequestState};
+use sage_workbench_store::{
+    PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
+};
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -20,9 +22,12 @@ const MAX_BRANCH_BYTES: usize = 255;
 const MAX_BODY_PREVIEW_BYTES: usize = 512;
 const BRANCH_ALIAS: &str = "branchPulls";
 const FIELDS_WITH_BODY: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
-updatedAt url headRefName baseRefName author{login} bodyText}";
+updatedAt url headRefName baseRefName author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{contexts{\
+checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}} bodyText}";
 const FIELDS_META: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
-updatedAt url headRefName baseRefName author{login}}";
+updatedAt url headRefName baseRefName author{login} reviewDecision commits(last:1){nodes{commit{\
+statusCheckRollup{contexts{checkRunCountsByState{state count} \
+statusContextCountsByState{state count}}}}}}}";
 
 /// One repository's refresh window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,7 +293,33 @@ fn record(key: PrKey, node: &Value, now_ms: i64) -> PullRequestRecord {
         updated_at_ms: timestamp_ms(&node["updatedAt"]),
         last_error: None,
         fetched_at_ms: Some(now_ms),
+        checks: checks(&node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]),
+        review: match node["reviewDecision"].as_str() {
+            Some("APPROVED") => Some(PullRequestReview::Approved),
+            Some("CHANGES_REQUESTED") => Some(PullRequestReview::ChangesRequested),
+            Some("REVIEW_REQUIRED") => Some(PullRequestReview::Required),
+            _ => None,
+        },
     }
+}
+
+fn checks(contexts: &Value) -> Option<PullRequestChecks> {
+    let mut checks = PullRequestChecks::default();
+    for field in ["checkRunCountsByState", "statusContextCountsByState"] {
+        for counted in contexts[field].as_array().into_iter().flatten() {
+            let count = counted["count"].as_u64().unwrap_or(0) as u32;
+            let sum = match counted["state"].as_str() {
+                Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => &mut checks.passed,
+                Some(
+                    "ACTION_REQUIRED" | "CANCELLED" | "ERROR" | "FAILURE" | "STALE"
+                    | "STARTUP_FAILURE" | "TIMED_OUT",
+                ) => &mut checks.failed,
+                _ => &mut checks.running,
+            };
+            *sum = sum.saturating_add(count);
+        }
+    }
+    (checks != PullRequestChecks::default()).then_some(checks)
 }
 
 fn timestamp_ms(value: &Value) -> Option<i64> {

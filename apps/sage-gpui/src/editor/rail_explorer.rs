@@ -18,6 +18,7 @@ actions!(
     [
         OpenToTheSide,
         CutFile,
+        CopyFile,
         PasteFile,
         RenameFile,
         DeleteEntry,
@@ -35,6 +36,11 @@ pub(super) enum ExplorerCrudMode {
     Rename(ResourceRef),
 }
 
+pub(super) struct HeldFile {
+    pub(super) file: ResourceRef,
+    pub(super) is_copy: bool,
+}
+
 pub(super) struct FolderLanding {
     pub(super) folder: ResourceRef,
     pub(super) moves: bool,
@@ -45,7 +51,8 @@ pub(super) struct ExplorerState {
     pub(super) question_focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
     pub(super) landing: Option<FolderLanding>,
-    pub(super) cut_file: Option<ResourceRef>,
+    pub(super) held_file: Option<HeldFile>,
+    pub(super) file_to_compare: Option<ResourceRef>,
     pub(super) tree: DirTreeCache,
     pub(super) files_open: bool,
     pub(super) selected_resource: Option<ResourceRef>,
@@ -71,7 +78,8 @@ impl ExplorerState {
             question_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             landing: None,
-            cut_file: None,
+            held_file: None,
+            file_to_compare: None,
             tree: DirTreeCache::new(RootErrorPolicy::ClearOnAnyListing),
             files_open: true,
             selected_resource: None,
@@ -162,7 +170,8 @@ impl ExplorerState {
         cx: &mut Context<EditorRail>,
     ) {
         self.selected_resource = None;
-        self.cut_file = None;
+        self.held_file = None;
+        self.file_to_compare = None;
         self.crud_mode = None;
         self.confirm_trash = None;
         self.tree.reset(pid);

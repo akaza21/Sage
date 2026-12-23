@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
@@ -92,10 +93,17 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                 place: tab.place,
             },
             EditorTabKind::Diff {
-                resource, commit, ..
+                scope: Some(GitDiffScope::File(_)),
+                ..
+            } => continue,
+            EditorTabKind::Diff {
+                resource, scope, ..
             } => SavedEditorTab::Diff {
                 resource: resource.clone(),
-                commit: commit.clone(),
+                commit: match scope {
+                    Some(GitDiffScope::Commit(oid)) => Some(oid.clone()),
+                    _ => None,
+                },
             },
             EditorTabKind::Settings | EditorTabKind::Welcome | EditorTabKind::Review { .. } => {
                 continue;
@@ -235,7 +243,8 @@ impl WorkbenchState {
                     if !self.is_root_of_active_project(&resource) {
                         continue;
                     }
-                    self.changes_tab(project_id.to_owned(), resource, commit)
+                    let scope = commit.map(GitDiffScope::Commit);
+                    self.changes_tab(project_id.to_owned(), resource, scope)
                 }
             };
             if active == Some(index) {

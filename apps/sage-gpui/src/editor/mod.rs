@@ -68,6 +68,7 @@ pub mod rail_git_tree;
 mod rail_git_worktree_rows;
 mod rail_git_worktrees;
 mod rail_outline;
+mod rail_pull_request;
 mod rail_rows;
 mod rail_search;
 mod rail_search_filters;
@@ -123,7 +124,7 @@ use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_activity::move_side_bar_label;
 pub(crate) use self::rail_explorer::{
-    CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
+    CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
 pub(crate) use self::rail_git_branches::BranchAction;
 pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;

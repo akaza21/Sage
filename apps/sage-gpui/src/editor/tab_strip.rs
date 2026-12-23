@@ -183,7 +183,7 @@ impl EditorView {
             EditorTabKind::File { resource, .. }
             | EditorTabKind::Diff {
                 resource,
-                commit: None,
+                scope: None,
                 ..
             } => self.rail.read(cx).change_color(resource, &palette),
             _ => None,

@@ -359,6 +359,7 @@ fn ensure_root_identity(
     Ok(())
 }
 
+mod copy;
 pub(super) mod platform;
 mod result;
 

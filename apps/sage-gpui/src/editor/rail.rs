@@ -21,6 +21,7 @@ use super::rail_activity::{activity_bar_width, render_activity_bar};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
 use super::rail_outline::{JumpToLine, Outline};
+use super::rail_pull_request::render_pull_request_view;
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_timeline::Timeline;
@@ -52,6 +53,7 @@ pub(super) struct EditorRail {
     pub(super) timeline: Entity<Timeline>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
+    shows_pull_request: bool,
     last_git_rev: u64,
     last_settings_rev: u64,
     /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
@@ -118,6 +120,7 @@ impl EditorRail {
             timeline,
             live_width: None,
             last_mode: initial_mode,
+            shows_pull_request: false,
             last_git_rev: initial_git_rev,
             last_settings_rev: initial_settings_rev,
             revealed_resource: None,
@@ -199,6 +202,11 @@ impl EditorRail {
     }
 
     fn sync_project(&mut self, cx: &mut Context<Self>) {
+        let shows_pull_request = self.state.read(cx).shows_pull_request_view();
+        if std::mem::replace(&mut self.shows_pull_request, shows_pull_request) != shows_pull_request
+        {
+            self.state.read(cx).sync_branch_pull_requests();
+        }
         let (pid, mode, git_rev, settings_rev, active) = {
             let st = self.state.read(cx);
             (
@@ -296,6 +304,7 @@ impl Render for EditorRail {
                 self.search.render(width, project, palette, window, cx)
             }
             EditorRailTab::Git => self.git.render(self, palette, window, cx),
+            EditorRailTab::PullRequest => render_pull_request_view(self.state.read(cx), palette),
         });
         let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()
