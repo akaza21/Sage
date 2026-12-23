@@ -103,7 +103,7 @@ impl CodeTabView {
     }
 }
 
-fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> usize {
+pub(super) fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> usize {
     if offset >= old.end {
         offset - old.end + new.end
     } else {
@@ -111,7 +111,7 @@ fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> usize {
     }
 }
 
-fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
+pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
     let pairs = old.char_indices().zip(new.chars());
     let start = pairs
         .clone()

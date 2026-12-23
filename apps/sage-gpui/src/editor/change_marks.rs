@@ -10,6 +10,7 @@ use sage_domain::editor::FileDiff;
 use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
+use super::code_tab_follow::{changed_ranges, moved};
 use super::diff_runs::{first_new_line, split_runs};
 
 const MARK_HIT_WIDTH_PX: f32 = 9.0;
@@ -23,15 +24,17 @@ pub(super) struct MarkedChange {
 }
 
 pub(super) fn mark_changes(
-    content: &str,
+    saved: &str,
+    shown: &str,
     diff: &FileDiff,
     palette: SagePalette,
 ) -> (Vec<GutterDecoration>, Vec<MarkedChange>) {
-    let line_ranges = build_line_ranges(content);
+    let line_ranges = build_line_ranges(saved);
+    let (old, new) = changed_ranges(saved, shown);
     let text_of = |first: usize, count: usize| {
         let start = line_ranges.get(first.saturating_sub(1))?.start;
         let end = line_ranges.get((first + count).saturating_sub(2))?.end;
-        Some(start..end.max(start))
+        Some(moved(start, &old, &new)..moved(end.max(start), &old, &new))
     };
     let mut bars = Vec::new();
     let mut changes = Vec::new();
@@ -95,10 +98,12 @@ fn build_line_ranges(text: &str) -> Vec<Range<usize>> {
 
 impl CodeTabView {
     pub(super) fn apply_gutter_decorations(&mut self, cx: &mut Context<Self>) {
-        let (bars, changes) = match &self.document.read(cx).last_diff {
+        let document = self.document.read(cx);
+        let (bars, changes) = match &document.last_diff {
             Some(diff) => {
                 let palette = self.state.read(cx).palette();
-                mark_changes(&self.editor.read(cx).value(), diff, palette)
+                let shown = self.editor.read(cx).value();
+                mark_changes(&document.saved_content, &shown, diff, palette)
             }
             None => Default::default(),
         };
@@ -108,14 +113,13 @@ impl CodeTabView {
         cx.notify();
     }
 
-    /// Where the bars of a change are now, measured from the top left of the editor's body.
     pub(super) fn change_area(
         &self,
-        change: usize,
+        change: &MarkedChange,
         bars: &[Range<usize>],
         cx: &Context<Self>,
     ) -> Option<Range<Pixels>> {
-        let bars = bars.get(self.changes.get(change)?.bars.clone())?;
+        let bars = bars.get(change.bars.clone())?;
         let (first, last) = (bars.first()?, bars.last()?);
         let editor = self.editor.read(cx);
         let line_height = editor.line_height()?;
@@ -138,11 +142,11 @@ impl CodeTabView {
 
     pub(super) fn change_line_now(
         &self,
-        change: usize,
+        change: &MarkedChange,
         bars: &[Range<usize>],
         cx: &Context<Self>,
     ) -> Option<u32> {
-        let start = bars.get(self.changes.get(change)?.bars.start)?.start;
+        let start = bars.get(change.bars.start)?.start;
         Some(self.editor.read(cx).text().offset_to_position(start).line)
     }
 
@@ -150,18 +154,25 @@ impl CodeTabView {
         let bars = self.gutter_decorations.get_ranges(cx);
         let input = self.editor.read(cx).input_bounds();
         let left = input.origin.x - self.body_bounds.get().origin.x - px(3.0);
-        (0..self.changes.len())
-            .filter_map(|change| {
-                let area = self.change_area(change, &bars, cx)?;
-                let (top, bottom) = (area.start - px(2.0), area.end.max(area.start + px(4.0)));
-                (bottom > px(0.0) && top < input.size.height).then(|| {
+        let click_area = |change: &MarkedChange| {
+            let area = self.change_area(change, &bars, cx)?;
+            Some((area.start - px(2.0), area.end.max(area.start + px(4.0))))
+        };
+        let first_shown = self.changes.partition_point(|change| {
+            click_area(change).is_some_and(|(_, bottom)| bottom <= px(0.0))
+        });
+        let shown = self.changes.iter().enumerate().skip(first_shown);
+        shown
+            .map_while(|(change, marked)| {
+                let (top, bottom) = click_area(marked)?;
+                (top < input.size.height).then(|| {
                     div()
                         .id(("change-mark", change))
                         .debug_selector(move || format!("change-mark-{change}"))
                         .role(Role::Button)
                         .aria_label(SharedString::from(format!(
                             "Show the change at line {}",
-                            self.changes[change].line
+                            marked.line
                         )))
                         .absolute()
                         .left(left)

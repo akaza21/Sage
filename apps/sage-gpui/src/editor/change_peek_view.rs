@@ -2,17 +2,21 @@
 
 use std::ops::Range;
 
-use gpui::{AnyElement, Context, Pixels, SharedString, Window, div, prelude::*, px, uniform_list};
+use gpui::{
+    AnyElement, ClickEvent, Context, MouseDownEvent, Pixels, SharedString, Window, div, prelude::*,
+    px, uniform_list,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::blocks::BlockAction;
 
 use crate::mermaid::highlight::{HScrollHeight, axis_locked_hscroll_box};
+use crate::popover::PopoverDismissRegistry;
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
-use super::change_peek::ChangePeek;
+use super::change_peek::{ChangePeek, peek_id};
 use super::code_tab::CodeTabView;
 use super::code_tab_bar::file_basename;
 use super::diff_render::{MONO_CHAR_WIDTH, unified_line_cells, unified_row_bg};
@@ -37,7 +41,7 @@ impl CodeTabView {
     ) -> Option<AnyElement> {
         let peek = self.peek.as_ref()?;
         let bars = self.gutter_decorations.get_ranges(cx);
-        let area = self.change_area(peek.change, &bars, cx)?;
+        let area = self.change_area(self.changes.get(peek.change)?, &bars, cx)?;
         let editor = self.editor.read(cx);
         let input = editor.input_bounds();
         let left =
@@ -75,8 +79,15 @@ impl CodeTabView {
             div()
                 .debug_selector({
                     let change = peek.change;
-                    move || format!("change-peek-{change}")
+                    move || peek_id(change)
                 })
+                .on_mouse_down_out(cx.listener(|this, down: &MouseDownEvent, window, cx| {
+                    if let Some(peek) = &this.peek {
+                        let id = peek_id(peek.change);
+                        PopoverDismissRegistry::dismiss_outside(&id, down.position, cx);
+                        this.close_peek(window, cx);
+                    }
+                }))
                 .track_focus(&self.peek_focus)
                 .occlude()
                 .absolute()
@@ -128,6 +139,7 @@ impl CodeTabView {
         let about = match (peek.asks_undo, &peek.unstaged) {
             (true, _) => "Undo this change? This cannot be taken back.".to_owned(),
             (false, Some(_)) => format!("Git Local Changes (Working Tree) · {place}"),
+            (false, None) if peek.is_new_file => format!("New file · {place}"),
             (false, None) => format!("Staged, or staged in part · {place}"),
         };
         let header = h_flex()
@@ -159,23 +171,25 @@ impl CodeTabView {
         if peek.asks_undo {
             return header
                 .child(
-                    Button::new("change-peek-undo")
-                        .debug_selector(|| "change-peek-undo".into())
-                        .xsmall()
-                        .danger()
-                        .label("Revert Change")
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.use_change(BlockAction::Undo, window, cx);
-                        })),
-                )
-                .child(
                     Button::new("change-peek-keep")
                         .xsmall()
                         .ghost()
                         .label("Cancel")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cancel_undo(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("change-peek-undo")
+                        .debug_selector(|| "change-peek-undo".into())
+                        .xsmall()
+                        .danger()
+                        .label("Revert")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
+                            if click.click_count() == 1 {
+                                this.use_change(BlockAction::Undo, window, cx);
+                            }
                         })),
                 )
                 .into_any_element();

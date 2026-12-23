@@ -956,6 +956,7 @@ fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContex
     git(&repo, &["add", "."]);
     fs::write(&file, text("top\n", &[10, 20])).unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let new_root = root_id.clone();
     let alpha = ResourceRef {
         root_id,
         relative_path: "alpha.txt".into(),
@@ -993,6 +994,12 @@ fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContex
     vcx.simulate_keystrokes("escape");
     settle(&mut vcx);
     assert!(vcx.debug_bounds("change-peek-undo").is_none());
+    let icon = vcx.debug_bounds("Revert Change").unwrap().center();
+    vcx.simulate_click(icon, Modifiers::default());
+    settle(&mut vcx);
+    vcx.simulate_click(icon, Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-peek-2").is_some(), "asked first");
     click(&mut vcx, "Revert Change");
     click(&mut vcx, "change-peek-undo");
     shown(&mut vcx, "change-peek-2", false);
@@ -1003,5 +1010,35 @@ fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContex
         vcx.simulate_keystrokes("left");
         vcx.read_from_clipboard().and_then(|item| item.text()) == Some("line 20\n".into())
     });
+
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", false);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    focus_code_editor(&mut vcx);
+    shown(&mut vcx, "change-peek-0", false);
+
+    vcx.simulate_keystrokes(CHORDS.0);
+    vcx.simulate_keystrokes("left");
+    vcx.simulate_input(&"\n".repeat(25));
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("alt-f5");
+    shown(&mut vcx, "change-peek-1", true);
+
+    fs::write(repo.join("new.txt"), "new\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let new = ResourceRef {
+        root_id: new_root,
+        relative_path: "new.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(new, cx));
+    shown(&mut vcx, "change-mark-1", false);
+    shown(&mut vcx, "change-mark-0", true);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    click(&mut vcx, "Revert Change");
+    assert!(vcx.debug_bounds("change-peek-undo").is_none());
     let _ = fs::remove_dir_all(&base);
 }
