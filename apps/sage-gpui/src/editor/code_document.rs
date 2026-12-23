@@ -1,8 +1,8 @@
-use gpui::{Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
+use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity};
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
 
@@ -29,7 +29,7 @@ pub(super) struct CodeDocument {
     pub(super) confirm_revert: bool,
     pub(super) dirty: bool,
     pub(super) saving: bool,
-    pub(super) next_save_closes: Option<bool>,
+    pub(super) next_save: Option<SaveReason>,
     pub(super) loading: bool,
     pub(super) load_error: Option<String>,
     pub(super) last_diff: Option<FileDiff>,
@@ -41,6 +41,23 @@ pub(super) struct CodeDocument {
     pub(super) save_task: Option<Task<()>>,
     pub(super) gutter_task: Option<Task<()>>,
     pub(super) disk_sync_task: Option<Task<()>>,
+    pub(super) auto_save_task: Option<Task<()>>,
+    pub(super) auto_save_failed: bool,
+    pub(super) asked_to_close: bool,
+    auto_save_rules: (u64, bool),
+    _state_sub: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SaveReason {
+    Auto,
+    Asked,
+    Closing,
+}
+
+fn auto_save_rules(state: &WorkbenchState) -> (u64, bool) {
+    let asks_to_quit = state.overlay == Some(ActiveOverlay::ConfirmQuit);
+    (state.editor_settings_revision, asks_to_quit)
 }
 
 impl EventEmitter<DocumentEvent> for CodeDocument {}
@@ -53,10 +70,20 @@ impl CodeDocument {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev) = {
+        let (last_git_rev, last_save_rev, seen_rules) = {
             let state = state.read(cx);
-            (state.git_revision, state.editor_save_revision)
+            (
+                state.git_revision,
+                state.editor_save_revision,
+                auto_save_rules(state),
+            )
         };
+        let state_sub = cx.observe(&state, |document, state, cx| {
+            let rules = auto_save_rules(state.read(cx));
+            if std::mem::replace(&mut document.auto_save_rules, rules) != rules {
+                document.auto_save_soon(cx);
+            }
+        });
         let mut document = Self {
             state,
             tab_id,
@@ -75,7 +102,7 @@ impl CodeDocument {
             confirm_revert: false,
             dirty: false,
             saving: false,
-            next_save_closes: None,
+            next_save: None,
             loading: true,
             load_error: None,
             last_diff: None,
@@ -87,6 +114,11 @@ impl CodeDocument {
             save_task: None,
             gutter_task: None,
             disk_sync_task: None,
+            auto_save_task: None,
+            auto_save_failed: false,
+            asked_to_close: false,
+            auto_save_rules: seen_rules,
+            _state_sub: state_sub,
         };
         document.spawn_load_document(cx);
         document.refresh_git_gutter(cx);
@@ -119,6 +151,7 @@ impl CodeDocument {
             self.dirty = dirty;
             self.sync_tab_dirty(dirty, cx);
         }
+        self.auto_save_soon(cx);
         cx.emit(DocumentEvent::Edited);
         cx.notify();
     }
@@ -143,7 +176,7 @@ impl CodeDocument {
         self.forget_stored_text(old, cx);
         if self.conflict_message.take().is_some() {
             self.conflict_disk = None;
-            self.save(false, cx);
+            self.save(SaveReason::Asked, cx);
         }
     }
 
@@ -153,16 +186,17 @@ impl CodeDocument {
 
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
         self.disk_sync_task = None;
-        self.save(false, cx);
+        self.save(SaveReason::Asked, cx);
     }
 
     pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
         self.disk_sync_task = None;
-        self.save(true, cx);
+        self.save(SaveReason::Closing, cx);
     }
 
     pub(super) fn ask_to_revert(&mut self, ask: bool, cx: &mut Context<Self>) {
         self.confirm_revert = ask;
+        self.auto_save_soon(cx);
         cx.notify();
     }
 }

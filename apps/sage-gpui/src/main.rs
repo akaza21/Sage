@@ -108,6 +108,7 @@ fn main() {
             });
             let (initial_theme, initial_preset) = {
                 let s = state.read(cx);
+                s.sync_active_line_highlight();
                 (s.theme, s.dark_preset)
             };
             apply_sage_theme_preset(initial_theme, initial_preset, None, cx);

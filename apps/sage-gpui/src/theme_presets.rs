@@ -1,7 +1,8 @@
 //! Curated accent color swatches, hex-to-HSLA palette derivation, and live atomic
 //! appearance tokens (accent color, UI font size, interface density).
 
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use gpui::{Hsla, hsla, px, rgb};
 use gpui_component::Theme;
@@ -13,8 +14,8 @@ const ACCENT_SET_BIT: u32 = 0x0100_0000;
 
 static ACTIVE_DARK_ACCENT: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_LIGHT_ACCENT: AtomicU32 = AtomicU32::new(0);
-static ACTIVE_DARK_PRESET_ORIGINAL: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static ACTIVE_DARK_PRESET_ORIGINAL: AtomicBool = AtomicBool::new(false);
+static HIGHLIGHT_ACTIVE_LINE: AtomicBool = AtomicBool::new(true);
 static ACTIVE_UI_FONT_SIZE: AtomicU8 = AtomicU8::new(14);
 static ACTIVE_UI_DENSITY: AtomicU8 = AtomicU8::new(1);
 
@@ -135,6 +136,11 @@ pub fn active_dark_preset() -> super::DarkThemePreset {
     } else {
         super::DarkThemePreset::Warm
     }
+}
+
+/// Returns whether the choice changed, so the theme has to be applied again.
+pub fn sync_active_line_highlight(highlight: bool) -> bool {
+    HIGHLIGHT_ACTIVE_LINE.swap(highlight, Ordering::Relaxed) != highlight
 }
 
 /// Stable fingerprint of the active dark preset + accent color for diagram raster cache keys (`V6`).
@@ -333,6 +339,11 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.link = palette.accent_text;
     c.link_hover = palette.accent_hover;
     global.tokens = (&global.colors).into();
+    if !HIGHLIGHT_ACTIVE_LINE.load(Ordering::Relaxed) {
+        Arc::make_mut(&mut global.highlight_theme)
+            .style
+            .editor_active_line = None;
+    }
 }
 
 /// Resting / hovered-or-dragged scrollbar thumb widths: hover only nudges the thumb from 4 to
