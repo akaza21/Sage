@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::repository::FileChange;
 use sage_git::commit_graph::GraphCommit;
+use sage_git::diff::GitDiffScope;
 
 use crate::agent::format_relative_age;
 use crate::file_icons::render_file_icon;
@@ -149,7 +150,8 @@ impl CommitGraph {
             .on_click(cx.listener(move |this, _, _, cx| {
                 let (project_id, resource) = (project_id.clone(), resource.clone());
                 this.state.update(cx, |state, cx| {
-                    state.open_changes_tab(project_id, resource, Some(oid.clone()), cx);
+                    let scope = Some(GitDiffScope::Commit(oid.clone()));
+                    state.open_changes_tab(project_id, resource, scope, cx);
                 });
             }))
             .child(render_file_icon(path, 14.0, &p))

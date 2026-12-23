@@ -38,6 +38,7 @@ pub mod image_tab;
 pub(crate) mod line_comment;
 mod marks_lane;
 mod menu_commands;
+mod original_request;
 mod path_bar;
 mod rail;
 mod rail_activity;
@@ -69,6 +70,7 @@ pub mod rail_git_tree;
 mod rail_git_worktree_rows;
 mod rail_git_worktrees;
 mod rail_outline;
+mod rail_pull_request;
 mod rail_rows;
 mod rail_search;
 mod rail_search_filters;
@@ -88,6 +90,7 @@ mod status_bar;
 pub mod symbols;
 mod tab_drag;
 mod tab_strip;
+mod unsaved_copy;
 mod view_tabs;
 #[cfg(test)]
 mod w8_editor_tests;
@@ -120,10 +123,11 @@ pub(crate) use self::file_options::FileChange;
 pub use self::file_options::PickFileOption;
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
+pub use self::menu_commands::EditorCommand;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_activity::move_side_bar_label;
 pub(crate) use self::rail_explorer::{
-    CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
+    CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
 pub(crate) use self::rail_git_branches::BranchAction;
 pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;

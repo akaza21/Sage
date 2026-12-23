@@ -27,8 +27,11 @@ use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, SideCommand, WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::default_editor_settings;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -707,8 +710,12 @@ fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut T
 #[gpui::test]
 fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
-        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
+        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n"), ("b.txt", "b\n")]);
     let vcx = &mut vcx;
+    let beside = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "b.txt".into(),
+    };
     state.update(vcx, |s, cx| {
         s.open_file_tab(
             ResourceRef {
@@ -742,6 +749,59 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     vcx.simulate_keystrokes("right enter");
     settle(vcx);
     assert_eq!(read_active_editor_text(vcx), "one\n", "Edit, Undo");
+
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save All");
+    wait_until(vcx, "all files are saved", |_| on_disk() == "one\n");
+    let open_tabs = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let ids = s.editor_tabs.iter().map(|tab| tab.id.clone());
+            ids.collect::<Vec<_>>()
+        })
+    };
+    let before = open_tabs(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Close All Tabs");
+    assert!(open_tabs(vcx).is_empty());
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert_eq!(read_active_editor_text(vcx), "one\n");
+    vcx.simulate_keystrokes("alt-z");
+    let wraps = state.read_with(vcx, |s, _| s.editor_settings["editor.wordWrap"].clone());
+    assert_ne!(wraps, default_editor_settings()["editor.wordWrap"]);
+
+    focus_code_editor(vcx);
+    vcx.simulate_input("three ");
+    let is_unsaved = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| s.editor_tabs.iter().any(EditorTab::is_unsaved))
+    };
+    click(vcx, "editor-menu-view");
+    click(vcx, "editor-menu-Editor Layout");
+    click(vcx, "editor-menu-Split Editor");
+    state.update(vcx, |s, cx| {
+        s.open_file_tab(beside, cx);
+        s.select_editor_tab(before[0].clone(), cx);
+    });
+    settle(vcx);
+    vcx.simulate_keystrokes(CLOSE_TAB);
+    settle(vcx);
+    assert!(!is_unsaved(vcx));
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert!(is_unsaved(vcx), "still unsaved on the other side");
+    for _ in 0..2 {
+        click(vcx, "editor-menu-file");
+        click(vcx, "editor-menu-Close All Tabs");
+    }
+    click(vcx, "editor-close-discard");
+    wait_until(vcx, "closed without saving", |vcx| {
+        open_tabs(vcx).is_empty()
+    });
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert!(!is_unsaved(vcx));
 
     for (width, first) in [(1280.0, "editor-menu-view"), (720.0, "editor-menu-all")] {
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
@@ -1368,7 +1428,7 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
         settle(vcx);
     };
     let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
-    run(&mut vcx, "file: save");
+    run(&mut vcx, "revert file");
     assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::CommandPalette));
     vcx.simulate_keystrokes("escape");
 
@@ -1933,8 +1993,8 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
 }
 
 #[gpui::test]
-fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppContext) {
-    let (base, repo, _, _, root_id, state, mut vcx) = setup_repo_workbench(
+fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut TestAppContext) {
+    let (base, repo, _, project_id, root_id, state, mut vcx) = setup_repo_workbench(
         cx,
         "file-options",
         &[("notes", "one\ntwo\n"), ("single", "a")],
@@ -1993,6 +2053,56 @@ fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppC
             .unwrap()
             .contains("\r\n")
     });
+
+    vcx.simulate_input("é");
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let western = fs::read(repo.join("single")).unwrap();
+    assert!(western.contains(&0xe9) && !western.contains(&0xc3));
+    let is_stored_unsaved = |vcx: &mut VisualTestContext| {
+        let runtime = state.read_with(vcx, |s, _| s.runtime.clone());
+        let opened = runtime.open_editor_document(&project_id, &file("single"));
+        opened.unwrap().dirty
+    };
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "refused but kept", is_stored_unsaved);
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes(&format!("left backspace {}", CHORDS.2));
+    wait_until(&mut vcx, "saved after a refusal", |_| {
+        fs::read(repo.join("single")).unwrap().contains(&b'x')
+    });
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "refused again", is_stored_unsaved);
+    vcx.simulate_keystrokes("backspace");
+    wait_until(&mut vcx, "forgotten once removed", |vcx| {
+        !is_stored_unsaved(vcx)
+    });
+    vcx.simulate_input("終");
+    pick(&mut vcx, "editor-status-encoding", "utf-16");
+    assert!(
+        fs::read(repo.join("single"))
+            .unwrap()
+            .starts_with(b"\xff\xfe")
+    );
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let is_told = state.read_with(&vcx, |s, _| {
+        s.toasts.iter().any(|t| t.message.contains("終"))
+    });
+    assert!(is_told);
+
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    pick(&mut vcx, "editor-status-encoding", "utf-8 with bom");
+    wait_until(
+        &mut vcx,
+        "saved in the encoding chosen during a save",
+        |_| {
+            fs::read(repo.join("single"))
+                .unwrap()
+                .starts_with(b"\xef\xbb\xbf")
+        },
+    );
     let _ = fs::remove_dir_all(&base);
 }
 

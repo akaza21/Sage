@@ -1,0 +1,203 @@
+//! The pull request of the open branch in the side bar. Sage only reads it.
+
+use gpui::{AnyElement, Div, Hsla, SharedString, div, prelude::*, px};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::time::now_millis;
+use sage_workbench_store::{
+    PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
+};
+
+use crate::shell::overview_git_model::{forge_hint, pr_state_color, pr_state_icon, pr_state_label};
+use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
+
+use super::rail_git_agent_marks::agent_look;
+use super::rail_rows::{notice_text, side_bar_title};
+
+pub(super) fn render_pull_request_view(state: &WorkbenchState, palette: SagePalette) -> AnyElement {
+    let service = state.runtime.repo_state();
+    let project = state.active_project.as_ref().map(|project| &*project.id);
+    let found = project.map_or_else(Vec::new, |id| service.branch_pull_requests(id));
+    let shown = pull_request_of_branch(&found);
+    let hint = project
+        .and_then(|id| service.branch_forge(id))
+        .and_then(|(_, forge)| forge_hint(&forge, now_millis()));
+    let is_finding = project.is_some_and(|id| service.is_finding_branch_pull_requests(id));
+    let error = project.and_then(|id| service.branch_pull_requests_error(id));
+    let error = error.map(|error| {
+        let reason = error.trim_end_matches('.');
+        format!("Could not ask for the pull request: {reason}. Refresh to try again.")
+    });
+    let notice = match (project, shown) {
+        (None, _) => Some("Open a folder to see its pull request.".to_owned()),
+        (_, Some(record)) => hint.or(error).or_else(|| record.last_error.clone()),
+        (_, None) if hint.is_some() => hint,
+        (_, None) if is_finding => Some("Looking for the pull request…".to_owned()),
+        (_, None) => error.or_else(|| Some(no_pull_request(state))),
+    };
+    let button = |id: &'static str, icon, label| {
+        ghost_icon_button(id, icon, label).debug_selector(move || id.to_owned())
+    };
+    let refresh = state.runtime.clone();
+    let buttons = h_flex()
+        .gap(px(4.0))
+        .when(project.is_some(), |buttons| {
+            buttons.child(
+                button("pull-request-refresh", AssetIcon::RefreshCw, "Refresh")
+                    .on_click(move |_, _, _| refresh.repo_state().refresh_branch_pull_requests()),
+            )
+        })
+        .children(shown.map(|record| {
+            let url = record.url.clone();
+            button(
+                "pull-request-open",
+                AssetIcon::ExternalLink,
+                "Open on GitHub",
+            )
+            .on_click(move |_, _, cx| cx.open_url(&url))
+        }));
+    v_flex()
+        .id("pull-request-view")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(side_bar_title("Pull Request").child(buttons))
+        .children(shown.map(|record| render_details(record, state, palette)))
+        .children(notice.map(|text| notice_text(text, palette.text_muted)))
+        .into_any_element()
+}
+
+fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
+    let is_open = |it: &&PullRequestRecord| {
+        matches!(it.state, PullRequestState::Open | PullRequestState::Draft)
+    };
+    let mut own = found.iter().filter(|it| it.head_ref != it.base_ref);
+    let newest = own.clone().next();
+    own.find(is_open).or(newest)
+}
+
+fn no_pull_request(state: &WorkbenchState) -> String {
+    let mut branches = state.repositories.roots.iter().map(|root| &root.branch);
+    match branches.find_map(Option::as_ref) {
+        Some(branch) => format!(
+            "There is no pull request for “{branch}” yet. Ask the agent to open one, or use GitHub."
+        ),
+        None => "This folder has no branch with a pull request.".to_owned(),
+    }
+}
+
+fn render_details(record: &PullRequestRecord, state: &WorkbenchState, palette: SagePalette) -> Div {
+    let title = record.title.as_deref().unwrap_or("Pull request");
+    let state_label = pr_state_label(record.state);
+    let branches = match (&record.base_ref, &record.head_ref) {
+        (Some(base), Some(head)) => format!("{state_label} · {base} ← {head}"),
+        _ => state_label.to_owned(),
+    };
+    let (checks_icon, checks_color, checks) = describe_checks(record.checks, palette);
+    let review = match record.review {
+        Some(PullRequestReview::Approved) => "Approved",
+        Some(PullRequestReview::ChangesRequested) => "Changes requested",
+        Some(PullRequestReview::Required) | None => "Not reviewed",
+    };
+    let muted = palette.text_muted;
+    v_flex()
+        .debug_selector(|| "pull-request-details".to_owned())
+        .px(px(12.0))
+        .pt(px(4.0))
+        .pb(px(12.0))
+        .child(
+            h_flex()
+                .items_start()
+                .gap(px(8.0))
+                .text_size(px(13.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(
+                    Icon::new(pr_state_icon(record.state))
+                        .size(px(14.0))
+                        .mt(px(2.0))
+                        .flex_shrink_0()
+                        .text_color(pr_state_color(record.state, &palette)),
+                )
+                .child(div().min_w_0().child(format!("#{} {title}", record.number))),
+        )
+        .child(
+            div()
+                .mt(px(4.0))
+                .mb(px(10.0))
+                .ml(px(22.0))
+                .text_size(px(12.0))
+                .text_color(muted)
+                .child(branches),
+        )
+        .child(detail(checks_icon, checks_color, "Checks", checks, palette))
+        .child(detail(
+            AssetIcon::MessageSquare,
+            muted,
+            "Review",
+            review.into(),
+            palette,
+        ))
+        .children(
+            written_by(record, state)
+                .map(|author| detail(AssetIcon::Bot, muted, "Written by", author, palette)),
+        )
+}
+
+fn detail(
+    icon: impl Into<Icon>,
+    color: Hsla,
+    name: &'static str,
+    value: SharedString,
+    palette: SagePalette,
+) -> Div {
+    h_flex()
+        .h(px(26.0))
+        .gap(px(8.0))
+        .text_size(px(12.0))
+        .child(icon.into().size(px(14.0)).flex_shrink_0().text_color(color))
+        .child(
+            div()
+                .flex_1()
+                .flex_shrink_0()
+                .text_color(palette.text_secondary)
+                .child(name),
+        )
+        .child(div().min_w_0().truncate().child(value))
+}
+
+fn describe_checks(
+    checks: Option<PullRequestChecks>,
+    palette: SagePalette,
+) -> (IconName, Hsla, SharedString) {
+    let Some(checks) = checks else {
+        let color = palette.text_muted;
+        return (IconName::CircleCheck, color, "No checks".into());
+    };
+    let counts = [
+        (checks.failed, "failed"),
+        (checks.running, "running"),
+        (checks.passed, "passed"),
+    ];
+    let counts = counts.into_iter().filter(|(count, _)| *count > 0);
+    let text = counts.map(|(count, what)| format!("{count} {what}"));
+    let text = text.collect::<Vec<_>>().join(", ");
+    let (icon, color) = if checks.failed > 0 {
+        (IconName::CircleX, palette.danger)
+    } else if checks.running > 0 {
+        (IconName::LoaderCircle, palette.warning)
+    } else {
+        (IconName::CircleCheck, palette.success)
+    };
+    (icon, color, text.into())
+}
+
+fn written_by(record: &PullRequestRecord, state: &WorkbenchState) -> Option<SharedString> {
+    let mut linked = state.chat_pull_requests.iter();
+    let chat = linked.find(|(_, records)| records.iter().any(|it| it.url == record.url));
+    let thread = chat.and_then(|(chat_id, _)| state.thread_of_chat(chat_id));
+    let binding = thread.and_then(|row| row.thread.binding_id.as_deref());
+    let agent = binding.map(|binding| agent_look(binding, state).1);
+    agent.or_else(|| record.author.clone().map(Into::into))
+}

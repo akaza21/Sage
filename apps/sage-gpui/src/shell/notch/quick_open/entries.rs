@@ -4,7 +4,9 @@ use std::ops::Range;
 use gpui::{Action, SharedString, Window};
 use gpui_component::RopeExt as _;
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::error::AppError;
 use sage_domain::resource::ResourceRef;
+use sage_git::clone::repository_name;
 use sage_ui_model::HarnessMark;
 use sage_workspace::path_index::query::Ranked;
 
@@ -57,6 +59,7 @@ pub(super) enum Run {
     BranchStep(BranchStep),
     Branch(BranchAction),
     ChangeFile(FileChange),
+    Clone { address: String, name: String },
 }
 
 impl Entry {
@@ -126,7 +129,9 @@ impl Entry {
             })
             .collect();
         found.sort_by_key(|(command, _)| {
-            (place(command.label).unwrap_or(usize::MAX), command.label)
+            let place = place(command.label).unwrap_or(usize::MAX);
+            let has_phrase = command.label.to_lowercase().contains(&words);
+            (place, !has_phrase, command.label)
         });
         let known = found.iter().filter(|(it, _)| place(it.label).is_some());
         let known = known.count();
@@ -147,6 +152,29 @@ impl Entry {
             }
         }
         entries
+    }
+
+    pub(super) fn clone(address: &str) -> Self {
+        match repository_name(address) {
+            Ok(name) => Self {
+                icon: Some(EntryIcon::Glyph(AssetIcon::GitBranch)),
+                label: "Clone from URL".to_owned(),
+                detail: address.to_owned(),
+                run: Some(Run::Clone {
+                    address: address.to_owned(),
+                    name: name.to_owned(),
+                }),
+                ..Default::default()
+            },
+            Err(AppError::InvalidRequest(why)) if !address.is_empty() => Self {
+                label: why,
+                ..Default::default()
+            },
+            Err(_) => Self {
+                label: "For example https://github.com/owner/project.git".to_owned(),
+                ..Default::default()
+            },
+        }
     }
 
     pub(super) fn line(typed: &str, code: Option<ActiveCode>) -> Self {

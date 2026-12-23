@@ -1,7 +1,9 @@
 //! Editor File / Diff tab identity, kept in step with Explorer renames and trash.
 
 use gpui::Context;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
 };
@@ -19,7 +21,7 @@ impl EditorTabKind {
         matches!(
             self,
             Self::Diff {
-                commit: Some(_),
+                scope: Some(GitDiffScope::Commit(_)),
                 ..
             }
         )
@@ -67,6 +69,16 @@ impl WorkbenchState {
         let active = self.active_editor_tab_id.as_ref()?;
         let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;
         tab.kind.project_resource()
+    }
+
+    pub(crate) fn shows_editor_file(&self) -> bool {
+        let is_shown = |tab: &EditorTab| Some(&tab.id) == self.active_editor_tab_id.as_ref();
+        let is_file = |tab: &EditorTab| matches!(tab.kind, EditorTabKind::File { .. });
+        self.window_mode == WorkbenchWindowMode::Editor
+            && self
+                .editor_tabs
+                .iter()
+                .any(|tab| is_shown(tab) && is_file(tab))
     }
 
     pub fn has_multiple_roots(&self) -> bool {
@@ -141,13 +153,13 @@ impl WorkbenchState {
         &mut self,
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        scope: Option<GitDiffScope>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.ensure_project_active(&project_id, cx) {
             return false;
         }
-        let tab = self.changes_tab(project_id, resource, commit);
+        let tab = self.changes_tab(project_id, resource, scope);
         let id = tab.id.clone();
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
@@ -164,20 +176,26 @@ impl WorkbenchState {
         &self,
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        scope: Option<GitDiffScope>,
     ) -> EditorTab {
-        let (id, title) = match commit.as_deref() {
-            None => (
+        let file = self.disambiguated_tab_title(&resource, false);
+        let (id, title) = match &scope {
+            Some(GitDiffScope::Commit(oid)) => (
+                commit_tab_id(oid, &project_id, &resource),
+                format!("{file} ({})", short_oid(oid)),
+            ),
+            Some(GitDiffScope::File(original)) => {
+                let name = original.file_name().unwrap_or_default().to_string_lossy();
+                let kind = format!("compare-{}", original.display());
+                (
+                    editor_tab_id(&kind, &project_id, &resource).0,
+                    format!("{name} ↔ {file}"),
+                )
+            }
+            _ => (
                 editor_tab_id("diff", &project_id, &resource).0,
                 self.disambiguated_tab_title(&resource, true),
             ),
-            Some(oid) => {
-                let file = self.disambiguated_tab_title(&resource, false);
-                (
-                    commit_tab_id(oid, &project_id, &resource),
-                    format!("{file} ({})", short_oid(oid)),
-                )
-            }
         };
         EditorTab {
             id,
@@ -185,7 +203,7 @@ impl WorkbenchState {
             kind: EditorTabKind::Diff {
                 project_id,
                 resource,
-                commit,
+                scope,
             },
             place: EditorPlace::default(),
         }

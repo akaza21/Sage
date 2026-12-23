@@ -122,15 +122,24 @@ pub(crate) fn hand_to_system(
     }
 }
 
+pub(crate) fn full_path(
+    state: &Entity<WorkbenchState>,
+    project_id: &str,
+    resource: &ResourceRef,
+    cx: &App,
+) -> Option<PathBuf> {
+    let runtime = &state.read(cx).runtime;
+    let root = runtime.project_root_path(project_id, &resource.root_id)?;
+    Some(root.join(&resource.relative_path).components().collect())
+}
+
 pub(crate) fn copy_full_path(
     state: &Entity<WorkbenchState>,
     project_id: &str,
     resource: &ResourceRef,
     cx: &mut App,
 ) {
-    let runtime = state.read(cx).runtime.clone();
-    if let Some(root) = runtime.project_root_path(project_id, &resource.root_id) {
-        let path: PathBuf = root.join(&resource.relative_path).components().collect();
+    if let Some(path) = full_path(state, project_id, resource, cx) {
         copy_and_toast(state, path.to_string_lossy(), "Copied the path", cx);
     }
 }
