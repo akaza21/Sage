@@ -14,10 +14,10 @@ mod toast;
 
 pub use controls::{
     SegmentSize, action_button, divider, inline_pill, section_header, segment_pill, segmented_bar,
-    status_badge, switch_control, switch_track,
+    status_badge, switch_control, switch_track, text_button,
 };
 pub use dialog::{ButtonTone, Dialog, DialogButton, modal_card};
-pub use icon_button::{Labeled, ghost_icon_button, icon_button};
+pub use icon_button::{Labeled, ghost_icon_button, icon_button, quiet_button};
 pub use menu::{
     MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
 };

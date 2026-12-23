@@ -160,6 +160,7 @@ pub use settings_store::review_snapshots::{
     MarkReviewedResult, ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput,
     TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
 };
+pub use settings_store::saved_thread_views::SavedThreadView;
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

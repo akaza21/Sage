@@ -118,9 +118,27 @@ fn seed_item(
     id
 }
 
-fn seed_request(rt: &BackendRuntime, project: &str, chat: &str, payload: &str, at: i64) {
+fn seed_request(
+    rt: &BackendRuntime,
+    project: &str,
+    chat: &str,
+    payload: &str,
+    at: i64,
+) -> [String; 2] {
     let ids = seed_turn(rt, project, chat, "running", 1);
-    let request = seed_item(rt, chat, &ids, "started", payload, at);
+    seed_request_in(rt, project, chat, &ids, payload, at);
+    ids
+}
+
+fn seed_request_in(
+    rt: &BackendRuntime,
+    project: &str,
+    chat: &str,
+    ids: &[String; 2],
+    payload: &str,
+    at: i64,
+) {
+    let request = seed_item(rt, chat, ids, "started", payload, at);
     rt.database()
         .write_connection()
         .unwrap()
@@ -802,7 +820,8 @@ fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestA
         s.harnesses = s.runtime.harness_definitions();
         s.selected_harness_id = Some("codex".into());
         for chat in [&chat, &never_started] {
-            s.send_after_answer(&project, chat, "Use pnpm".into(), cx);
+            s.composer_plan_modes.insert(chat.clone(), true);
+            s.reply_to_thread(&project, chat, "Use pnpm".into(), cx);
         }
     });
     cx.run_until_parked();
@@ -810,6 +829,7 @@ fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestA
         let queued = s.queued_prompts_for(&chat);
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].harness_id.as_deref(), Some("antigravity"));
+        assert!(queued[0].plan_mode);
         assert!(s.queued_prompts_for(&never_started).is_empty());
         assert_eq!(s.restored_drafts[&never_started], "Use pnpm");
     });
@@ -1019,10 +1039,22 @@ impl NotchBench<'_> {
         }
     }
 
-    fn ask(&mut self, chat: usize, payload: &str) {
+    fn ask(&mut self, chat: usize, payload: &str) -> [String; 2] {
         let at = 10 + chat as i64;
-        seed_request(&self.rt, &self.project, &self.chats[chat], payload, at);
+        let ids = seed_request(&self.rt, &self.project, &self.chats[chat], payload, at);
+        self.requests_changed();
+        ids
+    }
+
+    fn requests_changed(&mut self) {
         self.state.update(self.vcx, |s, cx| {
+            for chat in &self.chats {
+                let changed = BackendEvent::ProjectionChanged {
+                    project_id: self.project.clone(),
+                    chat_id: chat.clone(),
+                };
+                s.handle_backend_event(changed, cx);
+            }
             s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
         });
         self.vcx.run_until_parked();
@@ -1067,6 +1099,19 @@ impl NotchBench<'_> {
         let chat = &self.chats[chat];
         self.state
             .read_with(self.vcx, |s, _| s.restored_drafts[chat].clone())
+    }
+
+    fn peeked(&mut self) -> Option<usize> {
+        let peeked = self.state.read_with(self.vcx, |s, _| {
+            s.open_requests.peeked_chats().first().cloned()
+        });
+        self.chats
+            .iter()
+            .position(|chat| Some(chat) == peeked.as_ref())
+    }
+
+    fn shows(&mut self, selector: &'static str) -> bool {
+        self.vcx.debug_bounds(selector).is_some()
     }
 
     fn held(&mut self) -> usize {
@@ -1438,4 +1483,304 @@ fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
     vcx.simulate_input("2x");
     shown(vcx, "perm-opt-allow-selected");
     shown(vcx, "perm-writein-idle");
+}
+
+#[gpui::test]
+fn peek_answers_by_number_and_sends_when_moving_on(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, QUESTION);
+    bench.play(Duration::from_secs(10));
+    bench.press("home space 2");
+    bench.play(Duration::from_millis(400));
+    assert_eq!(bench.held(), 0, "too early");
+    let first = bench.peeked().expect("peek is open");
+    assert!(bench.shows("peek-choice-0"));
+    assert!(bench.shows("notch-count"), "the other thread still counts");
+
+    bench.press("1 1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1);
+    bench.click("peek-undo");
+    bench.play(Duration::from_millis(400));
+    assert_eq!(bench.held(), 0);
+    bench.press("1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1, "undo gives the keyboard back to the list");
+
+    bench.press("down");
+    bench.play(Duration::from_millis(100));
+    assert_eq!(bench.held(), 0, "moving on sends the answer");
+    assert_eq!(bench.peeked(), Some(1 - first));
+    bench.press("down");
+    assert_eq!(bench.peeked(), Some(1 - first), "the last thread stays");
+    bench.click("peek-previous");
+    assert_eq!(bench.peeked(), Some(first));
+    let other: &'static str = format!("thread-row-{}", bench.chats[1 - first]).leak();
+    let row = bench.vcx.debug_bounds(other).expect(other);
+    let at = gpui::point(row.left() + px(200.0), row.center().y);
+    bench.vcx.simulate_click(at, Modifiers::default());
+    bench.play(SETTLED);
+    assert_eq!(bench.peeked(), Some(1 - first), "a click moves Peek");
+
+    bench.press("enter");
+    bench.play(SETTLED);
+    let mode = |s: &WorkbenchState, _: &gpui::App| s.window_mode;
+    assert_eq!(
+        bench.state.read_with(bench.vcx, mode),
+        WorkbenchWindowMode::Agent
+    );
+    bench.state.update(bench.vcx, |s, cx| s.navigate_back(cx));
+    bench.play(SETTLED);
+    assert_eq!(bench.peeked(), Some(1 - first));
+    assert!(bench.shows("peek"), "Back returns to Peek");
+    bench.press("escape");
+    bench.play(SETTLED);
+    assert_eq!(bench.peeked(), None);
+    assert!(!bench.shows("peek"));
+}
+
+#[gpui::test]
+fn peek_allows_a_long_command_only_after_showing_its_end(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let long = "npm test\\n".repeat(60);
+    bench.ask(0, &PERMISSION.replace("npm test", &long));
+    bench.play(Duration::from_secs(10));
+    bench.press("home space");
+    bench.play(Duration::from_millis(400));
+    bench.press("1 1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 0, "1 shows the whole command");
+    assert!(bench.shows("peek-choice-0"));
+
+    bench.play(Duration::from_millis(400));
+    bench.press("1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1);
+    let undo = bench.vcx.debug_bounds("peek-undo").expect("peek-undo");
+    let reply = bench.vcx.debug_bounds("peek-reply").expect("peek-reply");
+    assert!(undo.bottom() < reply.top(), "Undo stays in view");
+}
+
+#[gpui::test]
+fn peek_replies_and_shows_what_the_thread_asks_next(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let ids = bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press("u s e 1 escape");
+    bench.play(SETTLED);
+    assert!(!bench.shows("peek"));
+    bench.press("space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press("enter");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1, "the unsent text came back");
+    bench.click("peek-undo");
+    bench.play(Duration::from_millis(400));
+    bench.click("peek-send");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1, "undo returned the text");
+    let typed = |s: &WorkbenchState, _: &gpui::App| {
+        s.open_requests.held()[0].typed_text().map(str::to_owned)
+    };
+    assert_eq!(
+        bench.state.read_with(bench.vcx, typed).as_deref(),
+        Some("use1")
+    );
+
+    bench.end_first_request();
+    let (rt, project, chat) = (&bench.rt, &bench.project, &bench.chats[0]);
+    seed_request_in(rt, project, chat, &ids, QUESTION, 30);
+    bench.requests_changed();
+    bench.press("2");
+    bench.play(Duration::from_millis(400));
+    assert_eq!(bench.held(), 0, "a key meant for the old question");
+    assert!(bench.shows("peek-choice-1"));
+    bench.click("peek-choice-1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1);
+}
+
+#[gpui::test]
+fn a_reply_that_cannot_be_sent_returns_to_the_reply_box(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "completed", 1);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, _| s.harnesses.clear());
+    bench.click("peek-reply");
+    bench.press("h i enter");
+    bench.play(Duration::from_millis(100));
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert!(s.queued_prompts_for(&chat).is_empty());
+        assert_eq!(s.composer_drafts[&chat], "hi");
+        assert!(s.restored_drafts.is_empty(), "the reply box shows it");
+    });
+}
+
+#[gpui::test]
+fn an_answer_picked_just_before_moving_on_is_sent(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, QUESTION);
+    bench.play(Duration::from_secs(10));
+    for leave in ["down", "escape"] {
+        bench.press("home space");
+        bench.play(SETTLED);
+        bench.state.update(bench.vcx, |s, _| s.toasts.clear());
+        bench.press("1");
+        bench.play(Duration::from_millis(50));
+        bench.press(leave);
+        assert_eq!(bench.held(), 0);
+        let refused = |s: &WorkbenchState, _: &gpui::App| s.toasts.len();
+        let refused = bench.state.read_with(bench.vcx, refused);
+        assert_eq!(
+            refused, 1,
+            "{leave} sends the answer, which has no agent here"
+        );
+        bench.play(SETTLED);
+        bench.press("escape");
+        bench.play(SETTLED);
+    }
+}
+
+#[gpui::test]
+fn undo_keeps_what_was_typed_since(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press("o n e enter t w o");
+    bench.play(Duration::from_millis(100));
+    bench.click("peek-undo");
+    bench.play(Duration::from_millis(100));
+    let draft = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.composer_drafts[&bench.chats[0]].clone());
+    assert_eq!(draft, "one\n\ntwo");
+}
+
+#[gpui::test]
+fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
+    for ended in ["failed", "interrupted", "cancelled", "deliveryUnknown"] {
+        let bench = open_notch(cx, SurfacePage::Threads);
+        let (project, chat) = (bench.project.clone(), bench.chats[0].clone());
+        seed_turn(&bench.rt, &project, &chat, ended, 1);
+        bench.state.update(bench.vcx, |s, cx| {
+            s.harnesses = s.runtime.harness_definitions();
+            for harness in &mut s.harnesses {
+                harness.install_state = "available".into();
+            }
+            s.chat_pages.remove(&chat);
+            s.queue_prompt(&chat, "old".into(), cx);
+            s.reply_to_thread(&project, &chat, "new".into(), cx);
+        });
+        bench.vcx.run_until_parked();
+        bench.state.read_with(bench.vcx, |s, _| {
+            let queued = s.queued_prompts_for(&chat).iter();
+            let queued: Vec<_> = queued.map(|q| q.text.as_str()).collect();
+            assert_eq!(queued, ["old"], "{ended}");
+            assert_eq!(s.pending_sends[&chat].raw_draft, "new", "{ended}");
+        });
+    }
+}
+
+#[gpui::test]
+fn a_reply_from_now_takes_its_card_away(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[QUESTION]);
+    let chat = now.chats[0].clone();
+    now.state.update(now.cx, |s, cx| {
+        let conn = s.runtime.database().write_connection().unwrap();
+        for sql in [
+            "UPDATE chats SET title='Checkout' WHERE id=?1",
+            "UPDATE turns SET state='completed',terminal_at=99 WHERE chat_id=?1",
+        ] {
+            conn.execute(sql, [&chat]).unwrap();
+        }
+        drop(conn);
+        s.last_send_errors.insert(chat.clone(), "No agent".into());
+        s.handle_backend_event(BackendEvent::Resync, cx);
+    });
+    now.end_request_of(0);
+    now.settle(350);
+    now.settle(350);
+    now.state.update(now.cx, |s, _| {
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+            harness.binding_id = Some("antigravity-acp".into());
+        }
+    });
+    now.click("now-reply");
+    now.cx.simulate_keystrokes("g o enter");
+    now.settle(0);
+    assert!(!now.shows("now-card"));
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.pending_send_turns[&chat].display_text, "go");
+        assert!(!s.last_send_errors.contains_key(&chat));
+    });
+}
+
+#[gpui::test]
+fn peek_works_from_the_board(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, QUESTION);
+    bench.play(SETTLED);
+    bench.click("threads-as-board");
+    let [first, second] = [0, 1].map(|chat| bench.chats[chat].clone());
+    let draft = |bench: &mut NotchBench<'_>, chat: &str| {
+        bench
+            .state
+            .read_with(bench.vcx, |s, _| s.composer_drafts.get(chat).cloned())
+    };
+    bench.click(format!("thread-answer-{first}").leak());
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press("a left b");
+    assert_eq!(draft(&mut bench, &first).as_deref(), Some("ba"));
+
+    bench.click(format!("thread-card-{second}").leak());
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press("c");
+    assert_eq!(draft(&mut bench, &second).as_deref(), Some("c"));
+    bench.click("threads-board");
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("peek-reply").is_none());
+}
+
+#[gpui::test]
+fn single_keys_only_type_while_a_box_has_the_cursor(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    let sidebar = |s: &WorkbenchState, _: &gpui::App| (s.sidebar_open(), s.surface_rail_open);
+    let before = bench.state.read_with(bench.vcx, sidebar);
+    let keys = "/ [ ] 1 space up down home left x";
+
+    bench.press("/");
+    bench.press(keys);
+    bench.play(SETTLED);
+    assert!(!bench.shows("peek"), "keys go to the search box");
+    bench.press("escape home space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press(keys);
+    bench.play(SETTLED);
+    let draft = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.composer_drafts[&bench.chats[0]].clone());
+    assert_eq!(draft, "x/[]1 ");
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.state.read_with(bench.vcx, sidebar), before);
 }

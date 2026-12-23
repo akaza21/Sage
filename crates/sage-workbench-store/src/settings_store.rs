@@ -31,6 +31,7 @@ mod onboarding;
 pub(crate) mod pull_requests;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
+pub(crate) mod saved_thread_views;
 mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
@@ -132,6 +133,7 @@ impl SettingsStore {
             custom_acp_agents::migrate(&migration).db()?;
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
+            saved_thread_views::migrate(&migration)?;
             window_placement::migrate(&migration)?;
             pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
             device_preferences::migrate(&migration)?;

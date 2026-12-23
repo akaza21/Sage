@@ -59,7 +59,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 ## 2. Exact Layout & Board-by-Board Spec
 
 ### A. Window Frame & TitleBar (`40px` — `App.dc.html`)
-- **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, and `Sage · Split (2 chats)` label when split.
+- **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, then a folder icon with `project / thread` in Agent, or `2 chats` when split.
 - **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Surface | Agent | Editor ]` level switch** (`Ctrl+1/2/3`, `padding: 2px`, `seg_active` filled `24px` pill), and native window controls (`44×40`).
 - **Center, the notch (`shell/notch.rs`, every level):** one element for search and for requests that need an answer. It is drawn above the workspace and below dialogs.
   - **At rest:** `28px` high, `4px` from the top, `280px` wide from `1200px`, `200px` below, icon and count only below `900px`. It moves left when the buttons on the right need the room. The text opens Search threads (`Ctrl+K`) in Surface and Agent and Quick Open (`Ctrl+P`) in Editor. The count opens the inbox.
@@ -68,6 +68,8 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. A request ignores answers for its first 350 ms.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 - **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
+- **Threads board (Surface):** columns by status or by project share the page width, at least `270px` each, and scroll sideways when they do not fit. Arrows move between cards and columns. A card can be dragged, or moved with `Shift` and an arrow, only to the column its thread belongs in once Done is switched, because the other statuses come from the agent. `Escape` cancels a drag. Saved views keep status, project, and search text under a name, at most 50.
+- **Peek (Surface):** `470px` wide over the right side of the Threads page, or the full page when the window is narrower than `860px`. `Space` or the eye button opens it, the arrows move to the next thread, `1` to `9` answer, `Enter` opens the full chat, and `Escape` closes it. On the board the arrows stay in the column, and the board scrolls sideways so the selected card is never behind Peek. It lists at most six changed files.
 
 - **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
 
@@ -83,6 +85,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - Top: `Home`, `Recent chats`, `Projects`, `Archived chats` (`32×32`, `8px` radius) + `20px` divider.
   - Bottom: **3 Harness Quota/Usage Rings** (`26×26` SVG progress arcs for Claude `#EB8A60`, Codex `#75B4F7`, Antigravity `#A78BFA`), **Local Machine** laptop indicator, and **Settings** gear (`34×34`).
 - **256px Navigation Panel:**
+  - **Open thread (`agent/thread_sidebar.rs`):** thread title, status, computer, and agent mark over a hairline; then a `36px` `Main chat` row and a foldable `Side threads` list. Only chats of the open thread appear, and subagents stay in the transcript and Overview.
   - Single-row `36px` header: panel title (`Home` / `Archived chats`) + **3 quiet `28×28` icons** (`Sidebar options` sliders, `Search chats`, `New chat`).
   - **`Sidebar options` popover (`272px`, `S09–S10`):** Inline value pills (`Group By: Project | Status | None`, `Sort By: Last Updated`), `Archived Only` switch, expandable `Advanced` (`Filters`, `Subtitle`, `Decorations` → `Timestamps` + `Status Badges` switches, `Sort Projects`, `Auto Pin` switch, `Mark All as Read`).
   - **List Views (`S01`, `S11`, `S14`):**
@@ -97,7 +100,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Search Chats Modal (`S13`, `Ctrl+K`):** Centered `600px` `#262624` dialog with `Quick actions` (`New chat`, `New project`), highlighted `Chats` matches, and bottom `All | Actions | Chats` + `All folders ▾` scope bar.
 
 ### C. Chat & Composer (`C01–C18`, `ChatPane.dc.html` + `App.dc.html`)
-- **44px Card Header:** When sidebar collapsed, shows `New chat` compose button; folder icon + chat title; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).
+- **44px Card Header:** When sidebar collapsed, shows `New chat` compose button; the chat's name inside its thread (`Main chat` or the side thread's title); in a split, thread status + title + computer; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).
 - **`Overview` Dialog (`360px`, `C13`):** `Progress` checklist, `Workspace tools` (`Changes`, `Files`, `Terminal`, `Plugins / MCP`), `Session` metadata + tool count pills (`Read`, `Edit`, `Shell`), `Changed files`, `Subagents`, and `Background tasks` with live `Stop`.
 - **Find in Chat (`C12`, `Ctrl+F`):** Floating top-right `#262624` pill (`query | 2 of 5 | ↑ ↓ ×`) with `#4C9DF3` active match highlight.
 - **New Chat Draft (`C01`):** Centered time-aware greeting (`Good evening.`), centered composer pill, `Work in [This computer] [Project] [branch]` chips below, and 3 rounded starter prompt pills.

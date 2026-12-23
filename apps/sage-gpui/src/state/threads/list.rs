@@ -24,9 +24,16 @@ const PAGE_THREADS: usize = 128;
 pub struct ThreadRow {
     pub thread: ListedThread,
     pub chat_ids: Vec<String>,
+    pub side_chats: Vec<SideChat>,
     pub rail: Option<ChatRailStatusViewModel>,
     pub loaded: bool,
     settled_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideChat {
+    pub chat_id: String,
+    pub title: String,
 }
 
 #[derive(Default)]
@@ -52,6 +59,7 @@ impl ThreadRow {
         Self {
             settled_at: thread.updated_at,
             chat_ids: vec![thread.thread_id.clone()],
+            side_chats: Vec::new(),
             rail: None,
             loaded: false,
             thread,
@@ -78,6 +86,11 @@ impl ThreadRow {
         let settled_at = turns()
             .map(|turn| turn.terminal_at.unwrap_or(turn.created_at))
             .max();
+        let mut side_chats: Vec<_> = members
+            .iter()
+            .filter(|member| !member.subagent && member.parent_chat_id.is_some())
+            .collect();
+        side_chats.sort_by_key(|member| (member.created_at, member.status.chat_id.as_str()));
         Self {
             thread: ListedThread {
                 updated_at: updated_at.max(Some(self.thread.updated_at)).unwrap_or(0),
@@ -86,6 +99,13 @@ impl ThreadRow {
             chat_ids: members
                 .iter()
                 .map(|member| member.status.chat_id.as_str().to_owned())
+                .collect(),
+            side_chats: side_chats
+                .into_iter()
+                .map(|member| SideChat {
+                    chat_id: member.status.chat_id.as_str().to_owned(),
+                    title: member.status.title.as_str().to_owned(),
+                })
                 .collect(),
             rail: thread_rail(members.iter()),
             loaded: true,
@@ -111,19 +131,22 @@ impl ThreadList {
         self.error.as_deref()
     }
 
-    pub(super) fn chat_changed(&mut self, chat_id: &str) {
-        let Stale::Threads(stale) = &mut self.stale else {
-            return;
-        };
-        let changed = self
-            .rows
+    pub(super) fn row_of_chat(&self, chat_id: &str) -> Option<&Arc<ThreadRow>> {
+        self.rows
             .iter()
-            .find(|row| row.chat_ids.iter().any(|id| id == chat_id));
-        match changed {
-            Some(row) => {
-                stale.insert(row.thread.thread_id.clone());
+            .find(|row| row.chat_ids.iter().any(|id| id == chat_id))
+    }
+
+    pub(super) fn chat_changed(&mut self, chat_id: &str) {
+        let thread_id = self
+            .row_of_chat(chat_id)
+            .map(|row| row.thread.thread_id.clone());
+        match (&mut self.stale, thread_id) {
+            (Stale::All, _) => {}
+            (Stale::Threads(stale), Some(thread_id)) => {
+                stale.insert(thread_id);
             }
-            None => self.stale = Stale::All,
+            (Stale::Threads(_), None) => self.stale = Stale::All,
         }
     }
 
@@ -205,7 +228,7 @@ impl WorkbenchState {
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.async_refresh.threads.list;
-        if self.window_mode != WorkbenchWindowMode::Surface
+        if self.window_mode == WorkbenchWindowMode::Editor
             || list.load.is_some()
             || !list.is_stale()
         {

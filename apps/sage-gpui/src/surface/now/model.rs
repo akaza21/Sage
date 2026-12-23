@@ -12,7 +12,7 @@ use sage_ui_model::{HarnessMark, SubagentUiState};
 use crate::agent::{chat_brands, is_chat_unread, resolve_chat_brand};
 use crate::requests::RequestCard;
 use crate::shell::{clean_search_snippet_markdown, display_chat_title};
-use crate::state::{MAX_THREADS, ThreadSummary, WorkbenchState, is_unsent_key};
+use crate::state::{MAX_THREADS_PER_CALL, ThreadSummary, WorkbenchState, is_unsent_key};
 use crate::ui::Status;
 
 const MAX_LINE_BYTES: usize = 240;
@@ -274,7 +274,7 @@ pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&ProjectListItem, &Agen
         .filter(|(_, chat)| s.is_started_thread(chat))
         .collect();
     threads.sort_by_key(|(_, chat)| Reverse(chat.updated_at));
-    threads.truncate(MAX_THREADS);
+    threads.truncate(MAX_THREADS_PER_CALL);
     threads
 }
 

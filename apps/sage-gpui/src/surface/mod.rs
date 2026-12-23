@@ -1,5 +1,6 @@
 mod empty_page;
 mod now;
+mod peek;
 mod rail;
 mod threads;
 

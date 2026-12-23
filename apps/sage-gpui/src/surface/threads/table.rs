@@ -9,7 +9,7 @@ use sage_ui_model::HarnessMark;
 use super::details::{ThreadDetails, open_question};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::{Status, WorkbenchState};
-use crate::agent::binding_brand;
+use crate::agent::thread_mark;
 use crate::shell::display_chat_title;
 use crate::state::ThreadRow;
 
@@ -31,6 +31,7 @@ pub(super) struct TableThread {
     pub(super) project: SharedString,
     pub(super) mark: Option<HarnessMark>,
     pub(super) status: Option<Status>,
+    pub(super) status_after_move: Option<Status>,
     pub(super) done: bool,
     pub(super) question: Option<SharedString>,
 }
@@ -122,11 +123,9 @@ impl ThreadTable {
             table.threads.push(TableThread {
                 title: title.into(),
                 project: name.to_owned().into(),
-                mark: thread.binding_id.as_deref().map(|binding| {
-                    let brand = binding_brand(binding, &state.harnesses);
-                    HarnessMark::from_harness(brand, binding, Some(binding))
-                }),
+                mark: thread_mark(state, thread),
                 status,
+                status_after_move: state.status_after_done_toggle(row),
                 done: state.done_chat_ids.contains(&thread.thread_id),
                 question: (status == Some(Status::NeedsInput))
                     .then(|| open_question(state.open_requests.list(), &row.chat_ids))
@@ -142,6 +141,17 @@ impl ThreadTable {
                 .collect(),
         );
         table
+    }
+
+    pub(super) fn project_name(&self, project: &ProjectFilter) -> SharedString {
+        if *project == ProjectFilter::All {
+            return "All projects".into();
+        }
+        let named = self.projects.iter().find(|(each, _)| each == project);
+        named.map_or_else(
+            || "Project without threads".into(),
+            |(_, name)| name.clone(),
+        )
     }
 
     pub(super) fn key(&self, index: usize) -> &str {

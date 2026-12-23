@@ -7,6 +7,7 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ThreadsPage;
+use super::board::Grouping;
 use super::filter::ProjectFilter;
 use crate::agent::{archive_chat_with_undo, mark_chat_unread_action};
 use crate::popover::{
@@ -23,6 +24,8 @@ const MAX_PROJECTS_H: f32 = 300.0;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum OpenMenu {
+    SavedViews,
+    Grouping,
     Projects,
     Thread {
         thread_id: String,
@@ -31,8 +34,10 @@ pub(super) enum OpenMenu {
 }
 
 impl OpenMenu {
-    fn popover_id(&self) -> String {
+    pub(super) fn popover_id(&self) -> String {
         match self {
+            Self::SavedViews => "threads-pop-saved-views".to_owned(),
+            Self::Grouping => "threads-pop-grouping".to_owned(),
             Self::Projects => "threads-pop-projects".to_owned(),
             Self::Thread { thread_id, .. } => format!("threads-pop-{thread_id}"),
         }
@@ -93,7 +98,19 @@ impl ThreadsPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
+        let page = self.bounds.get()?;
         let (content, height, anchor) = match menu {
+            OpenMenu::SavedViews => {
+                return Some(self.render_saved_views(page.size, palette, window, cx));
+            }
+            OpenMenu::Grouping => {
+                let bounds = self.grouping_button.get()?;
+                (
+                    self.render_grouping_rows(palette, cx),
+                    Grouping::EACH.len() as f32 * ROW_H + MENU_EDGE,
+                    anchor_from_button_bounds(&self.grouping_button, bounds.center()),
+                )
+            }
             OpenMenu::Projects => {
                 let rows = self.table.projects.len() + 1;
                 let height = (rows as f32 * ROW_H).min(MAX_PROJECTS_H) + MENU_EDGE;
@@ -110,7 +127,6 @@ impl ThreadsPage {
                 *anchor,
             ),
         };
-        let page = self.bounds.get()?;
         let viewport = window.viewport_size();
         let placed = clamp_popover_rect(PopoverPlacement {
             anchor,
@@ -140,6 +156,19 @@ impl ThreadsPage {
             },
             cx,
         ))
+    }
+
+    fn render_grouping_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
+        let rows = Grouping::EACH.into_iter().enumerate();
+        let rows = rows.map(|(index, grouping)| {
+            let label = grouping.label();
+            let row = MenuRow::new(format!("threads-grouping-{label}"), label)
+                .checked(grouping == self.board.grouping);
+            menu_item(row, index, palette, cx, move |this, cx| {
+                this.set_grouping(grouping, cx);
+            })
+        });
+        v_flex().children(rows).into_any_element()
     }
 
     fn render_project_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
