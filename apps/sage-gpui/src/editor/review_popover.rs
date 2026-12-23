@@ -1,4 +1,6 @@
-use gpui::{App, Context, Entity, FocusHandle, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Entity, FocusHandle, StyleRefinement, Subscription, Window, div, prelude::*, px,
+};
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{EditorChatPopoverMode, HarnessMark};
@@ -122,7 +124,13 @@ impl Render for ReviewPopover {
             .overflow_hidden()
             .border_1()
             .child(header)
-            .child(div().flex_1().min_h_0().child(self.chat.clone()));
+            .child(
+                div().flex_1().min_h_0().child(
+                    self.chat
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                ),
+            );
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))
