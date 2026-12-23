@@ -57,6 +57,7 @@ pub(super) struct CodeDocument {
     pub(super) disk_sync_task: Option<Task<()>>,
     pub(super) auto_save_task: Option<Task<()>>,
     pub(super) auto_save_failed: bool,
+    pub(super) keeps_refused_text: bool,
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
     _state_sub: Subscription,
@@ -136,6 +137,7 @@ impl CodeDocument {
             disk_sync_task: None,
             auto_save_task: None,
             auto_save_failed: false,
+            keeps_refused_text: false,
             asked_to_close: false,
             auto_save_rules: seen_rules,
             _state_sub: state_sub,
@@ -197,6 +199,9 @@ impl CodeDocument {
         if self.dirty != dirty {
             self.dirty = dirty;
             self.sync_tab_dirty(dirty, cx);
+            if !dirty && std::mem::take(&mut self.keeps_refused_text) {
+                self.forget_stored_text(self.resource.clone(), cx);
+            }
         }
         self.auto_save_soon(cx);
     }

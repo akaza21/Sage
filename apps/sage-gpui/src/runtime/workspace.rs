@@ -310,6 +310,7 @@ impl BackendRuntime {
     }
 
     pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
+        let _turn = self.one_save_or_move();
         if let Ok(workspace) = self.workspace_for_root(project_id, &resource.root_id) {
             let store = DbEditorStore(&self.inner.database);
             discard_document(&store, &workspace, resource).map(drop)

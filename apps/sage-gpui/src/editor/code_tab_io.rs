@@ -195,10 +195,12 @@ impl CodeDocument {
                 }
                 if is_saved {
                     view.encoding = encoding;
+                } else {
+                    view.next_encoding = None;
                 }
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
-                    && (view.dirty || next > reason)
+                    && (view.dirty || next > reason || view.next_encoding.is_some())
                 {
                     view.save(next, cx);
                 }
@@ -257,6 +259,7 @@ impl CodeDocument {
                 self.conflict_message = None;
                 self.confirm_revert = false;
                 self.auto_save_failed = false;
+                self.keeps_refused_text = false;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
@@ -279,6 +282,8 @@ impl CodeDocument {
                 }
             }
             Err(err) => {
+                self.keeps_refused_text = self.dirty;
+                self.doc_revision += 1;
                 let told_before =
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
