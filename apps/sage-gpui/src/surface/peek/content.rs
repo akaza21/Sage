@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::Scrollbar;
@@ -8,6 +8,7 @@ use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::FileChange;
+use sage_workbench_store::PullRequestRecord;
 
 use super::Peek;
 use super::answers::Reading;
@@ -15,10 +16,12 @@ use super::shown::{SentAnswer, Shown};
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{choice_row, is_cut, request_text, tick};
+use crate::shell::overview_git_model::{pr_state_color, pr_state_icon, pr_state_label};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{status_label, text_button};
 
 const MAX_FILES: usize = 6;
+const MAX_PULL_REQUESTS: usize = 6;
 const CLOSED_TEXT_HEIGHT: f32 = 200.0;
 
 impl Peek {
@@ -174,13 +177,21 @@ pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
             Some(status) => row.child(status_label("peek-status", status, palette)),
             None => row.child("Not started"),
         })
-        .child(
-            div()
-                .flex_1()
+        .child(div().min_w_0().truncate().child(shown.place.clone()))
+        .children(shown.branch.clone().map(|branch| {
+            h_flex()
+                .debug_selector(|| "peek-branch".to_owned())
                 .min_w_0()
-                .truncate()
-                .child(shown.place.clone()),
-        )
+                .gap(px(4.0))
+                .child("·")
+                .child(
+                    Icon::new(AssetIcon::GitBranch)
+                        .size(px(12.0))
+                        .flex_shrink_0(),
+                )
+                .child(div().min_w_0().truncate().child(branch))
+        }))
+        .child(div().flex_1())
         .children(
             shown
                 .mark
@@ -216,6 +227,90 @@ fn render_sent(sent: &SentAnswer, palette: &SagePalette, cx: &Context<Peek>) -> 
                 .debug_selector(|| "peek-undo".to_owned())
                 .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
         )
+}
+
+pub(super) fn render_pull_requests(
+    shown: &Shown,
+    palette: &SagePalette,
+    cx: &Context<Peek>,
+) -> Option<Div> {
+    if shown.pull_requests.is_empty() {
+        return None;
+    }
+    let linked = shown.pull_requests.iter().take(MAX_PULL_REQUESTS);
+    Some(
+        muted("Pull requests", palette).child(
+            v_flex()
+                .mt(px(7.0))
+                .border_t_1()
+                .border_color(palette.hairline)
+                .children(linked.map(|linked| render_pull_request(linked, palette, cx))),
+        ),
+    )
+}
+
+fn render_pull_request(
+    linked: &PullRequestRecord,
+    palette: &SagePalette,
+    cx: &Context<Peek>,
+) -> impl IntoElement + use<> {
+    let (state, number, url) = (linked.state, linked.number, linked.url.clone());
+    let title = linked.title.as_deref().unwrap_or("Pull request");
+    let state_label = pr_state_label(state);
+    let branches = match (&linked.head_ref, &linked.base_ref) {
+        (Some(head), Some(base)) => Some(format!("{head} → {base}")),
+        (head, base) => head.as_ref().or(base.as_ref()).cloned(),
+    };
+    let details = [
+        Some(state_label.to_owned()),
+        Some(linked.repo.clone()),
+        branches,
+        linked.author.clone(),
+    ];
+    let details = details.into_iter().flatten().collect::<Vec<_>>();
+    let id = SharedString::from(format!("peek-pull-request-{url}"));
+    let selector = format!("peek-pull-request-{number}");
+    clickable_row(id, palette)
+        .debug_selector(move || selector.clone())
+        .h(px(50.0))
+        .aria_label(format!(
+            "Open pull request {number}, {title}, {state_label}"
+        ))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_url(url.clone(), cx)))
+        .child(
+            Icon::new(pr_state_icon(state))
+                .size(px(14.0))
+                .flex_shrink_0()
+                .text_color(pr_state_color(state, palette)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.0))
+                        .text_color(palette.text_primary)
+                        .child(format!("#{number} {title}")),
+                )
+                .child(div().truncate().child(details.join(" · "))),
+        )
+}
+
+fn clickable_row(id: SharedString, palette: &SagePalette) -> Stateful<Div> {
+    let (hover, accent) = (palette.row_hover, palette.accent);
+    h_flex()
+        .id(id)
+        .gap(px(9.0))
+        .border_b_1()
+        .border_color(palette.hairline)
+        .cursor_pointer()
+        .hover(move |row| row.bg(hover))
+        .tab_index(0)
+        .focus_visible(move |row| row.border_color(accent))
+        .role(Role::Button)
 }
 
 pub(super) fn render_files(
@@ -254,7 +349,7 @@ fn render_file(
 ) -> impl IntoElement + use<> {
     let path = file.resource.relative_path.as_str();
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let (hover, accent, resource) = (palette.row_hover, palette.accent, file.resource.clone());
+    let resource = file.resource.clone();
     let selector = format!("peek-file-{path}");
     let count = |sign: char, lines: Option<u64>, color| {
         lines.map(|lines| {
@@ -264,18 +359,9 @@ fn render_file(
                 .child(format!("{sign}{lines}"))
         })
     };
-    h_flex()
-        .id(SharedString::from(selector.clone()))
+    clickable_row(selector.clone().into(), palette)
         .debug_selector(move || selector.clone())
         .h(px(34.0))
-        .gap(px(9.0))
-        .border_b_1()
-        .border_color(palette.hairline)
-        .cursor_pointer()
-        .hover(move |row| row.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |row| row.border_color(accent))
-        .role(Role::Button)
         .aria_label(format!("Open changes in {path}"))
         .on_click(cx.listener(move |this, _, _, cx| this.open_file(resource.clone(), cx)))
         .child(render_file_icon(path, 14.0, palette))

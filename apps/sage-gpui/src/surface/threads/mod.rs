@@ -20,7 +20,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window, point, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Task, Window,
+    point, px,
 };
 use gpui_component::VirtualListScrollHandle;
 use gpui_component::input::{InputEvent, InputState};
@@ -29,12 +30,12 @@ use sage_domain::chat::WorkbenchWindowMode;
 use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 pub(super) use self::filter::project_label;
-use self::filter::{ProjectFilter, ThreadFilter};
+use self::filter::{ProjectFilter, ThreadFilter, ThreadOrder};
 pub(super) use self::inputs::Inputs;
 use self::menus::OpenMenu;
 use self::saved_views::SavedViews;
 pub(super) use self::table::thread_mark;
-use self::table::{Item, ThreadTable};
+use self::table::{Item, Listing, ThreadTable};
 use super::peek::Peek;
 use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
@@ -51,6 +52,9 @@ pub(super) struct ThreadsPage {
     search: Entity<InputState>,
     filter: ThreadFilter,
     project: ProjectFilter,
+    has_pull_request: bool,
+    order: ThreadOrder,
+    load_order: Option<Task<()>>,
     expanded: HashSet<String>,
     selected: Option<String>,
     last_index: usize,
@@ -64,6 +68,7 @@ pub(super) struct ThreadsPage {
     bounds: BoundsCell,
     project_button: BoundsCell,
     grouping_button: BoundsCell,
+    order_button: BoundsCell,
     board: Board,
     saved_views: SavedViews,
     loading: DelayedLoadTracker,
@@ -106,6 +111,9 @@ impl ThreadsPage {
             search,
             filter: ThreadFilter::default(),
             project: ProjectFilter::default(),
+            has_pull_request: false,
+            order: ThreadOrder::default(),
+            load_order: None,
             expanded: HashSet::new(),
             selected: None,
             last_index: 0,
@@ -119,6 +127,7 @@ impl ThreadsPage {
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
             grouping_button: BoundsCell::default(),
+            order_button: BoundsCell::default(),
             board: Board::new(),
             saved_views,
             loading: DelayedLoadTracker::default(),
@@ -137,6 +146,9 @@ impl ThreadsPage {
         let opened = !std::mem::replace(&mut self.showing, showing) && showing;
         if !showing {
             return;
+        }
+        if opened {
+            self.load_order(cx);
         }
         let near = if self.board.shown {
             self.board.threads_near(&self.table)
@@ -205,9 +217,13 @@ impl ThreadsPage {
         };
         self.table = ThreadTable::build(
             state,
-            self.filter,
-            &self.project,
-            &query,
+            &Listing {
+                filter: self.filter,
+                project: &self.project,
+                has_pull_request: self.has_pull_request,
+                query: &query,
+                order: self.order,
+            },
             listed_below_rows,
             &self.details,
         );
@@ -254,6 +270,37 @@ impl ThreadsPage {
         }
     }
 
+    fn set_has_pull_request(&mut self, has_pull_request: bool, cx: &mut Context<Self>) {
+        self.has_pull_request = has_pull_request;
+        self.show_from_top(cx);
+    }
+
+    fn load_order(&mut self, cx: &Context<Self>) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let saved = cx.background_spawn(async move { runtime.settings().sidebar_inbox_prefs() });
+        self.load_order = Some(cx.spawn(async move |this, cx| {
+            let Ok((_, order, ..)) = saved.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let order = ThreadOrder::from_key(order);
+                if this.order != order {
+                    this.order = order;
+                    this.rebuild(cx);
+                }
+            });
+        }));
+    }
+
+    fn set_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {
+        self.load_order = None;
+        self.order = order;
+        self.show_from_top(cx);
+        self.state.update(cx, |state, cx| {
+            state.set_inbox_display_option(None, Some(order.key()), None, None, cx);
+        });
+    }
+
     fn show_board(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.board.shown != shown {
             self.board.shown = shown;
@@ -277,6 +324,7 @@ impl ThreadsPage {
     ) {
         self.filter = ThreadFilter::All;
         self.project = project;
+        self.has_pull_request = false;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.show_from_top(cx);

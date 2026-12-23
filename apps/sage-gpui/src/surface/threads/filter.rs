@@ -1,5 +1,10 @@
-use sage_acp_store::ListedThread;
+use std::cmp::Reverse;
+use std::sync::Arc;
 
+use sage_acp_store::ListedThread;
+use sage_workbench_store::SidebarEnrichment;
+
+use crate::state::ThreadRow;
 use crate::ui::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -60,6 +65,42 @@ impl ThreadFilter {
             Self::Interrupted => status == Some(Status::Interrupted),
             Self::Done => status == Some(Status::Done),
             Self::All => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ThreadOrder {
+    #[default]
+    LastActivity,
+    DateCreated,
+}
+
+impl ThreadOrder {
+    pub(super) const EACH: [Self; 2] = [Self::LastActivity, Self::DateCreated];
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::LastActivity => "Last activity",
+            Self::DateCreated => "Date created",
+        }
+    }
+
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::LastActivity => SidebarEnrichment::SORT_LAST_ACTIVITY,
+            Self::DateCreated => SidebarEnrichment::SORT_CREATED,
+        }
+    }
+
+    pub(super) fn from_key(key: &str) -> Self {
+        let mut each = Self::EACH.into_iter();
+        each.find(|each| each.key() == key).unwrap_or_default()
+    }
+
+    pub(super) fn arrange(self, rows: &mut [&Arc<ThreadRow>]) {
+        if self == Self::DateCreated {
+            rows.sort_by_key(|row| Reverse(row.thread.created_at));
         }
     }
 }

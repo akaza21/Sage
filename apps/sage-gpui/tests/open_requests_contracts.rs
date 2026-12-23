@@ -23,7 +23,8 @@ use sage_gpui::state::{
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
 use sage_workbench_store::{
-    ChatReadMark, CleanupScope, DataCleanupStore as _, SurfacePreferences, UnsentWorkRow,
+    ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
+    UnsentWorkRow,
 };
 use uuid::Uuid;
 
@@ -2212,6 +2213,37 @@ fn a_reply_from_now_takes_its_card_away(cx: &mut TestAppContext) {
     now.state.read_with(now.cx, |s, _| {
         assert_eq!(s.pending_send_turns[&chat].display_text, "go");
         assert!(!s.last_send_errors.contains_key(&chat));
+    });
+}
+
+#[gpui::test]
+fn peek_shows_the_branch_and_opens_the_linked_pull_request(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let git = bench.dirs[1].join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/feat/cart\n").unwrap();
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "completed", 10);
+    let url = "https://github.invalid/acme/shop/pull/7";
+    bench.state.update(bench.vcx, |s, _| {
+        let linked = PullRequestRecord {
+            number: 7,
+            url: url.into(),
+            ..PullRequestRecord::default()
+        };
+        s.chat_pull_requests.insert(chat, vec![linked]);
+    });
+    bench.requests_changed();
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    assert!(bench.shows("peek-branch"));
+    bench.click("peek-pull-request-7");
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.browser_tabs.len(), 1);
+        assert_eq!(s.browser_tabs[0].url.as_deref(), Some(url));
     });
 }
 

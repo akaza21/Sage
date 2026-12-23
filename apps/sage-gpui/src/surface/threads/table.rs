@@ -12,7 +12,7 @@ use sage_acp_store::ListedThread;
 use sage_ui_model::HarnessMark;
 
 use super::details::{ThreadDetails, open_question};
-use super::filter::{ProjectFilter, ThreadFilter, project_label};
+use super::filter::{ProjectFilter, ThreadFilter, ThreadOrder, project_label};
 use super::{Status, WorkbenchState};
 use crate::agent::binding_brand;
 use crate::shell::display_chat_title;
@@ -111,6 +111,14 @@ pub(super) fn unread_dot(thread: &TableThread, palette: &SagePalette) -> Option<
     })
 }
 
+pub(super) struct Listing<'a> {
+    pub(super) filter: ThreadFilter,
+    pub(super) project: &'a ProjectFilter,
+    pub(super) has_pull_request: bool,
+    pub(super) query: &'a str,
+    pub(super) order: ThreadOrder,
+}
+
 pub(super) enum Item {
     Thread(usize),
     Subagent {
@@ -147,9 +155,7 @@ pub(in crate::surface) fn thread_mark(
 impl ThreadTable {
     pub(super) fn build(
         state: &WorkbenchState,
-        filter: ThreadFilter,
-        project: &ProjectFilter,
-        query: &str,
+        listing: &Listing<'_>,
         expanded: &HashSet<String>,
         details: &HashMap<String, Rc<ThreadDetails>>,
     ) -> Self {
@@ -175,6 +181,9 @@ impl ThreadTable {
                 .collect(),
             ..Self::default()
         };
+        let query = listing.query;
+        let mut rows: Vec<_> = rows.iter().collect();
+        listing.order.arrange(&mut rows);
         for row in rows {
             let thread = &row.thread;
             let title = display_chat_title(&thread.title);
@@ -182,14 +191,16 @@ impl ThreadTable {
             let found = query.is_empty()
                 || title.to_lowercase().contains(query)
                 || name.to_lowercase().contains(query);
-            if !found || !project.shows(thread) {
+            let linked = !listing.has_pull_request
+                || state.thread_pull_requests(&row.chat_ids).next().is_some();
+            if !found || !linked || !listing.project.shows(thread) {
                 continue;
             }
             let status = state.listed_thread_status(row);
             for (count, each) in table.counts.iter_mut().zip(ThreadFilter::EACH) {
                 *count += usize::from(each.shows(status));
             }
-            if !filter.shows(status) {
+            if !listing.filter.shows(status) {
                 continue;
             }
             let index = table.threads.len();

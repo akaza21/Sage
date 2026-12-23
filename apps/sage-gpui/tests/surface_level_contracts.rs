@@ -12,7 +12,7 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
-use sage_workbench_store::SavedThreadView;
+use sage_workbench_store::{PullRequestRecord, SavedThreadView};
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -873,6 +873,43 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn threads_can_show_pull_requests_only_and_sort_by_date_created(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    let conn = bench.rt.database().write_connection().unwrap();
+    let newest = "UPDATE chats SET updated_at=9 WHERE id='t-1'";
+    conn.execute(newest, []).unwrap();
+    drop(conn);
+    bench.open_threads();
+    assert!(bench.row_top("t-1") < bench.row_top("t-3"));
+
+    bench.click("threads-order");
+    bench.click("threads-order-created");
+    assert!(bench.row_top("t-3") < bench.row_top("t-2"));
+    assert!(bench.row_top("t-2") < bench.row_top("t-1"));
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert_eq!(reopened.sidebar_inbox_prefs().1, "created");
+
+    bench.click("threads-order");
+    bench.click("threads-has-pull-request");
+    assert!(bench.shows("threads-no-match"));
+    bench.state.update(bench.vcx, |s, cx| {
+        let linked = PullRequestRecord::default();
+        s.chat_pull_requests.insert("t-2".into(), vec![linked]);
+        s.pr_revision += 1;
+        cx.notify();
+    });
+    bench.settle();
+    assert!(bench.row_top("t-2").is_some());
+    assert_eq!(bench.row_top("t-3"), None);
+
+    bench.click("threads-order");
+    bench.click("threads-has-pull-request");
+    assert!(bench.row_top("t-3") < bench.row_top("t-2"));
+}
+
+#[gpui::test]
 fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
@@ -1253,6 +1290,7 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
             status: "All".into(),
             project: None,
             query: "pear".into(),
+            has_pull_request: false,
         }]
     );
     bench.press("escape");
@@ -1277,6 +1315,7 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
         status: "Open".into(),
         project: Some("quiet".into()),
         query: String::new(),
+        has_pull_request: true,
     };
     let settings = bench.rt.settings();
     settings.save_thread_view(&without_threads).unwrap();

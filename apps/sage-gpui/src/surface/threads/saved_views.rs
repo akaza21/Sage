@@ -121,18 +121,22 @@ impl ThreadsPage {
         }));
     }
 
-    fn save_current_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.saved_views.name.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        let view = SavedThreadView {
+    fn current_view(&self, name: String, cx: &Context<Self>) -> SavedThreadView {
+        SavedThreadView {
             name,
             status: self.filter.label().to_owned(),
             project: self.project.to_saved(),
             query: self.search.read(cx).value().trim().to_owned(),
-        };
-        self.change_saved_views(Change::Save(view), window, cx);
+            has_pull_request: self.has_pull_request,
+        }
+    }
+
+    fn save_current_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.saved_views.name.read(cx).value().trim().to_owned();
+        if !name.is_empty() {
+            let view = self.current_view(name, cx);
+            self.change_saved_views(Change::Save(view), window, cx);
+        }
     }
 
     fn delete_saved_view(&mut self, name: String, window: &Window, cx: &mut Context<Self>) {
@@ -147,6 +151,7 @@ impl ThreadsPage {
         self.close_menu(cx);
         self.filter = ThreadFilter::from_label(&view.status).unwrap_or_default();
         self.project = ProjectFilter::from_saved(view.project.as_deref());
+        self.has_pull_request = view.has_pull_request;
         self.search
             .update(cx, |search, cx| search.set_value(view.query, window, cx));
         self.show_from_top(cx);

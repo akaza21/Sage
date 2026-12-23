@@ -36,7 +36,7 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id,pinned) AS
      SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,o.pinned,
        (SELECT s.binding_id FROM agent_sessions s
         WHERE s.project_id=c.project_id AND s.chat_id=c.id
-        ORDER BY s.ordinal DESC,s.id DESC LIMIT 1)
+        ORDER BY s.ordinal DESC,s.id DESC LIMIT 1),c.created_at
      FROM open_chats o JOIN chats c ON c.id=o.id JOIN projects p ON p.id=c.project_id
      WHERE (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1)))
        AND c.id NOT IN (SELECT f.chat_id FROM family f JOIN open_chats a ON a.id=f.ancestor_id
@@ -98,6 +98,7 @@ pub struct ListedThread {
     pub updated_at: i64,
     pub pinned: bool,
     pub binding_id: Option<String>,
+    pub created_at: i64,
 }
 
 #[derive(Debug)]
@@ -133,6 +134,7 @@ pub fn list_threads(
                 updated_at: row.get(4)?,
                 pinned: row.get(5)?,
                 binding_id: row.get(6)?,
+                created_at: row.get(7)?,
             })
         })?
         .collect::<Result<_, _>>()?;
