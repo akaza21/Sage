@@ -45,9 +45,17 @@ impl Notch {
             );
         let choices = (0..card.choices.len()).map(|index| {
             let picked = seq == self.layer.seq && self.picked == Some(index);
-            choice_row("notch-choice", index, card, picked, palette).on_click(
-                cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)),
+            let (choice, primary) = (&card.choices[index], index == 0 && card.suggests_first);
+            choice_row(
+                "notch-choice",
+                index,
+                &choice.label,
+                &choice.detail,
+                primary,
+                picked,
+                palette,
             )
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)))
         });
         let choices = row().mt(px(12.0)).child(
             v_flex()

@@ -869,6 +869,28 @@ fn peek_answers_by_number_and_sends_when_moving_on(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn peek_allows_a_long_command_only_after_showing_its_end(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let long = "npm test\\n".repeat(60);
+    bench.ask(0, &PERMISSION.replace("npm test", &long));
+    bench.play(Duration::from_secs(10));
+    bench.press("home space");
+    bench.play(Duration::from_millis(400));
+    bench.press("1 1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 0, "1 shows the whole command");
+    assert!(bench.shows("peek-choice-0"));
+
+    bench.play(Duration::from_millis(400));
+    bench.press("1");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1);
+    let undo = bench.vcx.debug_bounds("peek-undo").expect("peek-undo");
+    let reply = bench.vcx.debug_bounds("peek-reply").expect("peek-reply");
+    assert!(undo.bottom() < reply.top(), "Undo stays in view");
+}
+
+#[gpui::test]
 fn peek_replies_and_shows_what_the_thread_asks_next(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Threads);
     let ids = bench.ask(0, PERMISSION);

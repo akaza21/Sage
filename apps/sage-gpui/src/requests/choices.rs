@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 
-use super::{RequestCard, RequestChoice};
+use super::RequestCard;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SagePalette) -> Div {
@@ -35,18 +35,18 @@ pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SageP
 pub(crate) fn choice_row(
     id: &'static str,
     index: usize,
-    card: &RequestCard,
+    label: &str,
+    detail: &str,
+    primary: bool,
     picked: bool,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let choice = &card.choices[index];
-    let primary = index == 0 && card.suggests_first;
     let key_border = if primary {
         palette.text_inverse.opacity(0.25)
     } else {
         palette.hairline_strong
     };
-    choice_surface(h_flex().id((id, index)), choice, primary, palette)
+    choice_surface(h_flex().id((id, index)), label, primary, palette)
         .debug_selector(move || format!("{id}-{index}"))
         .w_full()
         .min_h(px(34.0))
@@ -57,16 +57,13 @@ pub(crate) fn choice_row(
         .gap(px(8.0))
         .rounded(px(8.0))
         .text_size(px(13.0))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(choice.label.clone())
-                .when(!choice.detail.is_empty(), |text| {
-                    let detail = div().text_size(px(12.0)).opacity(0.7);
-                    text.child(detail.child(choice.detail.clone()))
-                }),
-        )
+        .child(v_flex().flex_1().min_w_0().child(label.to_owned()).when(
+            !detail.is_empty(),
+            |text| {
+                let line = div().text_size(px(12.0)).opacity(0.7);
+                text.child(line.child(detail.to_owned()))
+            },
+        ))
         .map(|button| match index {
             _ if picked => button.child(tick(primary, palette)),
             0..=8 => button.child(
@@ -87,7 +84,7 @@ pub(crate) fn choice_row(
 
 pub(crate) fn choice_surface(
     button: Stateful<Div>,
-    choice: &RequestChoice,
+    label: &str,
     primary: bool,
     palette: &SagePalette,
 ) -> Stateful<Div> {
@@ -116,7 +113,7 @@ pub(crate) fn choice_surface(
         .tab_index(0)
         .focus_visible(move |button| button.border_color(focus))
         .role(Role::Button)
-        .aria_label(choice.label.clone())
+        .aria_label(label.to_owned())
 }
 
 pub(crate) fn tick(on_light: bool, palette: &SagePalette) -> Icon {

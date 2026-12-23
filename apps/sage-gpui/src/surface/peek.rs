@@ -1,3 +1,4 @@
+mod answers;
 mod content;
 mod panel;
 mod shown;
@@ -5,16 +6,15 @@ mod shown;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, ScrollHandle, Subscription,
-    Task, Window,
+    AppContext as _, Context, Entity, EventEmitter, Focusable as _, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use sage_acp_protocol::permissions::PermissionDecision;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 
+use self::answers::Reading;
 use self::shown::Shown;
-use crate::requests::{IGNORE_ANSWERS, SHOW_TICK, typed_answer};
+use crate::requests::{RequestChoice, typed_answer};
 use crate::state::{HeldAnswer, WorkbenchState};
 
 const QUICK_STEP: Duration = Duration::from_millis(150);
@@ -31,19 +31,19 @@ pub(super) struct Peek {
     state: Entity<WorkbenchState>,
     thread: Option<PeekedThread>,
     shown: Option<Shown>,
-    leaving: Option<(Shown, ScrollHandle)>,
+    leaving: Option<(Shown, Reading)>,
     leave_task: Option<Task<()>>,
     seq: u64,
     moved: f32,
     can_step: [bool; 2],
     shown_at: Instant,
     asked_at: Instant,
-    picked: Option<usize>,
+    picked: Option<(usize, RequestChoice)>,
     pick_task: Option<Task<()>>,
     reply: Entity<TextareaState>,
     draft: String,
     reply_error: Option<String>,
-    scroll: ScrollHandle,
+    reading: Reading,
     slides: bool,
     slide_task: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
@@ -96,7 +96,7 @@ impl Peek {
             reply,
             draft: String::new(),
             reply_error: None,
-            scroll: ScrollHandle::new(),
+            reading: Reading::default(),
             slides: false,
             slide_task: None,
             _subscriptions: subscriptions,
@@ -133,8 +133,8 @@ impl Peek {
         let was_open = self.thread.replace(thread.clone()).is_some();
         let fades = was_open && !cx.reduce_motion() && now - self.shown_at >= QUICK_STEP;
         let shown = self.shown.take();
-        let scroll = std::mem::replace(&mut self.scroll, ScrollHandle::new());
-        self.leaving = shown.filter(|_| fades).map(|shown| (shown, scroll));
+        let reading = std::mem::take(&mut self.reading);
+        self.leaving = shown.filter(|_| fades).map(|shown| (shown, reading));
         self.moved = match (fades, forward) {
             (false, _) => 0.0,
             (true, true) => 1.0,
@@ -187,41 +187,6 @@ impl Peek {
             self.state.update(cx, |state, cx| {
                 state.open_diff_in_right_pane(file, cx);
             });
-        }
-    }
-
-    pub(super) fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some((_, card)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
-            return;
-        };
-        if index >= card.choices.len() || self.ignores_answers(cx) {
-            return;
-        }
-        self.picked = Some(index);
-        let tick = if cx.reduce_motion() {
-            Duration::ZERO
-        } else {
-            SHOW_TICK
-        };
-        self.pick_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(tick).await;
-            let _ = this.update(cx, |this, cx| {
-                this.hold_picked(cx);
-            });
-        }));
-        cx.emit(PeekEvent::Used);
-        cx.notify();
-    }
-
-    fn hold_picked(&mut self, cx: &mut Context<Self>) {
-        let request = self.shown.as_ref().and_then(|s| s.request.as_ref());
-        let choice = self
-            .picked
-            .take()
-            .zip(request)
-            .and_then(|(index, (_, card))| card.choices.get(index).cloned());
-        if let Some(choice) = choice {
-            self.hold(choice.decision, None, cx);
         }
     }
 
@@ -310,23 +275,6 @@ impl Peek {
         self.set_reply(&text, window, cx);
     }
 
-    fn hold(
-        &mut self,
-        decision: PermissionDecision,
-        follow_up: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some((request, _)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
-            return false;
-        };
-        let held = self.state.update(cx, |state, cx| {
-            state.hold_answer(request, decision, follow_up, cx)
-        });
-        self.picked = None;
-        cx.notify();
-        held
-    }
-
     fn send_held_answers(&mut self, cx: &mut Context<Self>) {
         self.hold_picked(cx);
         if let (Some(_), Some(shown)) = (&self.thread, &self.shown) {
@@ -334,12 +282,6 @@ impl Peek {
                 state.send_held_answers_of(&shown.chat_ids, cx);
             });
         }
-    }
-
-    fn ignores_answers(&self, cx: &Context<Self>) -> bool {
-        self.thread.is_none()
-            || self.picked.is_some()
-            || cx.background_executor().now() - self.asked_at < IGNORE_ANSWERS
     }
 
     fn slide(&mut self, cx: &mut Context<Self>) {
@@ -386,6 +328,7 @@ impl Peek {
         if before.and_then(Shown::request_id) != shown.request_id() || before.is_none() {
             self.asked_at = cx.background_executor().now();
             (self.picked, self.pick_task, self.reply_error) = (None, None, None);
+            self.reading.start_question();
         }
         let chats = shown.chat_ids.clone();
         self.shown = Some(shown);

@@ -7,11 +7,10 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
-use crate::requests::{RequestCard, RequestChoice, choice_surface, tick};
+use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, tick};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
 use crate::ui::{Status, quiet_button, text_button};
 
@@ -108,7 +107,7 @@ impl Notch {
             .iter()
             .enumerate()
             .filter(|(index, _)| *index == 0 || *index == last)
-            .filter(|(_, choice)| !is_cut || !allows(choice))
+            .filter(|(_, choice)| !is_cut || !allows(&choice.decision))
             .map(|(index, choice)| self.render_answer(seq, index, choice, card, palette, cx))
             .collect::<Vec<_>>();
         let mut lines = card.context.lines();
@@ -180,7 +179,7 @@ impl Notch {
         let primary = index == 0 && card.suggests_first;
         choice_surface(
             h_flex().id(("notch-answer", index)),
-            choice,
+            &choice.label,
             primary,
             palette,
         )
@@ -221,13 +220,6 @@ fn render_status(seq: u64, palette: &SagePalette) -> Div {
                 ),
         )
         .child(Status::NeedsInput.icon(palette).size(px(15.0)))
-}
-
-fn allows(choice: &RequestChoice) -> bool {
-    matches!(
-        choice.decision,
-        PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_)
-    )
 }
 
 fn is_cut(card: &RequestCard, width: f32, window: &Window) -> bool {

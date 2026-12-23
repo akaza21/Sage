@@ -1,12 +1,13 @@
 use gpui::{
     Animation, AnimationExt as _, BoxShadow, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SpringAnimation, StatefulInteractiveElement as _,
-    Styled as _, Window, black, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, SpringAnimation, StatefulInteractiveElement as _, Styled as _,
+    Window, black, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Textarea;
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::answers::Reading;
 use super::content::{render_files, render_open_button, render_place};
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
@@ -23,7 +24,8 @@ impl Peek {
     fn render_layer(
         &self,
         shown: &Shown,
-        scroll: &ScrollHandle,
+        reading: &Reading,
+        text_height: f32,
         palette: &SagePalette,
         cx: &Context<Self>,
     ) -> Div {
@@ -52,16 +54,22 @@ impl Peek {
                             .id("peek-body")
                             .size_full()
                             .overflow_y_scroll()
-                            .track_scroll(scroll)
+                            .track_scroll(&reading.body)
                             .px(px(20.0))
                             .py(px(16.0))
                             .child(render_place(shown, palette))
-                            .children(self.render_question(shown, palette, cx))
+                            .children(self.render_question(
+                                shown,
+                                reading,
+                                text_height,
+                                palette,
+                                cx,
+                            ))
                             .children(self.render_result(shown, palette, cx))
                             .children(render_files(shown, palette, cx))
                             .child(render_open_button(palette, cx)),
                     )
-                    .child(Scrollbar::vertical(scroll)),
+                    .child(Scrollbar::vertical(&reading.body)),
             )
     }
 
@@ -167,9 +175,10 @@ impl Render for Peek {
         let viewport = f32::from(window.viewport_size().width);
         let fills = viewport < FULL_WIDTH_BELOW;
         let hidden = px(if fills { viewport } else { WIDTH } + 60.0);
+        let text_height = f32::from(window.viewport_size().height) * 0.4;
         let moved = self.moved;
-        let leaving = self.leaving.as_ref().map(|(shown, scroll)| {
-            self.render_layer(shown, scroll, &palette, cx)
+        let leaving = self.leaving.as_ref().map(|(shown, reading)| {
+            self.render_layer(shown, reading, text_height, &palette, cx)
                 .with_animation(
                     ("peek-leaving", self.seq),
                     Animation::new(FADE_OUT),
@@ -178,7 +187,7 @@ impl Render for Peek {
         });
         let total = FADE_IN_DELAY_MS + FADE_IN_MS;
         let current = self
-            .render_layer(shown, &self.scroll, &palette, cx)
+            .render_layer(shown, &self.reading, text_height, &palette, cx)
             .relative()
             .with_animation(
                 ("peek-thread", self.seq),

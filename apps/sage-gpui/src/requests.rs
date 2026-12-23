@@ -3,6 +3,7 @@ mod choices;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use gpui::{ScrollHandle, px};
 use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -179,6 +180,17 @@ fn single_question(input: &UserInputRequest) -> Option<&UserInputQuestion> {
         }
         _ => None,
     }
+}
+
+pub(crate) fn is_cut(text_box: &ScrollHandle) -> bool {
+    text_box.max_offset().y > px(1.0)
+}
+
+pub(crate) fn allows(decision: &PermissionDecision) -> bool {
+    matches!(
+        decision,
+        PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_)
+    )
 }
 
 pub fn typed_answer(

@@ -1,27 +1,32 @@
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
+use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::FileChange;
 
 use super::Peek;
+use super::answers::Reading;
 use super::shown::{SentAnswer, Shown};
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
-use crate::requests::{choice_row, request_text, tick};
+use crate::requests::{choice_row, is_cut, request_text, tick};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{status_label, text_button};
 
 const MAX_FILES: usize = 6;
+const CLOSED_TEXT_HEIGHT: f32 = 200.0;
 
 impl Peek {
     pub(super) fn render_question(
         &self,
         shown: &Shown,
+        reading: &Reading,
+        opened_height: f32,
         palette: &SagePalette,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -31,22 +36,66 @@ impl Peek {
             None => &sent?.card,
         };
         let choices = shown.request.iter().flat_map(|(_, card)| {
-            (0..card.choices.len()).map(|index| {
+            let offered = reading.offered(card).enumerate();
+            offered.map(|(index, choice)| {
+                let primary = index == 0 && card.suggests_first && choice.is_some();
+                let picked = self.picked.as_ref().is_some_and(|(row, _)| *row == index);
+                let (label, detail) =
+                    choice.map_or(("Show all", ""), |choice| (&choice.label, &choice.detail));
                 choice_row(
                     "peek-choice",
                     index,
-                    card,
-                    self.picked == Some(index),
+                    label,
+                    detail,
+                    primary,
+                    picked,
                     palette,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
             })
         });
+        let height = if reading.shows_all {
+            opened_height
+        } else {
+            opened_height.min(CLOSED_TEXT_HEIGHT)
+        };
+        let (cut, measured, peek) = (
+            is_cut(&reading.question),
+            reading.question.clone(),
+            cx.entity_id(),
+        );
         Some(
             v_flex()
                 .flex_shrink_0()
                 .mt(px(12.0))
-                .child(request_text(card, 18.0, palette))
+                .child(
+                    div()
+                        .relative()
+                        .child(
+                            div()
+                                .id("peek-question")
+                                .max_h(px(height))
+                                .overflow_y_scroll()
+                                .track_scroll(&reading.question)
+                                .pr(px(10.0))
+                                .child(request_text(card, 18.0, palette)),
+                        )
+                        .child(
+                            canvas(
+                                move |_, window, cx| {
+                                    if is_cut(&measured) != cut {
+                                        window.defer(cx, move |_, cx| cx.notify(peek));
+                                    }
+                                },
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .size_0(),
+                        )
+                        .when(cut, |text| {
+                            text.child(Scrollbar::vertical(&reading.question))
+                        }),
+                )
                 .child(
                     v_flex()
                         .mt(px(12.0))
