@@ -284,7 +284,7 @@ fn render_commit_menu(
         id: COMMIT_MENU,
         width: COMMIT_MENU_WIDTH,
         groups,
-        at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()),
+        at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
         host_bounds,
     };
     let rail = cx.entity();

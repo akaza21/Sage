@@ -13,6 +13,7 @@ use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
 const LIST_WIDTH_PX: f32 = 160.0;
+const SHORT_NAME_CHARS: usize = 14;
 
 #[derive(Clone, Copy)]
 struct TerminalTabDrag(usize);
@@ -46,9 +47,12 @@ impl TerminalDock {
 
     fn tab_name(&self, tab_id: usize) -> TabName {
         let tab = self.sessions.get(&tab_id);
+        let label = tab.map_or_else(|| "Starting…".to_owned(), |tab| tab.display_label());
         TabName {
-            label: tab.map_or_else(|| "Starting…".to_owned(), |tab| tab.display_label()),
-            tooltip: tab.and_then(|tab| tab.tab_tooltip()),
+            tooltip: tab
+                .and_then(|tab| tab.tab_tooltip())
+                .or_else(|| (label.chars().count() > SHORT_NAME_CHARS).then(|| label.clone())),
+            label,
             can_rename: tab.is_some(),
         }
     }
@@ -128,13 +132,14 @@ impl TerminalDock {
                 name.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .when(can_rename, |name| {
-                name.on_click(
-                    cx.listener(move |dock, event: &gpui::ClickEvent, window, cx| {
-                        if event.click_count() >= 2 {
-                            dock.start_rename_tab(tab_id, window, cx);
-                        }
-                    }),
-                )
+                name.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(
+                        cx.listener(move |dock, event: &gpui::ClickEvent, window, cx| {
+                            if event.click_count() >= 2 {
+                                dock.start_rename_tab(tab_id, window, cx);
+                            }
+                        }),
+                    )
             })
             .child(terminal_icon())
             .child(label);

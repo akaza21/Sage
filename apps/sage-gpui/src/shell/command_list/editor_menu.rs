@@ -65,7 +65,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "View: Show Source Control",
         &EditorCommand::ShowSourceControl,
         &[Editor],
-        &[both("ctrl-shift-g", ANYWHERE)],
+        &[keys("cmd-shift-g", "ctrl-shift-g", ANYWHERE)],
     ),
     command(
         "view-show-pull-request",

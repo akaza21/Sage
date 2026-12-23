@@ -41,6 +41,12 @@ pub enum PopoverAnchor {
     Cursor(f32, f32),
 }
 
+impl From<Point<Pixels>> for PopoverAnchor {
+    fn from(cursor: Point<Pixels>) -> Self {
+        Self::Cursor(f32::from(cursor.x), f32::from(cursor.y))
+    }
+}
+
 /// Shared painted-bounds storage for triggers, surfaces, and viewports.
 pub type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
