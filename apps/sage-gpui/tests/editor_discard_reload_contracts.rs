@@ -682,14 +682,9 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
 
 #[gpui::test]
 fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
-    let files = [("a.txt", "foo foo\n")];
+    let long_line = format!("foo foo {}\n", "wide ".repeat(40));
+    let files = [("a.txt", long_line.as_str())];
     let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
-    let file = ResourceRef {
-        root_id: root_id.clone(),
-        relative_path: "a.txt".into(),
-    };
-    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
-    focus_code_editor(&mut vcx);
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -700,7 +695,10 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
         vcx.debug_bounds(first).is_some() && vcx.debug_bounds(second).is_some()
     });
     click(&mut vcx, second);
-    click(&mut vcx, format!("dismiss-{second}").leak());
+    let dismiss: &str = format!("dismiss-{second}").leak();
+    let side_bar_end = 48.0 + state.read_with(&vcx, |s, _| s.editor_tool_rail_width);
+    assert!(vcx.debug_bounds(dismiss).unwrap().right() < gpui::px(side_bar_end));
+    click(&mut vcx, dismiss);
     assert!(vcx.debug_bounds(first).is_some());
     assert!(vcx.debug_bounds(second).is_none());
     assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
