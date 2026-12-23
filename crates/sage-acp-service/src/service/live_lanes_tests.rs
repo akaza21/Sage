@@ -461,8 +461,7 @@ fn archiving_a_chat_whose_harness_is_answering_a_control_says_so() {
     assert!(control.join().unwrap().is_ok());
 }
 
-#[test]
-fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sent_again() {
+fn send_on_a_failing_session(read_fails: bool) -> CodexSessionError {
     let service = AcpService::new_with_registry_publisher_for_test(
         crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap(),
         Arc::new(crate::service::registry::BindingRegistry::default()),
@@ -474,13 +473,13 @@ fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sen
     let pending = Arc::new(Mutex::new(None));
     let engine = engine::IdleEngine {
         answering: Some(Arc::clone(&pending)),
-        read_fails_after_preparing: Some(turn.clone()),
+        prepares: Some(turn.clone()),
     };
     let lease = occupied_lane_with(&service, 0, true, false, engine);
     service.database.connection().execute("INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at) VALUES(?1,'project-lanes',?2,?3,1,0,'unsent','queued','notWritten',1,1)", rusqlite::params![turn.as_str(),owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
     service.database.connection().execute("INSERT INTO acp_project_usage(project_id,chat_count,session_count,turn_count,item_count,fact_count,payload_bytes,revision) VALUES('project-lanes',1,1,1,0,0,0,0)", []).unwrap();
     service.database.connection().execute("INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision) VALUES('project-lanes',?1,?2,1,0,0,0,0,0,0)", [owner.chat_id.as_str(),owner.session_id.as_str()]).unwrap();
-    let read = answering_control(&service, 0, &pending);
+    let read = read_fails.then(|| answering_control(&service, 0, &pending));
 
     let failure = service
         .send_session_turn(sage_acp_runtime::HostPromptIntent {
@@ -499,8 +498,7 @@ fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sen
         })
         .unwrap_err();
 
-    assert!(matches!(failure.error, CodexSessionError::Recovery));
-    assert!(read.join().unwrap().is_err());
+    assert!(read.is_none_or(|read| read.join().unwrap().is_err()));
     assert!(
         service.turn_is_terminal(&owner, &turn),
         "the unsent turn no longer runs"
@@ -510,6 +508,23 @@ fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sen
         "the next send starts fresh"
     );
     drop(lease);
+    failure.error
+}
+
+#[test]
+fn a_message_prepared_on_a_session_that_then_failed_stops_running_and_can_be_sent_again() {
+    assert!(matches!(
+        send_on_a_failing_session(true),
+        CodexSessionError::Recovery
+    ));
+}
+
+#[test]
+fn a_message_lost_while_sending_stops_running_and_may_have_been_delivered() {
+    assert!(matches!(
+        send_on_a_failing_session(false),
+        CodexSessionError::DeliveryUnknown
+    ));
 }
 
 #[test]

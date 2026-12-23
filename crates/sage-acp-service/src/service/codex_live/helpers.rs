@@ -121,6 +121,7 @@ pub(super) fn map_host_error(error: HostError) -> CodexSessionError {
         HostError::Capacity => CodexSessionError::Capacity,
         HostError::RepositoryBusy(pause) => CodexSessionError::RepositoryBusy(pause),
         HostError::Intent => CodexSessionError::Intent,
+        HostError::DeliveryUnknown => CodexSessionError::DeliveryUnknown,
         HostError::SteerOutcomeUnknown => CodexSessionError::SteerOutcomeUnknown,
         HostError::SignInRequired => CodexSessionError::SignInRequired,
         HostError::PromptRefused(reason) => CodexSessionError::PromptRefused(reason),

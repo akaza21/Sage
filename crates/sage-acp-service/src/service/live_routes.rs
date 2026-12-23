@@ -227,6 +227,9 @@ impl CodexSessionError {
                     .into()
             }
             Self::Intent => "The chat session changed before sending. Try again.".into(),
+            Self::DeliveryUnknown => {
+                "The harness session reset while sending. The message may have already been delivered, so check the chat before sending it again.".into()
+            }
             Self::SteerOutcomeUnknown => {
                 "The message timed out; it may have already been delivered.".into()
             }

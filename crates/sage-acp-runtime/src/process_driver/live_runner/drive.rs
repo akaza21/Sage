@@ -275,6 +275,11 @@ where
                     };
                     match turn.parts.accept_idle_stdout_chunk(&chunk) {
                         Ok(()) => (RunnerAction::Continue(retained), None),
+                        Err(crate::AdapterPumpError::Refused(refusal))
+                            if settle_idle_refusal(&mut pending_config, refusal) =>
+                        {
+                            (RunnerAction::Continue(retained), None)
+                        }
                         Err(_) => {
                             fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
                             return failed(retained);

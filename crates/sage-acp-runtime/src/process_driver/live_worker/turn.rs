@@ -49,7 +49,7 @@ where
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Reusable(parts);
             }
-            if !parts.completed.idle_frame_aligned() || parts.turn_started() {
+            if !parts.completed.ready_to_bind() || parts.turn_started() {
                 responder.respond(Err(HostError::Capacity));
                 return FirstTurnWorkerState::Reusable(parts);
             }
@@ -111,7 +111,7 @@ where
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Idle(parts);
             }
-            if !parts.idle_decoder.is_frame_aligned() || parts.parts.turn_started() {
+            if !parts.ready_to_bind() || parts.parts.turn_started() {
                 responder.respond(Err(HostError::Capacity));
                 return FirstTurnWorkerState::Idle(parts);
             }

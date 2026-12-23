@@ -7,7 +7,7 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct IdleEngine {
     pub(super) answering: Option<Arc<Mutex<Option<NativeRpcCompletionSink>>>>,
-    pub(super) read_fails_after_preparing: Option<SageTurnId>,
+    pub(super) prepares: Option<SageTurnId>,
 }
 
 impl RuntimeEngine for IdleEngine {
@@ -29,10 +29,7 @@ impl RuntimeEngine for IdleEngine {
         Ok(())
     }
     fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        let turn = self
-            .read_fails_after_preparing
-            .take()
-            .ok_or(HostError::State)?;
+        let turn = self.prepares.take().ok_or(HostError::State)?;
         if let Some(read) = self
             .answering
             .as_ref()
@@ -47,7 +44,7 @@ impl RuntimeEngine for IdleEngine {
         _: &RuntimeOwner,
         _: &SageTurnId,
     ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
+        Err(HostError::RecoveryRequired)
     }
     fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
         Err(HostError::State)

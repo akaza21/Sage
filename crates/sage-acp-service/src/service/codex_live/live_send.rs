@@ -3,7 +3,10 @@ use std::time::Instant;
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
-use super::{helpers::map_slot_error, types::LiveHostRecoveryPhase};
+use super::{
+    helpers::{map_host_error, map_slot_error},
+    types::LiveHostRecoveryPhase,
+};
 
 impl Lane<'_> {
     pub(crate) fn send_session_turn(
@@ -34,7 +37,7 @@ impl Lane<'_> {
         match host.send(intent) {
             Ok(outcome) => Ok(outcome),
             Err(failure) if failure.error == sage_acp_runtime::HostError::SignInRequired => {
-                self.settle_refused_prompt(owner, host);
+                self.settle_refused_prompt(owner, host, &failure.error);
                 Err(sage_acp_core::PromptSendError::unknown(
                     CodexSessionError::SignInRequired,
                 ))
@@ -44,10 +47,14 @@ impl Lane<'_> {
                     failure.error,
                     sage_acp_runtime::HostError::Intent
                         | sage_acp_runtime::HostError::RecoveryRequired
+                        | sage_acp_runtime::HostError::DeliveryUnknown
                 ) && self.host_failed_closed(&host) =>
             {
-                self.settle_refused_prompt(owner, host);
-                Err(failure.map(|_| CodexSessionError::Recovery))
+                self.settle_refused_prompt(owner, host, &failure.error);
+                Err(failure.map(|error| match map_host_error(error) {
+                    CodexSessionError::Intent => CodexSessionError::Recovery,
+                    error => error,
+                }))
             }
             Err(failure) => {
                 sage_acp_runtime::log_prompt_failed(
