@@ -95,7 +95,7 @@ pub struct DirectoryListing {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSwitchRequest {
     pub target_project_id: String,
-    pub current_layout: ProjectLayoutRequest,
+    pub current_layout: Option<ProjectLayoutRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

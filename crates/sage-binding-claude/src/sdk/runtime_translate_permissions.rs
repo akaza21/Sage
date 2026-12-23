@@ -13,14 +13,14 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    bridge::{PermissionAsk, PermissionChoice},
+    bridge::{PermissionAsk, PermissionChoice, Withdrawal},
     tools::ToolSpec,
 };
 pub(in crate::sdk) use super::permission_text::{DenialRecord, DenialState, PermissionReply};
 use super::permission_text::{
     always_allow_scopes_of, build_reason, build_summary, displayable_command, reserve_denial,
 };
-use super::{SdkTranslator, TrackedTool, TurnIds, map_locations};
+use super::{SdkTranslator, TrackedTool, TurnIds, map_locations, turn_scoped_key};
 use crate::option_admitted;
 use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
 use sage_acp_core::{collapse_windows_path_backslashes, normalized_label_text};
@@ -129,6 +129,7 @@ impl SdkTranslator {
             });
             let locations = map_locations(&spec.paths, resources)?;
             let tracked = TrackedTool {
+                row: turn_scoped_key(&ask.tool_call_id, None)?,
                 state: ToolState::WaitingForApproval,
                 category: spec.category,
                 label: label.clone(),
@@ -311,10 +312,8 @@ impl SdkTranslator {
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         let tool = self.tools.get(tool_id).ok_or(AdapterRuntimeError::Frame)?;
-        let key =
-            ExternalId::new("externalItemId", tool_id).map_err(|_| AdapterRuntimeError::Frame)?;
         out.push(AdapterEvent::Item {
-            id: identity.item_id(&key)?,
+            id: identity.item_id(&tool.row)?,
             lifecycle,
             tool_state: Some(tool.state),
             payload: NormalizedPayload::ToolCall {
@@ -332,14 +331,14 @@ impl SdkTranslator {
 
     pub(in crate::sdk) fn resolve_withdrawn(
         &mut self,
-        wire_id: &str,
+        withdrawal: &Withdrawal,
         identity: &TurnIds<'_>,
         denials: &mut BTreeMap<String, DenialRecord>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         let Some(record) = denials
-            .get_mut(wire_id)
+            .get_mut(&withdrawal.wire_id)
             .filter(|record| record.state == DenialState::Pending)
         else {
             return Ok(());
@@ -347,15 +346,18 @@ impl SdkTranslator {
         record.reply = PermissionReply::Cancelled;
         record.state = DenialState::Written;
         let tool_id = record.tool_id.clone();
-        let settled = self.settle_tool_permission(
-            &tool_id,
-            ToolState::Cancelled,
-            "Permission cancelled",
-            identity,
-            resources,
-        )?;
-        out.extend(settled);
-        let request_id = ExternalId::new("permissionRequest", wire_id)
+        if withdrawal.tool_goes_on {
+            self.tool_running_update(&tool_id, identity, out)?;
+        } else {
+            out.extend(self.settle_tool_permission(
+                &tool_id,
+                ToolState::Cancelled,
+                "Permission cancelled",
+                identity,
+                resources,
+            )?);
+        }
+        let request_id = ExternalId::new("permissionRequest", &withdrawal.wire_id)
             .map_err(|_| AdapterRuntimeError::Frame)?;
         out.push(AdapterEvent::PermissionResolved {
             turn_id: identity.turn_id()?,

@@ -353,6 +353,7 @@ impl SdkBridge {
             name: name.to_owned(),
             input: input.clone(),
             display_title,
+            asked_again: false,
         });
     }
 }

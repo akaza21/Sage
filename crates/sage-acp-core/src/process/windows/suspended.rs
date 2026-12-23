@@ -40,8 +40,9 @@ impl SuspendedLaunch {
         cwd: &[u16],
         environment: Option<&[u16]>,
     ) -> Result<Self, SuspendedCreateFailure> {
-        let stdio = StdioSet::create()?;
-        let child_handles = stdio.child_handles();
+        let launch = sage_process::spawn::Launch::begin();
+        let (stdio, child_stdio) = StdioSet::create()?;
+        let child_handles = child_stdio.handles();
         let attributes = AttributeList::handles(&child_handles)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>())
@@ -74,6 +75,9 @@ impl SuspendedLaunch {
         {
             return Err(LaunchError::Io.into());
         }
+        drop(child_stdio);
+        // SAFETY: CreateProcessW returned this live process handle.
+        unsafe { launch.end_with_sage(info.hProcess) };
         // SAFETY: CreateProcessW returned these new handles to this caller only.
         let process = match unsafe { NativeHandle::new(info.hProcess) } {
             Ok(process) => process,
