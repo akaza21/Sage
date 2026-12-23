@@ -233,12 +233,7 @@ impl WorkbenchState {
                     self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
                     self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
                 } else {
-                    if self.awaits_first_turn(&chat_id) {
-                        self.ensure_threads([(project_id.as_str(), chat_id.as_str())], cx);
-                    } else {
-                        self.pending_send_turns.remove(&chat_id);
-                        self.pending_sends.remove(&chat_id);
-                    }
+                    self.settle_background_send(&project_id, &chat_id, cx);
                     self.drain_background_queued_chat(&project_id, &chat_id, cx);
                 }
                 self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
@@ -313,7 +308,6 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessModelsReady { harness_id, models } => {
                 self.apply_probed_models_for_harness(harness_id, models);
-                self.refresh_new_thread_defaults();
             }
             BackendEvent::CommandsChanged => {
                 self.draft_commands_rev = self.draft_commands_rev.wrapping_add(1);

@@ -5,7 +5,7 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::RefreshReason;
 
 use super::draft_ops::is_reusable_empty_rail_draft;
-use super::pending_send::{DraftArrival, MAX_PENDING_SENDS};
+use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
 use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
 
@@ -90,7 +90,67 @@ impl WorkbenchState {
         self.dispatch_unsent(unsent, project_id, arrival, cx)
     }
 
-    pub(super) fn awaits_first_turn(&self, chat_id: &str) -> bool {
+    pub(super) fn dispatch_unsent(
+        &mut self,
+        unsent: UnsentPrompt,
+        target_project_id: Option<String>,
+        arrival: DraftArrival,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let UnsentPrompt {
+            prompt,
+            plan_mode,
+            images,
+            snapshot,
+        } = unsent;
+        let draft_key = arrival.draft_key();
+        let selection = self.selection_for_chat(draft_key);
+        let binding_id = self.resolve_dispatch_binding(selection.harness_id.as_deref(), cx)?;
+        let access_mode = self.effective_access_mode_for(draft_key, plan_mode);
+        let turn = self.build_pending_send_turn(draft_key, &prompt, &snapshot);
+        let client_intent_id = turn.client_intent_id.clone();
+        let pending_key = match arrival {
+            DraftArrival::ActiveDraft => draft_key.to_owned(),
+            _ => client_intent_id.clone(),
+        };
+        self.composer_drafts.remove(draft_key);
+        self.insert_pending_send(pending_key.clone(), snapshot, turn);
+        let auto_pin = self.sidebar_auto_pin;
+        self.spawn_draft_chat_send(
+            DraftSendRequest {
+                prompt,
+                images,
+                binding_id,
+                selection,
+                access_mode,
+                plan_mode,
+                target_project_id,
+                auto_pin,
+                client_intent_id,
+                pending_key: pending_key.clone(),
+                arrival,
+            },
+            cx,
+        );
+        cx.notify();
+        Ok(pending_key)
+    }
+
+    pub(super) fn settle_background_send(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.awaits_first_turn(chat_id) {
+            self.ensure_threads([(project_id, chat_id)], cx);
+        } else {
+            self.pending_send_turns.remove(chat_id);
+            self.pending_sends.remove(chat_id);
+        }
+    }
+
+    fn awaits_first_turn(&self, chat_id: &str) -> bool {
         self.pending_send_turns
             .get(chat_id)
             .is_some_and(|pending| pending.baseline_turn_count == 0)
