@@ -13,8 +13,7 @@ use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::menus::OpenMenu;
-use super::subagent_row::render_subagent;
-use super::table::{Item, THREAD_ROW_PX, TableThread, thread_title};
+use super::table::{THREAD_ROW_PX, TableThread, thread_title};
 use crate::popover::PopoverAnchor;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{icon_button, status_label};
@@ -30,23 +29,6 @@ pub(super) struct RowLook {
 }
 
 impl ThreadsPage {
-    pub(super) fn render_row(
-        &self,
-        index: usize,
-        layout: Layout,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let look = self.row_look(self.table.key(index), layout, window, cx);
-        match &self.table.items[index] {
-            Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
-            Item::Subagent { details, line, .. } => {
-                let last = line + 1 == details.subagents.len();
-                render_subagent(&details.subagents[*line], last, &look, cx)
-            }
-        }
-    }
-
     pub(super) fn row_look(
         &self,
         key: &str,
@@ -69,7 +51,7 @@ impl ThreadsPage {
         }
     }
 
-    fn render_thread(
+    pub(super) fn render_thread(
         &self,
         thread: &TableThread,
         look: &RowLook,

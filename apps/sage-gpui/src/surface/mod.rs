@@ -41,6 +41,12 @@ use crate::ui::Status;
 
 const FRAME_PAD_PX: f32 = 8.0;
 const MAX_RAIL_PINS: usize = 6;
+const RAIL_CLOSED_PX: f32 = 56.0;
+const RAIL_OPEN_PX: f32 = 228.0;
+
+const fn rail_width(open: bool) -> f32 {
+    if open { RAIL_OPEN_PX } else { RAIL_CLOSED_PX }
+}
 
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,

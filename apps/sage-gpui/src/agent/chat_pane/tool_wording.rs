@@ -3,7 +3,6 @@
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
 
-use super::display_prefs::is_tool_live;
 use super::tool_detail::format_file_tool_display;
 
 /// The done, running and plain form of what a file tool does, such as `Edited`, `Editing`, `edit`.
@@ -57,7 +56,7 @@ pub fn file_tool_line(
         Some(ToolState::Failed | ToolState::Declined | ToolState::Cancelled) => {
             format!("{}{}", plain[..1].to_uppercase(), &plain[1..])
         }
-        _ if is_tool_live(state) => running.to_owned(),
+        Some(ToolState::InProgress | ToolState::Pending) => running.to_owned(),
         _ => done.to_owned(),
     };
     let label = match label.as_str().trim() {
