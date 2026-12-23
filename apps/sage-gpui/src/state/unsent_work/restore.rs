@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use sage_acp_store::{chat_exists, turn_started_since};
 
-use super::{ATTACHMENT, CHIP, QUEUED, SENDING, TEXT, TEXT_TYPED_DURING_SEND, UNKNOWN, body};
+use super::{
+    ATTACHMENT, CHIP, QUEUED, SENDING, TARGET, TEXT, TEXT_TYPED_DURING_SEND, UNKNOWN, body,
+};
 use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 
 impl WorkbenchState {
@@ -77,7 +79,9 @@ impl WorkbenchState {
             chat
         }
         .to_owned();
-        if part == TEXT || part == TEXT_TYPED_DURING_SEND {
+        if part == TARGET {
+            self.restore_new_thread_target(body);
+        } else if part == TEXT || part == TEXT_TYPED_DURING_SEND {
             let draft = self.composer_drafts.entry(chat).or_default();
             if !draft.is_empty() {
                 draft.push_str("\n\n");

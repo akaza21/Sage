@@ -13,7 +13,7 @@ use sage_ui_model::{
 };
 
 use super::super::format::{format_work_duration, turn_work_bounds};
-use super::{SubagentRowProps, render_subagent_row};
+use super::{SubagentRowProps, is_follow_up, render_subagent_row};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -34,6 +34,8 @@ pub(in super::super) struct SubagentRenderCtx {
     session_bindings: HashMap<String, String>,
     delegated: Vec<sage_acp_service::SubthreadView>,
     harnesses: Vec<CachedHarnessEntry>,
+    pub(super) computer: String,
+    pub(in super::super) is_narrow: bool,
 }
 
 impl SubagentRenderCtx {
@@ -48,6 +50,7 @@ impl SubagentRenderCtx {
             return;
         }
         self.cached_key = Some(key);
+        state.local_device_name().clone_into(&mut self.computer);
         self.session_bindings.clear();
         if let Some(cid) = chat_id
             && let Some(loaded) = state.chat_pages.get(cid)
@@ -113,7 +116,7 @@ impl SubagentRenderCtx {
         else {
             return false;
         };
-        if label.as_str().starts_with("Sent follow-up to") {
+        if is_follow_up(label.as_str()) {
             return false;
         }
         self.find_delegated(aid.as_str()).is_some_and(|view| {
@@ -252,62 +255,33 @@ pub(in super::super) fn render_subagent_tool_item(
             _ => None,
         };
         let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
-        let is_followup = input.label.starts_with("Sent follow-up to");
-        let (role_label, identity, ui_state, state_reason, stalled, workspace_mode, access_mode) =
-            if let Some(view) = delegated {
-                let lbl = if is_followup {
-                    format!("Sent follow-up to {}", view.title)
-                } else {
-                    view.title.clone()
-                };
-                (
-                    lbl,
-                    input.subagent_ctx.resolve_sagerun(view),
-                    SubagentUiState::from_sagerun(
-                        view.state.as_str(),
-                        view.wait_reason.map(|w| w.as_str()),
-                    ),
-                    view.state_reason.as_deref(),
-                    view.stalled,
-                    Some(view.workspace_mode.as_str()),
-                    Some(view.access_mode.as_str()),
-                )
-            } else {
-                // D1/D2: never synthesize "Completed" from the spawn tool call before the child row loads.
-                (
-                    input.label.to_owned(),
-                    input.subagent_ctx.resolve_sagerun_item_identity(
-                        child_id,
-                        input_summary,
-                        input.label,
-                    ),
-                    SubagentUiState::Unknown,
-                    None,
-                    false,
-                    None,
-                    None,
-                )
-            };
-        return render_subagent_row(
-            &SubagentRowProps {
-                id: format!("sub-tool-{}-{item_id}", input.slot_tag),
-                parent_chat_id: input.chat_id,
-                item_id,
-                child_thread_id: child_id,
-                role_label: &role_label,
-                summary: "",
-                identity,
-                ui_state,
-                state_reason,
-                stalled,
-                duration_tag: dur.as_deref(),
-                is_followup,
-                workspace_mode,
-                access_mode,
-            },
-            state,
-            palette,
-        );
+        let props = SubagentRowProps {
+            id: format!("sub-tool-{}-{item_id}", input.slot_tag),
+            parent_chat_id: input.chat_id,
+            item_id,
+            child_thread_id: child_id,
+            role_label: input.label.into(),
+            summary: "",
+            identity: input.subagent_ctx.resolve_sagerun_item_identity(
+                child_id,
+                input_summary,
+                input.label,
+            ),
+            // D1/D2: never synthesize "Completed" from the spawn tool call before the child row loads.
+            ui_state: SubagentUiState::Unknown,
+            state_reason: None,
+            stalled: false,
+            duration_tag: dur,
+            is_followup: is_follow_up(input.label),
+            workspace_mode: None,
+            access_mode: None,
+            has_stop_column: false,
+        };
+        let props = match delegated {
+            Some(view) => props.with_delegated(view),
+            None => props,
+        };
+        return render_subagent_row(&props, input.subagent_ctx, state, palette);
     }
 
     let bound =
@@ -358,17 +332,19 @@ pub(in super::super) fn render_subagent_tool_item(
             parent_chat_id: input.chat_id,
             item_id: target_item_id,
             child_thread_id,
-            role_label: input.label,
+            role_label: input.label.into(),
             summary: input.summary,
             identity,
             ui_state,
             state_reason: None,
             stalled: false,
-            duration_tag: dur.as_deref(),
+            duration_tag: dur,
             is_followup: false,
             workspace_mode: None,
             access_mode: None,
+            has_stop_column: false,
         },
+        input.subagent_ctx,
         state,
         palette,
     )

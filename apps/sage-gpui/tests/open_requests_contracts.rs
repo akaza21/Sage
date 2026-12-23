@@ -25,7 +25,10 @@ use sage_gpui::state::{
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
-use sage_workbench_store::{ChatReadMark, SurfacePreferences, UnsentWorkRow};
+use sage_workbench_store::{
+    ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
+    UnsentWorkRow,
+};
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -850,6 +853,263 @@ fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) 
     );
 }
 
+const ASKED: &str = r#"{"kind":"text","payload":{"role":"user","text":"Fix\nthe login"}}"#;
+
+fn finished_chat(now: &mut NowBench, answer: &str) -> (String, [String; 2]) {
+    install_every_agent(now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let ids = seed_turn(&rt, &project, &chat, "completed", 10);
+    let folder: String = rt
+        .database()
+        .connection()
+        .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
+        .unwrap();
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
+    );
+    let answer = format!(r#"{{"kind":"text","payload":{{"text":"{answer}"}}}}"#);
+    for (at, payload) in (11..).zip([ASKED, &edit, &answer]) {
+        seed_item(&rt, &chat, &ids, "completed", payload, at);
+    }
+    now.state.update(now.cx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(chat.clone(), cx);
+        s.handle_backend_event(BackendEvent::Resync, cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    (chat, ids)
+}
+
+#[gpui::test]
+fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, &"One more line.\\n\\n".repeat(80));
+    now.state
+        .update(now.cx, |s, cx| s.set_done(&chat, true, cx));
+    now.settle(1_000);
+    let reopen = now.cx.debug_bounds("reopen-work-primary").unwrap().center();
+    now.click("reopen-work-primary");
+    now.settle(100);
+    let review = now.cx.debug_bounds("review-work-primary").unwrap();
+    assert!(review.contains(&reopen), "{review:?} covers {reopen:?}");
+    let button = gpui::MouseButton::Left;
+    now.cx.simulate_event(gpui::MouseDownEvent {
+        button,
+        position: reopen,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    now.cx.simulate_event(gpui::MouseUpEvent {
+        button,
+        position: reopen,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    now.settle(100);
+    let mode = |s: &WorkbenchState, _: &gpui::App| s.window_mode;
+    assert_eq!(
+        now.state.read_with(now.cx, mode),
+        WorkbenchWindowMode::Agent
+    );
+}
+
+#[gpui::test]
+fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    assert!(now.shows("review-work-primary"));
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let offers_review_after_change = |now: &mut NowBench, chat_id: String| {
+        let project_id = project.clone();
+        let changed = BackendEvent::ProjectionChanged {
+            project_id,
+            chat_id,
+        };
+        now.state
+            .update(now.cx, |s, cx| s.handle_backend_event(changed, cx));
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+        now.shows("review-work-primary")
+    };
+    let side_thread = rt.create_side_thread(&project, &chat).unwrap();
+    seed_turn(&rt, &project, &side_thread, "running", 20);
+    assert!(offers_review_after_change(&mut now, side_thread));
+
+    let own_subagent = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
+    seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    let is_offered = offers_review_after_change(&mut now, chat.clone());
+    assert!(is_offered, "nothing runs it any more");
+    for (state, is_offered) in [("running", false), ("completed", true)] {
+        change_turns(&now.state, &chat, now.cx, |turns| {
+            for item in turns[0].items.as_mut_slice() {
+                if let ItemContent::Collaboration { agent_states, .. } = &mut item.content {
+                    agent_states.as_mut_slice()[0].1 = SafeText::new("state", state).unwrap();
+                }
+            }
+        });
+        assert_eq!(now.shows("review-work-primary"), is_offered);
+    }
+
+    let child = rt.create_chat(&project).unwrap();
+    seed_subagent(&rt, &project, &chat, &child);
+    seed_turn(&rt, &project, &child, "running", 30);
+    assert!(!offers_review_after_change(&mut now, child));
+}
+
+#[gpui::test]
+fn a_pin_waits_for_the_new_first_message_after_a_rewind(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    now.click("hdr-pin-request-primary");
+    now.settle(0);
+    assert!(now.shows("pinned-request-primary"));
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let undone = r#"{"cutAt":null}"#;
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO session_facts SELECT project_id,chat_id,id,1,?2,'turnUndone',?3,length(?3),
+               ?4,1,1 FROM agent_sessions WHERE id=?1",
+            (&ids[0], &ids[1], undone, hex_digest(undone.as_bytes())),
+        )
+        .unwrap();
+    let toasts = now.state.read_with(now.cx, |s, _| s.toasts.len());
+    now.state
+        .update(now.cx, |s, cx| s.reload_pinned_request(&chat, cx));
+    now.settle(0);
+    assert!(!now.shows("pinned-request-primary"));
+    now.state.read_with(now.cx, |s, _| {
+        assert!(s.is_request_pinned(&chat));
+        assert_eq!(s.toasts.len(), toasts, "nobody pressed the pin");
+    });
+
+    let next = [ids[0].clone(), Uuid::new_v4().to_string()];
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             SELECT ?2,project_id,chat_id,session_id,1,2,?2,'completed','correlated',1,30,30,30
+             FROM turns WHERE id=?1",
+            [&ids[1], &next[1]],
+        )
+        .unwrap();
+    seed_item(&rt, &chat, &next, "completed", ASKED, 30);
+    now.state.update(now.cx, |s, cx| {
+        s.reload_chat_page(&project, &chat, cx);
+    });
+    now.settle(1_000);
+    assert!(now.shows("pinned-request-primary"));
+}
+
+#[gpui::test]
+fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let file: &'static str = format!("fedit-open-primary-{}-0", ids[1]).leak();
+    assert!(now.shows(file), "one changed file is listed at once");
+
+    now.click("hdr-pin-request-primary");
+    now.settle(0);
+    assert!(now.shows("pinned-request-primary"));
+    let pinned = now.state.read_with(now.cx, |s, _| s.pinned_request(&chat));
+    assert_eq!(pinned.as_deref(), Some("Fix the login"));
+    now.click("unpin-request-primary");
+    now.settle(0);
+    assert!(!now.shows("pinned-request-primary"));
+
+    now.state
+        .update(now.cx, |s, cx| s.set_done(&chat, true, cx));
+    now.settle(0);
+    assert!(!now.shows("review-work-primary"));
+    now.click("reopen-work-primary");
+    now.settle(0);
+    assert!(!now.shows("reopen-work-primary"));
+    now.click("review-work-primary");
+    now.settle(0);
+    let mode = |s: &WorkbenchState, _: &gpui::App| s.window_mode;
+    assert_eq!(
+        now.state.read_with(now.cx, mode),
+        WorkbenchWindowMode::Editor
+    );
+
+    now.state.update(now.cx, |s, cx| {
+        s.set_done(&chat, true, cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    now.settle(0);
+    now.click("continue-work-primary");
+    now.settle(0);
+    assert!(now.shows("carried-summary"), "it goes on in Surface");
+}
+
+#[gpui::test]
+fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let folders = [temp_dir("chosen"), temp_dir("other")];
+    let [chosen, other] =
+        (folders.each_ref()).map(|dir| runtime.create_project(dir).unwrap().project.unwrap().id);
+    now.state.update(now.cx, |s, cx| {
+        s.choose_new_thread_project(Some(&chosen), cx);
+        s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    now.settle(1_500);
+    let reopen = || WorkbenchState::new(runtime.clone());
+    let project = |s: &WorkbenchState| s.new_thread_project().map(|project| project.id.clone());
+    let agent = |s: &WorkbenchState| s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+    let reopened = reopen();
+    assert_eq!(project(&reopened).as_ref(), Some(&chosen));
+    assert_eq!(agent(&reopened).as_deref(), Some("antigravity"));
+    assert_eq!(reopened.new_thread_target_gone(), None);
+
+    let removed = runtime.database().clean_up(&chosen, CleanupScope::Project);
+    assert!(removed.unwrap().refusal.is_none());
+    now.state.update(now.cx, |s, cx| {
+        *s = WorkbenchState::new(runtime.clone());
+        cx.notify();
+    });
+    install_every_agent(&mut now);
+    now.settle(0);
+    assert!(now.shows("target-gone"));
+    let unsent = || UnsentPrompt {
+        prompt: "an idea".into(),
+        plan_mode: false,
+        images: Vec::new(),
+        snapshot: PendingSendSnapshot {
+            raw_draft: "an idea".into(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        },
+    };
+    now.state.update(now.cx, |s, cx| {
+        assert!(s.start_thread(unsent(), false, cx).is_err());
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], "an idea");
+        s.choose_new_thread_project(Some(&other), cx);
+        s.harnesses.retain(|agent| agent.id != "antigravity");
+    });
+    now.settle(0);
+    assert!(now.shows("target-gone"), "the agent is gone too");
+    now.state.update(now.cx, |s, cx| {
+        assert!(s.start_thread(unsent(), false, cx).is_err());
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+    });
+    now.settle(0);
+    assert!(!now.shows("target-gone"));
+}
+
 #[gpui::test]
 fn a_reply_to_a_finished_thread_keeps_its_access_mode(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
@@ -1230,6 +1490,15 @@ impl NotchBench<'_> {
         let bounds = self.vcx.debug_bounds(selector).expect(selector);
         self.vcx
             .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn open_menu_of(&mut self, chat: &str) {
+        let row: &'static str = format!("thread-row-{chat}").leak();
+        let at = self.vcx.debug_bounds(row).expect(row).center();
+        self.vcx.simulate_mouse_move(at, None, Modifiers::default());
+        self.play(SETTLED);
+        self.click(format!("thread-more-{chat}").leak());
+        self.play(SETTLED);
     }
 
     fn press(&mut self, chord: &str) {
@@ -1783,7 +2052,7 @@ fn unsent_work_of_a_deleted_chat_is_forgotten(cx: &mut TestAppContext) {
     reopened.send_held_answers_before_quit();
     let rows = bench.rt.settings().unsent_work().unwrap();
     assert!(rows.iter().all(|row| row.chat_id != "deleted"));
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.iter().filter(|row| row.part == "text").count(), 2);
 }
 
 #[gpui::test]
@@ -2167,6 +2436,155 @@ fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
         assert_eq!(queued, [("new", true), ("old", true)], "{ended}");
         assert!(!reopened.composer_drafts.contains_key(&chat), "{ended}");
     }
+}
+
+#[gpui::test]
+fn peek_shows_the_branch_and_opens_the_linked_pull_request(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let git = bench.dirs[1].join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/feat/cart\n").unwrap();
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "completed", 10);
+    let url = "https://github.invalid/acme/shop/pull/7";
+    bench.state.update(bench.vcx, |s, _| {
+        let linked = PullRequestRecord {
+            number: 7,
+            url: url.into(),
+            ..PullRequestRecord::default()
+        };
+        s.chat_pull_requests.insert(chat, vec![linked]);
+    });
+    bench.requests_changed();
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    assert!(bench.shows("peek-branch"));
+    bench.click("peek-pull-request-7");
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.browser_tabs.len(), 1);
+        assert_eq!(s.browser_tabs[0].url.as_deref(), Some(url));
+    });
+}
+
+#[gpui::test]
+fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "completed", 10);
+    seed_turn(&bench.rt, &bench.project, &bench.chats[1], "cancelled", 11);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    let dots = [&chat, &bench.chats[1]].map(|chat| format!("thread-unread-{chat}"));
+    let [dot, cancelled]: [&'static str; 2] = dots.map(|dot| &*dot.leak());
+    assert!(bench.shows(dot));
+    assert!(!bench.shows(cancelled));
+
+    bench.press("home");
+    bench.click(format!("thread-row-{chat}").leak());
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.play(SETTLED);
+    assert!(!bench.shows(dot), "opening the chat reads it");
+
+    let side_thread = bench.rt.create_side_thread(&bench.project, &chat).unwrap();
+    seed_turn(&bench.rt, &bench.project, &side_thread, "completed", 12);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    assert!(bench.shows(dot), "its side thread finished");
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&bench.project, side_thread, cx));
+    });
+    bench.play(SETTLED);
+    assert!(!bench.shows(dot));
+
+    bench.click(format!("thread-more-{chat}").leak());
+    bench.play(SETTLED);
+    bench.click("threads-menu-unread");
+    bench.play(SETTLED);
+    assert!(bench.shows(dot));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_surface_page(SurfacePage::Recents, cx)
+    });
+    bench.play(SETTLED);
+    assert!(bench.shows("surface-page-recents") && bench.shows(dot));
+}
+
+#[gpui::test]
+fn a_failed_thread_stays_in_the_inbox_and_keeps_its_mark(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "failed", 10);
+    bench.requests_changed();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.sidebar_show_badges = false;
+        assert!(s.select_chat_in_project(&bench.project, chat.clone(), cx));
+        cx.notify();
+    });
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("threads-filter-inbox");
+    bench.play(SETTLED);
+    let shown =
+        ["row", "mark", "unread"].map(|part| bench.shows(format!("thread-{part}-{chat}").leak()));
+    assert_eq!(shown, [true, true, false]);
+}
+
+#[gpui::test]
+fn moving_a_thread_reads_nothing_and_keeps_the_project_of_now(cx: &mut TestAppContext) {
+    let (mut chat, mut home) = (String::new(), String::new());
+    let mut bench = open_seeded(cx, SurfacePage::Threads, |rt, project, chats| {
+        seed_turn(rt, project, &chats[0], "completed", 9);
+        chat = rt.create_private_chat().unwrap();
+        home = rt.bootstrap().unwrap().project.unwrap().id;
+    });
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&home, chat.clone(), cx));
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    bench.play(Duration::from_secs(1));
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert_eq!(reopened.composer_drafts[NEW_THREAD_KEY], "an idea");
+    assert_eq!(reopened.new_thread_target_gone(), None);
+    assert!(reopened.new_thread_project().is_none());
+
+    let later = now_millis() + 1;
+    let ids = seed_turn(&bench.rt, &home, &chat, "completed", later);
+    seed_item(&bench.rt, &chat, &ids, "completed", RESULT, later);
+    bench.state.update(bench.vcx, |s, cx| {
+        let changed = BackendEvent::ProjectionChanged {
+            project_id: home.clone(),
+            chat_id: chat.clone(),
+        };
+        s.handle_backend_event(changed, cx);
+    });
+    bench.play(SETTLED);
+
+    let ran_in_project = bench.chats[0].clone();
+    bench.open_menu_of(&ran_in_project);
+    bench.click("threads-menu-move");
+    bench.play(SETTLED);
+    assert!(bench.shows("threads-menu-rename"), "it has to stay");
+    bench.press("escape");
+    bench.play(SETTLED);
+
+    let dot = format!("thread-unread-{chat}").leak();
+    assert!(bench.shows(dot));
+    bench.open_menu_of(&chat);
+    bench.click("threads-menu-move");
+    bench.play(SETTLED);
+    bench.click(format!("threads-move-{}", bench.project).leak());
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        let mut rows = s.thread_list().rows().iter();
+        let row = rows.find(|row| row.thread.thread_id == chat).unwrap();
+        assert_eq!(row.thread.project_id, bench.project);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+        assert!(s.new_thread_project().is_none());
+    });
+    assert!(bench.shows(dot), "nobody opened it");
 }
 
 #[gpui::test]

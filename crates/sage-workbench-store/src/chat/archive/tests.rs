@@ -140,6 +140,7 @@ fn archive_and_restore_preserve_history_across_restart() {
     assert_eq!(
         archived.archived_chats,
         vec![sage_domain::chat::ArchivedChatSummary {
+            other_chats: 0,
             id: first_chat_id.clone(),
             title: "Chat: remember me".into(),
         }]

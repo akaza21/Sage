@@ -8,10 +8,10 @@ use sage_acp_store::OpenRequest;
 use sage_core::text::clip_utf8;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
-use sage_ui_model::{HarnessMark, SubagentUiState};
+use sage_ui_model::{HarnessMark, RailSessionStatus, SubagentUiState};
 
 use super::super::threads::filter::ThreadFilter;
-use crate::agent::{chat_brands, is_chat_unread, resolve_chat_brand};
+use crate::agent::{chat_brands, resolve_chat_brand};
 use crate::requests::RequestCard;
 use crate::shell::{clean_search_snippet_markdown, display_chat_title};
 use crate::state::{MAX_THREADS_PER_CALL, ThreadSummary, WorkbenchState, is_unsent_key};
@@ -163,12 +163,9 @@ impl NowModel {
             let unread = send_error.is_some()
                 || read_marks.is_some_and(|marks| {
                     let read_through = marks.get(&chat.id).copied().unwrap_or_default();
-                    is_chat_unread(
-                        &chat,
-                        summary.and_then(|summary| summary.rail),
-                        None,
-                        read_through,
-                    )
+                    let rail = summary.and_then(|summary| summary.rail);
+                    rail.is_none_or(|rail| rail.status != RailSessionStatus::Idle)
+                        && chat.finished_at.is_some_and(|at| read_through < at)
                 });
             let row = ThreadRow {
                 id: chat.id.clone(),

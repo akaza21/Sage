@@ -15,7 +15,7 @@ Measurements from `ASUS-A15` and code inspection traced every reported symptom t
 4. **Refresh races against discovery and keeps stale negative caches.**
    Clicking Refresh in the composer model menu starts background discovery and immediately requests models in parallel without invalidating cached probe failures or waiting for discovery to finish.
 5. **Sidebar rows render a robot fallback instead of the active harness mark.**
-   `resolve_chat_brand` in `apps/sage-gpui/src/agent/sidebar/list.rs` returns `None` whenever a chat has no persisted session (`last_binding_id` is empty, which is true for every new chat). `harness_brand_icon(None, ...)` renders `harnesses/generic.svg`, which is the robot icon. Switching harness or model in the composer does not update the active row's brand icon.
+   `resolve_chat_brand` in `apps/sage-gpui/src/agent/chat_brand.rs` returns `None` whenever a chat has no persisted session (`last_binding_id` is empty, which is true for every new chat). `harness_brand_icon(None, ...)` renders `harnesses/generic.svg`, which is the robot icon. Switching harness or model in the composer does not update the active row's brand icon.
 6. **Settings opens on Appearance instead of Harnesses, and mixes Agent and Editor sections in one flat list.**
    Clicking **Manage harnesses...** calls `open_settings(cx)`, which always lands on **Appearance**. The flat 10-item rail places **Editor** above **Harnesses**, even when you open Settings from Agent mode.
 7. **Workspace folder search renders a cramped double-bordered pill.**

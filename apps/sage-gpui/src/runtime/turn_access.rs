@@ -189,6 +189,16 @@ pub(super) fn resolve_delegated_turn_access_mode(
 }
 
 impl BackendRuntime {
+    pub(crate) fn saved_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Option<SessionAccessMode> {
+        saved_access(&self.inner, project_id, chat_id)
+            .ok()
+            .flatten()
+    }
+
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
     pub fn resolve_delegated_access_mode(
         &self,

@@ -291,25 +291,23 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
     for idx in 1..=2 {
         let child_id = ExternalId::new("child", format!("subagent-{idx}")).unwrap();
         let child_turn = ExternalId::new("childTurn", format!("subagent-{idx}:turn")).unwrap();
+        let is_codex_activity = idx == 2;
+        let key = SafeText::new("agentKey", child_id.as_str()).unwrap();
+        let state = SafeText::new("agentState", "running").unwrap();
+        let (keys, states) = if is_codex_activity {
+            (vec![], vec![])
+        } else {
+            (vec![key.clone()], vec![(key.clone(), state)])
+        };
+        let operation = ["spawnAgent", "started"][usize::from(is_codex_activity)];
         let collab = NormalizedPayload::Collaboration {
             label: SafeText::new("label", format!("Explorer {idx}")).unwrap(),
             message: None,
             receiver_labels: Default::default(),
-            operation: Some(SafeText::new("operation", "spawnAgent").unwrap()),
-            agent_key: None,
-            agent_keys: BoundedVec::new(
-                "agentKeys",
-                vec![SafeText::new("agentKey", child_id.as_str()).unwrap()],
-            )
-            .unwrap(),
-            agent_states: BoundedVec::new(
-                "agentStates",
-                vec![(
-                    SafeText::new("agentKey", child_id.as_str()).unwrap(),
-                    SafeText::new("agentState", "running").unwrap(),
-                )],
-            )
-            .unwrap(),
+            operation: Some(SafeText::new("operation", operation).unwrap()),
+            agent_key: is_codex_activity.then_some(key),
+            agent_keys: BoundedVec::new("agentKeys", keys).unwrap(),
+            agent_states: BoundedVec::new("agentStates", states).unwrap(),
             model: None,
             reasoning_effort: None,
         };
@@ -347,17 +345,37 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
             now_millis: 30,
         },
         DurableAdapterEvent::ChildTurnStatus {
-            scope,
+            scope: scope.clone(),
             child_thread_id: ExternalId::new("child", "subagent-2").unwrap(),
             child_turn_id: ExternalId::new("childTurn", "subagent-2:turn").unwrap(),
             status: TurnState::Cancelled,
             now_millis: 31,
+        },
+        DurableAdapterEvent::Turn {
+            scope,
+            native_turn_id: None,
+            state: TurnState::Completed,
+            now_millis: 32,
         },
     ];
     journal
         .commit(settle, 256)
         .await
         .expect("Completed and Cancelled child statuses must commit cleanly");
+    let page = load_chat_page(&db.connection(), intent.project_id, intent.chat_id, None).unwrap();
+    let shown: Vec<_> = page.turns.as_slice()[0]
+        .items
+        .as_slice()
+        .iter()
+        .filter_map(|item| match &item.content {
+            ItemContent::Collaboration { agent_states, .. } => Some(agent_states.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .map(|(child, state)| (child.as_str(), state.as_str()))
+        .collect();
+    let settled = [("subagent-1", "completed"), ("subagent-2", "interrupted")];
+    assert_eq!(shown, settled);
 
     drop(journal);
     handle.shutdown();

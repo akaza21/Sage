@@ -13,7 +13,7 @@ use super::page::{page_column, page_error, page_frame, page_note};
 use super::rail::rail_width;
 use super::row_list::row_action;
 use crate::browser::{BrowserPane, format_display_url};
-use crate::state::{RightPaneLens, WorkbenchState};
+use crate::state::{HoveredRailPinnedApp, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, action_button, section_heading};
 
@@ -96,6 +96,7 @@ impl AppsPage {
             .focus_visible(move |style| style.border_color(palette.accent))
             .labeled(format!("{} · {}", app_name(app), app.url))
             .tab_index(0)
+            .on_hover(load_app_early(&self.state, app))
             .on_click(move |event, _, cx| {
                 if event.click_count() <= 1 {
                     open_app_in_agent(&open_state, &open_app, cx);
@@ -161,6 +162,24 @@ pub(super) fn app_name(app: &PinnedAppRecord) -> String {
     match app.title.trim() {
         "" => format_display_url(&app.url, false),
         title => title.to_owned(),
+    }
+}
+
+pub(super) fn load_app_early(
+    state: &Entity<WorkbenchState>,
+    app: &PinnedAppRecord,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let (state, app) = (state.clone(), app.clone());
+    move |hovered, _, cx| {
+        let target = hovered.then(|| HoveredRailPinnedApp {
+            app_id: app.id.clone(),
+            url: app.url.clone(),
+            origin: app.allowed_origin.clone(),
+            scope: app.scope,
+        });
+        state.update(cx, |state, cx| {
+            state.set_hovered_rail_pinned_app(target, &app.id, cx);
+        });
     }
 }
 

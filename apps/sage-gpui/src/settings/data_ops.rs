@@ -11,6 +11,7 @@ use super::ui::{
     SegmentSize, action_button, card_row, divider, linear_card, segment_pill, status_badge,
     subsection_header_with_right,
 };
+use crate::agent::archived_place;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -21,6 +22,7 @@ struct ArchivedRow {
     project_name: String,
     chat_id: String,
     title: String,
+    other_chats: usize,
 }
 
 pub(super) fn render_archived_chats_card(
@@ -41,6 +43,7 @@ pub(super) fn render_archived_chats_card(
                         project_name: p.name.clone(),
                         chat_id: chat.id.clone(),
                         title: chat.title.clone(),
+                        other_chats: chat.other_chats,
                     });
                 }
             }
@@ -54,6 +57,7 @@ pub(super) fn render_archived_chats_card(
                     project_name: "Chats without a project".to_owned(),
                     chat_id: chat.id.clone(),
                     title: chat.title.clone(),
+                    other_chats: chat.other_chats,
                 });
             }
         }
@@ -235,7 +239,7 @@ fn render_archived_row(
                         .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .truncate()
-                        .child(row.project_name),
+                        .child(archived_place(&row.project_name, row.other_chats)),
                 ),
         )
         .child(

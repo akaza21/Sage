@@ -34,8 +34,9 @@ use sage_ui_model::{
     EditorReviewFile, EditorReviewIntent as RevI, EditorReviewScope as Scope, EditorReviewState,
     EnterEditorReviewPayload, ExpandedPopoverMode, MAX_ACCESS_MODES, MAX_EDITOR_REVIEW_FILES,
     MAX_EFFECTIVE_PROMPT_BYTES, MAX_TOOL_ROLLUP_ITEMS, RailAttention as A, RailSessionStatus as S,
-    SESSION_PROMPT_REFUSAL, ToolRollupFamily, project_access_mode, project_chat_page,
-    project_chat_rail_status, project_composer_view, reduce_agent_chat_split, reduce_editor_review,
+    SESSION_PROMPT_REFUSAL, SubagentUiState, ToolRollupFamily, project_access_mode,
+    project_chat_page, project_chat_rail_status, project_composer_view, reduce_agent_chat_split,
+    reduce_editor_review, transcript_subagents,
 };
 
 fn rev(n: u64) -> EntityRevision {
@@ -609,4 +610,63 @@ fn user_prompt_projection_and_newest_first_is_latest_contracts() {
         !cached.turns[1].has_footer,
         "cached older turn (index 1) must not be latest"
     );
+}
+
+#[test]
+fn codex_steps_become_one_named_subagent_per_child_with_its_newest_state() {
+    let text = |value: &str| SafeText::new("t", value).unwrap();
+    let step = |ord: u64, name: &str, operation: &str, activity: Option<&str>, states: &[_]| {
+        let states: Vec<(&str, &str, &str)> = states.to_vec();
+        let keys = states.iter().map(|(child, _, _)| lbl(child)).collect();
+        let names = states.iter().map(|(_, name, _)| lbl(name)).collect();
+        let states = states.iter().map(|(child, _, s)| (lbl(child), text(s)));
+        let content = IC::Collaboration {
+            activity_id: None,
+            label: lbl(name),
+            summary: SafeText::new("s", "").unwrap(),
+            receiver_labels: BoundedVec::new("n", names).unwrap(),
+            operation: Some(SafeText::new("o", operation).unwrap()),
+            agent_key: activity.map(lbl),
+            agent_keys: BoundedVec::new("k", keys).unwrap(),
+            agent_states: BoundedVec::new("s", states.collect()).unwrap(),
+            untimed_agents: Vec::new(),
+            current_agents: Vec::new(),
+            model: None,
+            reasoning_effort: None,
+        };
+        let mut step = item(&format!("i{ord}"), ord, L::Completed, None, content);
+        step.updated_at = ord as i64;
+        step
+    };
+    let spawned = |child| [(child, "", "pendingInit")];
+    let first = vec![
+        step(1, "spawnAgent", "spawnAgent", None, &spawned("a")),
+        step(2, "read_notes", "started", Some("a"), &[]),
+        step(3, "spawnAgent", "spawnAgent", None, &spawned("b")),
+        step(4, "listAgents", "listAgents", None, &[]),
+        step(5, "check_links", "started", Some("c"), &[]),
+    ];
+    let waited = [("a", "read_notes", "completed"), ("b", "", "errored")];
+    let second = vec![step(6, "wait", "wait", None, &waited)];
+    let shown = |turns: &[&[ItemProjection]]| -> Vec<_> {
+        transcript_subagents(turns.iter().copied(), Default::default())
+            .into_iter()
+            .map(|child| (child.item_id, child.label, child.state))
+            .collect()
+    };
+    let row = |id: &str, name: &str, state| (id.to_owned(), name.to_owned(), state);
+    assert_eq!(
+        shown(&[&first]),
+        [
+            row("i2", "read_notes", SubagentUiState::Running),
+            row("i3", "Subagent", SubagentUiState::Starting),
+            row("i5", "check_links", SubagentUiState::Running),
+        ]
+    );
+    let ended = [
+        row("i2", "read_notes", SubagentUiState::Completed),
+        row("i6", "Subagent", SubagentUiState::Failed),
+        row("i5", "check_links", SubagentUiState::Running),
+    ];
+    assert_eq!(shown(&[&second, &first]), ended);
 }

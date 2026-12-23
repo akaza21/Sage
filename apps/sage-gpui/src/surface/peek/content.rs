@@ -1,12 +1,13 @@
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::time::now_millis;
 use sage_domain::repository::FileChange;
 
 use super::Peek;
@@ -16,7 +17,7 @@ use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{choice_row, is_cut, request_text, tick};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{status_label, text_button};
+use crate::ui::{outlined_button, status_label, text_button};
 
 const MAX_FILES: usize = 6;
 const CLOSED_TEXT_HEIGHT: f32 = 200.0;
@@ -155,7 +156,7 @@ impl Peek {
     }
 }
 
-fn muted(text: &'static str, palette: &SagePalette) -> Div {
+pub(super) fn muted(text: &'static str, palette: &SagePalette) -> Div {
     v_flex()
         .flex_shrink_0()
         .mt(px(20.0))
@@ -165,27 +166,54 @@ fn muted(text: &'static str, palette: &SagePalette) -> Div {
 }
 
 pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
+    let status = match shown.status {
+        Some(status) => {
+            (shown.details.shows(status)).then(|| status_label("peek-status", status, palette))
+        }
+        None => shown.details.status.then(|| div().child("Not started")),
+    };
+    let has_status = status.is_some();
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
         .text_size(px(12.0))
         .text_color(palette.text_muted)
-        .map(|row| match shown.status {
-            Some(status) => row.child(status_label("peek-status", status, palette)),
-            None => row.child("Not started"),
+        .children(status)
+        .when(!shown.place.is_empty(), |row| {
+            row.when(has_status, |row| row.child("·"))
+                .child(div().min_w_0().truncate().child(shown.place.clone()))
         })
-        .child(
-            div()
-                .flex_1()
+        .children(shown.branch.clone().map(|branch| {
+            h_flex()
+                .debug_selector(|| "peek-branch".to_owned())
                 .min_w_0()
-                .truncate()
-                .child(shown.place.clone()),
-        )
+                .gap(px(4.0))
+                .when(has_status || !shown.place.is_empty(), |row| row.child("·"))
+                .child(
+                    Icon::new(AssetIcon::GitBranch)
+                        .size(px(12.0))
+                        .flex_shrink_0(),
+                )
+                .child(div().min_w_0().truncate().child(branch))
+        }))
+        .child(div().flex_1())
         .children(
             shown
                 .mark
                 .as_ref()
                 .map(|mark| harness_mark(mark, 14.0, palette)),
+        )
+        .children(shown.agent.clone().map(|agent| {
+            div()
+                .debug_selector(|| "peek-agent".to_owned())
+                .flex_shrink_0()
+                .child(agent)
+        }))
+        .children(
+            shown
+                .details
+                .age(shown.updated_at, now_millis())
+                .map(|age| div().flex_shrink_0().child(format!("· {age}"))),
         )
 }
 
@@ -218,6 +246,20 @@ fn render_sent(sent: &SentAnswer, palette: &SagePalette, cx: &Context<Peek>) -> 
         )
 }
 
+pub(super) fn clickable_row(id: SharedString, palette: &SagePalette) -> Stateful<Div> {
+    let (hover, accent) = (palette.row_hover, palette.accent);
+    h_flex()
+        .id(id)
+        .gap(px(9.0))
+        .border_b_1()
+        .border_color(palette.hairline)
+        .cursor_pointer()
+        .hover(move |row| row.bg(hover))
+        .tab_index(0)
+        .focus_visible(move |row| row.border_color(accent))
+        .role(Role::Button)
+}
+
 pub(super) fn render_files(
     shown: &Shown,
     palette: &SagePalette,
@@ -235,7 +277,7 @@ pub(super) fn render_files(
                 .mt(px(7.0))
                 .border_t_1()
                 .border_color(palette.hairline)
-                .children(files.map(|file| render_file(file, palette, cx)))
+                .children(files.map(|file| render_file(file, shown.line_counts, palette, cx)))
                 .when(more > 0, |list| {
                     list.child(
                         div()
@@ -249,33 +291,25 @@ pub(super) fn render_files(
 
 fn render_file(
     file: &FileChange,
+    line_counts: bool,
     palette: &SagePalette,
     cx: &Context<Peek>,
 ) -> impl IntoElement + use<> {
     let path = file.resource.relative_path.as_str();
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let (hover, accent, resource) = (palette.row_hover, palette.accent, file.resource.clone());
+    let resource = file.resource.clone();
     let selector = format!("peek-file-{path}");
     let count = |sign: char, lines: Option<u64>, color| {
-        lines.map(|lines| {
+        lines.filter(|_| line_counts).map(|lines| {
             div()
                 .flex_shrink_0()
                 .text_color(color)
                 .child(format!("{sign}{lines}"))
         })
     };
-    h_flex()
-        .id(SharedString::from(selector.clone()))
+    clickable_row(selector.clone().into(), palette)
         .debug_selector(move || selector.clone())
         .h(px(34.0))
-        .gap(px(9.0))
-        .border_b_1()
-        .border_color(palette.hairline)
-        .cursor_pointer()
-        .hover(move |row| row.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |row| row.border_color(accent))
-        .role(Role::Button)
         .aria_label(format!("Open changes in {path}"))
         .on_click(cx.listener(move |this, _, _, cx| this.open_file(resource.clone(), cx)))
         .child(render_file_icon(path, 14.0, palette))
@@ -297,32 +331,11 @@ pub(super) fn render_open_button(
     palette: &SagePalette,
     cx: &Context<Peek>,
 ) -> impl IntoElement + use<> {
-    let (hover, accent) = (palette.fill_soft, palette.accent);
-    h_flex()
-        .id("peek-open-chat")
-        .debug_selector(|| "peek-open-chat".to_owned())
-        .flex_shrink_0()
+    outlined_button("peek-open-chat", "Open the full chat in Agent", palette)
         .self_start()
         .mt(px(18.0))
-        .h(px(32.0))
-        .px(px(13.0))
-        .gap(px(8.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .bg(palette.row_selected)
-        .cursor_pointer()
-        .hover(move |button| button.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |button| button.border_color(accent))
-        .role(Role::Button)
-        .aria_label("Open the full chat in Agent")
-        .text_size(px(13.0))
-        .font_medium()
-        .text_color(palette.text_primary)
         .on_click(cx.listener(|this, _, _, cx| {
             this.open_chat(cx);
         }))
-        .child("Open the full chat in Agent")
         .child(Icon::new(AssetIcon::ArrowUpRight).size(px(13.0)))
 }

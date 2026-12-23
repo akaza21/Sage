@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use super::SettingsStore;
 
 const MAX_DONE_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
-const DEFAULT_DONE_TRAY_HEIGHT: f32 = 148.0;
 
 const fn default_true() -> bool {
     true
@@ -151,12 +150,6 @@ impl SidebarEnrichment {
         Self::FILTER_ALL,
         true,
     );
-
-    pub fn is_non_default_inbox_view(group_by: &str, sort_by: &str, filter: &str) -> bool {
-        group_by != Self::GROUP_STATUS
-            || sort_by != Self::SORT_LAST_ACTIVITY
-            || filter != Self::FILTER_ALL
-    }
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -326,46 +319,6 @@ impl SettingsStore {
             )
             .db()?;
         Ok((next_g, next_s, next_f, next_br))
-    }
-
-    pub fn done_tray_height(&self) -> AppResult<f32> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let height: Option<f64> = connection
-            .query_row(
-                "SELECT done_tray_height FROM sidebar_enrichment WHERE singleton = 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .db()?;
-        Ok(height
-            .map(|h| h as f32)
-            .filter(|h| h.is_finite() && *h >= 96.0 && *h <= 340.0)
-            .unwrap_or(DEFAULT_DONE_TRAY_HEIGHT))
-    }
-
-    pub fn set_done_tray_height(&self, height: f32) -> AppResult<()> {
-        let clamped = if height.is_finite() {
-            height.clamp(96.0, 340.0)
-        } else {
-            DEFAULT_DONE_TRAY_HEIGHT
-        };
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO sidebar_enrichment(singleton, done_tray_height)
-                 VALUES (1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET done_tray_height = excluded.done_tray_height",
-                params![f64::from(clamped)],
-            )
-            .db()?;
-        Ok(())
     }
 
     pub fn done_chat_ids(&self) -> AppResult<HashSet<String>> {

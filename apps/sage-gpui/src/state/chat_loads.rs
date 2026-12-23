@@ -113,6 +113,7 @@ impl WorkbenchState {
         let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);
         self.apply_loaded_chat_page(chat_id, page);
+        self.fill_empty_pinned_request(chat_id, cx);
         self.async_refresh
             .last_chat_page_refresh
             .insert(chat_id.to_owned(), Instant::now());

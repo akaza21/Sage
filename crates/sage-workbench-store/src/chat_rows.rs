@@ -37,6 +37,7 @@ pub(crate) fn archived_chats_in(
             Ok(ArchivedChatSummary {
                 id: row.get(0)?,
                 title: row.get(1)?,
+                other_chats: 0,
             })
         })
         .db()?

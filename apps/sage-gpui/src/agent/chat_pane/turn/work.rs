@@ -15,6 +15,7 @@ use super::super::display_prefs::{
 use super::super::format::resolved_turn_work_bounds;
 use super::super::plan_card::{is_persistent_plan_card_item, is_redundant_plan_draft_item};
 use super::super::rollup::{RollupRenderCtx, render_rollup};
+use super::super::subagent_group::is_grouped_subagent_item;
 use super::super::turn_items::{TurnRenderCtx, render_working_item};
 use crate::theme::SagePalette;
 
@@ -82,6 +83,7 @@ impl<'a> TurnWork<'a> {
                     && !is_persistent_plan_card_item(item)
                     && !(has_plan_card && is_redundant_plan_draft_item(item))
                     && !(folds && is_hoisted_artifact_card_item(item))
+                    && !(!ctx.read_only && is_grouped_subagent_item(item))
             });
         for (idx, item) in working {
             if !always_visible.contains(&item.id) {
@@ -170,15 +172,6 @@ impl<'a> TurnWork<'a> {
             }
         }
         nodes.push(group.into_any_element());
-        if !expanded {
-            let subagents = &self.pane_ref.subagent_ctx;
-            nodes.extend(
-                fold.items
-                    .iter()
-                    .filter(|(_, item)| subagents.is_pending_spawn_approval_item(item))
-                    .map(|&(idx, item)| self.render_item(idx, item)),
-            );
-        }
     }
 
     fn render_fold_items(&self, items: &[(usize, &ItemProjection)]) -> Vec<AnyElement> {
@@ -198,6 +191,7 @@ impl<'a> TurnWork<'a> {
             turn_items: self.turn.items.as_slice(),
             artifact_ctx: &ctx.artifact_ctx,
             exclude_hoisted_artifacts: self.folds_work(),
+            exclude_subagents: !ctx.read_only,
         };
         let mut last_rollup = None;
         let mut nodes = Vec::new();

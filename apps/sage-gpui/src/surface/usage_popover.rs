@@ -18,7 +18,7 @@ use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
 
-pub(crate) type CloseCard = Rc<dyn Fn(&mut App)>;
+pub(super) type CloseCard = Rc<dyn Fn(&mut App)>;
 
 /// Summary extracted for one provider ring (`5-hour` and `weekly` used percentages,
 /// `None` when no quota data is available so the ring draws track-only instead of fake 100%).

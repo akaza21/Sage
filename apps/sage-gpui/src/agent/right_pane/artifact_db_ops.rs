@@ -97,7 +97,14 @@ impl AgentRightPane {
         self.sync_pinned_apps_async(cx);
         let rail_active = {
             let s = state.read(cx);
-            s.window_mode == WorkbenchWindowMode::Agent && s.overlay.is_none()
+            let app_in_view = match s.window_mode {
+                WorkbenchWindowMode::Surface => true,
+                WorkbenchWindowMode::Agent => {
+                    cur_open && matches!(cur_lens, RightPaneLens::Browser(_))
+                }
+                WorkbenchWindowMode::Editor => false,
+            };
+            app_in_view && s.overlay.is_none()
         };
         if rail_active {
             self.sync_rail_hover_prewarm(cx);

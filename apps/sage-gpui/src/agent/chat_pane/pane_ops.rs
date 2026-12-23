@@ -103,7 +103,7 @@ impl ChatPane {
         self.thought_overrides.clear();
         self.expanded_prompts.clear();
         self.shell_overrides.clear();
-        self.expanded_diffs.clear();
+        self.diff_overrides.clear();
         self.tool_group_overrides.clear();
         self.expanded_turns.clear();
         self.rewind_menu_turn_id = None;

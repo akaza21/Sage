@@ -16,9 +16,15 @@ use crate::runtime::BackendRuntime;
 use crate::ui::Status;
 
 mod list;
+mod names;
+mod rename_move;
+mod row;
+mod side_thread;
 
-use list::{REFRESH_INTERVAL, thread_rail};
-pub use list::{ThreadList, ThreadRow};
+use list::REFRESH_INTERVAL;
+pub use list::ThreadList;
+use row::thread_rail;
+pub use row::{ChatWork, SideChat, ThreadRow};
 
 pub const MAX_THREADS_PER_CALL: usize = 128;
 const MAX_THREADS: usize = 4 * MAX_THREADS_PER_CALL;

@@ -13,7 +13,6 @@ use super::WorkbenchState;
 pub const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
-pub const ICON_RAIL_PX: f32 = 48.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 pub const AGENT_SPLIT_CHAT_MIN_PX: f32 = 420.0;
@@ -21,6 +20,7 @@ pub const AGENT_SPLIT_CENTER_MIN_PX: f32 = AGENT_SPLIT_CHAT_MIN_PX * 2.0;
 const RIGHT_INLINE_MIN_PX: f32 = 360.0;
 const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
 const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
+const RIGHT_DRAWER_GAP_PX: f32 = 68.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AgentRightPaneMode {
@@ -103,7 +103,7 @@ pub fn resolve_agent_layout(
             };
         }
     }
-    let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
+    let max_sheet = (viewport_w - RIGHT_DRAWER_GAP_PX).max(280.0);
     let width = preferred_right_w
         .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
         .min(max_sheet);
@@ -253,11 +253,11 @@ impl WorkbenchState {
     ) -> (f32, AgentLayoutPlan) {
         let panel_w = sidebar_override.unwrap_or(self.agent_sidebar_width);
         let sidebar_w = if self.sidebar_collapsed {
-            ICON_RAIL_PX
+            0.0
         } else if viewport_w <= 960.0 {
-            ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
+            panel_w.min(SIDEBAR_NARROW_CAP_PX)
         } else {
-            ICON_RAIL_PX + panel_w
+            panel_w
         };
         let right_w =
             right_override.unwrap_or_else(|| self.resolved_agent_right_pane_width(viewport_w));
