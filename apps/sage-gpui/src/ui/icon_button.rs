@@ -7,7 +7,9 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, Sizable as _};
+use gpui_component::{Icon, IconName, Sizable as _};
+
+use crate::theme::SagePalette;
 
 /// Sets the tooltip and the accessible button name from the same label.
 pub trait Labeled: Sized {
@@ -62,4 +64,16 @@ pub fn ghost_icon_button(
         .compact()
         .icon(icon)
         .labeled(label)
+}
+
+pub fn quiet_button(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let hover = palette.row_selected;
+    icon_button(id, Icon::new(icon).size(px(14.0)), label)
+        .text_color(palette.text_secondary)
+        .hover(move |button| button.bg(hover))
 }

@@ -6,10 +6,7 @@ use sage_acp_store::OpenRequest;
 
 use super::arrivals::Seen;
 use super::{KeptReply, Mode, Notch, Sent};
-use crate::requests::typed_answer;
-
-const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
-const SHOW_TICK: Duration = Duration::from_millis(150);
+use crate::requests::{IGNORE_ANSWERS, SHOW_TICK, typed_answer};
 
 impl Notch {
     pub(super) fn open(

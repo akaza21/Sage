@@ -16,10 +16,9 @@ use super::queued::{
     replace_mention_at_cursor, set_textarea_value_at_cursor, set_textarea_value_at_end,
 };
 use super::target::slot_project;
-use super::{ComposerPopover, ComposerView, MAX_PER_CHAT_DRAFTS, ModelFlyout};
+use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
-use crate::state::NEW_THREAD_KEY;
 use crate::ui::toast;
 
 impl ComposerView {
@@ -29,33 +28,8 @@ impl ComposerView {
         let key = self.active_chat_key.clone();
         let text = self.textarea.read(cx).value().to_string();
         self.last_synced_draft = text.clone();
-        self.state.update(cx, |s, _| {
-            if text.is_empty() {
-                s.composer_drafts.remove(&key);
-                return;
-            }
-            if s.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
-                && !s.composer_drafts.contains_key(&key)
-            {
-                let split = s.split_chats.as_ref();
-                let visible = [
-                    s.active_chat_id.as_deref().unwrap_or(""),
-                    split.map(|sp| sp.primary_chat_id.as_str()).unwrap_or(""),
-                    split.map(|sp| sp.secondary_chat_id.as_str()).unwrap_or(""),
-                    NEW_THREAD_KEY,
-                ];
-                if let Some(evict) = s
-                    .composer_drafts
-                    .keys()
-                    .find(|k| !visible.contains(&k.as_str()))
-                    .or_else(|| s.composer_drafts.keys().next())
-                    .cloned()
-                {
-                    s.composer_drafts.remove(&evict);
-                }
-            }
-            s.composer_drafts.insert(key, text);
-        });
+        self.state
+            .update(cx, |s, _| s.set_composer_draft(&key, text));
     }
 
     pub(super) fn sync_chat_draft_state(

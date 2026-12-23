@@ -1,0 +1,95 @@
+use std::sync::Arc;
+
+use gpui::SharedString;
+use sage_acp_store::OpenRequest;
+use sage_ui_model::HarnessMark;
+
+use crate::requests::RequestCard;
+use crate::shell::display_chat_title;
+use crate::state::{HeldAnswer, ThreadSummary, WorkbenchState};
+use crate::surface::threads::{project_label, thread_mark};
+use crate::ui::Status;
+
+#[derive(PartialEq)]
+pub(super) struct Shown {
+    pub(super) title: SharedString,
+    pub(super) place: SharedString,
+    pub(super) mark: Option<HarnessMark>,
+    pub(super) status: Option<Status>,
+    pub(super) chat_ids: Vec<String>,
+    pub(super) request: Option<(OpenRequest, RequestCard)>,
+    pub(super) sent: Option<SentAnswer>,
+    pub(super) summary: Option<Arc<ThreadSummary>>,
+    pub(super) error: Option<String>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct SentAnswer {
+    pub(super) request_id: String,
+    pub(super) card: RequestCard,
+    pub(super) answer: String,
+}
+
+impl SentAnswer {
+    fn new(state: &WorkbenchState, held: &HeldAnswer) -> Option<Self> {
+        let card = RequestCard::new(state, &held.request)?;
+        let choice = card.choices.iter().find(|c| c.decision == held.decision);
+        Some(Self {
+            request_id: held.request_id().to_owned(),
+            answer: choice
+                .filter(|_| held.typed_text().is_none())
+                .map_or("Reply", |choice| &choice.label)
+                .to_owned(),
+            card,
+        })
+    }
+}
+
+impl Shown {
+    pub(super) fn new(state: &WorkbenchState, thread_id: &str) -> Option<Self> {
+        let rows = state.thread_list().rows();
+        let row = rows.iter().find(|row| row.thread.thread_id == thread_id)?;
+        let summary = state.thread_summary(thread_id);
+        let chat_ids = summary.map_or(&row.chat_ids, |summary| &summary.chat_ids);
+        let is_here = |request: &OpenRequest| {
+            chat_ids
+                .iter()
+                .any(|id| id == request.item.chat_id.as_str())
+        };
+        let requests = &state.open_requests;
+        let request = requests
+            .waiting()
+            .find(|request| is_here(request))
+            .and_then(|request| Some((request.clone(), RequestCard::new(state, request)?)));
+        let held = requests.held().iter().rev();
+        let sent = held
+            .filter(|held| is_here(&held.request))
+            .find_map(|held| SentAnswer::new(state, held));
+        let status = if request.is_none() && sent.is_some() {
+            Some(Status::Running)
+        } else {
+            state.listed_thread_status(row)
+        };
+        Some(Self {
+            title: display_chat_title(&row.thread.title).into(),
+            place: format!(
+                "· {} · {}",
+                project_label(&row.thread),
+                state.local_device_name()
+            )
+            .into(),
+            mark: thread_mark(state, &row.thread),
+            status,
+            chat_ids: chat_ids.clone(),
+            request,
+            sent,
+            summary: summary.cloned(),
+            error: state.thread_load_error(thread_id).map(str::to_owned),
+        })
+    }
+
+    pub(super) fn request_id(&self) -> Option<&str> {
+        let (request, _) = self.request.as_ref()?;
+        Some(request.request_id.as_str())
+    }
+}

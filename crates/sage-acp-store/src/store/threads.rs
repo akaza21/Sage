@@ -13,8 +13,8 @@ const MAX_THREAD_CHATS: i64 = 128;
 const MAX_CHAT_TURNS: i64 = 500;
 const MAX_CHAT_WORK_ITEMS: usize = 2_000;
 
-const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERIALIZED (
-       SELECT t.chat_id,t.project_id FROM chat_tabs t
+const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id,pinned) AS MATERIALIZED (
+       SELECT t.chat_id,t.project_id,w.pinned FROM chat_tabs t
        JOIN projects p ON p.id=t.project_id AND p.kind IN ('user','privateChat')
        JOIN workbench_tabs w ON w.id=t.tab_id
        WHERE COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0
@@ -33,7 +33,7 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERI
        JOIN workbench_tabs w ON w.id=f.ancestor_id
          AND json_extract(w.metadata_json,'$.ephemeral')=1
      )
-     SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,
+     SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,o.pinned,
        (SELECT s.binding_id FROM agent_sessions s
         WHERE s.project_id=c.project_id AND s.chat_id=c.id
         ORDER BY s.ordinal DESC,s.id DESC LIMIT 1)
@@ -94,6 +94,7 @@ pub struct ListedThread {
     pub thread_id: String,
     pub title: String,
     pub updated_at: i64,
+    pub pinned: bool,
     pub binding_id: Option<String>,
 }
 
@@ -128,7 +129,8 @@ pub fn list_threads(
                 thread_id: row.get(2)?,
                 title: row.get(3)?,
                 updated_at: row.get(4)?,
-                binding_id: row.get(5)?,
+                pinned: row.get(5)?,
+                binding_id: row.get(6)?,
             })
         })?
         .collect::<Result<_, _>>()?;

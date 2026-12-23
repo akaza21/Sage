@@ -2,15 +2,17 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, transparent_black,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::harness::HarnessBrand;
 
-use super::{FRAME_PAD_PX, SurfaceView};
+use super::apps::{app_name, open_app_in_agent};
+use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView};
 use crate::agent::{
     QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
     render_quota_ring,
@@ -101,6 +103,32 @@ fn rail_item(
         )
 }
 
+fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button {
+    let (id, title) = (SharedString::from(id), SharedString::from(title.to_owned()));
+    let selector = id.clone();
+    Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
+        .debug_selector(move || selector.to_string())
+        .w_full()
+        .h(px(28.0))
+        .px(px(8.0))
+        .rounded(px(8.0))
+        .labeled(title.clone())
+        .child(icon.size(px(14.0)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(2.0))
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(palette.text_primary)
+                .child(title),
+        )
+}
+
 fn usage_popover_id(brand: HarnessBrand) -> String {
     format!("surface-pop-usage-{brand:?}")
 }
@@ -149,7 +177,9 @@ impl SurfaceView {
             }))
         });
         let items = page_items().map(|(page, id, icon, label)| {
-            rail_item(id, icon, label, label, page == current, open, palette).on_click(cx.listener(
+            let active =
+                page == current || (page, current) == (SurfacePage::Recents, SurfacePage::Archive);
+            rail_item(id, icon, label, label, active, open, palette).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.state.update(cx, |s, cx| s.open_surface_page(page, cx));
                 },
@@ -166,7 +196,13 @@ impl SurfaceView {
             .pt(px(6.0))
             .pb(px(10.0))
             .children(items)
-            .child(div().flex_1())
+            .map(|rail| {
+                if open {
+                    rail.child(self.render_pins(palette, cx))
+                } else {
+                    rail.child(div().flex_1())
+                }
+            })
             .children(rings)
             .child(div().h(px(4.0)))
             .child(
@@ -198,6 +234,68 @@ impl SurfaceView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.state.update(cx, |s, cx| s.open_settings(cx));
                 })),
+            )
+    }
+
+    fn render_pins(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pins = self.last_sig.iter().flat_map(|sig| &sig.pins);
+        let threads: Vec<_> = pins
+            .map(|pin| {
+                let (project_id, chat_id) = (pin.project_id.clone(), pin.id.clone());
+                let icon = pin.status.map_or_else(
+                    || Icon::new(AssetIcon::MessageSquare),
+                    |status| status.icon(&palette),
+                );
+                pin_row(
+                    format!("surface-rail-pin-{chat_id}"),
+                    icon,
+                    &pin.title,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
+                    });
+                }))
+            })
+            .collect();
+        let apps = self.apps.read(cx).apps.iter().take(MAX_RAIL_PINS);
+        let apps: Vec<_> = apps
+            .map(|app| {
+                let (state, app) = (self.state.clone(), app.clone());
+                let icon = Icon::new(AssetIcon::Globe).text_color(palette.text_muted);
+                pin_row(
+                    format!("surface-rail-pin-{}", app.id),
+                    icon,
+                    &app_name(&app),
+                    palette,
+                )
+                .on_click(move |_, _, cx| open_app_in_agent(&state, &app, cx))
+            })
+            .collect();
+        v_flex()
+            .id("surface-rail-pins")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .children(
+                [("Pinned threads", threads), ("Pinned apps", apps)]
+                    .into_iter()
+                    .filter(|(_, rows)| !rows.is_empty())
+                    .map(|(title, rows)| {
+                        v_flex()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .pt(px(20.0))
+                                    .pb(px(6.0))
+                                    .px(px(8.0))
+                                    .text_size(px(11.0))
+                                    .text_color(palette.text_muted)
+                                    .child(title),
+                            )
+                            .children(rows)
+                    }),
             )
     }
 

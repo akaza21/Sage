@@ -41,10 +41,12 @@ impl Seen {
                 .iter()
                 .map(|held| held.request_id().to_owned())
                 .collect(),
-            visible_chats: if mode == WorkbenchWindowMode::Agent {
-                state.visible_chat_ids()
-            } else {
-                Vec::new()
+            visible_chats: match (mode, state.surface_page) {
+                (WorkbenchWindowMode::Agent, _) => state.visible_chat_ids(),
+                (WorkbenchWindowMode::Surface, SurfacePage::Threads) => {
+                    requests.peeked_chats().to_vec()
+                }
+                _ => Vec::new(),
             },
             on_now: mode == WorkbenchWindowMode::Surface && state.surface_page == SurfacePage::Now,
             is_editor: mode == WorkbenchWindowMode::Editor,

@@ -1,12 +1,18 @@
-mod empty_page;
+mod apps;
+mod archive;
 mod now;
+mod page;
+mod peek;
+mod projects;
 mod rail;
+mod recents;
+mod row_list;
+mod thread_menu;
 mod threads;
 
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::h_flex;
 use sage_acp_service::ProviderUsageSummaryDto;
@@ -14,23 +20,34 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::{SurfacePreferences, UiTheme};
 
-use self::empty_page::render_empty_page;
+use self::apps::AppsPage;
+use self::archive::ArchivePage;
 use self::now::NowPage;
+use self::projects::{ProjectsPage, ShowThreads};
+use self::recents::RecentsPage;
 use self::threads::ThreadsPage;
+use self::threads::filter::ProjectFilter;
 use crate::settings::SettingsView;
+use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
+use crate::ui::Status;
 
 const FRAME_PAD_PX: f32 = 8.0;
+const MAX_RAIL_PINS: usize = 6;
 
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
     settings: Entity<SettingsView>,
     now: Entity<NowPage>,
     threads: Entity<ThreadsPage>,
+    projects: Entity<ProjectsPage>,
+    recents: Entity<RecentsPage>,
+    archive: Entity<ArchivePage>,
+    apps: Entity<AppsPage>,
     open_usage: Option<HarnessBrand>,
     last_sig: Option<SurfaceRenderSig>,
-    _state_sub: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 #[derive(PartialEq)]
@@ -42,6 +59,15 @@ struct SurfaceRenderSig {
     device_name: String,
     harnesses: Vec<(Option<HarnessBrand>, String, bool, bool)>,
     provider_usage: Option<ProviderUsageSummaryDto>,
+    pins: Vec<PinnedThread>,
+}
+
+#[derive(PartialEq)]
+struct PinnedThread {
+    project_id: String,
+    id: String,
+    title: SharedString,
+    status: Option<Status>,
 }
 
 impl SurfaceRenderSig {
@@ -65,27 +91,71 @@ impl SurfaceRenderSig {
                 })
                 .collect(),
             provider_usage: s.provider_usage.clone(),
+            pins: s
+                .thread_list()
+                .rows()
+                .iter()
+                .filter(|row| row.thread.pinned)
+                .take(MAX_RAIL_PINS)
+                .map(|row| PinnedThread {
+                    project_id: row.thread.project_id.clone(),
+                    id: row.thread.thread_id.clone(),
+                    title: display_chat_title(&row.thread.title).into(),
+                    status: s.listed_thread_status(row),
+                })
+                .collect(),
         })
     }
 }
 
 impl SurfaceView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let _state_sub = cx.observe(&state, |this, state, cx| {
-            let sig = SurfaceRenderSig::capture(state.read(cx));
-            if this.last_sig != sig {
-                this.last_sig = sig;
-                cx.notify();
-            }
-        });
-        Self {
-            last_sig: SurfaceRenderSig::capture(state.read(cx)),
+        let threads = cx.new(|cx| ThreadsPage::new(state.clone(), window, cx));
+        let projects = cx.new(|cx| ProjectsPage::new(state.clone(), cx));
+        let apps = cx.new(|cx| AppsPage::new(state.clone(), cx));
+        let _subscriptions = [
+            cx.observe(&state, |this, _, cx| this.sync(cx)),
+            cx.observe(&apps, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &projects,
+                window,
+                |this, _, ShowThreads(project_id), window, cx| {
+                    this.threads.update(cx, |threads, cx| {
+                        threads.show_all_in(ProjectFilter::Project(project_id.clone()), window, cx);
+                    });
+                    this.state.update(cx, |state, cx| {
+                        state.open_surface_page(SurfacePage::Threads, cx);
+                    });
+                },
+            ),
+        ];
+        let mut view = Self {
+            last_sig: None,
             settings: cx.new(|cx| SettingsView::new(state.clone(), window, cx)),
             now: cx.new(|cx| NowPage::new(state.clone(), window, cx)),
-            threads: cx.new(|cx| ThreadsPage::new(state.clone(), window, cx)),
+            threads,
+            projects,
+            recents: cx.new(|cx| RecentsPage::new(state.clone(), cx)),
+            archive: cx.new(|cx| ArchivePage::new(state.clone(), window, cx)),
+            apps,
             state,
             open_usage: None,
-            _state_sub,
+            _subscriptions,
+        };
+        view.sync(cx);
+        view
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.window_mode == WorkbenchWindowMode::Surface && state.surface_prefs.show_labels {
+            self.state
+                .update(cx, |state, cx| state.ensure_thread_list(cx));
+        }
+        let sig = SurfaceRenderSig::capture(self.state.read(cx));
+        if self.last_sig != sig {
+            self.last_sig = sig;
+            cx.notify();
         }
     }
 }
@@ -119,15 +189,14 @@ impl Render for SurfaceView {
                     .border_1()
                     .border_color(palette.hairline)
                     .overflow_hidden()
-                    .children(render_empty_page(page, &self.state, palette))
-                    .when(page == SurfacePage::Settings, |card| {
-                        card.child(self.settings.clone())
-                    })
-                    .when(page == SurfacePage::Now, |card| {
-                        card.child(self.now.clone())
-                    })
-                    .when(page == SurfacePage::Threads, |card| {
-                        card.child(self.threads.clone())
+                    .child(match page {
+                        SurfacePage::Now => self.now.clone().into_any_element(),
+                        SurfacePage::Threads => self.threads.clone().into_any_element(),
+                        SurfacePage::Projects => self.projects.clone().into_any_element(),
+                        SurfacePage::Recents => self.recents.clone().into_any_element(),
+                        SurfacePage::Archive => self.archive.clone().into_any_element(),
+                        SurfacePage::Apps => self.apps.clone().into_any_element(),
+                        SurfacePage::Settings => self.settings.clone().into_any_element(),
                     }),
             )
             .children(self.render_usage_popover(window, cx))
