@@ -44,6 +44,8 @@ mod paths;
 mod policy;
 
 pub(super) use layout::AdmittedRepository;
+#[cfg(windows)]
+pub(super) use layout::index_lock;
 
 use discovery::{Location, discovery_path};
 use fingerprint::{Fingerprint, watch};

@@ -1,4 +1,5 @@
 use std::{
+    path::Path,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -19,8 +20,10 @@ use sage_process::process_tree::wait_until_empty;
 use super::test_support::{ForegroundObservation, ReaperTestControl, ReaperWaitMode};
 use super::{GitChild, GitOutput, GitRootAuthority, PostSpawnFailure, ProcessTree, ReaderTasks};
 
+mod left_lock;
 mod reaper;
 
+use left_lock::LeftLock;
 use reaper::handoff_reaper;
 
 const GIT_REAPER_CAPACITY: usize = 8;
@@ -86,6 +89,7 @@ impl QuarantinedGitProcess {
 struct ExitCharge {
     registry: Arc<ContainmentRegistry>,
     uncertain_termination: bool,
+    left_lock: LeftLock,
 }
 
 struct ActiveReaper {
@@ -105,7 +109,7 @@ impl ContainmentRegistry {
         })
     }
 
-    fn charge(self: &Arc<Self>, termination_proven: bool) -> ExitCharge {
+    fn charge(self: &Arc<Self>, termination_proven: bool, left_lock: LeftLock) -> ExitCharge {
         self.unconfirmed_exits.fetch_add(1, Ordering::SeqCst);
         if !termination_proven {
             self.uncertain_terminations.fetch_add(1, Ordering::SeqCst);
@@ -113,6 +117,7 @@ impl ContainmentRegistry {
         ExitCharge {
             registry: Arc::clone(self),
             uncertain_termination: !termination_proven,
+            left_lock,
         }
     }
 
@@ -155,6 +160,7 @@ impl ContainmentRegistry {
 
 impl ExitCharge {
     fn confirm(self) {
+        self.left_lock.remove();
         decrement(&self.registry.unconfirmed_exits);
         if self.uncertain_termination {
             decrement(&self.registry.uncertain_terminations);
@@ -177,7 +183,8 @@ impl Drop for ActiveReaper {
     }
 }
 
-pub(super) struct CleanupPolicy {
+pub(super) struct CleanupPolicy<'a> {
+    pub(super) root: &'a Path,
     pub(super) reap_timeout: Option<Duration>,
     pub(super) visible_effect: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -189,7 +196,7 @@ pub(super) async fn cleanup_failure(
     mut readers: ReaderTasks,
     reaper_lease: ReaperLease,
     failure: PostSpawnFailure,
-    policy: CleanupPolicy,
+    policy: CleanupPolicy<'_>,
     registry: Arc<ContainmentRegistry>,
     root_authority: Option<GitRootAuthority>,
 ) -> AppResult<GitOutput> {
@@ -202,6 +209,7 @@ pub(super) async fn cleanup_failure(
     if root_already_reaped {
         tree.mark_root_reaped();
     }
+    let left_lock = LeftLock::before_stopping(&tree, policy.root).await;
     let tree_terminated = tree.terminate();
     let actual_kill_succeeded =
         tree_terminated || (!root_already_reaped && child.start_kill().is_ok());
@@ -256,6 +264,7 @@ pub(super) async fn cleanup_failure(
             )
             .await;
     if settled {
+        left_lock.remove();
         return Err(settled_failure(
             policy.visible_effect,
             format!(
@@ -274,7 +283,7 @@ pub(super) async fn cleanup_failure(
     } else {
         GitContainmentState::PotentiallyRunning
     };
-    let exit_charge = registry.charge(termination_proven);
+    let exit_charge = registry.charge(termination_proven, left_lock);
     handoff_reaper(
         GitChild { root: child, tree },
         readers,
@@ -647,6 +656,7 @@ mod tests {
                     reaped: false,
                 },
                 CleanupPolicy {
+                    root: Path::new("."),
                     reap_timeout: Some(Duration::from_millis(50)),
                     visible_effect: false,
                     reaper_control: None,
