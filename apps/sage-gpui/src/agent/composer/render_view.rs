@@ -69,7 +69,9 @@ impl Render for ComposerView {
                         .new_branch_input
                         .read(cx)
                         .focus_handle(cx)
-                        .is_focused(window)));
+                        .is_focused(window)))
+            || (self.active_popover != Some(ComposerPopover::Carried)
+                && self.is_carried_editor_focused(window, cx));
         if hidden_filter_focused {
             let ta = self.textarea.clone();
             window.defer(cx, move |window, cx| {
