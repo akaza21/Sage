@@ -1363,8 +1363,8 @@ fn peek_works_from_the_board(cx: &mut TestAppContext) {
     bench.click(format!("thread-answer-{first}").leak());
     bench.play(SETTLED);
     bench.click("peek-reply");
-    bench.press("a / left b");
-    assert_eq!(draft(&mut bench, &first).as_deref(), Some("ab/"));
+    bench.press("a left b");
+    assert_eq!(draft(&mut bench, &first).as_deref(), Some("ba"));
 
     bench.click(format!("thread-card-{second}").leak());
     bench.play(SETTLED);
@@ -1374,4 +1374,30 @@ fn peek_works_from_the_board(cx: &mut TestAppContext) {
     bench.click("threads-board");
     bench.play(SETTLED);
     assert!(bench.vcx.debug_bounds("peek-reply").is_none());
+}
+
+#[gpui::test]
+fn single_keys_only_type_while_a_box_has_the_cursor(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    let sidebar = |s: &WorkbenchState, _: &gpui::App| (s.sidebar_open(), s.surface_rail_open);
+    let before = bench.state.read_with(bench.vcx, sidebar);
+    let keys = "/ [ ] 1 space up down home left x";
+
+    bench.press("/");
+    bench.press(keys);
+    bench.play(SETTLED);
+    assert!(!bench.shows("peek"), "keys go to the search box");
+    bench.press("escape home space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press(keys);
+    bench.play(SETTLED);
+    let draft = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.composer_drafts[&bench.chats[0]].clone());
+    assert_eq!(draft, "x/[]1 ");
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.state.read_with(bench.vcx, sidebar), before);
 }

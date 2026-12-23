@@ -635,13 +635,12 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.settle();
     bench.click("threads-saved-views");
     bench.click("saved-views-name");
-    bench.vcx.simulate_input("Pears");
-    bench.press("enter");
+    bench.press("p / [ 1 space s enter");
     let saved = bench.rt.settings().saved_thread_views().unwrap();
     assert_eq!(
         saved,
         [SavedThreadView {
-            name: "Pears".into(),
+            name: "p/[1 s".into(),
             status: "All".into(),
             project: None,
             query: "pear".into(),
@@ -655,12 +654,12 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.press("backspace");
     assert!(bench.row_top("apple-1").is_some());
     bench.click("threads-saved-views");
-    bench.click("saved-view-Pears");
+    bench.click("saved-view-p/[1 s");
     assert_eq!(bench.row_top("apple-1"), None);
     assert!(bench.row_top("pear-1").is_some());
 
     bench.click("threads-saved-views");
-    bench.click("saved-view-delete-Pears");
+    bench.click("saved-view-delete-p/[1 s");
     assert!(bench.rt.settings().saved_thread_views().unwrap().is_empty());
 }
 
