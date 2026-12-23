@@ -25,13 +25,14 @@ const SECOND_CLICK: Duration = Duration::from_secs(1);
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
     branch: Option<String>,
-    _enter: Subscription,
+    _events: Subscription,
 }
 
 pub(super) struct GitWorkMeta {
     pub(super) success_toast: Option<String>,
     pub(super) err_prefix: &'static str,
     pub(super) clear_commit_root: Option<String>,
+    pub(super) trashes: Option<(String, Vec<ResourceRef>)>,
 }
 
 pub(super) struct GitRailState {
@@ -113,32 +114,41 @@ impl GitRailState {
 
     pub(super) fn sync_inputs_and_clears(
         &mut self,
+        state: &Entity<WorkbenchState>,
         roots: &[(String, Option<String>)],
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
         for (root_id, branch) in roots {
             let commit_box = self.commit_boxes.entry(root_id.clone()).or_insert_with(|| {
+                let typed = state.read(cx).commit_message(root_id);
                 let message = cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 7)
+                        .default_value(typed)
                         .placeholder(message_placeholder(branch.as_deref()))
                 });
                 let root_id = root_id.clone();
                 let on_event = move |rail: &mut EditorRail,
-                                     _: &Entity<TextareaState>,
+                                     message: &Entity<TextareaState>,
                                      event: &InputEvent,
                                      window: &mut Window,
                                      cx: &mut Context<EditorRail>| {
-                    if let InputEvent::PressEnter {
-                        secondary: true, ..
-                    } = event
-                    {
-                        rail.git.start_commit(&rail.state, &root_id, window, cx);
+                    match event {
+                        InputEvent::PressEnter {
+                            secondary: true, ..
+                        } => rail.git.start_commit(&rail.state, &root_id, window, cx),
+                        InputEvent::Change => {
+                            let text = message.read(cx).value().to_string();
+                            rail.state.update(cx, |state, cx| {
+                                state.set_commit_message(&root_id, text, cx);
+                            });
+                        }
+                        _ => {}
                     }
                 };
                 CommitBox {
-                    _enter: cx.subscribe_in(&message, window, on_event),
+                    _events: cx.subscribe_in(&message, window, on_event),
                     message,
                     branch: branch.clone(),
                 }
@@ -191,9 +201,17 @@ impl GitRailState {
                                     cx.notify();
                                 });
                             }));
+                            rail.state.update(cx, |state, cx| {
+                                state.set_commit_message(&rid, String::new(), cx);
+                            });
                             rail.git.clear_commit_pending.push(rid);
                         }
                         rail.state.update(cx, |st, cx| {
+                            if let Some((project_id, files)) = meta.trashes {
+                                for file in &files {
+                                    st.close_resource_tabs(&project_id, file, cx);
+                                }
+                            }
                             if let Some(msg) = meta.success_toast {
                                 st.push_toast(msg, false);
                             }
@@ -295,6 +313,7 @@ impl GitRailState {
             success_toast: Some("Committed staged changes".into()),
             err_prefix: "Commit failed",
             clear_commit_root: Some(root_id.clone()),
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -313,80 +332,6 @@ impl GitRailState {
                 runtime
                     .git_commit(&pid, &root_id, &message)
                     .map_err(|err| sage_git::public_error::commit(&err))
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn change_files(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        resources: Vec<ResourceRef>,
-        action: GitFileMutationAction,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy || resources.is_empty() {
-            return;
-        }
-        self.confirm_discard = None;
-        self.confirm_discard_all_root = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Git action failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .git_change_files(&pid, &root_id, &resources, action)
-                    .map_err(|err| err.public_message())
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn discard_files(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        changed: Vec<ResourceRef>,
-        new: Vec<ResourceRef>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy {
-            return;
-        }
-        self.confirm_discard = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: match new.as_slice() {
-                [] => None,
-                [file] => Some(format!("Moved {} to Trash", file.relative_path)),
-                files => Some(format!("Moved {} files to Trash", files.len())),
-            },
-            err_prefix: "Discard failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                if !changed.is_empty() {
-                    runtime
-                        .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
-                        .map_err(|err| err.public_message())?;
-                }
-                new.iter().try_for_each(|file| {
-                    runtime
-                        .trash_workspace_resource(&pid, file, false)
-                        .map_err(|err| err.to_string())
-                })
             },
             cx,
         );

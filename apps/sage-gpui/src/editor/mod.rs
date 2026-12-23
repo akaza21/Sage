@@ -45,6 +45,7 @@ mod rail_git;
 mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;
+mod rail_git_discard;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;

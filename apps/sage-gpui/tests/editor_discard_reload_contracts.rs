@@ -459,8 +459,9 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
         relative_path: "save_race.txt".into(),
     };
 
-    // Part A: pre-existing dirty edits survive Source Control Discard and keep Save conflict protection.
-    state.update(&mut vcx, |s, cx| s.open_file_tab(notes, cx));
+    // Part A: Source Control refuses to discard a file with unsaved text; a discard from elsewhere
+    // leaves that text and its Save conflict protection.
+    state.update(&mut vcx, |s, cx| s.open_file_tab(notes.clone(), cx));
     wait_until(&mut vcx, "notes initial disk edit loaded", |vcx| {
         read_active_editor_text(vcx) == "disk modified line\n"
     });
@@ -473,6 +474,12 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
 
     let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
     click_discard_row(&mut vcx, &root_id, "notes.txt");
+    assert_eq!(
+        fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "disk modified line\n"
+    );
+    rt.git_mutate_file(&pid, &notes, GitFileMutationAction::Discard)
+        .expect("discard notes on disk");
     wait_until(
         &mut vcx,
         "git revision advanced after dirty discard",
@@ -812,11 +819,18 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     fs::write(repo.join("src/new.txt"), "new\n").unwrap();
     fs::write(repo.join("keep.txt"), "two\n").unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let new_file = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "src/new.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(new_file, cx));
+    settle(&mut vcx);
     click_discard_row(&mut vcx, &root_id, "src/");
     let folder: &str = format!("scm-changes-{root_id}:src/").leak();
     wait_until(&mut vcx, "the folder is as before", |vcx| {
         !repo.join("src/new.txt").exists() && vcx.debug_bounds(folder).is_none()
     });
+    assert!(state.read_with(&vcx, |s, _| s.editor_tabs.is_empty()));
     assert_eq!(
         fs::read_to_string(repo.join("src/old.txt")).unwrap(),
         "one\n"

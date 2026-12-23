@@ -1,12 +1,10 @@
 //! Async branch, remote transport, sequence, and batch-discard operations for `GitRailState`.
 
 use gpui::{Context, Entity, Window};
-use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
 
-use super::git_rules::{ExclusiveSequence, admit_local_branch_name, is_safe_discard};
+use super::git_rules::{ExclusiveSequence, admit_local_branch_name};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_tree::ScmViewMode;
@@ -119,6 +117,7 @@ impl GitRailState {
             success_toast: Some(format!("Switched to branch {branch}")),
             err_prefix: "Checkout failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -154,6 +153,7 @@ impl GitRailState {
             success_toast: Some(format!("Created & switched to {name}")),
             err_prefix: "Create branch failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -183,6 +183,7 @@ impl GitRailState {
             success_toast: Some("Pulled latest changes".into()),
             err_prefix: "Pull failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -215,6 +216,7 @@ impl GitRailState {
             success_toast: Some(format!("{verb} {remote}")),
             err_prefix: if push { "Push failed" } else { "Fetch failed" },
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -247,6 +249,7 @@ impl GitRailState {
             success_toast: Some(format!("Continued {}", seq.label())),
             err_prefix: "Sequence continue failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -283,6 +286,7 @@ impl GitRailState {
             success_toast: Some(format!("Aborted {}", seq.label())),
             err_prefix: "Abort failed",
             clear_commit_root: None,
+            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -293,28 +297,5 @@ impl GitRailState {
             },
             cx,
         );
-    }
-
-    pub(super) fn discard_all_safe_in_root(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let safe: Vec<ResourceRef> = state
-            .read(cx)
-            .repositories
-            .roots
-            .iter()
-            .find(|r| r.root_id == root_id)
-            .map(|r| {
-                r.changes
-                    .iter()
-                    .filter(|c| is_safe_discard(c))
-                    .map(|c| c.resource.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.change_files(state, root_id, safe, GitFileMutationAction::Discard, cx);
     }
 }
