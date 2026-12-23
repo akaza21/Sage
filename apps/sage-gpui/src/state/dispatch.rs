@@ -27,7 +27,7 @@ impl WorkbenchState {
         rail.filter(|c| c.id == chat_id)
             .map(|c| c.title.as_str())
             .chain(loaded.map(|loaded| loaded.page.title.as_str()))
-            .find(|title| !title.trim().is_empty())
+            .find(|title| crate::shell::display_chat_title(title) != "New chat")
     }
 
     pub fn project_id_for_chat(&self, chat_id: &str) -> Option<String> {
