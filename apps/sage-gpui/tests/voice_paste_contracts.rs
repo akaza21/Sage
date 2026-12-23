@@ -402,7 +402,7 @@ fn first_message_and_attachment_survive_leaving_the_chat_before_it_starts(cx: &m
 }
 
 #[gpui::test]
-fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut TestAppContext) {
+fn the_whole_draft_returns_after_a_late_failure_and_retry_sends_it_once(cx: &mut TestAppContext) {
     let profile = temp_dir("late-failure-profile");
     let repo = temp_dir("late-failure-repo");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
@@ -466,6 +466,18 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
         assert_eq!(s.attachments_for(&chat).len(), 1);
         assert_eq!(s.context_chips_for(&chat).len(), 1);
         assert!(!s.pending_sends.contains_key(&chat));
+
+        s.composer_drafts
+            .insert(chat.clone(), "First message".into());
+        let sent = sage_gpui::state::compose_prompt(
+            "First message",
+            s.attachments_for(&chat),
+            s.context_chips_for(&chat),
+        );
+        s.retry_sent_prompt(chat.clone(), sent, cx);
+        assert!(s.pending_send_turns.contains_key(&chat));
+        assert!(!s.composer_drafts.contains_key(&chat));
+        assert!(s.attachments_for(&chat).is_empty() && s.context_chips_for(&chat).is_empty());
     });
 
     let _ = fs::remove_dir_all(&profile);
