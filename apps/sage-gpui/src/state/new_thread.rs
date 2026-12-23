@@ -144,9 +144,12 @@ impl WorkbenchState {
     ) {
         if self.awaits_first_turn(chat_id) {
             self.ensure_threads([(project_id, chat_id)], cx);
-        } else {
+        } else if !self.runtime.is_send_in_flight(chat_id) {
             self.pending_send_turns.remove(chat_id);
             self.pending_sends.remove(chat_id);
+        }
+        if !self.runtime.is_send_in_flight(chat_id) {
+            self.drain_background_queued_chat(project_id, chat_id, cx);
         }
     }
 

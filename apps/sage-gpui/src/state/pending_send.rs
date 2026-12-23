@@ -208,6 +208,12 @@ impl WorkbenchState {
         false
     }
 
+    pub(super) fn discard_pending_send(&mut self, chat_id: &str) {
+        self.runtime.cancel_pending_send(chat_id);
+        self.pending_sends.remove(chat_id);
+        self.pending_send_turns.remove(chat_id);
+    }
+
     /// Cancels either an in-flight cold-start send (`PendingSendTurn`) or a running ACP turn.
     pub fn cancel_active_send_or_turn(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         let has_pending = self.pending_send_turns.contains_key(chat_key)

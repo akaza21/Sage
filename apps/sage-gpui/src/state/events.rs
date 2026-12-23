@@ -234,7 +234,6 @@ impl WorkbenchState {
                     self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
                 } else {
                     self.settle_background_send(&project_id, &chat_id, cx);
-                    self.drain_background_queued_chat(&project_id, &chat_id, cx);
                 }
                 self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
                 self.schedule_rail_refresh(cx);

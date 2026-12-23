@@ -65,6 +65,11 @@ sage-workbench-store = { workspace = true, features = ["test-support"] }
 sage-workspace = { workspace = true, features = ["test-support"] }
 
 [[test]]
+name = "codex_first_send_contracts"
+path = "tests/codex_first_send_contracts.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "wire_parity_tests"
 path = "tests/wire_parity_tests.rs"
 required-features = ["fixture"]
