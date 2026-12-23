@@ -209,6 +209,36 @@ pub(super) struct WorkerBatch {
     dirty: bool,
 }
 
+impl WorkerBatch {
+    pub(super) fn put_frame(
+        &mut self,
+        seq: u64,
+        decoded: Result<LiveFrame, String>,
+        is_navigation: bool,
+    ) {
+        match decoded {
+            // The batch holds one frame. A screencast tick (seq 0) must never overwrite a pending
+            // navigation/command frame: the pane drops seq-0 frames until that frame made the
+            // surface live, so a static page would stay blank until its next repaint.
+            Ok(frame) => {
+                if seq != 0 || self.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
+                    self.nav_meta = None;
+                    self.frame = Some((seq, frame));
+                } else {
+                    self.nav_meta = Some((
+                        frame.title,
+                        frame.url,
+                        frame.can_go_back,
+                        frame.can_go_forward,
+                        frame.is_error_page,
+                    ));
+                }
+            }
+            Err(msg) => self.error = Some((seq, msg, false, is_navigation)),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct WorkerOutbox(
     std::sync::Arc<std::sync::Mutex<WorkerBatch>>,

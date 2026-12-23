@@ -1,104 +1,14 @@
 //! GPUI keyboard input, scroll, and live CDP screencast methods for `ChromiumSession`.
 
-use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::{Image, ImageFormat, KeyDownEvent, RenderImage, SvgRenderer};
+use gpui::KeyDownEvent;
 use serde_json::{Value, json};
 
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
-
-#[derive(Clone)]
-pub(super) struct LiveFrame {
-    pub image: Arc<RenderImage>,
-    pub jpeg_bytes: Option<Arc<[u8]>>,
-    pub title: String,
-    pub url: String,
-    pub can_go_back: bool,
-    pub can_go_forward: bool,
-    pub viewport_width: u32,
-    pub viewport_height: u32,
-    pub draw_width: f32,
-    pub draw_height: f32,
-    pub edge_bg: Option<gpui::Rgba>,
-    pub is_error_page: bool,
-    pub same_document: bool,
-    pub scroll_offset: Option<(f64, f64)>,
-    pub nav_gen: u64,
-    pub dark_mode: bool,
-    pub is_blank_frame: bool,
-}
-
-impl LiveFrame {
-    pub(super) fn decode(
-        s: FrameSnapshot,
-        retain_sandbox_jpeg: bool,
-        svg: &SvgRenderer,
-    ) -> Result<Self, String> {
-        let (mut jpeg_bytes, raw_oversized) = if retain_sandbox_jpeg {
-            (
-                super::viewport_hygiene::retain_sandbox_frame_jpeg(
-                    true,
-                    s.is_error_page,
-                    &s.image_bytes,
-                ),
-                false,
-            )
-        } else {
-            let jb = super::snapshot_cache::retain_snapshot_jpeg(
-                &s.url,
-                s.is_error_page,
-                &s.image_bytes,
-            );
-            let over = !s.is_error_page
-                && jb.is_none()
-                && !s.image_bytes.is_empty()
-                && super::snapshot_cache::is_cacheable_snapshot_url(&s.url);
-            (jb, over)
-        };
-        let image = Image::from_bytes(ImageFormat::Jpeg, s.image_bytes)
-            .to_image_data(svg.clone())
-            .map_err(|e| format!("Screenshot decode failed: {e}"))?;
-        if raw_oversized && let Some(bgra) = image.as_bytes(0) {
-            let sz = image.size(0);
-            jpeg_bytes = sage_workbench_store::encode_bgra_snapshot_jpeg(
-                bgra,
-                u32::from(sz.width),
-                u32::from(sz.height),
-                s.viewport_width.max(s.viewport_height),
-                super::snapshot_cache::MAX_SNAPSHOT_JPEG_BYTES,
-            )
-            .map(Arc::from);
-        }
-        let is_blank_frame = retain_sandbox_jpeg
-            && jpeg_bytes.is_some()
-            && super::viewport_hygiene::is_uniform_bgra_frame(&image);
-        let draw_w = s.draw_width.max(1.0);
-        let draw_h = s.draw_height.max(1.0);
-        let edge_bg = super::viewport_hygiene::sample_right_edge_bg(&image, s.viewport_width);
-        Ok(Self {
-            image,
-            jpeg_bytes,
-            title: s.title,
-            url: s.url,
-            can_go_back: s.can_go_back,
-            can_go_forward: s.can_go_forward,
-            viewport_width: s.viewport_width,
-            viewport_height: s.viewport_height,
-            draw_width: draw_w,
-            draw_height: draw_h,
-            edge_bg,
-            is_error_page: s.is_error_page,
-            same_document: s.same_document,
-            scroll_offset: s.scroll_offset,
-            nav_gen: s.nav_gen,
-            dark_mode: s.dark_mode,
-            is_blank_frame,
-        })
-    }
-}
 
 #[derive(Debug, Clone)]
 pub(super) struct KeyInputSpec {
@@ -107,6 +17,7 @@ pub(super) struct KeyInputSpec {
     pub modifiers: u8,
 }
 
+const MOUSE_EVENT: &str = "Input.dispatchMouseEvent";
 const MAX_SCROLL_DELTA: f64 = 20_000.0;
 
 #[derive(Default)]
@@ -292,27 +203,37 @@ impl ChromiumSession {
         let cy = y.clamp(0.0, f64::from(self.viewport_height));
         let t = super::cdp_pipe::INPUT_TIMEOUT;
         let params = json!({ "type": "mouseWheel", "x": cx, "y": cy, "deltaX": dx, "deltaY": dy });
-        self.bus
-            .send_command_timeout(
-                Some(&self.session_id),
-                "Input.dispatchMouseEvent",
-                params,
-                t,
-            )
-            .inspect_err(|err| {
-                if matches!(err, CdpError::Timeout(_)) {
-                    self.restart_screencast_if_active();
-                }
-            })?;
         // W54: when screencast is active, never block 180 ms per tick or fall back to a slow
         // captureScreenshot; return any already-ready screencast frame immediately and let the
         // 16 ms worker loop paint intermediate + final frames at frame rate.
         if self.screencast_active {
             self.audio.title_dirty = true;
-            return Ok(None);
+            return self.send_wheel(params).map(|()| None);
         }
+        self.bus
+            .send_command_timeout(Some(&self.session_id), MOUSE_EVENT, params, t)?;
         thread::sleep(Duration::from_millis(30));
         self.capture_frame_with_timeout(t).map(Some)
+    }
+
+    fn send_wheel(&mut self, params: Value) -> Result<(), CdpError> {
+        let sid = Some(self.session_id.as_str());
+        if let Some((sent_at, reply)) = self.unanswered_wheel.take() {
+            match reply.try_recv() {
+                Ok(res) => drop(res?),
+                Err(TryRecvError::Empty) if sent_at.elapsed() < super::cdp_pipe::INPUT_TIMEOUT => {
+                    self.unanswered_wheel = Some((sent_at, reply));
+                    return self.bus.send_command_async(sid, MOUSE_EVENT, params);
+                }
+                Err(_) => {
+                    self.restart_screencast_if_active();
+                    return Err(CdpError::Timeout(format!("CDP {MOUSE_EVENT}: timed out")));
+                }
+            }
+        }
+        let reply = self.bus.send_command_deferred(sid, MOUSE_EVENT, params)?;
+        self.unanswered_wheel = Some((Instant::now(), reply));
+        Ok(())
     }
 
     pub(super) fn pointer_event(
@@ -332,7 +253,7 @@ impl ChromiumSession {
             ("left", i32::from(kind != "mouseReleased"))
         };
         let params = json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": click_count });
-        self.send_cdp("Input.dispatchMouseEvent", params)?;
+        self.send_cdp(MOUSE_EVENT, params)?;
         if !capture {
             return Ok(None);
         }

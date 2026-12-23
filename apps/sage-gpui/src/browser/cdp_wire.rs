@@ -3,6 +3,8 @@
 //! event queues (`W3`, `P2-3`).
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -95,6 +97,23 @@ impl SessionSlot {
                 return Ok(None);
             }
         }
+    }
+}
+
+pub(super) fn drain_to_nul(reader: &mut BufReader<File>) -> bool {
+    loop {
+        let Ok(avail) = reader.fill_buf() else {
+            return false;
+        };
+        if avail.is_empty() {
+            return false;
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == 0) {
+            reader.consume(pos + 1);
+            return true;
+        }
+        let n = avail.len();
+        reader.consume(n);
     }
 }
 
