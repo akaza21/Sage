@@ -71,6 +71,26 @@ impl BackendRuntime {
         })
     }
 
+    /// Discards the unstaged changes of a file. Refused once its diff is not the one in `shown`.
+    pub fn git_discard_shown_file(
+        &self,
+        project_id: &str,
+        shown: &FileDiff,
+        scope: Option<GitDiffScope>,
+    ) -> AppResult<()> {
+        let resource = &shown.resource;
+        if self.git_whole_file_diff(project_id, resource, scope)?.hunks != shown.hunks {
+            return Err(AppError::InvalidRequest(
+                "The file changed since its changes were shown. Look again first".into(),
+            ));
+        }
+        self.git_discard_paths(
+            project_id,
+            &resource.root_id,
+            std::slice::from_ref(resource),
+        )
+    }
+
     /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
     fn git_mutation<T, F, Fut>(&self, project_id: &str, root_id: &str, op: F) -> AppResult<T>
     where

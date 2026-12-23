@@ -15,7 +15,6 @@ use crate::file_icons::render_file_icon;
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, ghost_icon_button};
 
-use super::diff_blocks::Undo;
 use super::diff_model::DiffLineKind;
 use super::diff_surface::DiffHost;
 use super::diff_tab::{DIFF_EDITOR_KEY_CONTEXT, DiffTabView, NextChange, PreviousChange};
@@ -78,7 +77,7 @@ pub(super) fn render_diff_buttons(view: &DiffTabView, cx: &mut Context<DiffTabVi
         "diff-discard",
         Icon::new(AssetIcon::Undo2),
         "Discard Changes",
-        |this, window, cx| this.ask_to_undo(Undo::File, window, cx),
+        |this, window, cx| this.ask_to_discard_file(window, cx),
     );
     let side_by_side = button(
         "diff-side-by-side",

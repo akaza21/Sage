@@ -4,7 +4,7 @@
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
-use sage_domain::editor::DiffLine;
+use sage_domain::editor::{DiffLine, FileDiff};
 use sage_git::blocks::BlockAction;
 use sage_git::diff::GitDiffScope;
 
@@ -23,7 +23,7 @@ pub(super) const CHANGE_BUTTONS_GROUP: &str = "diff-change-buttons";
 
 pub(super) enum Undo {
     Change(Vec<DiffLine>),
-    File,
+    File(FileDiff, Option<GitDiffScope>),
 }
 
 fn action_label(action: BlockAction) -> &'static str {
@@ -237,14 +237,21 @@ impl DiffTabView {
         });
     }
 
-    fn discard_file(&mut self, cx: &mut Context<Self>) {
-        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
+    pub(super) fn ask_to_discard_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Ok(shown)) = &self.diff {
+            self.ask_to_undo(Undo::File(shown.clone(), self.scope), window, cx);
+        }
+    }
+
+    fn discard_file(
+        &mut self,
+        shown: FileDiff,
+        scope: Option<GitDiffScope>,
+        cx: &mut Context<Self>,
+    ) {
+        let project_id = self.project_id.clone();
         self.run_git("Discarded changes in", cx, move |runtime| {
-            runtime.git_discard_paths(
-                &project_id,
-                &resource.root_id,
-                std::slice::from_ref(&resource),
-            )
+            runtime.git_discard_shown_file(&project_id, &shown, scope)
         });
     }
 
@@ -262,7 +269,7 @@ impl DiffTabView {
                     "Revert Block",
                 )
             }
-            Undo::File => (
+            Undo::File(..) => (
                 "Discard all unstaged changes in this file? This cannot be taken back.".to_owned(),
                 "Discard Changes",
             ),
@@ -285,7 +292,9 @@ impl DiffTabView {
                                 Some(Undo::Change(lines)) => {
                                     this.use_change(lines, BlockAction::Undo, cx);
                                 }
-                                Some(Undo::File) => this.discard_file(cx),
+                                Some(Undo::File(shown, scope)) => {
+                                    this.discard_file(shown, scope, cx);
+                                }
                                 None => {}
                             }
                         }

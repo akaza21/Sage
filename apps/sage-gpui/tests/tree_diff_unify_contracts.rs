@@ -564,6 +564,12 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
     draw_settle(vcx);
     assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20, 40]));
     click(vcx, "diff-discard");
+    fs::write(&file, text(&[2, 20, 40])).unwrap();
+    refresh_repo(&fx, vcx);
+    click(vcx, "diff-undo-confirm");
+    assert_eq!(fs::read_to_string(&file).unwrap(), text(&[2, 20, 40]));
+    assert!(told(vcx, "Look again first"));
+    click(vcx, "diff-discard");
     click(vcx, "diff-undo-confirm");
     assert_eq!(fs::read_to_string(&file).unwrap(), text(&[20]));
     assert_eq!(staged(), text(&[20]));
