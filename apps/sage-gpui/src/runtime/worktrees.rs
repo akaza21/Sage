@@ -1,5 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_store::{list_threads, load_thread_members};
@@ -11,6 +14,21 @@ use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 use sage_workbench_store::{EditorBufferStore as _, ProjectRegistryStore as _};
 
 use super::BackendRuntime;
+
+const CLONE_CANCEL_LIMIT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(super) struct RunningClones {
+    cancels: Mutex<Vec<Arc<AtomicBool>>>,
+    ended: Condvar,
+}
+
+impl RunningClones {
+    fn list(&self) -> MutexGuard<'_, Vec<Arc<AtomicBool>>> {
+        let running = self.cancels.lock();
+        running.unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 #[derive(Clone)]
 pub struct ProjectWorktree {
@@ -26,6 +44,32 @@ pub struct WorktreeUsers {
 }
 
 impl BackendRuntime {
+    pub fn clone_repository(
+        &self,
+        address: &str,
+        parent: &Path,
+        cancelled: Arc<AtomicBool>,
+        progress: impl Fn(&str) + Send + Sync + 'static,
+    ) -> AppResult<PathBuf> {
+        let cancel = Arc::clone(&cancelled);
+        let clone = sage_git::clone::clone_repository(address, parent, cancelled, progress);
+        self.inner.clones.list().push(Arc::clone(&cancel));
+        let cloned = self.inner.tokio.block_on(clone);
+        let mut running = self.inner.clones.list();
+        running.retain(|other| !Arc::ptr_eq(other, &cancel));
+        self.inner.clones.ended.notify_all();
+        cloned
+    }
+
+    pub(super) fn cancel_clones(&self) {
+        let running = self.inner.clones.list();
+        for cancelled in running.iter() {
+            cancelled.store(true, Ordering::Release);
+        }
+        let ended = &self.inner.clones.ended;
+        let _ = ended.wait_timeout_while(running, CLONE_CANCEL_LIMIT, |list| !list.is_empty());
+    }
+
     pub fn git_worktrees(
         &self,
         project_id: &str,

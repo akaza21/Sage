@@ -43,6 +43,7 @@ actions!(
         SearchInFiles,
         ShowQuickAccess,
         ShowWelcome,
+        CloneRepository,
     ]
 );
 

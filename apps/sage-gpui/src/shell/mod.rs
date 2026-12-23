@@ -63,12 +63,12 @@ pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub use self::keybindings::{
-    CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
-    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
-    ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode, SwitchToEditorMode,
-    SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar,
-    ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
+    CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack,
+    NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar,
+    OpenProjectFolder, OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText,
+    SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode,
+    SwitchToEditorMode, SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
@@ -368,9 +368,8 @@ impl Render for WorkbenchView {
                 this.state.update(cx, |s, cx| s.open_settings(cx))
             }))
             .on_action(cx.listener(Self::on_show_welcome))
-            .on_action(cx.listener(|this, _: &ToggleTheme, w, cx| {
-                titlebar::toggle_theme(&this.state, w, cx)
-            }))
+            .on_action(cx.listener(Self::on_clone_repository))
+            .on_action(cx.listener(Self::on_toggle_theme))
             .on_action(cx.listener(|this, _: &NavigateBack, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_back(cx))
             }))

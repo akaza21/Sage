@@ -6,7 +6,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::BoundedBytes;
+use super::{BoundedBytes, CloneProgress};
 
 pub(super) type ReaderTask = JoinHandle<std::io::Result<BoundedBytes>>;
 
@@ -69,4 +69,39 @@ pub(super) async fn read_bounded<R: AsyncRead + Unpin>(
         result.truncated |= retained < read;
     }
     Ok(result)
+}
+
+/// Git ends a line it is going to overwrite with a carriage return. Those go to `progress`,
+/// the others are kept.
+pub(super) async fn read_progress<R: AsyncRead + Unpin>(
+    mut reader: R,
+    limit: usize,
+    progress: CloneProgress,
+) -> std::io::Result<BoundedBytes> {
+    let mut kept = BoundedBytes {
+        bytes: Vec::new(),
+        truncated: false,
+    };
+    let mut line = Vec::new();
+    let mut buffer = [0_u8; 8 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        for byte in &buffer[..read] {
+            if *byte == b'\r' {
+                progress(String::from_utf8_lossy(&line).trim());
+                line.clear();
+            } else if kept.bytes.len() + line.len() < limit {
+                line.push(*byte);
+            } else {
+                kept.truncated = true;
+            }
+            if *byte == b'\n' {
+                kept.bytes.append(&mut line);
+            }
+        }
+        if read == 0 {
+            kept.bytes.append(&mut line);
+            return Ok(kept);
+        }
+    }
 }

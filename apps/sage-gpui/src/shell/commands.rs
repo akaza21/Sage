@@ -139,6 +139,24 @@ impl WorkbenchView {
         self.state.update(cx, |state, cx| state.open_welcome(cx));
     }
 
+    pub(super) fn on_toggle_theme(
+        &mut self,
+        _: &ToggleTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        super::titlebar::toggle_theme(&self.state, window, cx);
+    }
+
+    pub(super) fn on_clone_repository(
+        &mut self,
+        _: &CloneRepository,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(ActiveOverlay::CloneRepository, cx);
+    }
+
     pub(super) fn on_search_all_text(
         &mut self,
         _: &SearchAllText,

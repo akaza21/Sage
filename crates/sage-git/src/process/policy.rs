@@ -1,7 +1,4 @@
-use std::time::Duration;
-
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::{containment, test_support};
@@ -11,6 +8,8 @@ use crate::budget;
 pub(super) type GitProcessHook = Arc<dyn Fn() + Send + Sync>;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) type GitSpawnHook = Arc<dyn Fn(u32) + Send + Sync>;
+
+pub(crate) type CloneProgress = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct GitProcessPolicy {
@@ -22,6 +21,7 @@ pub struct GitProcessPolicy {
     pub(super) visible_effect: bool,
     pub(super) high_priority: bool,
     pub(super) remote_transport: bool,
+    pub(super) clone: Option<CloneProgress>,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) post_reap_failure: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -60,6 +60,7 @@ impl GitProcessPolicy {
             visible_effect: true,
             high_priority: true,
             remote_transport: false,
+            clone: None,
             #[cfg(any(test, feature = "test-support"))]
             post_reap_failure: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -87,6 +88,13 @@ impl GitProcessPolicy {
         Self {
             remote_transport: true,
             ..Self::mutation(command_timeout)
+        }
+    }
+
+    pub(super) fn clone_into_new_folder(progress: CloneProgress) -> Self {
+        Self {
+            clone: Some(progress),
+            ..Self::remote_transport(budget::CLONE)
         }
     }
 

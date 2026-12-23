@@ -12,7 +12,9 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::close_guard::confirm_quit_text;
 use sage_gpui::shell::{ShowWelcome, WorkbenchView};
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, MessageAction, SurfacePage, UnsavedFiles, WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, EditorValue, SavedEditorSide, SavedEditorTab,
@@ -1144,4 +1146,37 @@ fn welcome_opens_at_the_start_only_when_asked_and_no_file_was_left_open(cx: &mut
 
     let (state, vcx) = open_window(&rt, cx);
     assert_eq!(shown(&state, &vcx), tabs(&["one.txt"], "one.txt"));
+}
+
+#[gpui::test]
+fn a_repository_is_cloned_from_the_welcome_page_and_opened(cx: &mut TestAppContext) {
+    let (base, _, api, _, state, mut vcx) = two_folders(cx);
+    let mut init = std::process::Command::new("git");
+    init.args(["init", "-q"]).current_dir(&api.path);
+    assert!(init.status().unwrap().success());
+    vcx.dispatch_action(ShowWelcome);
+    settle(&mut vcx);
+    let click = |selector: String, vcx: &mut VisualTestContext| {
+        let at = vcx.debug_bounds(selector.leak()).unwrap().center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    click("welcome-clone".into(), &mut vcx);
+    vcx.simulate_input(&api.path.to_string_lossy());
+    vcx.simulate_keystrokes("enter");
+    let into = base.0.join("clones");
+    fs::create_dir(&into).unwrap();
+    let chosen = into.clone();
+    vcx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    wait_until(&mut vcx, "asked to open the clone", |vcx| {
+        state.read_with(vcx, |s, _| {
+            let mut asked = s.toasts.iter();
+            asked.any(|toast| matches!(toast.action, Some(MessageAction::OpenFolder(_))))
+        })
+    });
+    assert!(into.join("api/.git").is_dir());
+    let toast = state.read_with(&vcx, |s, _| s.toasts.last().unwrap().id);
+    click(format!("toast-action-{toast}"), &mut vcx);
+    let opened = state.read_with(&vcx, |s, _| s.active_project.clone().unwrap().id);
+    assert!(opened != api.project_id);
 }
