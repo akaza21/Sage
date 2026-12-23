@@ -61,7 +61,9 @@ mod view_tabs;
 #[cfg(test)]
 mod w8_editor_tests;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window, prelude::*};
 use sage_git::diff::GitDiffScope;
@@ -91,6 +93,8 @@ pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_views_of_moved_tabs};
 pub use self::status_bar::welcome_modified_files;
 
+type TabInView = (Option<String>, Option<usize>, bool, Pixels);
+
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,
     rail: Entity<EditorRail>,
@@ -109,7 +113,7 @@ pub struct EditorView {
     is_side_width_dragged: bool,
     tab_landing: Option<TabLanding>,
     tab_scroll: [ScrollHandle; 2],
-    tab_in_view: [(Option<String>, Option<usize>, bool, Pixels); 2],
+    tab_in_view: [Rc<RefCell<TabInView>>; 2],
     focus_requests: u64,
     pub(super) file_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
@@ -186,7 +190,7 @@ impl EditorView {
             tab_in_view: Default::default(),
             focus_requests: 0,
             file_menu: None,
-            root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            root_bounds: Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
             focused_diff_tab: None,

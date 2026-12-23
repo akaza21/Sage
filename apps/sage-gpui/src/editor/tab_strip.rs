@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, Window, div, prelude::*, px,
+    ScrollHandle, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
@@ -117,6 +117,7 @@ impl EditorView {
                     .flex_1()
                     .min_w(px(MIN_TABS_WIDTH))
                     .h_full()
+                    .child(self.keep_open_tab_in_view(side, active_index))
                     .child(
                         h_flex()
                             .id(("editor-tab-strip", side.at as usize))
@@ -134,6 +135,30 @@ impl EditorView {
             .children(unsaved)
             .children(actions)
             .into_any_element()
+    }
+
+    fn keep_open_tab_in_view(
+        &self,
+        side: &ShownEditorSide,
+        open_index: Option<usize>,
+    ) -> impl IntoElement + use<> {
+        let in_view = self.tab_in_view[side.at as usize].clone();
+        let scroll = self.tab_scroll[side.at as usize].clone();
+        let (tab_id, is_active) = (side.active_tab_id.clone(), side.is_active);
+        canvas(
+            move |strip, _, _| {
+                let shown = (tab_id, open_index, is_active, strip.size.width);
+                if *in_view.borrow() != shown {
+                    if let Some(index) = open_index {
+                        scroll.scroll_to_item(index);
+                    }
+                    in_view.replace(shown);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn render_tab(

@@ -683,7 +683,7 @@ fn a_file_opens_on_the_other_side_from_search_menu_and_tree(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_tab_of_a_scrolled_strip_lands_on_the_strip_under_the_pointer(cx: &mut TestAppContext) {
+fn the_open_tab_of_a_full_strip_stays_in_view_and_lands_under_the_pointer(cx: &mut TestAppContext) {
     let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
     open(&state, api.file("one.txt"), &mut vcx);
     vcx.simulate_keystrokes(&format!("{MOD}-\\"));
@@ -692,6 +692,14 @@ fn a_tab_of_a_scrolled_strip_lands_on_the_strip_under_the_pointer(cx: &mut TestA
         let name = format!("a-rather-long-name-{index}.txt");
         fs::write(api.path.join(&name), "text\n").unwrap();
         open(&state, api.file(&name), &mut vcx);
+    }
+
+    for _ in 0..2 {
+        vcx.simulate_keystrokes(&format!("{MOD}-b"));
+        settle(&mut vcx);
+        let strip = vcx.debug_bounds("editor-side-right").unwrap();
+        let open_tab = vcx.debug_bounds("editor-tab-right-8").unwrap();
+        assert!(strip.left() <= open_tab.left() && open_tab.right() <= strip.right());
     }
 
     let left = vcx.debug_bounds("editor-side-left").unwrap();
