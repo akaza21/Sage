@@ -29,10 +29,7 @@ use super::code_tab_bar::{
     render_revert_confirm_banner, sync_editor_settings_and_line,
 };
 use super::code_tab_find::FindWidget;
-use super::code_tab_keys::{
-    CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile,
-    ensure_code_editor_keybindings,
-};
+use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile};
 use super::code_tab_place::PlaceMemory;
 use super::diff_tab::{NextChange, PreviousChange};
 use super::path_bar::PathBar;
@@ -87,7 +84,6 @@ impl CodeTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        ensure_code_editor_keybindings(cx);
         let (tab_id, project_id, resource) = {
             let document = document.read(cx);
             (

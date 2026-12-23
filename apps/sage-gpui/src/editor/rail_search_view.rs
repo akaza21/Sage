@@ -3,6 +3,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
+use crate::shell::with_keys;
 use crate::theme::SagePalette;
 
 use super::code_tab_find_view::{MODES, field, find_button, mode_button};
@@ -238,10 +239,7 @@ impl SearchState {
                     "search-replace-all",
                     cx.entity_id(),
                     IconName::ReplaceAll,
-                    crate::platform::label(
-                        "Replace all (Cmd+Alt+Enter)",
-                        "Replace all (Ctrl+Alt+Enter)",
-                    ),
+                    with_keys("Replace all", &ReplaceAllInFile, cx),
                 )
                 .disabled(!self.can_replace())
                 .on_click(cx.listener(|rail, _, window, cx| {

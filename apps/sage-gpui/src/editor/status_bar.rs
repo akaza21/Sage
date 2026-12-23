@@ -9,6 +9,7 @@ use sage_workbench_store::EditorValue;
 
 use crate::popover::PopoverDismissRegistry;
 use crate::shell::messages::MESSAGE_LIST_ID;
+use crate::shell::{OpenCommandPalette, OpenQuickOpen, OpenSettings, ToggleWindowMode, keys_of};
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
@@ -206,7 +207,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-quick-open",
                     "Quick Open",
-                    crate::platform::label("Cmd+P", "Ctrl+P"),
+                    keys_of(&OpenQuickOpen, cx),
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         if has_proj {
@@ -222,7 +223,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-palette",
                     "Command Palette",
-                    crate::platform::label("Cmd+Shift+P", "Ctrl+Shift+P"),
+                    keys_of(&OpenCommandPalette, cx),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |st, cx| {
@@ -241,7 +242,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-switch-agent",
                     "Switch to Agent",
-                    crate::platform::label("Cmd+Shift+E", "Ctrl+Shift+E"),
+                    keys_of(&ToggleWindowMode, cx),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |st, cx| {
@@ -252,7 +253,7 @@ pub(super) fn render_empty_state(
                 .child(shortcut_row(
                     "editor-welcome-settings",
                     "Open Settings",
-                    crate::platform::label("Cmd+,", "Ctrl+,"),
+                    keys_of(&OpenSettings, cx),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |st, cx| st.open_settings(cx));
@@ -313,7 +314,7 @@ pub(super) fn render_empty_state(
 fn shortcut_row(
     id: &'static str,
     label: &'static str,
-    chord: &'static str,
+    chord: impl IntoElement,
     palette: SagePalette,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {

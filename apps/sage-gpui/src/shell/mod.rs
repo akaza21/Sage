@@ -7,6 +7,7 @@
 pub mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;
+mod command_list;
 mod commands;
 mod editor_menus;
 mod keybindings;
@@ -56,18 +57,19 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
-pub(crate) use self::commands::{side_command_keys, side_commands};
+pub(crate) use self::command_list::COMMANDS;
+pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
-pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
     ShowMessages, ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
     ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
-    register_keybindings, workbench_bindings_for,
+    command_bindings_for, register_keybindings,
 };
+pub(crate) use self::keybindings::{all_keys_of, keys_of, with_keys};
 use self::notch::Notch;
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};

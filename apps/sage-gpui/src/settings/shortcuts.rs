@@ -1,174 +1,127 @@
-//! Keyboard Shortcuts section for `SettingsView` matching `shell::register_keybindings`
-//! and `editor::code_tab` bindings.
+//! Settings' Keyboard Shortcuts page: every command with its keys.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Subscription, Window, div, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{h_flex, v_flex};
 
-use super::SettingsView;
-use super::ui::{card_section, divider, linear_card, section_header};
-use crate::platform::{TargetPlatform, format_shortcut_for};
+use super::ui::{search_box, section_header};
+use crate::shell::{COMMANDS, all_keys_of};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::key_caps;
 
-pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+1", "Switch to Surface"),
-    ("Ctrl+2", "Switch to Agent mode"),
-    ("Ctrl+3", "Switch to Editor mode"),
-    ("Ctrl+Shift+E", "Toggle Agent / Editor mode"),
-    ("Ctrl+B", "Toggle left sidebar"),
-    (
-        "Ctrl+Alt+B",
-        "Toggle right pane, or the chat beside the code",
-    ),
-    ("Ctrl+N", "New chat"),
-    ("Ctrl+K", "Search chats"),
-    ("Ctrl+I", "Answer what needs you"),
-    ("Ctrl+F", "Find in chat (Agent mode)"),
-    ("Ctrl+P", "Quick Open file"),
-    ("Ctrl+Shift+P / F1", "Command Palette"),
-    ("Ctrl+Alt+O", "Toggle chat Overview"),
-    ("Ctrl+` / Ctrl+J", "Toggle integrated terminal"),
-    ("Ctrl+Shift+D", "Toggle voice dictation"),
-    ("Ctrl+,", "Open Settings"),
-    ("Ctrl+Shift+L", "Toggle Dark / Light theme"),
-    ("Alt+Left", "Navigate back"),
-    ("Alt+Right", "Navigate forward"),
-    ("Escape", "Dismiss overlay or Find bar"),
+const KEYS_WIDTH: f32 = 230.0;
+
+const FIXED: [(&str, &str); 4] = [
+    ("Close What Is Open", "Escape"),
+    ("Files: Move in the List", "Arrows"),
+    ("Files: Open", "Enter"),
+    ("Terminal: Copy and Paste", TERMINAL_CLIPBOARD),
 ];
+const TERMINAL_CLIPBOARD: &str = crate::platform::label("⌘C / ⌘V", "Ctrl+Shift+C / Ctrl+Shift+V");
 
-pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+W / Ctrl+F4", "Close active tab"),
-    ("Ctrl+\\", "Open the file on a second side"),
-    ("F6", "Go to the other side"),
-    (
-        "Ctrl+Enter",
-        "Open the file on the other side (file tree, search)",
-    ),
-    ("Ctrl+Alt+Right", "Move the tab to the right side"),
-    ("Ctrl+Alt+Left", "Move the tab to the left side"),
-    ("Ctrl+Shift+PageDown", "Move the tab forward"),
-    ("Ctrl+Shift+PageUp", "Move the tab back"),
-    ("Arrows / Enter", "Move in the file tree / open"),
-    (
-        "Ctrl+X / Ctrl+V",
-        "Move a file to another folder (file tree)",
-    ),
-    ("F2 / Delete", "Rename / delete (file tree)"),
-    ("Ctrl+F", "Find in active file"),
-    ("Ctrl+H", "Replace in active file"),
-    ("F3 / Shift+F3", "Next / previous match"),
-    ("Ctrl+Alt+Enter", "Replace all matches or results"),
-    ("Ctrl+Shift+F", "Search in files"),
-    ("Ctrl+G", "Go to line"),
-    ("Ctrl+Shift+O", "Go to symbol"),
-    ("Ctrl+S", "Save active file"),
-    ("Ctrl+Shift+U", "Toggle the Output tab"),
-    ("Alt+F5", "Next change"),
-    ("Shift+Alt+F5", "Previous change"),
-    ("Escape", "Close Find bar"),
-];
-
-pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+Shift+`", "New terminal in the Editor"),
-    ("Ctrl+Shift+C", "Copy visible output"),
-    ("Ctrl+Shift+V", "Paste clipboard into terminal"),
-];
-
-pub const BROWSER_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+T", "New browser tab"),
-    ("Ctrl+W / Ctrl+F4", "Close browser tab"),
-    ("Ctrl+L / Alt+D / F6", "Focus address bar"),
-    ("Ctrl+F", "Find in page"),
-    ("Ctrl+Shift+.", "Comment on page element or area"),
-    ("Ctrl+Shift+J / F12", "Toggle page console"),
-];
-
-pub(super) fn render_shortcuts(
-    _view: &SettingsView,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let mono = cx.theme().mono_font_family.clone();
-
-    v_flex()
-        .gap(px(24.0))
-        .child(section_header(
-            "Keyboard Shortcuts",
-            "Active global workbench bindings, Code Editor shortcuts, and terminal keys.",
-            palette,
-        ))
-        .child(render_shortcut_table(
-            "Global & Agent",
-            "Available across the workbench and Agent chat surfaces.",
-            WORKBENCH_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .child(render_shortcut_table(
-            "Editor",
-            "Active when focused inside an open file or diff tab.",
-            EDITOR_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .child(render_shortcut_table(
-            "Browser",
-            "Active when focused inside an in-app browser tab.",
-            BROWSER_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .child(render_shortcut_table(
-            "Terminal",
-            "Clipboard keys inside the integrated terminal dock.",
-            TERMINAL_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .into_any_element()
+struct ShortcutRow {
+    label: &'static str,
+    keys: Vec<String>,
 }
 
-fn render_shortcut_table(
-    title: &'static str,
-    subtitle: &'static str,
-    rows: &[(&'static str, &'static str)],
-    palette: SagePalette,
-    mono: &SharedString,
-) -> AnyElement {
-    let mut card = linear_card(palette);
-    for (idx, (keys, desc)) in rows.iter().enumerate() {
-        if idx > 0 {
-            card = card.child(divider(palette));
-        }
-        card = card.child(
-            h_flex()
-                .w_full()
-                .px(px(16.0))
-                .py(px(10.0))
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .child(*desc),
-                )
-                .child(
-                    div()
-                        .px(px(7.0))
-                        .py(px(2.5))
-                        .rounded(px(5.0))
-                        .bg(palette.row_selected)
-                        .border_1()
-                        .border_color(palette.hairline_strong)
-                        .text_size(px(11.5))
-                        .font_family(mono.clone())
-                        .text_color(palette.text_secondary)
-                        .flex_shrink_0()
-                        .child(format_shortcut_for(TargetPlatform::CURRENT, keys)),
-                ),
-        );
+pub(super) struct ShortcutsPage {
+    state: Entity<WorkbenchState>,
+    search: Entity<InputState>,
+    rows: Vec<ShortcutRow>,
+    _search_changed: Subscription,
+}
+
+impl ShortcutsPage {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
+        let _search_changed = cx.subscribe(&search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.list_commands(cx);
+            }
+        });
+        let mut page = Self {
+            state,
+            search,
+            rows: Vec::new(),
+            _search_changed,
+        };
+        page.list_commands(cx);
+        page
     }
 
-    card_section(title, Some(subtitle), card, palette).into_any_element()
+    fn list_commands(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.search.read(cx).value().to_lowercase();
+        let commands = COMMANDS.iter().map(|command| ShortcutRow {
+            label: command.label,
+            keys: all_keys_of(command.action, cx),
+        });
+        let fixed = FIXED.iter().map(|(label, keys)| ShortcutRow {
+            label,
+            keys: keys.split(" / ").map(str::to_owned).collect(),
+        });
+        let mut rows: Vec<_> = commands.chain(fixed).collect();
+        rows.retain(|row| {
+            let mut words = row.keys.iter().map(String::as_str).chain([row.label]);
+            words.any(|word| word.to_lowercase().contains(&wanted))
+        });
+        rows.sort_by_key(|row| (row.keys.is_empty(), row.label));
+        self.rows = rows;
+        cx.notify();
+    }
+}
+
+impl Render for ShortcutsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.state.read(cx).palette();
+        let head = line("Command".into(), div().child("Shortcut"))
+            .h(px(32.0))
+            .border_b_1()
+            .border_color(palette.hairline)
+            .font_weight(gpui::FontWeight::SEMIBOLD);
+        v_flex()
+            .gap(px(12.0))
+            .child(section_header(
+                "Keyboard Shortcuts",
+                "Every command and the keys that run it.",
+                palette,
+            ))
+            .child(search_box(&self.search, palette))
+            .child(
+                v_flex()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_primary)
+                    .child(head)
+                    .children(self.rows.iter().map(|row| render_row(row, palette))),
+            )
+    }
+}
+
+fn line(label: SharedString, keys: impl IntoElement) -> gpui::Div {
+    h_flex()
+        .w_full()
+        .px(px(8.0))
+        .gap(px(12.0))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().w(px(KEYS_WIDTH)).flex_shrink_0().child(keys))
+}
+
+fn render_row(row: &ShortcutRow, palette: SagePalette) -> impl IntoElement + use<> {
+    let keys = row.keys.iter().map(|keys| key_caps(keys, palette));
+    line(row.label.into(), h_flex().gap(px(10.0)).children(keys))
+        .id(row.label)
+        .debug_selector({
+            let label = row.label;
+            move || format!("shortcut-{label}")
+        })
+        .h(px(24.0))
+        .rounded(px(4.0))
+        .hover(move |line| line.bg(palette.row_hover))
 }
