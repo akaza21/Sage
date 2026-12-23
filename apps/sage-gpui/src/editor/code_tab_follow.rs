@@ -34,9 +34,9 @@ impl CodeTabView {
                 editor.set_scroll_y_f64(scroll_top, cx);
             }
         });
-        self.sync_cursor_position(self.editor.clone(), cx);
         self.apply_gutter_decorations(cx);
         self.restore_place(cx);
+        self.sync_cursor_position(self.editor.clone(), cx);
         self.find.update(cx, |find, cx| find.text_changed(cx));
     }
 

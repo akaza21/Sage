@@ -180,9 +180,12 @@ impl EditorView {
             palette.text_secondary
         };
         let title_color = match &tab.kind {
-            EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
-                self.rail.read(cx).change_color(resource, &palette)
-            }
+            EditorTabKind::File { resource, .. }
+            | EditorTabKind::Diff {
+                resource,
+                commit: None,
+                ..
+            } => self.rail.read(cx).change_color(resource, &palette),
             _ => None,
         };
         let icon = match &tab.kind {
@@ -337,7 +340,7 @@ impl EditorView {
                 .border_color(palette.hairline)
                 .child(
                     BackButton::new("editor-back-to-chat", title, palette)
-                        .icon(IconName::ArrowLeft)
+                        .arrow()
                         .max_w_px(max_width)
                         .tooltip(tip)
                         .on_click(move |_, _, cx| {

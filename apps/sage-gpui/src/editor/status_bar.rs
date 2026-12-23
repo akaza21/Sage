@@ -15,11 +15,12 @@ use crate::shell::{
 };
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, key_caps};
+use crate::ui::{Labeled as _, first_click, key_caps};
 
 use super::EditorView;
 use super::code_options::CodeOptions;
-use super::git_rules::{is_conflicted, is_staged, is_unstaged, is_untracked};
+use super::git_rules::{can_sync, is_conflicted, is_staged, is_unstaged, is_untracked};
+use super::rail::EditorRail;
 
 /// Returns at most `limit` tracked modified, staged, or conflicted files for the
 /// Editor Welcome `"Modified files"` list — strictly excluding untracked files.
@@ -43,6 +44,7 @@ pub(super) struct ActiveTabMeta {
 
 pub(super) fn render_status_bar(
     state: &Entity<WorkbenchState>,
+    rail: &Entity<EditorRail>,
     meta: ActiveTabMeta,
     palette: SagePalette,
     cx: &mut Context<EditorView>,
@@ -95,6 +97,20 @@ pub(super) fn render_status_bar(
         (1, false) => format!("{branch}, 1 changed file"),
         (n, more) => format!("{branch}, {n}{} changed files", if more { "+" } else { "" }),
     };
+    let first_root = state.read(cx).repositories.roots.first();
+    let sync = first_root.filter(|root| can_sync(root)).map(|root| {
+        let (icon, tip) = match &root.upstream {
+            Some(upstream) => (AssetIcon::RefreshCw, format!("Sync with {upstream}")),
+            None => (AssetIcon::CloudUpload, "Publish Branch".to_owned()),
+        };
+        let counts = [(root.behind, '↓'), (root.ahead, '↑')];
+        let counts = counts.into_iter().filter(|(count, _)| *count > 0);
+        let counts: Vec<_> = counts
+            .map(|(count, arrow)| format!("{count}{arrow}"))
+            .collect();
+        (root.root_id.clone(), icon, tip, counts.join(" "))
+    });
+    let is_syncing = rail.read(cx).git.busy;
     let item = move |id: &'static str| {
         h_flex()
             .id(id)
@@ -123,20 +139,35 @@ pub(super) fn render_status_bar(
         .gap_3()
         .text_size(px(12.0))
         .text_color(palette.text_secondary)
-        .child(div().min_w_0().when(has_folder, |place| {
-            place.child(
-                item("editor-status-branch")
-                    .labeled(branch_tip)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |st, cx| st.pick_branch_in_front(cx));
-                    }))
-                    .child(
-                        Icon::new(AssetIcon::GitBranch)
-                            .size(px(13.0))
-                            .flex_shrink_0(),
-                    )
-                    .child(div().min_w_0().truncate().child(branch_label)),
-            )
+        .child(h_flex().min_w_0().when(has_folder, |place| {
+            place
+                .child(
+                    item("editor-status-branch")
+                        .labeled(branch_tip)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.update(cx, |st, cx| st.pick_branch_in_front(cx));
+                        }))
+                        .child(
+                            Icon::new(AssetIcon::GitBranch)
+                                .size(px(13.0))
+                                .flex_shrink_0(),
+                        )
+                        .child(div().min_w_0().truncate().child(branch_label)),
+                )
+                .children(sync.map(|(root_id, icon, tip, counts)| {
+                    item("editor-status-sync")
+                        .flex_shrink_0()
+                        .labeled(tip)
+                        .when(is_syncing, |button| button.opacity(0.5))
+                        .on_click(first_click(cx.listener(move |this, _, _, cx| {
+                            this.rail.update(cx, |rail, cx| {
+                                rail.git.sync_or_publish(&rail.state, &root_id, cx);
+                            });
+                            cx.notify();
+                        })))
+                        .child(Icon::new(icon).size(px(13.0)))
+                        .when(!counts.is_empty(), |button| button.child(counts))
+                }))
         }))
         .child(
             h_flex()

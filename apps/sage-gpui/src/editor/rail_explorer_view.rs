@@ -13,17 +13,27 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
+use super::rail::{EditorRail, EditorRailEvent, active_tab_resource, project_and_runtime};
 use super::rail_explorer::{
-    CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile, RenameFile,
+    CopyFilePath, CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile, RenameFile,
+    RevealFile,
 };
 use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
-use crate::file_actions::{FileMenu, MenuTarget};
+use crate::file_actions::{
+    FileMenu, MenuTarget, copy_full_path, hand_to_system, reveal_path_in_folder,
+};
 use crate::ui::panel_icon_button;
 
 pub(super) struct TreeSection {
     pub title: Option<String>,
     pub rows: Vec<TreeRow>,
+}
+
+impl EditorRail {
+    fn selected_with_project(&self, cx: &Context<Self>) -> Option<(String, ResourceRef)> {
+        let (project_id, _) = project_and_runtime(&self.state, cx)?;
+        Some((project_id, self.explorer.selected_resource.clone()?))
+    }
 }
 
 impl ExplorerState {
@@ -214,6 +224,16 @@ impl ExplorerState {
                     && entry.kind != "directory"
                 {
                     this.explorer.start_rename(entry.resource, entry.name, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyFilePath, _, cx| {
+                if let Some((project_id, entry)) = this.selected_with_project(cx) {
+                    copy_full_path(&this.state, &project_id, &entry, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RevealFile, _, cx| {
+                if let Some((project_id, entry)) = this.selected_with_project(cx) {
+                    hand_to_system(&this.state, &project_id, &entry, reveal_path_in_folder, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| {
