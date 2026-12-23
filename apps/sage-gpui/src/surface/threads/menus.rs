@@ -1,9 +1,9 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px, transparent_black,
 };
-use gpui_component::{Icon, IconName, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ThreadsPage;
@@ -11,10 +11,10 @@ use super::filter::ProjectFilter;
 use crate::agent::{archive_chat_with_undo, mark_chat_unread_action};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds,
-    clamp_popover_rect, popover_menu_row_shell, popover_surface, render_anchored_popover,
+    clamp_popover_rect, popover_surface, render_anchored_popover,
 };
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{MenuRow, copy_and_toast};
 
 const MENU_W: f32 = 212.0;
 const ROW_H: f32 = 30.0;
@@ -76,7 +76,7 @@ impl ThreadsPage {
         self.toggle_menu(menu, window, cx);
     }
 
-    fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(menu) = self.menu.take() else {
             return false;
         };
@@ -155,23 +155,9 @@ impl ThreadsPage {
                 };
                 let checked = *project == self.project;
                 let project = project.clone();
-                menu_row(
-                    id,
-                    None,
-                    name.clone(),
-                    index,
-                    palette,
-                    cx,
-                    move |this, cx| {
-                        this.set_project(project.clone(), cx);
-                    },
-                )
-                .when(checked, |row| {
-                    row.child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(palette.accent),
-                    )
+                let row = MenuRow::new(id, name.clone()).checked(checked);
+                menu_item(row, index, palette, cx, move |this, cx| {
+                    this.set_project(project.clone(), cx);
                 })
             })
             .collect::<Vec<_>>();
@@ -193,71 +179,57 @@ impl ThreadsPage {
         let thread = &self.table.threads[self.table.items[index].thread()];
         let listed = &thread.row.thread;
         let (project_id, id, title) = (&listed.project_id, &listed.thread_id, &thread.title);
-        let row = |order: usize, name: &'static str, icon: AssetIcon, label: &'static str| {
-            (
-                format!("threads-menu-{name}"),
-                order,
-                Icon::new(icon),
-                label,
-            )
+        let row = |name: &str, icon: AssetIcon, label: &'static str| {
+            MenuRow::new(format!("threads-menu-{name}"), label).icon(icon)
         };
         let done = if thread.done {
-            row(1, "reopen", AssetIcon::Undo2, "Reopen")
+            row("reopen", AssetIcon::Undo2, "Reopen")
         } else {
-            row(1, "done", AssetIcon::CircleCheck, "Mark as done")
+            row("done", AssetIcon::CircleCheck, "Mark as done")
         };
         let items: [(_, MenuCommand); 5] = [
-            (row(0, "open", AssetIcon::ArrowUpRight, "Open in Agent"), {
+            (row("open", AssetIcon::ArrowUpRight, "Open in Agent"), {
                 let id = id.clone();
                 Box::new(move |this, cx| {
-                    if let Some(index) = this.table.index_of(&id) {
-                        this.open_item(index, cx);
-                    }
+                    this.open_item(&id, cx);
                 })
             }),
             (done, {
                 let id = id.clone();
                 Box::new(move |this, cx| this.toggle_done(&id, cx))
             }),
-            (
-                row(2, "unread", AssetIcon::MessageSquare, "Mark as unread"),
-                {
-                    let id = id.clone();
-                    Box::new(move |this, cx| mark_chat_unread_action(&this.state, &id, cx))
-                },
-            ),
-            (row(3, "copy", AssetIcon::Copy, "Copy title"), {
+            (row("unread", AssetIcon::MessageSquare, "Mark as unread"), {
+                let id = id.clone();
+                Box::new(move |this, cx| mark_chat_unread_action(&this.state, &id, cx))
+            }),
+            (row("copy", AssetIcon::Copy, "Copy title"), {
                 let title = title.clone();
                 Box::new(move |this, cx| {
                     copy_and_toast(&this.state, title.to_string(), "Title copied.", cx);
                 })
             }),
-            (row(4, "archive", AssetIcon::Archive, "Archive"), {
+            (row("archive", AssetIcon::Archive, "Archive"), {
                 let (project_id, id, title) = (project_id.clone(), id.clone(), title.clone());
                 Box::new(move |this, cx| {
                     archive_chat_with_undo(&this.state, &project_id, &id, &title, cx);
                 })
             }),
         ];
-        let rows = items.map(|((id, order, icon, label), run)| {
-            menu_row(id, Some(icon), label, order, palette, cx, run)
-        });
+        let rows = items.into_iter().enumerate();
+        let rows = rows.map(|(order, (row, run))| menu_item(row, order, palette, cx, run));
         Some(v_flex().children(rows).into_any_element())
     }
 }
 
-fn menu_row(
-    id: String,
-    icon: Option<Icon>,
-    label: impl Into<SharedString>,
+fn menu_item(
+    row: MenuRow,
     order: usize,
     palette: &SagePalette,
     cx: &Context<ThreadsPage>,
     run: impl Fn(&mut ThreadsPage, &mut Context<ThreadsPage>) + 'static,
-) -> gpui::Stateful<gpui::Div> {
-    let (accent, selector) = (palette.accent, id.clone());
-    popover_menu_row_shell(SharedString::from(id), palette)
-        .debug_selector(move || selector.clone())
+) -> Stateful<Div> {
+    let accent = palette.accent;
+    row.build(palette)
         .tab_index(order as isize)
         .border_1()
         .border_color(transparent_black())
@@ -266,14 +238,4 @@ fn menu_row(
             this.close_menu(cx);
             run(this, cx);
         }))
-        .children(icon.map(|icon| icon.size(px(13.0)).text_color(palette.text_secondary)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(palette.text_body)
-                .child(label.into()),
-        )
 }

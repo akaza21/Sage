@@ -1,7 +1,8 @@
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -48,19 +49,16 @@ impl ThreadsPage {
                 && window.last_input_was_keyboard(),
         };
         match &self.table.items[index] {
-            Item::Thread(thread) => {
-                self.render_thread(index, &self.table.threads[*thread], &look, cx)
-            }
+            Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
             Item::Subagent { details, line, .. } => {
                 let last = line + 1 == details.subagents.len();
-                render_subagent(index, &details.subagents[*line], last, &look, cx)
+                render_subagent(&details.subagents[*line], last, &look, cx)
             }
         }
     }
 
     fn render_thread(
         &self,
-        index: usize,
         thread: &TableThread,
         look: &RowLook,
         cx: &Context<Self>,
@@ -72,7 +70,7 @@ impl ThreadsPage {
         let menu_id = id.clone();
         let place = format!("{} · {}", thread.project, look.host);
         let age = format_relative_age(Some(thread.row.thread.updated_at), look.now_ms);
-        row_shell(index, id, THREAD_ROW_PX, look, cx)
+        row_shell(id, THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
             .on_mouse_down(
@@ -232,9 +230,11 @@ impl ThreadsPage {
             })
             .child(
                 action(format!("thread-done-{id}"), icon, label, look).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                    move |this, event: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_done(&done_id, cx);
+                        if event.click_count() <= 1 {
+                            this.toggle_done(&done_id, cx);
+                        }
                     },
                 )),
             )
@@ -275,7 +275,6 @@ fn action(id: String, icon: AssetIcon, label: &'static str, look: &RowLook) -> S
 }
 
 pub(super) fn row_shell(
-    index: usize,
     key: &str,
     height: f32,
     look: &RowLook,
@@ -283,6 +282,7 @@ pub(super) fn row_shell(
 ) -> Stateful<Div> {
     let palette = look.palette;
     let (group, selector) = (row_group(key), format!("thread-row-{key}"));
+    let key = key.to_owned();
     h_flex()
         .id(group.clone())
         .debug_selector(move || selector.clone())
@@ -308,7 +308,7 @@ pub(super) fn row_shell(
                     .border_color(palette.accent),
             )
         })
-        .on_click(cx.listener(move |this, _, _, cx| this.open_item(index, cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_item(&key, cx)))
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

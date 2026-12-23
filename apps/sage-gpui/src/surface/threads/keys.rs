@@ -45,10 +45,10 @@ impl ThreadsPage {
             "end" => self.select(last, cx),
             "right" | "left" => self.fold_selected(key == "right", cx),
             "enter" if self.list_focus.is_focused(window) => {
-                let Some(index) = current else {
+                let Some(key) = self.selected.clone() else {
                     return;
                 };
-                self.open_item(index, cx);
+                self.open_item(&key, cx);
             }
             _ => return,
         }

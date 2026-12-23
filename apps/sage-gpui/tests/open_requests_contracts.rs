@@ -303,8 +303,7 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
         let row = row.expect("listed");
         assert_eq!(s.listed_thread_status(row), s.thread_status(&root));
         assert_eq!(row.chat_ids, s.thread_summary(&root).unwrap().chat_ids);
-        assert!(rows.iter().any(|row| row.thread.thread_id == unrelated));
-        assert!(!rows.iter().any(|row| row.thread.thread_id == fork));
+        assert_eq!(rows.len(), 1, "forks and untouched drafts have no row");
     });
 
     seed_item(&rt, &fork, &fork_ids, "completed", &text("Third"), 50);
@@ -348,6 +347,35 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert_eq!(result(cx).as_deref(), Some(shown), "{chat} changed");
+    }
+    state.update(cx, |s, cx| s.set_done(&root, true, cx));
+    for done in [true, false] {
+        if !done {
+            rt.database()
+                .write_connection()
+                .unwrap()
+                .execute(
+                    "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+                       client_intent_id,state,delivery_state,revision,created_at,updated_at,
+                       terminal_at)
+                     SELECT ?1,project_id,chat_id,session_id,1,2,?1,'completed','correlated',1,
+                       ?2,?2,?2 FROM turns WHERE id=?3",
+                    (Uuid::new_v4().to_string(), i64::MAX, &fork_ids[1]),
+                )
+                .unwrap();
+        }
+        cx.executor().advance_clock(Duration::from_secs(1));
+        state.update(cx, |s, cx| {
+            s.handle_backend_event(changed(&fork), cx);
+            s.ensure_thread_list(cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        state.update(cx, |s, _| {
+            assert_eq!(s.done_chat_ids.contains(&root), done);
+            assert_eq!(s.runtime.done_chat_ids().contains(&root), done);
+        });
     }
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);

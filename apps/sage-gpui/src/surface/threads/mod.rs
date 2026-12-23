@@ -217,6 +217,11 @@ impl ThreadsPage {
             let last = self.table.items.len().checked_sub(1);
             self.selected = last.map(|last| self.table.key(index.min(last)).to_owned());
         }
+        if let Some(OpenMenu::Thread { thread_id, .. }) = &self.menu
+            && self.table.index_of(thread_id).is_none()
+        {
+            self.close_menu(cx);
+        }
         cx.notify();
     }
 
@@ -270,19 +275,21 @@ impl ThreadsPage {
         self.table.index_of(self.selected.as_deref()?)
     }
 
-    fn toggle_done(&self, thread_id: &str, cx: &mut Context<Self>) {
+    fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             let done = state.done_chat_ids.contains(thread_id);
             state.set_done(thread_id, !done, cx);
         });
+        self.focus_list = true;
+        cx.notify();
     }
 
-    fn open_item(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(item) = self.table.items.get(index) else {
+    fn open_item(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.table.index_of(key) else {
             return;
         };
-        self.selected = Some(self.table.key(index).to_owned());
-        match item {
+        self.selected = Some(key.to_owned());
+        match &self.table.items[index] {
             Item::Thread(thread) => {
                 let thread = &self.table.threads[*thread].row.thread;
                 let (project_id, thread_id) = (&thread.project_id, thread.thread_id.clone());

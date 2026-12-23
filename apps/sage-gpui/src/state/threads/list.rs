@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AsyncApp, Context, Task, WeakEntity};
 use sage_acp_protocol::contract::SageProjectId;
+use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ListedThread, ThreadMember, list_threads, load_thread_members};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_ui_model::{
@@ -12,6 +13,7 @@ use sage_ui_model::{
 };
 
 use crate::runtime::BackendRuntime;
+use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
@@ -156,9 +158,8 @@ impl ThreadList {
                 None => ThreadRow::unloaded(thread),
             })
         }));
-        let recovered = self.error.take().is_some();
         let first = !std::mem::replace(&mut self.loaded, true);
-        self.replace(rows) || recovered || first
+        self.replace(rows) || first
     }
 
     fn apply_members(&mut self, members: Vec<ThreadMember>) -> bool {
@@ -224,7 +225,12 @@ impl WorkbenchState {
                 let list = &mut state.async_refresh.threads.list;
                 list.load = None;
                 match loaded {
-                    Ok(()) => state.ensure_thread_list(cx),
+                    Ok(()) => {
+                        if list.error.take().is_some() {
+                            cx.notify();
+                        }
+                        state.ensure_thread_list(cx);
+                    }
                     Err(error) => {
                         list.stale = Stale::All;
                         if list.error.as_ref() != Some(&error) {
@@ -262,11 +268,12 @@ async fn load_threads(
         })
         .map_err(closed)?;
     let (rt, ids) = (runtime.clone(), only.clone());
-    let listed = cx
+    let mut listed = cx
         .background_executor()
         .spawn(async move { list_threads(rt.database(), ids.as_deref()) })
         .await
         .map_err(|error| error.to_string())?;
+    listed.retain(|thread| !is_untouched_draft(thread));
     let threads: Vec<(String, String)> = listed
         .iter()
         .map(|thread| (thread.project_id.clone(), thread.thread_id.clone()))
@@ -276,25 +283,42 @@ async fn load_threads(
             state.update_thread_list(cx, |list| list.apply_listed(only.as_deref(), listed));
         })
         .map_err(closed)?;
+    let mut failed = None;
     for page in threads.chunks(PAGE_THREADS) {
         let (rt, page) = (runtime.clone(), page.to_vec());
-        let members = cx
+        let loaded = cx
             .background_executor()
             .spawn(async move { load_page(&rt, &page) })
-            .await?;
+            .await;
+        let (members, reopened) = match loaded {
+            Ok(page) => page,
+            Err(error) => {
+                failed.get_or_insert(error);
+                continue;
+            }
+        };
         state
             .update(cx, |state, cx| {
-                state.update_thread_list(cx, |list| list.apply_members(members));
+                for thread_id in &reopened {
+                    state.done_chat_ids.remove(thread_id);
+                }
+                state.update_thread_list(cx, |list| {
+                    list.apply_members(members) || !reopened.is_empty()
+                });
             })
             .map_err(closed)?;
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
+}
+
+fn is_untouched_draft(thread: &ListedThread) -> bool {
+    thread.binding_id.is_none() && display_chat_title(&thread.title) == "New chat"
 }
 
 fn load_page(
     runtime: &BackendRuntime,
     threads: &[(String, String)],
-) -> Result<Vec<ThreadMember>, String> {
+) -> Result<(Vec<ThreadMember>, Vec<String>), String> {
     let mut by_project: HashMap<&str, Vec<&str>> = HashMap::new();
     for (project_id, thread_id) in threads {
         by_project.entry(project_id).or_default().push(thread_id);
@@ -307,7 +331,17 @@ fn load_page(
                 .map_err(|error| error.to_string())?,
         );
     }
-    Ok(members)
+    let results = members.iter().filter_map(newest_result);
+    let reopened = runtime.settings().reopen_done_before(results);
+    Ok((members, reopened.map_err(|error| error.to_string())?))
+}
+
+fn newest_result(member: &ThreadMember) -> Option<(&str, i64)> {
+    let turn = member.status.latest_turn.as_ref()?;
+    let result = matches!(turn.state, TurnState::Completed | TurnState::Failed);
+    (result && !member.subagent)
+        .then_some(turn.terminal_at)?
+        .map(|at| (member.thread_id.as_str(), at))
 }
 
 pub(super) fn thread_rail<'a>(

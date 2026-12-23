@@ -79,7 +79,12 @@ impl ThreadsPage {
 
     fn render_nothing(&self, palette: SagePalette, cx: &Context<Self>) -> AnyElement {
         let list = self.state.read(cx).thread_list();
-        let empty = v_flex().mt(px(40.0)).flex_1().items_start().gap(px(12.0));
+        let empty = v_flex()
+            .track_focus(&self.list_focus)
+            .mt(px(40.0))
+            .flex_1()
+            .items_start()
+            .gap(px(12.0));
         if let Some(error) = list.error() {
             let state = self.state.clone();
             let retry = move |cx: &mut App| {
