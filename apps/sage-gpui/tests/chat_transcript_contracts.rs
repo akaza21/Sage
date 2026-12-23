@@ -3512,18 +3512,20 @@ fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
         codex.wait_turn_complete(&rt, &project, &chat, answers);
         std::thread::sleep(Duration::from_millis(300));
     }
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    assert!(page.session_notices.is_empty());
+
     std::fs::write(codex.mode_file(), "output_of_nothing").unwrap();
     rt.send_prompt_async(
         codex_prompt(&project, &chat, Some("high"), "fourth"),
         Box::new(|| ()),
     );
-    let page = codex.wait_turn_complete(&rt, &project, &chat, 4);
+    codex.wait_turn_complete(&rt, &project, &chat, 4);
     assert_eq!(
         codex.count_rpc("thread/resume"),
         0,
         "one agent answered all"
     );
-    assert!(page.session_notices.is_empty());
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let notices = loop {
