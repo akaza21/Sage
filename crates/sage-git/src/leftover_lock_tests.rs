@@ -12,7 +12,8 @@ use sage_workspace::Workspace;
 
 use crate::{
     GitProcessPolicy,
-    process::{run_cancellable, run_git_with_policy, trust_repository_config_for_test},
+    cli::run_git_with_policy,
+    process::{run_cancellable, trust_repository_config_for_test},
     test_fixture::{git, git_stdout},
 };
 
@@ -88,7 +89,7 @@ fn a_git_that_took_too_long_says_so_in_plain_words() {
         "a slow Git",
         run_git_with_policy(&main, &["add", "a.slow"], 1024, policy),
     );
-    let error = slow.unwrap_err();
+    let error = slow.err().unwrap();
     assert!(error.to_string().contains("terminated"), "{error}");
     let words =
         "Git took longer than 2 seconds, so Sage stopped it. Check the file list and try again.";
