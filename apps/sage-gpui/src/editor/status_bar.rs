@@ -14,13 +14,14 @@ use crate::shell::{
     SwitchToAgentMode, ToggleTerminal, keys_of,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{Labeled as _, first_click, key_caps};
 
 use super::EditorView;
 use super::code_options::CodeOptions;
 use super::git_rules::{can_sync, is_conflicted, is_staged, is_unstaged, is_untracked};
 use super::rail::EditorRail;
+use super::rail_git_agent_marks::{agent_look, thread_working_here};
 
 /// Returns at most `limit` tracked modified, staged, or conflicted files for the
 /// Editor Welcome `"Modified files"` list — strictly excluding untracked files.
@@ -80,6 +81,18 @@ pub(super) fn render_status_bar(
             st.active_file_line_col,
             indent,
         )
+    };
+    let working = {
+        let st = state.read(cx);
+        thread_working_here(st).and_then(|thread| {
+            let (mark, agent) = agent_look(thread.binding_id.as_deref()?, st);
+            Some((
+                thread.project_id.clone(),
+                thread.thread_id.clone(),
+                mark,
+                agent,
+            ))
+        })
     };
     let bell = if state.read(cx).message_list.has_unread() {
         AssetIcon::BellDot
@@ -174,6 +187,27 @@ pub(super) fn render_status_bar(
                         .when(!counts.is_empty(), |button| button.child(counts))
                 }))
         }))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .children(working.map(|(project, chat, mark, agent)| {
+                    item("editor-status-agent")
+                        .labeled("Open the chat that works in this folder")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.update(cx, |st, cx| {
+                                st.open_chat_in_agent(&project, chat.clone(), cx);
+                            });
+                        }))
+                        .child(harness_mark(&mark, 12.0, &palette))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(format!("{agent} is working here")),
+                        )
+                })),
+        )
         .child(
             h_flex()
                 .flex_shrink_0()

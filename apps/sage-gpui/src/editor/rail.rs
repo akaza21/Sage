@@ -93,6 +93,10 @@ impl EditorRail {
         );
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_project(cx);
+            if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+                this.state
+                    .update(cx, |state, cx| state.ensure_thread_list(cx));
+            }
             cx.notify();
         });
         let outline = cx.new(|_| Outline::new(state.clone()));
@@ -238,6 +242,7 @@ impl EditorRail {
         }
         if in_editor && (entered_editor || repo_changed) {
             self.git.load_stashes(&self.state, cx);
+            self.git.load_agent_marks(&self.state, cx);
             self.git.load_worktrees(&self.state, cx);
         }
         if reveal && let Some(res) = self.revealed_resource.clone() {
