@@ -27,6 +27,7 @@ const CHIP: &str = "chip:";
 const QUEUED: &str = "queued:";
 const SENDING: &str = "sending";
 const TARGET: &str = "target";
+const COMMIT_MESSAGE: &str = "commit:";
 const UNKNOWN: u64 = 0;
 const TOO_LARGE: &str =
     "Some of your unsent images or files are too large to keep. If Sage quits, they will be gone.";
@@ -38,6 +39,7 @@ type Body = Box<dyn FnOnce() -> String + Send>;
 #[derive(Default)]
 pub(super) struct UnsentWork {
     saved: HashMap<Key, u64>,
+    commit_messages: HashMap<String, (String, String)>,
     sending: HashMap<String, Sending>,
     too_large: HashSet<Key>,
     warned: HashSet<String>,
@@ -166,6 +168,29 @@ impl WorkbenchState {
         .detach();
     }
 
+    pub(crate) fn commit_message(&self, root_id: &str) -> String {
+        let messages = &self.async_refresh.unsent.commit_messages;
+        messages
+            .get(root_id)
+            .map(|(_, message)| message.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_commit_message(
+        &mut self,
+        root_id: &str,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = &mut self.async_refresh.unsent.commit_messages;
+        if message.is_empty() {
+            messages.remove(root_id);
+        } else if let Some(project) = &self.active_project {
+            messages.insert(root_id.to_owned(), (project.id.clone(), message));
+        }
+        self.save_unsent_work_soon(cx);
+    }
+
     pub(super) fn save_unsent_work_now(&mut self) {
         self.queue_unsent_changes();
         self.write_waiting()();
@@ -287,7 +312,14 @@ impl WorkbenchState {
             .chain(self.queued_prompts.keys())
             .chain(sends.keys())
             .collect();
-        let mut parts = Vec::new();
+        let commit_messages = &self.async_refresh.unsent.commit_messages;
+        let mut parts: Vec<_> = commit_messages
+            .iter()
+            .map(|(root, (project, message))| {
+                let key = (project.clone(), format!("{COMMIT_MESSAGE}{root}"));
+                (key, Part::Text(message.into()))
+            })
+            .collect();
         let mut sent_ids = HashSet::new();
         for (chat, Sending { since, queued }) in sends {
             let first = parts.len();

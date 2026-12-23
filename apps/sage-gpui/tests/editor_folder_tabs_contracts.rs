@@ -9,10 +9,11 @@ use gpui::{
 use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
 use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::confirm_quit_text;
-use sage_gpui::state::{ActiveOverlay, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
@@ -232,6 +233,40 @@ fn each_folder_shows_its_own_tabs_also_after_a_restart(cx: &mut TestAppContext) 
     );
     switch(&state, &web, &mut vcx);
     assert_eq!(shown(&state, &vcx), tabs(&["one.txt"], "one.txt"));
+}
+
+#[gpui::test]
+fn a_typed_commit_message_waits_in_its_folder_also_after_a_restart(cx: &mut TestAppContext) {
+    let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
+    let mut git = std::process::Command::new("git");
+    let init = git.args(["init", "-q"]).current_dir(&api.path).status();
+    assert!(init.unwrap().success());
+    let show = |state: &Entity<WorkbenchState>, vcx: &mut VisualTestContext| {
+        switch(state, &api, vcx);
+        let read = rt.repo_state();
+        let read = read.refresh_and_wait(&api.project_id, RefreshReason::UserRefresh);
+        let _ = rt.tokio_handle().block_on(read);
+        state.update(vcx, |s, cx| {
+            let project_id = Some(api.project_id.clone());
+            s.handle_backend_event(BackendEvent::RepoStateChanged { project_id }, cx);
+            s.sidebar_collapsed = false;
+            s.editor_rail_tab = EditorRailTab::Git;
+        });
+        settle(vcx);
+        click("scm-message", vcx);
+        press("a", vcx);
+        press("x", vcx);
+        vcx.read_from_clipboard().and_then(|item| item.text())
+    };
+    assert_eq!(show(&state, &mut vcx), None);
+    vcx.simulate_input("Half a message");
+    switch(&state, &web, &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    let (reopened, mut reopened_vcx) = open_window(&rt, cx);
+    let typed = Some("Half a message".to_owned());
+    assert_eq!(show(&reopened, &mut reopened_vcx), typed);
+    assert_eq!(show(&state, &mut vcx), typed);
 }
 
 #[gpui::test]

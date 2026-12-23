@@ -14,7 +14,7 @@ use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
 use super::EditorView;
-use super::git_rules::{is_conflicted, is_staged, is_unstaged_tracked};
+use super::git_rules::{is_conflicted, is_staged, is_unstaged, is_untracked};
 
 /// Returns at most `limit` tracked modified, staged, or conflicted files for the
 /// Editor Welcome `"Modified files"` list — strictly excluding untracked files.
@@ -22,7 +22,7 @@ pub fn welcome_modified_files(roots: &[RootRepositoryStatus], limit: usize) -> V
     roots
         .iter()
         .flat_map(|r| r.changes.iter())
-        .filter(|c| is_conflicted(c) || is_staged(c) || is_unstaged_tracked(c))
+        .filter(|c| is_conflicted(c) || is_staged(c) || (is_unstaged(c) && !is_untracked(c)))
         .take(limit)
         .collect()
 }

@@ -3,7 +3,8 @@ use std::collections::{HashMap, HashSet};
 use sage_acp_store::{chat_exists, turn_started_since};
 
 use super::{
-    ATTACHMENT, CHIP, QUEUED, SENDING, TARGET, TEXT, TEXT_TYPED_DURING_SEND, UNKNOWN, body,
+    ATTACHMENT, CHIP, COMMIT_MESSAGE, QUEUED, SENDING, TARGET, TEXT, TEXT_TYPED_DURING_SEND,
+    UNKNOWN, body,
 };
 use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 
@@ -16,6 +17,15 @@ impl WorkbenchState {
                 return;
             }
         };
+        for row in &rows {
+            if let Some(root) = row.part.strip_prefix(COMMIT_MESSAGE)
+                && self.projects.iter().any(|it| it.id == row.chat_id)
+            {
+                let message = row.body.clone().unwrap_or_default();
+                let messages = &mut self.async_refresh.unsent.commit_messages;
+                messages.insert(root.to_owned(), (row.chat_id.clone(), message));
+            }
+        }
         let database = self.runtime.database();
         let is_kept = |chat: &str| {
             [DRAFT_CHAT_KEY, NEW_THREAD_KEY]

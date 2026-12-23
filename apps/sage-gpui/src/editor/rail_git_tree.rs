@@ -256,43 +256,6 @@ pub fn format_capped_count(count: usize, cap: usize, truncated: bool) -> String 
     }
 }
 
-pub fn format_scm_header_title(
-    roots: &[RootRepositoryStatus],
-    project_truncated: bool,
-    cap: usize,
-) -> String {
-    let total: usize = roots.iter().map(|r| r.changes.len()).sum();
-    let truncated = project_truncated || total > cap || roots.iter().any(is_root_truncated);
-    format!(
-        "Source Control ({})",
-        format_capped_count(total, cap, truncated)
-    )
-}
-
-/// Determines which change group carries the `+` truncation suffix for a truncated root.
-pub fn truncated_group_flags(
-    root_truncated: bool,
-    conflicts_len: usize,
-    staged_len: usize,
-    unstaged_len: usize,
-    untracked_len: usize,
-) -> (bool, bool, bool, bool) {
-    if !root_truncated {
-        return (false, false, false, false);
-    }
-    if untracked_len > 0 {
-        (false, false, false, true)
-    } else if unstaged_len > 0 {
-        (false, false, true, false)
-    } else if staged_len > 0 {
-        (false, true, false, false)
-    } else if conflicts_len > 0 {
-        (true, false, false, false)
-    } else {
-        (false, false, false, false)
-    }
-}
-
 pub fn format_group_count(
     visible_len: usize,
     total_len: usize,
