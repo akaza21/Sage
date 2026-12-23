@@ -2,26 +2,23 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Toggled, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Toggled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
-use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::ItemContent;
 
 use super::choice_row::{choice_row, key_badge, reply_pill, tick};
 use super::{InboxCard, form, question};
-use crate::agent::{
-    is_hidden_command_summary, is_plan_approval_card, render_approval_summary_body,
-    render_question_url_row,
-};
+use crate::agent::{Summary, render_question_url_row};
 use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
 
 const TEXT_ARRIVES: Duration = Duration::from_millis(300);
+const END_MARGIN: Pixels = px(76.0);
 
 impl InboxCard {
     fn headline(&self) -> SharedString {
@@ -73,7 +70,7 @@ impl InboxCard {
             )
     }
 
-    fn render_details(&self, palette: &SagePalette) -> Option<AnyElement> {
+    fn render_details(&self, palette: &SagePalette, cx: &Context<Self>) -> Option<AnyElement> {
         let InboxItem::Request { request, .. } = &self.item else {
             return None;
         };
@@ -89,7 +86,6 @@ impl InboxCard {
         let reason = reason.as_ref().map(|reason| reason.as_str().trim());
         let is_question = question(&self.item).is_some();
         let show_summary = !is_question && !summary.as_str().trim().is_empty();
-        let key = self.item.key();
         Some(
             v_flex()
                 .gap(px(10.0))
@@ -102,13 +98,19 @@ impl InboxCard {
                         .map(|reason| div().whitespace_normal().child(reason.to_owned())),
                 )
                 .when(show_summary, |details| {
-                    details.child(render_approval_summary_body(
-                        "now",
-                        key,
-                        summary.as_str(),
-                        is_plan_approval_card(*is_plan_approval, summary.as_str()),
-                        is_hidden_command_summary(summary.as_str()),
+                    let card = cx.entity();
+                    let summary = Summary {
+                        slot_tag: "now",
+                        item_id: self.item.key(),
+                        text: summary.as_str(),
+                        is_plan_approval: *is_plan_approval,
+                        opened_height: None,
+                    };
+                    details.child(self.summary.render(
+                        &summary,
+                        cx.entity_id(),
                         palette,
+                        move |_, cx| card.update(cx, |card, cx| card.show_all(cx)),
                     ))
                 })
                 .into_any_element(),
@@ -185,13 +187,13 @@ impl InboxCard {
     ) -> impl IntoElement + use<> {
         let suggests_first = !matches!(&self.item, InboxItem::Request { card, .. } if !card.suggests_first)
             || !self.answers_by_number();
-        let numbered = self.answers_by_number();
+        let numbered = self.answers_by_number() && self.shows_numbers;
         v_flex()
             .id("now-choices")
             .max_h(px(320.0))
             .overflow_y_scroll()
             .gap(px(6.0))
-            .children(self.choices.iter().enumerate().map(|(index, choice)| {
+            .children(self.offered().enumerate().map(|(index, choice)| {
                 let primary = index == 0 && suggests_first;
                 let badge = if self.chosen == Some(index) {
                     Some(tick(if primary {
@@ -218,9 +220,26 @@ impl InboxCard {
             }))
     }
 
+    fn scroll_to_end(&self) -> impl IntoElement + use<> {
+        let (page, show_end) = (self.page_scroll.clone(), self.show_end.clone());
+        canvas(
+            move |choices, window, cx| {
+                let hidden = choices.bottom() + END_MARGIN - page.bounds().bottom();
+                if show_end.take() && hidden > px(0.0) {
+                    page.set_offset(page.offset() - point(px(0.0), hidden));
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
     fn render_reply(&self, palette: &SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let hover = palette.fill_active;
         reply_pill(palette)
+            .debug_selector(|| "now-reply".to_owned())
             .mt(px(10.0))
             .pr(px(4.0))
             .child(
@@ -270,13 +289,19 @@ impl Render for InboxCard {
                     .child(self.headline()),
             )
             .children(
-                self.render_details(&palette)
+                self.render_details(&palette, cx)
                     .map(|details| div().mt(px(6.0)).child(details)),
             )
             .when(!self.answers_by_number(), |card| {
                 card.child(div().mt(px(14.0)).child(self.render_form(&palette, cx)))
             })
-            .child(div().mt(px(14.0)).child(self.render_choices(&palette, cx)))
+            .child(
+                div()
+                    .relative()
+                    .mt(px(14.0))
+                    .child(self.render_choices(&palette, cx))
+                    .child(self.scroll_to_end()),
+            )
             .when(self.answers_by_number(), |card| {
                 card.child(self.render_reply(&palette, cx))
             })
@@ -295,17 +320,14 @@ impl Render for InboxCard {
                             .hover(move |s| s.text_color(hover))
                             .focus_visible(move |s| s.text_color(hover))
                             .child("Dismiss question")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.sending.is_none() {
-                                    this.send(PermissionDecision::DENY, None, None, cx);
-                                }
-                            })),
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
                     ),
                 )
             });
         div()
             .id(SharedString::from(format!("now-card-{}", self.item.key())))
             .debug_selector(|| "now-card".to_owned())
+            .track_focus(&self.focus)
             .w_full()
             .pt(px(16.0))
             .px(px(22.0))

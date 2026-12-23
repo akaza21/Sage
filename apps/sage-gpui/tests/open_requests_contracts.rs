@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, px, size,
+};
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
 use sage_core::time::now_millis;
@@ -227,19 +231,101 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
+struct NowBench<'a> {
+    cx: &'a mut VisualTestContext,
+    state: Entity<WorkbenchState>,
+    chats: Vec<String>,
+    dirs: [PathBuf; 2],
+}
+
+impl Drop for NowBench<'_> {
+    fn drop(&mut self) {
+        for dir in &self.dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+impl NowBench<'_> {
+    fn settle(&mut self, wait: u64) {
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_millis(wait));
+        for _ in 0..4 {
+            self.cx.run_until_parked();
+            self.cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    }
+
+    fn shows(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let at = self.cx.debug_bounds(selector).expect(selector).center();
+        self.cx.simulate_click(at, Modifiers::default());
+    }
+
+    fn key(&mut self, key: &'static str, is_held: bool) {
+        self.cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held,
+            prefer_character_input: false,
+        });
+    }
+
+    fn press(&mut self, key: &'static str) {
+        self.key(key, false);
+        self.cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+    }
+
+    fn held(&mut self) -> Vec<(String, PermissionDecision)> {
+        self.state.read_with(self.cx, |s, _| {
+            let held = s.open_requests.held().iter();
+            held.map(|held| {
+                let chat = held.request.item.chat_id.as_str().to_owned();
+                (chat, held.decision.clone())
+            })
+            .collect()
+        })
+    }
+
+    fn end_request_of(&mut self, chat: usize) {
+        let chat = self.chats[chat].clone();
+        self.state.update(self.cx, |s, cx| {
+            s.runtime
+                .database()
+                .write_connection()
+                .unwrap()
+                .execute(
+                    "UPDATE server_requests SET state='cancelled',resolved_at=99 WHERE chat_id=?1",
+                    [chat],
+                )
+                .unwrap();
+            s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        });
+    }
+}
+
+fn open_now<'a>(cx: &'a mut TestAppContext, requests: &[&str]) -> NowBench<'a> {
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_component::init(cx);
         sage_gpui::shell::register_keybindings(cx);
     });
-    let (profile, repo) = (temp_dir("profile"), temp_dir("now"));
-    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
-    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let [asks, wants_permission, _shown] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
-    seed_request(&rt, &project, &asks, QUESTION, 10);
-    seed_request(&rt, &project, &wants_permission, PERMISSION, 20);
+    let dirs = [temp_dir("profile"), temp_dir("now")];
+    let rt = BackendRuntime::open_in(dirs[0].clone()).expect("open runtime");
+    let project = rt.create_project(&dirs[1]).unwrap().project.unwrap().id;
+    let chats: Vec<_> = requests
+        .iter()
+        .map(|_| rt.create_chat(&project).unwrap())
+        .collect();
+    rt.create_chat(&project).unwrap();
+    for (at, (chat, request)) in (10..).zip(chats.iter().zip(requests)) {
+        seed_request(&rt, &project, chat, request, at);
+    }
     let state = cx.new(|_| WorkbenchState::new(rt));
     let view_state = state.clone();
     let (_view, cx) = cx.add_window_view(move |w, cx| WorkbenchView::new(view_state, w, cx));
@@ -247,46 +333,168 @@ fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
     state.update(cx, |s, cx| {
         s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
     });
-    let settle = |cx: &mut VisualTestContext, wait: u64| {
-        cx.executor().advance_clock(Duration::from_millis(wait));
-        for _ in 0..4 {
-            cx.run_until_parked();
-            cx.update(|w, cx| w.draw(cx).clear(cx));
-        }
+    let mut now = NowBench {
+        cx,
+        state,
+        chats,
+        dirs,
     };
-    let held = |cx: &mut VisualTestContext| {
-        state.read_with(cx, |s, _| {
-            let held = s.open_requests.held().iter();
-            held.map(|held| held.request.item.chat_id.as_str().to_owned())
-                .collect::<Vec<_>>()
-        })
-    };
-    settle(cx, 0);
-    assert!(cx.debug_bounds("now-dismiss").is_some(), "question first");
-    assert!(cx.debug_bounds("now-next-1").is_some());
-    cx.simulate_keystrokes("1");
-    settle(cx, 150);
-    assert!(held(cx).is_empty(), "a key pressed too early is ignored");
+    now.settle(0);
+    now
+}
 
-    settle(cx, 350);
-    let skip = cx.debug_bounds("now-skip").unwrap();
-    cx.simulate_click(skip.center(), Modifiers::default());
-    settle(cx, 350);
-    assert!(
-        cx.debug_bounds("now-dismiss").is_none(),
-        "permission now in front"
+#[gpui::test]
+fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[QUESTION, PERMISSION]);
+    assert!(now.shows("now-dismiss"), "question first");
+    assert!(now.shows("now-next-1"));
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty(), "a key pressed too early is ignored");
+
+    now.settle(350);
+    now.click("now-skip");
+    now.settle(350);
+    assert!(!now.shows("now-dismiss"), "permission now in front");
+
+    now.state.update(now.cx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::CommandPalette);
+        cx.notify();
+    });
+    now.settle(0);
+    now.cx.simulate_keystrokes("escape");
+    now.settle(0);
+
+    now.press("1");
+    now.settle(150);
+    let permission = (now.chats[1].clone(), PermissionDecision::AllowOnce);
+    assert_eq!(now.held(), [permission]);
+    assert!(now.shows("now-dismiss"), "next one is up");
+
+    now.click("now-undo");
+    now.settle(350);
+    assert!(now.held().is_empty());
+    assert!(!now.shows("now-dismiss"), "it came back");
+}
+
+#[gpui::test]
+fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContext) {
+    let steps = (1..40).map(|step| format!("step {step} &&\\n"));
+    let long = PERMISSION.replace("npm test", &(steps.collect::<String>() + "rm -rf build"));
+    let mut now = open_now(cx, &[&long]);
+    now.settle(350);
+    assert!(now.shows("perm-summary-cut"));
+
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty(), "1 shows the rest first");
+    assert!(!now.shows("perm-summary-cut"));
+    let page = now.cx.debug_bounds("surface-page-now").unwrap();
+    let allow = now.cx.debug_bounds("now-choice-1").unwrap();
+    assert!(allow.bottom() < page.bottom(), "the end is in view");
+
+    now.settle(350);
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held()[0].1, PermissionDecision::AllowOnce);
+}
+
+#[gpui::test]
+fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION, PERMISSION]);
+    now.settle(350);
+    now.click("now-reply");
+    now.cx.simulate_input("use version ");
+    now.end_request_of(0);
+    now.settle(400);
+    let first = now.chats[0].clone();
+    let kept = now
+        .state
+        .read_with(now.cx, |s, _| s.restored_drafts.get(&first).cloned());
+    assert_eq!(kept.as_deref(), Some("use version "));
+
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty(), "the digit was meant for the reply");
+
+    now.click("now-card");
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held()[0].0, now.chats[1]);
+}
+
+#[gpui::test]
+fn one_press_or_double_click_answers_one_request(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[QUESTION; 4]);
+    now.settle(350);
+    now.key("1", false);
+    for _ in 0..40 {
+        now.settle(50);
+        now.key("1", true);
+    }
+    now.settle(0);
+    assert_eq!(now.held().len(), 1);
+
+    now.click("now-dismiss");
+    now.settle(150);
+    now.click("now-dismiss");
+    now.settle(150);
+    assert_eq!(now.held().len(), 2);
+}
+
+#[gpui::test]
+fn undo_brings_back_a_form_as_it_was_filled_in(cx: &mut TestAppContext) {
+    let mut now = open_now(
+        cx,
+        &[
+            r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Two things","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"One","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]},{"id":"q2","header":"Two","question":"And here?","options":[{"label":"C","description":""}]}]}}}"#,
+        ],
     );
+    now.settle(350);
+    now.click("now-option-q1-B");
+    now.click("now-option-q2-C");
+    now.click("now-choice-1");
+    now.settle(150);
+    let sent = now.held();
+    assert_eq!(sent.len(), 1);
 
-    cx.simulate_keystrokes("1");
-    settle(cx, 150);
-    assert_eq!(held(cx), [wants_permission]);
-    assert!(cx.debug_bounds("now-dismiss").is_some(), "next one is up");
+    now.click("now-undo");
+    now.settle(350);
+    assert!(now.held().is_empty());
+    now.click("now-choice-1");
+    now.settle(150);
+    assert_eq!(now.held(), sent);
+}
 
-    let undo = cx.debug_bounds("now-undo").unwrap();
-    cx.simulate_click(undo.center(), Modifiers::default());
-    settle(cx, 350);
-    assert!(held(cx).is_empty());
-    assert!(cx.debug_bounds("now-dismiss").is_none(), "it came back");
+#[gpui::test]
+fn a_reply_to_a_finished_thread_keeps_its_access_mode(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (profile, repo) = (temp_dir("profile"), temp_dir("reply"));
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [chat, _shown] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    let [session, _] = seed_turn(&rt, &project, &chat, "completed", 1);
+    rt.settings()
+        .set_chat_access(&session, SessionAccessMode::ReadOnly, 1)
+        .unwrap();
+
+    let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, cx| {
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            if harness.id == "antigravity" {
+                harness.install_state = "available".into();
+                harness.binding_id = Some("antigravity-acp".into());
+            }
+        }
+        s.reply_to_thread(&project, &chat, "Go on".into(), cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        let selection = &s.chat_selections[&chat];
+        assert_eq!(selection.harness_id.as_deref(), Some("antigravity"));
+        assert_eq!(selection.access_mode, Some(SessionAccessMode::ReadOnly));
+    });
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }

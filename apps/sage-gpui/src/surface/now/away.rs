@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
 use super::NowPage;
-use super::model::InboxItem;
+use super::model::{InboxItem, is_during};
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::icon_button;
@@ -19,7 +19,7 @@ const AWAY_FOR: Duration = Duration::from_secs(300);
 
 pub(super) struct Away {
     left_at: Option<i64>,
-    since: Option<i64>,
+    gone: Option<(i64, i64)>,
     task: Option<Task<()>>,
 }
 
@@ -38,7 +38,7 @@ impl Away {
         });
         Self {
             left_at: None,
-            since: None,
+            gone: None,
             task: Some(task),
         }
     }
@@ -79,20 +79,20 @@ impl NowPage {
 
     fn came_back(&mut self, left_at: Option<i64>, cx: &mut Context<Self>) {
         let away_ms = i64::try_from(AWAY_FOR.as_millis()).unwrap_or(i64::MAX);
-        if let Some(left_at) = left_at.filter(|left_at| now_millis() - left_at >= away_ms) {
-            self.away.since = Some(left_at);
+        let now = now_millis();
+        if let Some(left_at) = left_at.filter(|left_at| now - left_at >= away_ms) {
+            self.away.gone = Some((left_at, now));
         }
         cx.notify();
     }
 
     pub(super) fn away_summary(&self) -> Option<String> {
-        let left_at = self.away.since.filter(|_| self.model.ready)?;
-        let results = self.model.finished_since(left_at);
-        let asked = self
-            .model
-            .inbox
-            .iter()
-            .any(|item| matches!(item, InboxItem::Request { .. }) && item.at() > left_at);
+        let gone = self.away.gone.filter(|_| self.model.ready)?;
+        let results = self.model.finished_during(gone);
+        let asked =
+            self.model.inbox.iter().any(|item| {
+                matches!(item, InboxItem::Request { .. }) && is_during(item.at(), gone)
+            });
         if results == 0 && !asked {
             return None;
         }
@@ -104,14 +104,14 @@ impl NowPage {
     }
 
     fn review_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(left_at) = self.away.since.take() else {
+        let Some(gone) = self.away.gone.take() else {
             return;
         };
         let newest = self
             .model
             .inbox
             .iter()
-            .filter(|item| item.at() > left_at)
+            .filter(|item| is_during(item.at(), gone))
             .max_by_key(|item| item.at())
             .map(|item| item.key().to_owned());
         match newest {
@@ -172,7 +172,7 @@ impl NowPage {
                     .hover(move |s| s.bg(row_hover))
                     .focus_visible(move |s| s.bg(row_hover))
                     .on_click(cx.listener(|page, _, _, cx| {
-                        page.away.since = None;
+                        page.away.gone = None;
                         cx.notify();
                     })),
                 )

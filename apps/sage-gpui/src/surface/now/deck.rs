@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Point, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -48,6 +48,7 @@ impl NowPage {
 
     pub(super) fn sync_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let front = self.front_card().cloned();
+        let front_key = self.order.first().cloned();
         if !self.order_settled {
             self.order.clear();
         }
@@ -73,8 +74,34 @@ impl NowPage {
         }
         self.order_settled |= self.model.ready;
         self.deck_backwards = false;
-        self.sync_front(front, window, cx);
-        self.cards.retain(|key, _| self.order.contains(key));
+        self.sync_front(front.clone(), window, cx);
+        let ended = front_key.is_some_and(|key| !self.order.contains(&key));
+        if let Some(front) = front.filter(|_| ended) {
+            let card = front.read(cx);
+            let (left_by_itself, had_focus) = (!card.is_handled(), card.has_focus(window, cx));
+            if left_by_itself {
+                self.set_numbers(false, cx);
+            }
+            if had_focus {
+                window.focus(&self.focus, cx);
+            }
+        }
+        self.drop_ended_cards(cx);
+    }
+
+    fn drop_ended_cards(&mut self, cx: &mut Context<Self>) {
+        let held = self.state.read(cx).open_requests.held();
+        let held: Vec<_> = held.iter().map(|held| held.request_id()).collect();
+        let ended = |key: &String, _: &mut Entity<InboxCard>| {
+            !self.order.contains(key) && !held.contains(&key.as_str())
+        };
+        let ended: Vec<_> = self.cards.extract_if(ended).collect();
+        for (_, card) in ended {
+            if let Some((chat, text)) = card.read(cx).unsent_reply(cx) {
+                self.state
+                    .update(cx, |s, cx| s.keep_unsent_text(chat, text, cx));
+            }
+        }
     }
 
     fn sync_front(
@@ -92,7 +119,8 @@ impl NowPage {
                 .entry(item.key().to_owned())
                 .or_insert_with(|| {
                     let (state, item) = (self.state.clone(), item.clone());
-                    cx.new(|cx| InboxCard::new(state, item, window, cx))
+                    let page_scroll = self.scroll.clone();
+                    cx.new(|cx| InboxCard::new(state, item, page_scroll, window, cx))
                 })
                 .clone()
         });
@@ -103,7 +131,14 @@ impl NowPage {
             return;
         }
         if let Some(front) = &front {
-            front.update(cx, InboxCard::came_to_front);
+            let shows_numbers = !self.numbers_off;
+            front.update(cx, |card, cx| card.came_to_front(shows_numbers, cx));
+        }
+        if before
+            .as_ref()
+            .is_some_and(|card| card.read(cx).is_opened())
+        {
+            self.scroll.set_offset(Point::default());
         }
         self.deck_turns = self.deck_turns.wrapping_add(1);
         self.leaving = before.map(|card| {
@@ -140,10 +175,13 @@ impl NowPage {
         let Some(undone) = undone else {
             return;
         };
+        let answered_here = self.cards.contains_key(undone.request_id());
         self.sync(window, cx);
         self.bring_to_front(undone.request_id(), window, cx);
         self.deck_backwards = true;
-        if let (Some(card), Some(text)) = (self.front_card().cloned(), undone.typed_text()) {
+        if !answered_here
+            && let (Some(card), Some(text)) = (self.front_card().cloned(), undone.typed_text())
+        {
             card.update(cx, |card, cx| card.restore_reply(text, window, cx));
         }
     }

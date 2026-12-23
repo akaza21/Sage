@@ -7,12 +7,11 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::content::{quiet_button, text_button, tick};
 use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
-use crate::requests::{RequestCard, RequestChoice};
+use crate::requests::{RequestCard, RequestChoice, allows};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
 use crate::ui::Status;
 
@@ -109,7 +108,7 @@ impl Notch {
             .iter()
             .enumerate()
             .filter(|(index, _)| *index == 0 || *index == last)
-            .filter(|(_, choice)| !is_cut || !allows(choice))
+            .filter(|(_, choice)| !is_cut || !allows(&choice.decision))
             .map(|(index, choice)| self.render_answer(seq, index, choice, card, palette, cx))
             .collect::<Vec<_>>();
         let mut lines = card.context.lines();
@@ -256,13 +255,6 @@ pub(super) fn choice_surface(
         .focus_visible(move |button| button.border_color(focus))
         .role(Role::Button)
         .aria_label(choice.label.clone())
-}
-
-fn allows(choice: &RequestChoice) -> bool {
-    matches!(
-        choice.decision,
-        PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_)
-    )
 }
 
 fn is_cut(card: &RequestCard, width: f32, window: &Window) -> bool {
