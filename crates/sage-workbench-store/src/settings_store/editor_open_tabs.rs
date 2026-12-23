@@ -23,6 +23,8 @@ pub enum SavedEditorTab {
     },
     Diff {
         resource: ResourceRef,
+        #[serde(default)]
+        commit: Option<String>,
     },
 }
 

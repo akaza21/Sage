@@ -63,7 +63,7 @@ impl GitRailState {
         let view_mode = resolve_scm_view_mode(self.view_mode_override.or(default_mode), &changes);
         let filter = self.filter_input.read(cx).value().trim().to_owned();
 
-        let mut body = v_flex().flex_1().min_h_0().pb_2();
+        let mut body = v_flex().flex_grow(3.0).flex_basis(px(0.0)).min_h_0().pb_2();
         if roots.is_empty() {
             body = body.child(note(
                 "No Git repository detected in the active project.",
@@ -120,6 +120,7 @@ impl GitRailState {
                 })
                 .child(body.overflow_y_scrollbar().id("rail-git-scroll"))
             })
+            .child(self.graph.clone())
             .into_any_element()
     }
 

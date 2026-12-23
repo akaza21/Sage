@@ -68,7 +68,7 @@ impl EditorRail {
     ) -> Self {
         let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
-        let mut git = GitRailState::new(window, cx);
+        let mut git = GitRailState::new(&state, window, cx);
         git.default_view_mode = state.read(cx).editor_settings.get(VIEW_MODE).cloned();
         let explorer_crud_sub = cx.subscribe_in(
             &explorer.crud_input,

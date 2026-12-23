@@ -1,6 +1,7 @@
 use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 
 use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
@@ -258,6 +259,7 @@ impl EditorView {
             EditorTabKind::Diff {
                 project_id,
                 resource,
+                ..
             }
             | EditorTabKind::Review {
                 project_id,
@@ -265,7 +267,12 @@ impl EditorView {
             } => {
                 let split_mode = self.show_reviewed_file(&key, resource, window, cx);
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
-                let scope = scope.and_then(|(_, scope)| scope);
+                let scope = match &tab.kind {
+                    EditorTabKind::Diff {
+                        commit: Some(oid), ..
+                    } => Some(GitDiffScope::Commit(oid.clone())),
+                    _ => scope.and_then(|(_, scope)| scope),
+                };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
                     let (id, project_id) = (tab.id.clone(), project_id.clone());
                     let resource = resource.clone();

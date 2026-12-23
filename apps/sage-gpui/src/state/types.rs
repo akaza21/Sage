@@ -249,6 +249,7 @@ pub enum EditorTabKind {
     Diff {
         project_id: String,
         resource: ResourceRef,
+        commit: Option<String>,
     },
     Review {
         project_id: String,
