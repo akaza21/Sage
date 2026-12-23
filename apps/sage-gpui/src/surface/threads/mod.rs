@@ -248,6 +248,11 @@ impl ThreadsPage {
         }
     }
 
+    pub(super) fn show_project(&mut self, project_id: String, cx: &mut Context<Self>) {
+        self.set_filter(ThreadFilter::All, cx);
+        self.set_project(ProjectFilter::Project(project_id), cx);
+    }
+
     fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter = ThreadFilter::All;
         self.project = ProjectFilter::All;

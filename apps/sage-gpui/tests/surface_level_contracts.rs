@@ -533,6 +533,51 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn projects_open_their_threads_and_can_be_removed(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let [full, empty] = ["full", "empty"].map(|name| {
+        let repo = bench.base.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        bench.rt.create_project(&repo).unwrap().project.unwrap().id
+    });
+    bench.seed_chats(&full, "f", 3);
+    let here = bench.project_id.clone();
+    bench.seed_chats(&here, "h", 2);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+
+    bench.click(format!("surface-row-{full}").leak());
+    assert_eq!(bench.place().1, SurfacePage::Threads);
+    assert!(bench.row_top("f-1").is_some());
+
+    assert_eq!(bench.row_top("h-1"), None, "only this project's threads");
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Projects);
+
+    bench.click(format!("surface-row-{empty}").leak());
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let project = bench.read(|s| s.active_project.as_ref().map(|p| p.id.clone()));
+    assert_eq!(project.as_ref(), Some(&empty), "a new chat starts there");
+    bench.press(label("cmd-[", "alt-left"));
+
+    let menu = format!("surface-pop-{full}");
+    bench.click(format!("surface-more-{full}").leak());
+    assert!(bench.shows(&menu));
+    bench.press("escape");
+    assert!(!bench.shows(&menu));
+    bench.press("enter");
+    assert_eq!(bench.place().1, SurfacePage::Threads, "the row kept focus");
+    bench.press(label("cmd-[", "alt-left"));
+    bench.click(format!("surface-more-{empty}").leak());
+    bench.click("pa-rm");
+    assert!(bench.page_row_top(&empty).is_some(), "it asks first");
+    bench.click("proj-rm-ok");
+    assert_eq!(bench.page_row_top(&empty), None);
+    assert!(bench.page_row_top(&full).is_some());
+}
+
+#[gpui::test]
 fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();

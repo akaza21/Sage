@@ -1,6 +1,7 @@
 mod archive;
 mod empty_page;
 mod page;
+mod projects;
 mod rail;
 mod recents;
 mod row_list;
@@ -19,6 +20,7 @@ use sage_workbench_store::UiTheme;
 
 use self::archive::ArchivePage;
 use self::empty_page::render_empty_page;
+use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
 use self::threads::ThreadsPage;
 use crate::shell::display_chat_title;
@@ -32,11 +34,12 @@ const MAX_RAIL_PINS: usize = 6;
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
     threads: Entity<ThreadsPage>,
+    projects: Entity<ProjectsPage>,
     recents: Entity<RecentsPage>,
     archive: Entity<ArchivePage>,
     open_usage: Option<HarnessBrand>,
     last_sig: Option<SurfaceRenderSig>,
-    _subscriptions: [Subscription; 1],
+    _subscriptions: [Subscription; 2],
 }
 
 #[derive(PartialEq)]
@@ -100,10 +103,22 @@ impl SurfaceRenderSig {
 impl SurfaceView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let threads = cx.new(|cx| ThreadsPage::new(state.clone(), window, cx));
-        let _subscriptions = [cx.observe(&state, |this, _, cx| this.sync(cx))];
+        let projects = cx.new(|cx| ProjectsPage::new(state.clone(), cx));
+        let _subscriptions = [
+            cx.observe(&state, |this, _, cx| this.sync(cx)),
+            cx.subscribe(&projects, |this, _, ShowThreads(project_id), cx| {
+                this.threads.update(cx, |threads, cx| {
+                    threads.show_project(project_id.clone(), cx)
+                });
+                this.state.update(cx, |state, cx| {
+                    state.open_surface_page(SurfacePage::Threads, cx);
+                });
+            }),
+        ];
         let mut view = Self {
             last_sig: None,
             threads,
+            projects,
             recents: cx.new(|cx| RecentsPage::new(state.clone(), cx)),
             archive: cx.new(|cx| ArchivePage::new(state.clone(), window, cx)),
             state,
@@ -151,11 +166,12 @@ impl Render for SurfaceView {
                     .border_color(palette.hairline)
                     .overflow_hidden()
                     .child(match page {
-                        SurfacePage::Now | SurfacePage::Projects | SurfacePage::Apps => div()
+                        SurfacePage::Now | SurfacePage::Apps => div()
                             .size_full()
                             .children(render_empty_page(page, &self.state, palette))
                             .into_any_element(),
                         SurfacePage::Threads => self.threads.clone().into_any_element(),
+                        SurfacePage::Projects => self.projects.clone().into_any_element(),
                         SurfacePage::Recents => self.recents.clone().into_any_element(),
                         SurfacePage::Archive => self.archive.clone().into_any_element(),
                     }),

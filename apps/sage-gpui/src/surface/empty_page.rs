@@ -21,13 +21,10 @@ pub(super) fn render_empty_page(
             "Nothing here yet. Your inbox is in Agent.",
             "Open inbox",
         ),
-        SurfacePage::Projects => (
-            "projects",
-            "Projects",
-            "Nothing here yet. Your projects are in Agent.",
-            "Open projects",
-        ),
-        SurfacePage::Threads | SurfacePage::Recents | SurfacePage::Archive => return None,
+        SurfacePage::Threads
+        | SurfacePage::Projects
+        | SurfacePage::Recents
+        | SurfacePage::Archive => return None,
         SurfacePage::Apps => (
             "apps",
             "Apps",
@@ -76,9 +73,6 @@ pub(super) fn render_empty_page(
                                     SurfacePage::Apps => {
                                         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
                                         s.open_right_pane_lens(RightPaneLens::NewTab, cx);
-                                    }
-                                    SurfacePage::Projects => {
-                                        s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
                                     }
                                     _ => s.set_sidebar_rail_tab(SidebarRailTab::Home, cx),
                                 });

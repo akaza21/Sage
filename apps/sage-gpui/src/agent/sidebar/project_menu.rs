@@ -1,20 +1,21 @@
 //! Project actions popover and inline Remove project confirmation (`S07–S08`).
 
+use std::rc::Rc;
+
 use gpui::{
     App, ClickEvent, Div, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex};
+use gpui_component::{IconName, h_flex};
+
+use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::AgentSidebar;
-use super::actions::remove_project_with_cleanup;
-use super::menus::SidebarPopover;
-use crate::ui::{MenuRow, menu_caption, menu_separator, switch_control};
+use super::actions::{create_chat_in_project, remove_project_with_cleanup};
+use crate::ui::{MenuRow, confirm_buttons, menu_caption, menu_separator, switch_control};
 
 pub(super) fn switch_row(
     id: &'static str,
@@ -32,20 +33,24 @@ pub(super) fn switch_row(
         .child(switch_control(id, on, palette, click))
 }
 
-pub(super) fn render_project_menu(
+pub(crate) struct ProjectMenuHost {
+    pub(crate) close: Rc<dyn Fn(&mut App)>,
+    pub(crate) confirm_remove: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+pub(crate) fn render_project_menu(
     pid: &str,
     name: &str,
     confirm: bool,
-    anchor: crate::popover::PopoverAnchor,
     state: &Entity<WorkbenchState>,
-    sidebar: &Entity<AgentSidebar>,
+    host: &ProjectMenuHost,
     palette: SagePalette,
 ) -> Div {
     let box_el = popover_surface(&palette).w(px(232.0)).gap(px(2.0));
     if confirm {
-        let cancel_sb = sidebar.clone();
+        let cancel = host.close.clone();
         let rm_st = state.clone();
-        let rm_sb = sidebar.clone();
+        let close = host.close.clone();
         let rm_pid = pid.to_owned();
         let rm_name = name.to_owned();
         return box_el
@@ -58,50 +63,24 @@ pub(super) fn render_project_menu(
                     .child(format!("Delete {name} and its chats? Files stay.")),
             )
             .child(
-                h_flex()
-                    .justify_end()
-                    .gap(px(6.0))
-                    .px(px(6.0))
-                    .pb(px(4.0))
-                    .child(
-                        Button::new("proj-rm-cancel")
-                            .ghost()
-                            .xsmall()
-                            .bg(palette.fill_soft)
-                            .label("Cancel")
-                            .on_click(move |_, _, cx| {
-                                cancel_sb.update(cx, |this, cx| this.close_popover(cx));
-                            }),
-                    )
-                    .child(
-                        Button::new("proj-rm-ok")
-                            .ghost()
-                            .xsmall()
-                            .bg(palette.danger_surface)
-                            .border_1()
-                            .border_color(palette.danger)
-                            .text_color(palette.text_primary)
-                            .label("Remove project")
-                            .on_click(move |_, _, cx| {
-                                remove_project_with_cleanup(&rm_st, &rm_pid, &rm_name, cx);
-                                rm_sb.update(cx, |this, cx| this.close_popover(cx));
-                            }),
-                    ),
+                confirm_buttons(
+                    "proj-rm",
+                    "Remove project",
+                    palette,
+                    move |_, cx| cancel(cx),
+                    move |_, cx| {
+                        remove_project_with_cleanup(&rm_st, &rm_pid, &rm_name, cx);
+                        close(cx);
+                    },
+                )
+                .px(px(6.0))
+                .pb(px(4.0)),
             );
     }
 
-    let new_sb = sidebar.clone();
-    let new_pid = pid.to_owned();
-    let open_st = state.clone();
-    let open_sb = sidebar.clone();
-    let open_pid = pid.to_owned();
-    let rm_sb = sidebar.clone();
-    let rm_pop = SidebarPopover::ProjectActions {
-        project_id: pid.to_owned(),
-        project_name: name.to_owned(),
-        confirm_remove: true,
-        anchor,
-    };
+    let (new_st, new_pid, close_new) = (state.clone(), pid.to_owned(), host.close.clone());
+    let (open_st, open_pid, close_open) = (state.clone(), pid.to_owned(), host.close.clone());
+    let confirm_remove = host.confirm_remove.clone();
 
     box_el
         .child(menu_caption(name.to_owned(), &palette))
@@ -110,10 +89,8 @@ pub(super) fn render_project_menu(
                 .icon(IconName::Plus)
                 .build(&palette)
                 .on_click(move |_, _, cx| {
-                    new_sb.update(cx, |this, cx| {
-                        this.close_popover(cx);
-                        this.new_chat_in_project(Some(new_pid.clone()), cx);
-                    });
+                    close_new(cx);
+                    create_chat_in_project(&new_st, Some(new_pid.clone()), cx);
                 }),
         )
         .child(
@@ -126,12 +103,13 @@ pub(super) fn render_project_menu(
                             Ok(_) => {
                                 s.active_chat_id = None;
                                 s.reload_bootstrap();
+                                s.set_window_mode(WorkbenchWindowMode::Agent, cx);
                             }
                             Err(err) => s.push_toast(format!("Switch failed: {err}"), true),
                         }
                         cx.notify();
                     });
-                    open_sb.update(cx, |this, cx| this.close_popover(cx));
+                    close_open(cx);
                 }),
         )
         .child(menu_separator(&palette))
@@ -140,10 +118,6 @@ pub(super) fn render_project_menu(
                 .icon(IconName::Delete)
                 .color(palette.danger)
                 .build(&palette)
-                .on_click(move |_, window, cx| {
-                    rm_sb.update(cx, |this, cx| {
-                        this.set_popover(Some(rm_pop.clone()), window, cx);
-                    });
-                }),
+                .on_click(move |_, window, cx| confirm_remove(window, cx)),
         )
 }

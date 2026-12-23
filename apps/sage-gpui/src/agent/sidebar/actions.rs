@@ -109,7 +109,7 @@ pub(crate) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> Strin
     }
 }
 
-pub(super) fn create_chat_in_project(
+pub(crate) fn create_chat_in_project(
     state: &Entity<WorkbenchState>,
     project_id: Option<String>,
     cx: &mut App,
