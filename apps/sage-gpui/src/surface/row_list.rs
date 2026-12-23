@@ -25,7 +25,7 @@ const ROWS_PER_PAGE_KEY: usize = 8;
 pub(super) struct RowList {
     pub(super) focus: FocusHandle,
     menu: Option<RowMenu>,
-    menu_focus: FocusHandle,
+    pub(super) menu_focus: FocusHandle,
     bounds: BoundsCell,
     scroll: VirtualListScrollHandle,
     sizes: Rc<Vec<Size<Pixels>>>,

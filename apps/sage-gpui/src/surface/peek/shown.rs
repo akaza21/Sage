@@ -3,6 +3,7 @@ use std::sync::Arc;
 use gpui::SharedString;
 use sage_acp_store::OpenRequest;
 use sage_ui_model::HarnessMark;
+use sage_workbench_store::PullRequestRecord;
 
 use crate::agent::thread_mark;
 use crate::requests::RequestCard;
@@ -14,6 +15,7 @@ use crate::ui::Status;
 #[derive(PartialEq)]
 pub(super) struct Shown {
     pub(super) title: SharedString,
+    pub(super) project_id: String,
     pub(super) place: SharedString,
     pub(super) mark: Option<HarnessMark>,
     pub(super) status: Option<Status>,
@@ -22,6 +24,8 @@ pub(super) struct Shown {
     pub(super) sent: Option<SentAnswer>,
     pub(super) summary: Option<Arc<ThreadSummary>>,
     pub(super) error: Option<String>,
+    pub(super) pull_requests: Vec<PullRequestRecord>,
+    pub(super) branch: Option<SharedString>,
 }
 
 #[derive(PartialEq)]
@@ -71,8 +75,15 @@ impl Shown {
         } else {
             state.listed_thread_status(row)
         };
+        let mut pull_requests: Vec<PullRequestRecord> = Vec::new();
+        for linked in state.thread_pull_requests(chat_ids) {
+            if pull_requests.iter().all(|known| known.url != linked.url) {
+                pull_requests.push(linked.clone());
+            }
+        }
         Some(Self {
             title: display_chat_title(&row.thread.title).into(),
+            project_id: row.thread.project_id.clone(),
             place: format!(
                 "· {} · {}",
                 project_label(&row.thread),
@@ -86,6 +97,8 @@ impl Shown {
             sent,
             summary: summary.cloned(),
             error: state.thread_load_error(thread_id).map(str::to_owned),
+            pull_requests,
+            branch: None,
         })
     }
 

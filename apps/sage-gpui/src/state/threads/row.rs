@@ -12,6 +12,7 @@ pub struct ThreadRow {
     pub rail: Option<ChatRailStatusViewModel>,
     pub main_chat: ChatWork,
     pub loaded: bool,
+    pub unread: bool,
     pub(super) settled_at: i64,
 }
 
@@ -66,6 +67,7 @@ impl ThreadRow {
             rail: None,
             main_chat: ChatWork::default(),
             loaded: false,
+            unread: false,
             thread,
         }
     }
@@ -80,7 +82,7 @@ impl ThreadRow {
         }
     }
 
-    pub(super) fn with_members(&self, members: &[ThreadMember]) -> Self {
+    pub(super) fn with_members(&self, members: &[ThreadMember], unread: bool) -> Self {
         let turns = || {
             members
                 .iter()
@@ -112,6 +114,7 @@ impl ThreadRow {
             rail: thread_rail(members.iter()),
             main_chat: ChatWork::of(&self.thread.thread_id, members),
             loaded: true,
+            unread,
             settled_at: settled_at.unwrap_or(self.settled_at),
         }
     }

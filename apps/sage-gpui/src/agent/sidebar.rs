@@ -51,13 +51,12 @@ pub(crate) use self::actions::{
 };
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
-pub(crate) use self::inbox_projection::binding_brand;
 use self::inbox_projection::collect_done_rows;
-pub(crate) use self::inbox_projection::resolve_chat_brand;
 pub use self::inbox_projection::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
     is_empty_unsent_draft,
 };
+pub(crate) use self::inbox_projection::{binding_brand, resolve_chat_brand};
 use self::menus::SidebarPopover;
 pub(crate) use self::project_menu::{ProjectMenuHost, render_project_menu};
 pub(crate) use self::quota_ring::{
@@ -132,7 +131,6 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
         let archive_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter archived chats…"));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Chat title…"));
@@ -174,7 +172,7 @@ impl AgentSidebar {
         let mut this = Self {
             thread: cx.new(|cx| ThreadSidebar::new(state.clone(), cx)),
             state,
-            focus_handle,
+            focus_handle: cx.focus_handle(),
             archive_filter,
             rename_input,
             renaming_chat: None,

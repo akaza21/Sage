@@ -15,7 +15,7 @@ use super::row_list::{ListPage, RowList, selectable_row};
 use super::thread_menu::{THREAD_MENU_SIZE, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::ThreadDetails;
-use super::threads::table::TableThread;
+use super::threads::table::{TableThread, thread_title};
 use crate::agent::format_relative_age;
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
@@ -246,7 +246,7 @@ impl RecentsPage {
         div().child(
             self.row_with_menu(id, ROW_PX, window, cx)
                 .child(div().size(px(14.0)).flex_shrink_0().children(status))
-                .child(row_text(thread.title.clone(), detail, &palette))
+                .child(row_text(thread_title(thread, &palette), detail, &palette))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -379,6 +379,7 @@ impl Render for RecentsPage {
                 Some(thread_menu(
                     thread,
                     &self.state,
+                    &self.list.menu_focus,
                     Self::close_menu,
                     &palette,
                     cx,

@@ -4,6 +4,7 @@
 
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::{RefreshReason, parse_pr_url};
+use sage_workbench_store::PullRequestRecord;
 
 use super::WorkbenchState;
 
@@ -124,6 +125,14 @@ impl WorkbenchState {
     pub(crate) fn sync_pull_requests_from_service(&mut self) {
         self.chat_pull_requests = self.runtime.repo_state().linked_pull_requests();
         self.pr_revision = self.pr_revision.wrapping_add(1);
+    }
+
+    pub fn thread_pull_requests<'a>(
+        &'a self,
+        chat_ids: &'a [String],
+    ) -> impl Iterator<Item = &'a PullRequestRecord> {
+        let linked = &self.chat_pull_requests;
+        chat_ids.iter().filter_map(|id| linked.get(id)).flatten()
     }
 
     /// Links the GitHub pull requests a loaded chat page mentions; the service

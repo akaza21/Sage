@@ -8,7 +8,7 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::answers::Reading;
-use super::content::{render_files, render_open_button, render_place};
+use super::content::{render_files, render_open_button, render_place, render_pull_requests};
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
 use crate::theme::SagePalette;
@@ -66,6 +66,7 @@ impl Peek {
                                 cx,
                             ))
                             .children(self.render_result(shown, palette, cx))
+                            .children(render_pull_requests(shown, palette, cx))
                             .children(render_files(shown, palette, cx))
                             .child(render_open_button(palette, cx)),
                     )

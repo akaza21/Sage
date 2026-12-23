@@ -73,7 +73,7 @@ impl ThreadList {
         }
     }
 
-    pub(super) fn chat_changed(&mut self, chat_id: &str) {
+    pub(in crate::state) fn chat_changed(&mut self, chat_id: &str) {
         let thread_id = self
             .row_of_chat(chat_id)
             .map(|row| row.thread.thread_id.clone());
@@ -121,7 +121,7 @@ impl ThreadList {
         self.replace(rows) || first
     }
 
-    fn apply_members(&mut self, members: Vec<ThreadMember>) -> bool {
+    fn apply_members(&mut self, members: Vec<ThreadMember>, unread: &HashSet<String>) -> bool {
         let mut by_thread: HashMap<String, Vec<ThreadMember>> = HashMap::new();
         for member in members {
             by_thread
@@ -133,7 +133,10 @@ impl ThreadList {
             .rows
             .iter()
             .map(|row| match by_thread.get(&row.thread.thread_id) {
-                Some(members) => Arc::new(row.with_members(members)),
+                Some(members) => {
+                    let unread = unread.contains(&row.thread.thread_id);
+                    Arc::new(row.with_members(members, unread))
+                }
                 None => row.clone(),
             })
             .collect();
@@ -262,7 +265,7 @@ async fn load_threads(
             .background_executor()
             .spawn(async move { load_page(&rt, &page) })
             .await;
-        let (members, reopened) = match loaded {
+        let (members, reopened, unread) = match loaded {
             Ok(page) => page,
             Err(error) => {
                 failed.get_or_insert(error);
@@ -275,7 +278,7 @@ async fn load_threads(
                     state.done_chat_ids.remove(thread_id);
                 }
                 state.update_thread_list(cx, |list| {
-                    list.apply_members(members) || !reopened.is_empty()
+                    list.apply_members(members, &unread) || !reopened.is_empty()
                 });
             })
             .map_err(closed)?;
@@ -287,10 +290,9 @@ fn is_untouched_draft(thread: &ListedThread) -> bool {
     thread.binding_id.is_none() && display_chat_title(&thread.title) == "New chat"
 }
 
-fn load_page(
-    runtime: &BackendRuntime,
-    threads: &[(String, String)],
-) -> Result<(Vec<ThreadMember>, Vec<String>), String> {
+type LoadedPage = (Vec<ThreadMember>, Vec<String>, HashSet<String>);
+
+fn load_page(runtime: &BackendRuntime, threads: &[(String, String)]) -> Result<LoadedPage, String> {
     let mut by_project: HashMap<&str, Vec<&str>> = HashMap::new();
     for (project_id, thread_id) in threads {
         by_project.entry(project_id).or_default().push(thread_id);
@@ -305,7 +307,25 @@ fn load_page(
     }
     let results = members.iter().filter_map(newest_result);
     let reopened = runtime.settings().reopen_done_before(results);
-    Ok((members, reopened.map_err(|error| error.to_string())?))
+    let reopened = reopened.map_err(|error| error.to_string())?;
+    let marks = runtime.settings().chat_read_marks();
+    let marks = marks.map_err(|error| error.to_string())?.marks;
+    let read = marks.iter().map(|mark| (&mark.chat_id, mark.read_through));
+    let read: HashMap<_, _> = read.collect();
+    let unread = members
+        .iter()
+        .filter_map(|member| Some((&member.thread_id, finished_at(member)?)))
+        .filter(|(id, at)| read.get(id).is_none_or(|read| read < at))
+        .map(|(id, _)| id.clone())
+        .collect();
+    Ok((members, reopened, unread))
+}
+
+fn finished_at(member: &ThreadMember) -> Option<i64> {
+    let turn = member.status.latest_turn.as_ref()?;
+    let finished = matches!(turn.state, TurnState::Completed | TurnState::Failed)
+        && member.status.chat_id.as_str() == member.thread_id;
+    finished.then_some(turn.terminal_at)?
 }
 
 fn newest_result(member: &ThreadMember) -> Option<(&str, i64)> {

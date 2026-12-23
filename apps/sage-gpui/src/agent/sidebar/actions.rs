@@ -314,9 +314,6 @@ pub(super) fn remove_project_with_cleanup(
 
 pub(crate) fn mark_chat_unread_action(state: &Entity<WorkbenchState>, cid: &str, cx: &mut App) {
     state.update(cx, |s, cx| {
-        if let Err(err) = s.runtime.settings().mark_chat_unread(cid) {
-            s.push_toast(format!("Mark unread failed: {err}"), true);
-        }
-        cx.notify();
+        s.mark_chat_unread(cid, cx);
     });
 }

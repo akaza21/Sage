@@ -6,6 +6,7 @@ pub(super) mod inputs;
 mod keys;
 mod layout;
 mod menus;
+mod order;
 mod peeked;
 mod rows;
 mod saved_views;
@@ -20,7 +21,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window, point, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Task, Window,
+    point, px,
 };
 use gpui_component::VirtualListScrollHandle;
 use gpui_component::input::{InputEvent, InputState};
@@ -32,8 +34,9 @@ pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
 use self::menus::OpenMenu;
+use self::order::ThreadOrder;
 use self::saved_views::SavedViews;
-use self::table::{Item, ThreadTable};
+use self::table::{Item, Listing, ThreadTable};
 use super::peek::Peek;
 use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
@@ -50,6 +53,9 @@ pub(super) struct ThreadsPage {
     search: Entity<InputState>,
     filter: ThreadFilter,
     project: ProjectFilter,
+    has_pull_request: bool,
+    order: ThreadOrder,
+    load_order: Option<Task<()>>,
     expanded: HashSet<String>,
     selected: Option<String>,
     last_index: usize,
@@ -63,6 +69,7 @@ pub(super) struct ThreadsPage {
     bounds: BoundsCell,
     project_button: BoundsCell,
     grouping_button: BoundsCell,
+    order_button: BoundsCell,
     board: Board,
     saved_views: SavedViews,
     loading: DelayedLoadTracker,
@@ -105,6 +112,9 @@ impl ThreadsPage {
             search,
             filter: ThreadFilter::default(),
             project: ProjectFilter::default(),
+            has_pull_request: false,
+            order: ThreadOrder::default(),
+            load_order: None,
             expanded: HashSet::new(),
             selected: None,
             last_index: 0,
@@ -118,6 +128,7 @@ impl ThreadsPage {
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
             grouping_button: BoundsCell::default(),
+            order_button: BoundsCell::default(),
             board: Board::new(),
             saved_views,
             loading: DelayedLoadTracker::default(),
@@ -136,6 +147,9 @@ impl ThreadsPage {
         let opened = !std::mem::replace(&mut self.showing, showing) && showing;
         if !showing {
             return;
+        }
+        if opened {
+            self.load_order(cx);
         }
         let near = if self.board.shown {
             self.board.threads_near(&self.table)
@@ -204,9 +218,13 @@ impl ThreadsPage {
         };
         self.table = ThreadTable::build(
             state,
-            self.filter,
-            &self.project,
-            &query,
+            &Listing {
+                filter: self.filter,
+                project: &self.project,
+                has_pull_request: self.has_pull_request,
+                query: &query,
+                order: self.order,
+            },
             listed_below_rows,
             &self.details,
         );
@@ -276,6 +294,7 @@ impl ThreadsPage {
     ) {
         self.filter = ThreadFilter::All;
         self.project = project;
+        self.has_pull_request = false;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.show_from_top(cx);

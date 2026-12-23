@@ -12,7 +12,7 @@ use super::super::layout::Layout;
 use super::super::rows::{
     RowLook, render_more_button, render_peek_button, row_group, thread_menu_at_pointer,
 };
-use super::super::table::TableThread;
+use super::super::table::{TableThread, unread_dot};
 use super::Grouping;
 use super::lanes::DraggedCard;
 use crate::agent::format_relative_age;
@@ -166,6 +166,7 @@ impl ThreadsPage {
                     .as_ref()
                     .map(|mark| harness_mark(mark, 12.0, &palette)),
             )
+            .children(unread_dot(thread, &palette))
             .child(div().flex_shrink_0().text_size(px(11.5)).child(age))
             .child(render_more_button(id, look, cx).size(px(24.0)))
             .into_any_element()

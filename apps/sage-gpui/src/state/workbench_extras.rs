@@ -292,7 +292,16 @@ impl WorkbenchState {
             self.runtime.settings(),
             &mark,
         );
+        self.async_refresh.threads.list.chat_changed(chat_id);
         self.rail_revision = self.rail_revision.wrapping_add(1);
+    }
+
+    pub fn mark_chat_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        match self.runtime.settings().mark_chat_unread(chat_id) {
+            Ok(_) => self.async_refresh.threads.list.chat_changed(chat_id),
+            Err(err) => self.push_toast(format!("Mark unread failed: {err}"), true),
+        }
+        cx.notify();
     }
 
     /// Persists sidebar grouping, sorting, and display toggles (`Settings -> Chats`) to `settings.db`.

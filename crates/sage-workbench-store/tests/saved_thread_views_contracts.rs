@@ -6,6 +6,7 @@ fn view(name: &str, status: &str) -> SavedThreadView {
         status: status.into(),
         project: Some("p1".into()),
         query: "cart".into(),
+        has_pull_request: status == "Done",
     }
 }
 
