@@ -226,6 +226,25 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     settle(vcx);
 }
 
+fn second_click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let position = vcx.debug_bounds(selector).expect(selector).center();
+    let (modifiers, button) = (Modifiers::default(), gpui::MouseButton::Left);
+    vcx.simulate_event(gpui::MouseDownEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 2,
+        first_mouse: false,
+    });
+    vcx.simulate_event(gpui::MouseUpEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 2,
+    });
+    settle(vcx);
+}
+
 fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
     let [row, disc, ok] =
         ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:{path}{part}").leak());
@@ -868,7 +887,7 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
 
-    click(&mut vcx, "scm-commit");
+    second_click(&mut vcx, "scm-commit");
     let pushed = || remote.join("refs/heads/main").exists();
     assert!(!pushed());
 
@@ -900,6 +919,7 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
 fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppContext) {
     let files = [("app.txt", "one\n")];
     let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "stash", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     fs::write(repo.join("app.txt"), "two\n").unwrap();
     fs::write(repo.join("new.txt"), "new\n").unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
@@ -937,8 +957,10 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
     wait_until(&mut vcx, "both files are back", |_| {
         app_is("two\n") && repo.join("new.txt").exists()
     });
-    vcx.executor().advance_clock(Duration::from_secs(2));
+    click(&mut vcx, "scm-stash-drop");
+    vcx.simulate_keystrokes("escape");
     settle(&mut vcx);
+    assert!(vcx.debug_bounds("scm-question-ok").is_none());
     click(&mut vcx, "scm-stash-drop");
     assert!(vcx.debug_bounds("scm-stash-row").is_some());
     click(&mut vcx, "scm-question-ok");

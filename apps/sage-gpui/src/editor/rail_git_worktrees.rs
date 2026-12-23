@@ -128,13 +128,11 @@ impl GitRailState {
         form.folder
             .update(cx, |folder, cx| folder.set_value("", window, cx));
         form.branch.update(cx, |input, cx| {
-            input.set_value(branch.to_owned(), window, cx);
-            input.focus(window, cx);
+            input.set_value(branch.to_owned(), window, cx)
         });
         self.suggest_worktree_folder(&root_id, window, cx);
         self.repositories_open = true;
-        self.question = Some((root_id, Question::CreateWorktree));
-        cx.notify();
+        self.ask(root_id, Question::CreateWorktree, cx);
     }
 
     fn suggest_worktree_folder(
@@ -295,7 +293,10 @@ impl EditorRail {
                 .map_err(|err| err.public_message())
             },
             move |rail, (), cx| {
-                rail.git.question = (!asked).then_some((root_id, Question::DeleteWorktree(shown)));
+                rail.git.question = None;
+                if !asked {
+                    rail.git.ask(root_id, Question::DeleteWorktree(shown), cx);
+                }
                 rail.git.load_worktrees(&rail.state, cx);
             },
             cx,

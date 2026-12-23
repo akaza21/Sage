@@ -63,12 +63,10 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.repositories_open = true;
-        self.question = Some((root_id, Question::Stash));
         self.stash_message.update(cx, |message, cx| {
             message.set_value("", window, cx);
-            message.focus(window, cx);
         });
-        cx.notify();
+        self.ask(root_id, Question::Stash, cx);
     }
 
     fn stash_work_allowed(
@@ -160,7 +158,6 @@ impl GitRailState {
                     applied != StashApplied::Complete,
                     cx,
                 );
-                rail.git.pause_second_clicks(cx);
                 rail.git.load_stashes(&rail.state, cx);
             },
             cx,
