@@ -235,7 +235,7 @@ impl WorkbenchState {
 
     pub fn resolved_agent_right_pane_width(&self, viewport_w: f32) -> f32 {
         let base = self.agent_right_pane_width.unwrap_or_else(|| {
-            (viewport_w * 0.45)
+            (viewport_w * 0.32)
                 .round()
                 .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_DEFAULT_CAP_PX)
         });

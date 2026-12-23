@@ -10,6 +10,7 @@ mod artifact_editor;
 mod artifact_explorer;
 mod artifact_explorer_row;
 mod artifact_export_menu;
+mod artifact_list;
 mod artifact_menus;
 pub(super) mod artifact_model;
 mod artifact_render;

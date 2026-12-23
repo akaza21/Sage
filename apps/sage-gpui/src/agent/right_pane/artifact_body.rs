@@ -29,7 +29,7 @@ use crate::theme::SagePalette;
 use super::AgentRightPane;
 use super::artifact_model::hash_artifact_text;
 use super::artifacts::ChatArtifact;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, outlined_button};
 
 /// Seam payload passed to [`render_artifact_body`] for multi-format viewer dispatch
 /// (`DiagramCanvas`/`Csv`/`Html`/`Code`/`Media`), scope-isolated Markdown selection, and the
@@ -214,6 +214,16 @@ fn render_markdown_artifact_body(
         .annotation_marks(hooks.annotation_marks.clone())
         .into_any_element()
     }
+}
+
+pub(super) fn render_reference_button(
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> impl IntoElement + use<> {
+    h_flex().child(
+        outlined_button("rp-art-reference", "Reference in chat", p)
+            .on_click(cx.listener(|t, _, _, cx| t.reference_artifact_in_chat(cx))),
+    )
 }
 
 pub(super) fn render_save_bar(

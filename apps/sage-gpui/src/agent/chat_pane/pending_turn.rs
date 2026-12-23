@@ -9,10 +9,12 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
 use super::items::FindHighlight;
 use super::shimmer::render_shimmer_text;
+use super::turn::render_reply_author;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::agent::resolve_slot_chat_id;
 use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
@@ -67,6 +69,7 @@ pub(super) fn sync_pending_shimmer_timer(
 pub(super) fn render_pending_send_turn(
     pane_ref: &ChatPane,
     pending: &PendingSendTurn,
+    harness: Option<&HarnessDefinition>,
     chat_id: Option<&str>,
     shimmer_phase: f32,
     palette: &SagePalette,
@@ -128,26 +131,33 @@ pub(super) fn render_pending_send_turn(
         palette.accent
     };
 
-    v_flex().gap(px(12.0)).w_full().child(bubble).child(
-        h_flex()
-            .gap(px(6.0))
-            .items_center()
-            .text_size(px(13.0))
-            .text_color(palette.text_muted)
-            .child(crate::loading::render_spinner(
-                gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),
-                crate::loading::SpinnerSize::Sm,
-                palette.accent,
-                true,
-            ))
-            .child(render_shimmer_text(
-                &thinking_text,
-                true,
-                shimmer_phase,
-                palette.text_muted,
-                glow,
-            )),
-    )
+    let author =
+        harness.map(|h| render_reply_author(h.brand, &h.name, Some(h.id.as_str()), palette));
+    v_flex()
+        .gap(px(12.0))
+        .w_full()
+        .child(bubble)
+        .children(author)
+        .child(
+            h_flex()
+                .gap(px(6.0))
+                .items_center()
+                .text_size(px(13.0))
+                .text_color(palette.text_muted)
+                .child(crate::loading::render_spinner(
+                    gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),
+                    crate::loading::SpinnerSize::Sm,
+                    palette.accent,
+                    true,
+                ))
+                .child(render_shimmer_text(
+                    &thinking_text,
+                    true,
+                    shimmer_phase,
+                    palette.text_muted,
+                    glow,
+                )),
+        )
 }
 
 /// Renders up to 3 non-diagnostic session notices above the Composer.

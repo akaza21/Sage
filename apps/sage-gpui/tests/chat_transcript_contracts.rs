@@ -2865,6 +2865,13 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         minimum_version: Some("0.167.0".into()),
         config_dir_env_var: None,
     };
+    let claude = HarnessDefinition {
+        id: "claude".into(),
+        name: "Claude Code".into(),
+        binding_id: Some("claude-code-sdk".into()),
+        brand: Some(sage_domain::harness::HarnessBrand::Claude),
+        ..old_codex.clone()
+    };
     let prompt = outdated_harness_prompt_for(&old_codex).expect("H3 prompt");
     assert_eq!(
         prompt.headline,
@@ -2988,6 +2995,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     // Fork controls (with plain-language reason tooltip; clicks are no-ops) and hides Rewind.
     caps.rewind = acp_cap;
     state.update(vcx, |s, cx| {
+        s.harnesses.push(claude);
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
             loaded.page.sessions = BoundedVec::new("sessions", vec![mk_sess(caps)]).unwrap();
             s.projection_revision = s.projection_revision.wrapping_add(1);
@@ -3001,6 +3009,11 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             && vcx.debug_bounds("rewind-u-primary-turn-h1-1").is_none(),
         "H1 / S-034: unsupported ACP session must show disabled Fork controls and hide Rewind"
     );
+    let author = vcx
+        .debug_bounds("reply-author-Claude Code")
+        .expect("the reply names the agent that wrote it, not the one chosen for the next message");
+    let answer = vcx.debug_bounds("fork-a-primary-turn-h1-1").unwrap();
+    assert!(author.bottom() <= answer.top());
     let pages_before = state.read_with(vcx, |s, _| s.chat_pages.len());
     let active_before = state.read_with(vcx, |s, _| s.active_chat_id.clone());
     let disabled_fork = vcx

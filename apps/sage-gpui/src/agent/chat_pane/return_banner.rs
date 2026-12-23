@@ -279,6 +279,7 @@ pub(super) fn render_loaded_chat_body(
         scroll = scroll.child(centered_turn_slot(render_pending_send_turn(
             pane_ref,
             pending,
+            state_snap.harness_for_chat(chat_key),
             chat_id,
             props.shimmer_phase,
             palette,

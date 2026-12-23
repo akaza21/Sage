@@ -6,11 +6,15 @@ mod work;
 
 use std::collections::HashMap;
 
-use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled, px};
-use gpui_component::v_flex;
+use gpui::{
+    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Styled,
+    div, px,
+};
+use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
-use sage_ui_model::TurnViewModel;
+use sage_domain::harness::HarnessBrand;
+use sage_ui_model::{HarnessMark, TurnViewModel};
 
 use self::work::TurnWork;
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
@@ -30,7 +34,31 @@ use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_mark};
+
+pub(super) fn render_reply_author(
+    brand: Option<HarnessBrand>,
+    name: &str,
+    harness_id: Option<&str>,
+    palette: &SagePalette,
+) -> impl IntoElement + use<> {
+    let mark = HarnessMark::from_harness(brand, name, harness_id);
+    let selector = format!("reply-author-{name}");
+    h_flex()
+        .debug_selector(move || selector)
+        .h(px(22.0))
+        .gap(px(8.0))
+        .child(harness_mark(&mark, 15.0, palette))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_secondary)
+                .child(name.to_owned()),
+        )
+}
 
 pub(super) fn render_turn(
     pane_ref: &ChatPane,
@@ -112,6 +140,16 @@ pub(super) fn render_turn(
     }
     if let Some(attempts_el) = failed_attempts {
         col = col.child(attempts_el);
+    }
+    if !ctx.read_only
+        && let Some(name) = ctx.harness_display_name
+    {
+        col = col.child(render_reply_author(
+            ctx.harness_brand,
+            name,
+            ctx.harness_id,
+            palette,
+        ));
     }
 
     let hoist_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
