@@ -56,10 +56,11 @@ impl EditorView {
 
     fn keep_active_tab_in_view(&mut self, side: &ShownEditorSide, share: f32, window: &Window) {
         let width = window.viewport_size().width * share;
-        let shown = (side.active_tab_id.clone(), side.is_active, width);
+        let active = |tab: &EditorTab| Some(&tab.id) == side.active_tab_id.as_ref();
+        let index = side.tabs.iter().position(active);
+        let shown = (side.active_tab_id.clone(), index, side.is_active, width);
         if self.tab_in_view[side.at as usize] != shown {
-            let active = |tab: &EditorTab| Some(&tab.id) == shown.0.as_ref();
-            if let Some(index) = side.tabs.iter().position(active) {
+            if let Some(index) = index {
                 self.tab_scroll[side.at as usize].scroll_to_item(index);
             }
             self.tab_in_view[side.at as usize] = shown;
@@ -99,7 +100,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, ActiveTabMeta) {
         self.is_side_width_dragged &= cx.has_active_drag();
-        self.forget_ended_tab_drag(cx);
+        self.tab_landing.take_if(|_| !cx.has_active_drag());
         let state = self.state.read(cx);
         let draws_both = state.draws_both_editor_sides();
         let has_two = state.has_two_editor_sides();

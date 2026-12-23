@@ -41,10 +41,14 @@ actions!(
         NavigateForward,
         CloseEditorTab,
         QuitApp,
+        OpenProjectFolder,
+        RediscoverHarnesses,
+        SearchAllText,
+        ShowQuickAccess,
     ]
 );
 
-use crate::editor::RunSideCommand;
+use crate::editor::{OpenToTheSide, RunSideCommand};
 use crate::platform::{TargetPlatform, choose};
 use crate::state::SideCommand;
 
@@ -76,6 +80,7 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new(c("cmd-n", "ctrl-n"), NewChat, np),
         KeyBinding::new(c("cmd-f", "ctrl-f"), FindInChat, np),
         KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
+        KeyBinding::new("f1", OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
         KeyBinding::new(
@@ -113,6 +118,11 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
             c("cmd-w", "ctrl-w"),
             CloseEditorTab,
             Some("Workbench && !Terminal"),
+        ),
+        KeyBinding::new(
+            c("cmd-enter", "ctrl-enter"),
+            OpenToTheSide,
+            Some("FileTree"),
         ),
         KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
         KeyBinding::new("alt-f5", NextChange, diff),

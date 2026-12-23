@@ -17,13 +17,14 @@ use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
-use super::tab_strip::render_tab_context_menu;
+use super::tab_strip::render_file_menu;
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
 const PANEL_MAX_VIEWPORT_SHARE: f32 = 0.6;
 const CARD_GAP_PX: f32 = 4.0;
 const CHAT_COVERS_CODE_BELOW_PX: f32 = 860.0;
+const CODE_MIN_WIDTH_PX: f32 = 240.0;
 const SPLITTER_OVERLAP: Pixels = px((CARD_GAP_PX - SPLITTER_WIDTH_PX) / 2.0);
 
 fn frame_card(palette: SagePalette) -> Div {
@@ -48,6 +49,12 @@ fn clamp_panel_height(height: f32, window: &Window) -> f32 {
         .clamp(PANEL_MIN_HEIGHT_PX, max.max(PANEL_MIN_HEIGHT_PX))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum SteppedAside {
+    SideBar,
+    Chat,
+}
+
 impl EditorView {
     pub(super) fn keep_one_side_open(&mut self, window: &Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
@@ -57,7 +64,31 @@ impl EditorView {
         let is_docked = state.editor_chat_mode() == EditorChatPopoverMode::Docked;
         let is_new = is_docked && !self.had_docked_chat;
         self.had_docked_chat = is_docked;
-        if is_docked && !state.sidebar_collapsed && is_narrow(window) {
+        let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + ACTIVITY_BAR_WIDTH_PX;
+        let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
+        let fits_one = is_narrow(window) || code < CODE_MIN_WIDTH_PX;
+        let is_side_bar_open = !state.sidebar_collapsed;
+        let is_back = match self.side_stepped_aside {
+            Some(SteppedAside::SideBar) => is_side_bar_open,
+            Some(SteppedAside::Chat) => is_docked,
+            None => true,
+        };
+        if is_back {
+            self.side_stepped_aside = None;
+        }
+        if !fits_one {
+            let returning = self.side_stepped_aside.take();
+            self.state.update(cx, |state, cx| match returning {
+                Some(SteppedAside::SideBar) => state.toggle_sidebar(cx),
+                Some(SteppedAside::Chat) => state.dock_editor_chat_again(cx),
+                None => {}
+            });
+        } else if is_docked && is_side_bar_open {
+            self.side_stepped_aside = Some(if is_new {
+                SteppedAside::SideBar
+            } else {
+                SteppedAside::Chat
+            });
             self.state.update(cx, |state, cx| {
                 if is_new {
                     state.toggle_sidebar(cx);
@@ -175,7 +206,7 @@ impl Render for EditorView {
         let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
-        let tab_menu = render_tab_context_menu(self, window, cx);
+        let file_menu = render_file_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
 
         let editor_card = frame_card(palette)
@@ -261,7 +292,7 @@ impl Render for EditorView {
                     )
                 },
             )
-            .children(tab_menu)
+            .children(file_menu)
             .children(self.render_side_menu(palette, window, cx))
     }
 }

@@ -46,6 +46,15 @@ impl WorkbenchState {
         if mode != EditorChatPopoverMode::Closed && !self.visible_chat_ids().contains(&chat_id) {
             self.select_chat(chat_id, cx);
         }
+        self.place_editor_chat(mode, cx);
+        if self.shows_editor_chat() {
+            self.request_composer_focus();
+        } else if self.focused_composer_handle.is_some() {
+            self.ask_editor_focus();
+        }
+    }
+
+    fn place_editor_chat(&mut self, mode: EditorChatPopoverMode, cx: &mut Context<Self>) {
         if self.editor_review.session.is_none() {
             self.editor_chat_mode = mode;
         }
@@ -53,10 +62,11 @@ impl WorkbenchState {
             EditorReviewIntent::SetPopoverMode { popover_mode: mode },
             cx,
         );
-        if self.shows_editor_chat() {
-            self.request_composer_focus();
-        } else if self.focused_composer_handle.is_some() {
-            self.ask_editor_focus();
+    }
+
+    pub(crate) fn dock_editor_chat_again(&mut self, cx: &mut Context<Self>) {
+        if self.editor_chat_mode() == EditorChatPopoverMode::Closed {
+            self.place_editor_chat(EditorChatPopoverMode::Docked, cx);
         }
     }
 

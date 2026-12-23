@@ -1,9 +1,9 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, MouseButton, MouseDownEvent, Role, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, Role,
+    ScrollHandle, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
@@ -19,6 +19,7 @@ use crate::ui::ghost_icon_button;
 
 const EDITOR_TAB_CTX_MENU_ID: &str = "editor-file-tab-ctx";
 const MIN_TABS_WIDTH: f32 = 130.0;
+const SCROLLBAR_HEIGHT: f32 = 5.0;
 pub(super) const STRIP_HEIGHT: f32 = 35.0;
 const TAB_HEIGHT: f32 = 32.0;
 const TAB_MAX_WIDTH: f32 = 240.0;
@@ -46,6 +47,20 @@ pub(super) fn open_tab_for_project(
             st.open_file_tab_for_project(project_id, resource, cx);
         }
     });
+}
+
+fn thin_scrollbar(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Scrollbar {
+    let thumb = |thumb: ScrollbarThumbStyle| thumb.width(px(3.0)).inset(px(1.0));
+    Scrollbar::horizontal(scroll)
+        .id(id)
+        .viewport_from_layout()
+        .styles(|styles| {
+            styles
+                .track(|track| track.width(px(SCROLLBAR_HEIGHT)))
+                .thumb(thumb)
+                .thumb_hover(thumb)
+                .thumb_active(thumb)
+        })
 }
 
 impl EditorView {
@@ -111,7 +126,10 @@ impl EditorView {
                             .overflow_x_scroll()
                             .track_scroll(&self.tab_scroll[side.at as usize]),
                     )
-                    .horizontal_scrollbar(&self.tab_scroll[side.at as usize]),
+                    .child(div().absolute().inset_0().child(thin_scrollbar(
+                        ("editor-tab-scrollbar", side.at as usize),
+                        &self.tab_scroll[side.at as usize],
+                    ))),
             )
             .children(unsaved)
             .children(actions)
@@ -195,10 +213,11 @@ impl EditorView {
                     MouseButton::Right,
                     cx.listener(move |view, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        view.tab_context_menu = Some(FileContextMenuTarget {
+                        view.file_menu = Some(FileContextMenuTarget {
                             project_id: project_id.clone(),
                             resource: resource.clone(),
                             is_dir: false,
+                            in_tree: false,
                             position: ev.position,
                         });
                         cx.notify();
@@ -333,12 +352,12 @@ impl EditorView {
     }
 }
 
-pub(super) fn render_tab_context_menu(
+pub(super) fn render_file_menu(
     view: &EditorView,
     window: &Window,
     cx: &mut Context<EditorView>,
 ) -> Option<AnyElement> {
-    let target = view.tab_context_menu.clone()?;
+    let target = view.file_menu.clone()?;
     let ent = cx.entity();
     Some(render_file_context_menu(
         EDITOR_TAB_CTX_MENU_ID,
@@ -348,7 +367,7 @@ pub(super) fn render_tab_context_menu(
         window,
         move |cx| {
             ent.update(cx, |this, cx| {
-                if this.tab_context_menu.take().is_some() {
+                if this.file_menu.take().is_some() {
                     cx.notify();
                 }
             });

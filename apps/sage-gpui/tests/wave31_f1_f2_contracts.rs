@@ -811,6 +811,16 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
     vcx.simulate_keystrokes("ctrl-b");
     draw_settle(vcx);
     assert!(vcx.debug_bounds("editor-chat").is_none());
+    vcx.simulate_resize(size(px(1280.0), px(720.0)));
+    draw_settle(vcx);
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+    vcx.simulate_resize(size(px(900.0), px(720.0)));
+    draw_settle(vcx);
+    assert!(
+        vcx.debug_bounds("editor-chat").is_none(),
+        "room for the code"
+    );
+    assert_eq!(draft(vcx).as_deref(), Some("why this"));
     let _ = std::fs::remove_dir_all(&ws.base);
 }
 

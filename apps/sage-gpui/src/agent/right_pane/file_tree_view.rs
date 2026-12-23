@@ -366,6 +366,7 @@ fn open_tree_context_menu(
                 project_id: pid,
                 resource,
                 is_dir,
+                in_tree: false,
                 position: ev.position,
             });
             cx.notify();
