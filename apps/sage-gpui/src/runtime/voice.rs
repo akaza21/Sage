@@ -6,18 +6,20 @@
 
 #[path = "voice_telemetry.rs"]
 mod telemetry;
+#[path = "voice_worker_events.rs"]
+mod worker_events;
 
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    MicrophonePermissionStatus, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice,
-    VoicePaths, WorkerCommand, WorkerEvent, current_ort_runtime_spec, delete_all_artifacts,
+    MicrophonePermissionStatus, OrtRuntimeSpec, VOICE_WORKER_ARG, VoiceDownloadProgress,
+    VoiceInputDevice, VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_all_artifacts,
     download_all_artifacts, list_input_devices, preflight_microphone_permission,
-    query_microphone_permission, read_frame, request_microphone_permission, write_frame,
+    query_microphone_permission, request_microphone_permission, write_frame,
 };
 use tokio::sync::broadcast;
 
@@ -54,8 +56,64 @@ impl RuntimeVoiceTarget {
 
 struct ActiveDictation {
     session_id: String,
+    worker: Option<Worker>,
+}
+
+struct Worker {
     child: Child,
     stdin: ChildStdin,
+}
+
+impl Worker {
+    fn launch(
+        paths: &VoicePaths,
+        ort: OrtRuntimeSpec,
+        session_id: &str,
+        device_id: Option<String>,
+    ) -> Result<(Self, ChildStdout), String> {
+        let exe = std::env::current_exe()
+            .map_err(|err| format!("Failed to resolve Sage executable: {err}"))?;
+        let mut cmd = Command::new(exe);
+        cmd.arg(VOICE_WORKER_ARG)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = sage_process::spawn::spawn_std(&mut cmd)
+            .map_err(|err| format!("Failed to launch sage-voice worker: {err}"))?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "sage-voice worker stdin unavailable.".to_owned())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "sage-voice worker stdout unavailable.".to_owned())?;
+
+        // Send StartSession FIRST so the worker opens cpal capture at 0 ms while Load runs
+        // asynchronously on a background thread and replays buffered audio once ready.
+        write_frame(
+            &mut stdin,
+            &WorkerCommand::StartSession {
+                session_id: session_id.to_owned(),
+                device_id,
+            },
+        )
+        .map_err(|err| format!("Failed to start voice capture: {err}"))?;
+        write_frame(
+            &mut stdin,
+            &WorkerCommand::Load {
+                model_dir: paths.model_dir(),
+                ort_lib_path: paths.ort_library_path(ort),
+            },
+        )
+        .map_err(|err| format!("Failed to load voice model: {err}"))?;
+        Ok((Self { child, stdin }, stdout))
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 pub(super) struct VoiceManager {
@@ -140,49 +198,11 @@ impl VoiceManager {
         .map_err(|err| err.to_string())?;
         self.stop_dictation(false);
 
-        let exe = std::env::current_exe()
-            .map_err(|err| format!("Failed to resolve Sage executable: {err}"))?;
-        let mut cmd = Command::new(exe);
-        cmd.arg(VOICE_WORKER_ARG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = sage_process::spawn::spawn_std(&mut cmd)
-            .map_err(|err| format!("Failed to launch sage-voice worker: {err}"))?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "sage-voice worker stdin unavailable.".to_owned())?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "sage-voice worker stdout unavailable.".to_owned())?;
-
         let session_id = uuid::Uuid::new_v4().to_string();
-        // Send StartSession FIRST so the worker opens cpal capture at 0 ms while Load runs
-        // asynchronously on a background thread and replays buffered audio once ready.
-        write_frame(
-            &mut stdin,
-            &WorkerCommand::StartSession {
-                session_id: session_id.clone(),
-                device_id,
-            },
-        )
-        .map_err(|err| format!("Failed to start voice capture: {err}"))?;
-        write_frame(
-            &mut stdin,
-            &WorkerCommand::Load {
-                model_dir: paths.model_dir(),
-                ort_lib_path: paths.ort_library_path(ort),
-            },
-        )
-        .map_err(|err| format!("Failed to load voice model: {err}"))?;
-
         let wire_key = target.wire_key();
         *lock_or_recover(&self.dictation) = Some(ActiveDictation {
             session_id: session_id.clone(),
-            child,
-            stdin,
+            worker: None,
         });
         *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry {
             session_id: Some(session_id.clone()),
@@ -194,97 +214,80 @@ impl VoiceManager {
         std::thread::Builder::new()
             .name("sage-voice-reader".into())
             .spawn(move || {
-                let mut last_error: Option<String> = None;
-                while let Ok(Some(event)) = read_frame::<WorkerEvent>(&mut stdout) {
-                    match event {
-                        WorkerEvent::Loaded { .. } => {
-                            let mut t = lock_or_recover(&mgr.telemetry);
-                            if t.session_id.as_deref() == Some(session_id.as_str()) {
-                                t.model_loaded = true;
-                            }
-                        }
-                        WorkerEvent::AudioLevel { rms } => {
-                            let mut t = lock_or_recover(&mgr.telemetry);
-                            if t.session_id.as_deref() == Some(session_id.as_str()) {
-                                t.push_audio_level(rms);
-                            }
-                        }
-                        WorkerEvent::Partial {
-                            text,
-                            stable_text,
-                            unstable_tail,
-                            ..
-                        } => {
-                            let mut t = lock_or_recover(&mgr.telemetry);
-                            if t.session_id.as_deref() == Some(session_id.as_str()) {
-                                t.model_loaded = true;
-                            }
-                            drop(t);
-                            let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
-                                target_chat_id: wire_key.clone(),
-                                text,
-                                stable_text,
-                                unstable_tail,
-                                is_final: false,
-                            });
-                        }
-                        WorkerEvent::Final { text, .. } => {
-                            let mut t = lock_or_recover(&mgr.telemetry);
-                            if t.session_id.as_deref() == Some(session_id.as_str()) {
-                                t.model_loaded = true;
-                            }
-                            drop(t);
-                            let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
-                                target_chat_id: wire_key.clone(),
-                                text,
-                                stable_text: String::new(),
-                                unstable_tail: String::new(),
-                                is_final: true,
-                            });
-                        }
-                        WorkerEvent::Error { message, .. } => {
-                            last_error = Some(message);
-                        }
-                        WorkerEvent::SessionEnded { .. } => break,
+                let launched = Worker::launch(&paths, ort, &session_id, device_id);
+                let mut stdout = match mgr.admit_worker(&session_id, launched) {
+                    Ok(Some(stdout)) => stdout,
+                    Ok(None) => return,
+                    Err(error) => {
+                        let error = Some(error);
+                        let _ = mgr.events.send(BackendEvent::VoiceDictationEnded { error });
+                        return;
                     }
-                }
-                {
-                    let mut t = lock_or_recover(&mgr.telemetry);
-                    if t.session_id.as_deref() == Some(session_id.as_str()) {
-                        *t = LiveVoiceTelemetry::default();
-                    }
-                }
+                };
+                let error = mgr.forward_worker_events(&mut stdout, &session_id, &wire_key);
                 let mut slot = lock_or_recover(&mgr.dictation);
                 if slot.as_ref().is_some_and(|d| d.session_id == session_id)
-                    && let Some(mut active) = slot.take()
+                    && let Some(mut worker) = slot.take().and_then(|active| active.worker)
                 {
-                    let _ = write_frame(&mut active.stdin, &WorkerCommand::Shutdown);
-                    let _ = active.child.kill();
-                    let _ = active.child.wait();
+                    let _ = write_frame(&mut worker.stdin, &WorkerCommand::Shutdown);
+                    worker.kill();
                 }
-                let _ = mgr
-                    .events
-                    .send(BackendEvent::VoiceDictationEnded { error: last_error });
+                let _ = mgr.events.send(BackendEvent::VoiceDictationEnded { error });
             })
-            .ok();
+            .map_err(|err| {
+                self.stop_dictation(false);
+                format!("Failed to start voice dictation: {err}")
+            })?;
         Ok(())
+    }
+
+    fn admit_worker(
+        &self,
+        session_id: &str,
+        launched: Result<(Worker, ChildStdout), String>,
+    ) -> Result<Option<ChildStdout>, String> {
+        let mut slot = lock_or_recover(&self.dictation);
+        let Some(active) = slot.as_mut().filter(|d| d.session_id == session_id) else {
+            drop(slot);
+            if let Ok((mut worker, _)) = launched {
+                worker.kill();
+            }
+            return Ok(None);
+        };
+        match launched {
+            Ok((worker, stdout)) => {
+                active.worker = Some(worker);
+                Ok(Some(stdout))
+            }
+            Err(error) => {
+                *slot = None;
+                *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
+                Err(error)
+            }
+        }
     }
 
     pub(super) fn stop_dictation(&self, flush: bool) {
         if !flush {
             *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
         }
-        let active = lock_or_recover(&self.dictation).take();
-        if let Some(mut active) = active {
+        let Some(active) = lock_or_recover(&self.dictation).take() else {
+            return;
+        };
+        if let Some(Worker {
+            mut child,
+            mut stdin,
+        }) = active.worker
+        {
             let _ = write_frame(
-                &mut active.stdin,
+                &mut stdin,
                 &WorkerCommand::StopSession {
                     session_id: active.session_id,
                     flush,
                 },
             );
-            let _ = write_frame(&mut active.stdin, &WorkerCommand::Shutdown);
-            drop(active.stdin);
+            let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
+            drop(stdin);
             let polls = if flush {
                 REAP_POLLS_FLUSH
             } else {
@@ -294,14 +297,19 @@ impl VoiceManager {
                 .name("sage-voice-reap".into())
                 .spawn(move || {
                     for _ in 0..polls {
-                        if active.child.try_wait().ok().flatten().is_some() {
+                        if child.try_wait().ok().flatten().is_some() {
                             return;
                         }
                         std::thread::sleep(REAP_POLL_INTERVAL);
                     }
-                    let _ = active.child.kill();
-                    let _ = active.child.wait();
+                    let _ = child.kill();
+                    let _ = child.wait();
                 });
+        } else if flush {
+            *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
+            let _ = self
+                .events
+                .send(BackendEvent::VoiceDictationEnded { error: None });
         }
     }
 }

@@ -469,3 +469,38 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
     });
     let _ = fs::remove_dir_all(&profile);
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn stopping_dictation_while_its_worker_starts_ends_the_session_once() {
+    let profile = temp_dir("voice-start-stop");
+    let voice = sage_voice::VoicePaths::new(profile.join("voice"));
+    let ort = sage_voice::current_ort_runtime_spec().expect("voice runs on this platform");
+    let sized_file = |path: PathBuf, bytes: u64| {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create voice dir");
+        let file = fs::File::create(path).expect("create voice file");
+        file.set_len(bytes).expect("size voice file");
+    };
+    sized_file(voice.ort_library_path(ort), ort.expected_bytes);
+    for spec in sage_voice::PARAKEET_V3_FILES {
+        sized_file(voice.model_file(spec.filename), spec.expected_bytes);
+    }
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let mut events = runtime.subscribe();
+
+    runtime
+        .start_voice_dictation("chat".into())
+        .expect("start dictation");
+    runtime.stop_voice_dictation(true);
+    assert!(!runtime.has_active_voice_worker());
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let mut ended = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let BackendEvent::VoiceDictationEnded { error } = event {
+            ended.push(error);
+        }
+    }
+    assert_eq!(ended, vec![None]);
+    assert!(!runtime.has_active_voice_worker());
+    let _ = fs::remove_dir_all(&profile);
+}
