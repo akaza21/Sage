@@ -103,6 +103,7 @@ impl WorkbenchState {
         let continues = unsent.snapshot.chips.iter().any(|chip| chip.is_carried());
         let started = self.dispatch_unsent(unsent, project_id, arrival, cx);
         if started.is_ok() {
+            self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
             if continues {
                 self.chat_selections.remove(NEW_THREAD_KEY);
@@ -134,7 +135,6 @@ impl WorkbenchState {
             DraftArrival::ActiveDraft => draft_key.to_owned(),
             _ => client_intent_id.clone(),
         };
-        self.composer_drafts.remove(draft_key);
         self.insert_pending_send(pending_key.clone(), snapshot, turn);
         self.mark_sending(&pending_key, None);
         let auto_pin = self.sidebar_auto_pin;

@@ -113,7 +113,7 @@ impl WorkbenchState {
         {
             let queued = take_matching_voice(&mut self.voice_dictation_insert, &chat_key)
                 .unwrap_or_default();
-            if let Err(err) = self.dispatch_voice_prompt(&chat_key, &queued, plan_mode, cx) {
+            if let Err(err) = self.dispatch_box_with_voice(&chat_key, &queued, plan_mode, cx) {
                 self.push_toast(err, false);
             }
         }

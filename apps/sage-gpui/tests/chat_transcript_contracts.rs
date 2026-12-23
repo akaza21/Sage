@@ -3382,10 +3382,11 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
     let project = project.project.unwrap().id;
     let chat = rt.create_chat(&project).unwrap();
     let send = |mode, effort| {
-        rt.send_prompt_async(SendPromptRequest {
+        let request = SendPromptRequest {
             access_mode: mode,
             ..codex_prompt(&project, &chat, effort, "hello")
-        });
+        };
+        rt.send_prompt_async(request, Box::new(|| ()));
     };
     send(M::FullAccess, None);
     rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::ReadOnly)

@@ -316,22 +316,6 @@ impl WorkbenchState {
         )
     }
 
-    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
-        let nothing_to_restore = PendingSendSnapshot {
-            raw_draft: String::new(),
-            attachments: Vec::new(),
-            chips: Vec::new(),
-        };
-        let _ = self.dispatch_prompt_with_snapshot(
-            Some(chat_id),
-            prompt,
-            false,
-            Vec::new(),
-            Some(nothing_to_restore),
-            cx,
-        );
-    }
-
     /// Dispatches a prompt using the target chat's own per-chat harness/model/effort/access
     /// selection and retains `snapshot` so async `SendFailed` restores raw draft & images intact.
     pub fn dispatch_prompt_with_snapshot(
@@ -357,6 +341,9 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         }
+        let sends_the_box = snapshot
+            .as_ref()
+            .is_some_and(|snap| !snap.raw_draft.is_empty());
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
             raw_draft: prompt.clone(),
             attachments: Vec::new(),
@@ -374,7 +361,11 @@ impl WorkbenchState {
                 images,
                 snapshot: snap,
             };
-            return self.dispatch_unsent(unsent, project_id, DraftArrival::ActiveDraft, cx);
+            let sent = self.dispatch_unsent(unsent, project_id, DraftArrival::ActiveDraft, cx);
+            if sends_the_box && sent.is_ok() {
+                self.composer_drafts.remove(DRAFT_CHAT_KEY);
+            }
+            return sent;
         };
         self.seed_chat_selection_from_page(&chat_id);
         let sel = self.selection_for_chat(&chat_id);
@@ -388,8 +379,9 @@ impl WorkbenchState {
         let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
-        self.composer_drafts.remove(DRAFT_CHAT_KEY);
-        self.composer_drafts.remove(&chat_id);
+        if sends_the_box {
+            self.composer_drafts.remove(&chat_id);
+        }
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);
         self.mark_sending(&chat_id, None);
         self.send_when_marked(crate::runtime::SendPromptRequest {

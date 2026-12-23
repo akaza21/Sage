@@ -3,7 +3,7 @@
 use gpui::Context;
 use sage_acp_store::{ItemContent, TextRole};
 
-use super::WorkbenchState;
+use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
 
 fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
     let loaded = state.chat_pages.get(chat_id)?;
@@ -118,7 +118,9 @@ impl WorkbenchState {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
                         if let Some(prompt) = resend_prompt {
-                            let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
+                            if !s.resend_from_box(&chat_id, &prompt, cx) {
+                                let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);
+                            }
                         } else {
                             if let Some(prompt) = rewound_prompt {
                                 s.merge_restored_draft(chat_id.clone(), prompt);
@@ -140,5 +142,40 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    fn resend_from_box(&mut self, chat_id: &str, prompt: &str, cx: &mut Context<Self>) -> bool {
+        let holds_prompt = self.composer_drafts.get(chat_id).is_some_and(|draft| {
+            let boxed = compose_prompt(
+                draft.trim(),
+                self.attachments_for(chat_id),
+                self.context_chips_for(chat_id),
+            );
+            boxed.trim() == prompt.trim()
+        });
+        if holds_prompt {
+            let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
+            let _ = self.dispatch_box_with_voice(chat_id, "", plan_mode, cx);
+        }
+        holds_prompt
+    }
+
+    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+        if self.resend_from_box(&chat_id, &prompt, cx) {
+            return;
+        }
+        let nothing_to_restore = PendingSendSnapshot {
+            raw_draft: String::new(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        };
+        let _ = self.dispatch_prompt_with_snapshot(
+            Some(chat_id),
+            prompt,
+            false,
+            Vec::new(),
+            Some(nothing_to_restore),
+            cx,
+        );
     }
 }
