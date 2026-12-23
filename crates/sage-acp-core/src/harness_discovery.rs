@@ -22,7 +22,7 @@ pub use binary_cache::{
     BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, now_epoch_ms, read_binary_identity,
     write_json_atomic,
 };
-pub use candidates::find_local_executable_in_path;
+pub use candidates::{find_local_executable_in_path, look_for_installed_harnesses};
 pub use claude::cached_sha256_file;
 #[cfg(any(test, feature = "test-support"))]
 pub use display_versions::enrich_installed_harness_versions;

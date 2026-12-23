@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use super::{
@@ -16,6 +17,45 @@ use super::{
 pub(crate) struct Candidate {
     pub executable: PathBuf,
     pub source: DiscoverySource,
+}
+
+static LOOK_FOR_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Lets this process find the agent programs installed on the machine. Only the app calls it, so
+/// a test sees no agent but those it names itself.
+pub fn look_for_installed_harnesses() {
+    LOOK_FOR_INSTALLED.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn looks_for_installed_harnesses() -> bool {
+    LOOK_FOR_INSTALLED.load(Ordering::Relaxed)
+}
+
+fn harness_path_roots() -> Vec<PathBuf> {
+    if looks_for_installed_harnesses() {
+        path_roots()
+    } else {
+        Vec::new()
+    }
+}
+
+fn native_claude_candidate() -> Option<Candidate> {
+    if !looks_for_installed_harnesses() {
+        return None;
+    }
+    #[cfg(unix)]
+    let path = std::env::var_os("HOME")
+        .as_deref()
+        .and_then(|home| super::native_claude::launcher(Path::new(home)));
+    #[cfg(windows)]
+    let path = std::env::var_os("LOCALAPPDATA")
+        .as_deref()
+        .and_then(|local| {
+            super::windows_claude::discover_windows_claude_desktop_bundle(Path::new(local))
+        });
+    #[cfg(not(any(unix, windows)))]
+    let path: Option<PathBuf> = None;
+    path.map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
 }
 
 fn candidate(executable: PathBuf, source: DiscoverySource) -> Candidate {
@@ -49,7 +89,7 @@ pub(crate) fn production_candidate_lists_with_overrides(
     }
     let path = scan_candidates_from_roots(
         &names,
-        path_roots()
+        harness_path_roots()
             .into_iter()
             .map(|root| (DiscoverySource::Path, root)),
     );
@@ -71,20 +111,7 @@ pub(crate) fn production_candidate_lists_with_overrides(
             .into_iter()
             .map(|root| (DiscoverySource::KnownInstallRoot, root)),
     );
-    #[cfg(unix)]
-    let native_claude = std::env::var_os("HOME")
-        .as_deref()
-        .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
-        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
-    #[cfg(windows)]
-    let native_claude = std::env::var_os("LOCALAPPDATA")
-        .as_deref()
-        .and_then(|local| {
-            super::windows_claude::discover_windows_claude_desktop_bundle(std::path::Path::new(
-                local,
-            ))
-        })
-        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
+    let native_claude = native_claude_candidate();
     specs
         .iter()
         .filter_map(|spec| {
@@ -93,12 +120,13 @@ pub(crate) fn production_candidate_lists_with_overrides(
                 InstallLayout::NpmGlobal => &npm_global,
                 InstallLayout::CursorAgent => &cursor_agent,
             };
-            #[cfg(any(unix, windows))]
-            let native = native_claude.as_ref();
-            #[cfg(not(any(unix, windows)))]
-            let native: Option<&Candidate> = None;
-            let list =
-                select_spec_candidates(spec, overrides.get(spec.id), &path, fallback, native);
+            let list = select_spec_candidates(
+                spec,
+                overrides.get(spec.id),
+                &path,
+                fallback,
+                native_claude.as_ref(),
+            );
             (!list.is_empty()).then_some((spec.id, list))
         })
         .collect()
@@ -108,7 +136,7 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
     let names = expected_basenames(spec.executable);
     let path = scan_candidates_from_roots(
         names,
-        path_roots()
+        harness_path_roots()
             .into_iter()
             .map(|root| (DiscoverySource::Path, root)),
     );
@@ -118,30 +146,9 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
             .into_iter()
             .map(|root| (DiscoverySource::KnownInstallRoot, root)),
     );
-    #[cfg(unix)]
     let native = (spec.executable == super::HarnessExecutable::Claude)
-        .then(|| {
-            std::env::var_os("HOME")
-                .as_deref()
-                .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
-                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
-        })
+        .then(native_claude_candidate)
         .flatten();
-    #[cfg(windows)]
-    let native = (spec.executable == super::HarnessExecutable::Claude)
-        .then(|| {
-            std::env::var_os("LOCALAPPDATA")
-                .as_deref()
-                .and_then(|local| {
-                    super::windows_claude::discover_windows_claude_desktop_bundle(
-                        std::path::Path::new(local),
-                    )
-                })
-                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
-        })
-        .flatten();
-    #[cfg(not(any(unix, windows)))]
-    let native: Option<Candidate> = None;
     select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
 }
 
@@ -255,6 +262,9 @@ fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
 }
 
 pub(crate) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
+    if !looks_for_installed_harnesses() {
+        return Vec::new();
+    }
     #[cfg(windows)]
     {
         known_install_roots_from_windows_env(
