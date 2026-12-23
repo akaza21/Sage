@@ -1,7 +1,7 @@
 //! The review bar of the Review tab: which changes are reviewed, the steps from file to file, and
 //! where the chat stands.
 
-use gpui::{AnyElement, App, Entity, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, Entity, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
@@ -17,7 +17,7 @@ use crate::ui::ghost_icon_button;
 use super::review_parts::set_popover_mode;
 
 const WORD_HEIGHT_PX: f32 = 22.0;
-const SHRINKS_FIRST: f32 = 1e9;
+pub(super) const SHRINKS_FIRST: f32 = 1e9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewBarNavState {
@@ -133,6 +133,19 @@ fn review_scope(state: &Entity<WorkbenchState>, scope: EditorReviewScope, cx: &m
     });
 }
 
+pub(super) fn words(shrink: f32) -> Div {
+    let mut words = h_flex()
+        .h(px(WORD_HEIGHT_PX))
+        .min_w_0()
+        .flex_wrap()
+        .overflow_hidden()
+        .gap_x(px(4.0))
+        .gap_y(px(8.0))
+        .child(div().h_full());
+    words.style().flex_shrink = Some(shrink);
+    words
+}
+
 /// The line under the tab strip while the Review tab is on top. Words that don't fit wrap out of
 /// sight, those for the chat first (the empty first child lets even the first word wrap); the More menu has all of them.
 pub(super) fn render_review_bar(
@@ -157,18 +170,6 @@ pub(super) fn render_review_bar(
             .when(!is_chosen, |word| word.text_color(palette.text_secondary))
             .label(label)
             .on_click(move |_, _, cx| choice.choose(&state, cx))
-    };
-    let words = |shrink: f32| {
-        let mut words = h_flex()
-            .h(px(WORD_HEIGHT_PX))
-            .min_w_0()
-            .flex_wrap()
-            .overflow_hidden()
-            .gap_x(px(4.0))
-            .gap_y(px(8.0))
-            .child(div().h_full());
-        words.style().flex_shrink = Some(shrink);
-        words
     };
     let step = |id: &'static str, icon, label, file: Option<ResourceRef>| {
         let state = state.clone();

@@ -106,6 +106,8 @@ pub struct EditorView {
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
+    unfinished_reviews: Vec<Entity<DiffTabView>>,
+    review_chat: Option<String>,
     settings_tab: Option<Entity<EditorSettingsTab>>,
     pub(super) confirm_close_tab: Option<String>,
     pub(super) hovered_tab: Option<SideTab>,
@@ -171,6 +173,8 @@ impl EditorView {
             code_tabs: HashMap::new(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
+            unfinished_reviews: Vec::new(),
+            review_chat: None,
             settings_tab: None,
             confirm_close_tab: None,
             hovered_tab: None,
@@ -224,6 +228,12 @@ impl EditorView {
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
+        let review = state.editor_review.session.as_ref();
+        let review_chat = review.map(|review| &review.chat_id);
+        if self.review_chat.as_ref() != review_chat {
+            self.review_chat = review_chat.cloned();
+            self.unfinished_reviews.clear();
+        }
         let open = state.editor_tabs_with_live_views();
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);

@@ -1042,3 +1042,54 @@ fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContex
     assert!(vcx.debug_bounds("change-peek-undo").is_none());
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn a_review_keeps_unsent_comments_and_ends_when_nothing_of_it_is_shown(cx: &mut TestAppContext) {
+    let files = ["a.txt", "b.txt"];
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "review", &files.map(|file| (file, "one\n")));
+    for file in files {
+        fs::write(repo.join(file), "two\n").unwrap();
+    }
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let chat = rt.create_chat(&pid).unwrap();
+    let first = ResourceRef {
+        root_id,
+        relative_path: files[0].into(),
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(chat.clone()), None, first.clone(), cx);
+    });
+    let comment_box = |vcx: &mut VisualTestContext, open: bool| {
+        wait_until(vcx, "the comment box", |vcx| {
+            vcx.debug_bounds("diff-comment-submit").is_some() == open
+        });
+    };
+
+    wait_until(&mut vcx, "the first file", |vcx| {
+        vcx.debug_bounds("diff-cmt-0").is_some()
+    });
+    click(&mut vcx, "diff-cmt-0");
+    comment_box(&mut vcx, true);
+    vcx.simulate_input("half a thought");
+    click(&mut vcx, "review-next-file");
+    comment_box(&mut vcx, false);
+    click(&mut vcx, "review-previous-file");
+    comment_box(&mut vcx, true);
+    click(&mut vcx, "diff-comment-submit");
+    state.read_with(&vcx, |s, _| {
+        let sent = &s.context_chips_for(&chat)[0].payload;
+        assert!(sent.ends_with("half a thought"), "{sent}");
+    });
+
+    let is_reviewing =
+        |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.editor_review.session.is_some());
+    state.update(&mut vcx, |s, cx| s.close_resource_tabs(&pid, &first, cx));
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("review-bar").is_some());
+    click(&mut vcx, "review-Hide");
+    assert!(is_reviewing(&vcx), "its tab is still open");
+    state.update(&mut vcx, |s, cx| s.close_editor_tab("review", cx));
+    assert!(!is_reviewing(&vcx));
+    let _ = fs::remove_dir_all(&base);
+}

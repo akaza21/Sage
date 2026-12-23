@@ -288,6 +288,10 @@ impl DiffTabView {
         cx.notify();
     }
 
+    pub(super) fn is_unfinished(&self, cx: &App) -> bool {
+        self.busy || !self.surface.comment_input.read(cx).value().is_empty()
+    }
+
     pub(super) fn is_review(&self) -> bool {
         self.tab_id == EditorTab::REVIEW_ID
     }

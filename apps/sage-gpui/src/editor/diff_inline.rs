@@ -14,10 +14,16 @@ use sage_git::diff::GitDiffScope;
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, ghost_icon_button};
 
+use super::code_tab_bar::file_basename;
 use super::diff_model::DiffLineKind;
 use super::diff_surface::DiffHost;
 use super::diff_tab::DiffTabView;
+use super::review_bar::{SHRINKS_FIRST, words};
 use super::side_actions::with_keys;
+
+const NAME_CHAR_WIDTH: f32 = 6.5;
+const NAME_EDGES: f32 = 48.0;
+const FOLDERS_SHRINK: f32 = 1e4;
 
 fn change_totals(view: &DiffTabView) -> (usize, usize, usize) {
     view.surface
@@ -178,27 +184,24 @@ pub(super) fn render_diff_path_line(
     };
 
     let is_review = view.is_review();
+    let name_chars = file_basename(&view.resource.relative_path).chars().count();
+    let mut path = div()
+        .min_w(px(name_chars as f32 * NAME_CHAR_WIDTH + NAME_EDGES))
+        .overflow_hidden()
+        .child(view.path_bar.clone());
+    path.style().flex_shrink = Some(FOLDERS_SHRINK);
     h_flex()
         .h(px(if is_review { 32.0 } else { 24.0 }))
         .w_full()
         .flex_shrink_0()
         .px(px(12.0))
-        .justify_between()
-        .gap_2()
+        .gap_1()
         .bg(palette.card)
         .text_xs()
         .text_color(palette.text_muted)
+        .child(path)
         .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(view.path_bar.clone()),
-                )
+            words(SHRINKS_FIRST)
                 .child(stat_pill(
                     format!("+{additions}"),
                     palette.diff_add_bg,
@@ -210,10 +213,9 @@ pub(super) fn render_diff_path_line(
                     palette.danger,
                 )),
         )
+        .child(div().flex_1())
         .child(
-            h_flex()
-                .gap_1()
-                .flex_shrink_0()
+            words(1.0)
                 .child(scope_button("diff-sc-all", "All", None))
                 .child(scope_button(
                     "diff-sc-stg",

@@ -252,6 +252,7 @@ impl WorkbenchState {
     pub(crate) fn close_tab_on_active_side(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         let active = &mut self.active_editor_tab_id;
         if close_tab_in(&mut self.editor_tabs, active, tab_id) {
+            self.end_review_out_of_sight();
             self.finish_side_change(cx);
         }
     }

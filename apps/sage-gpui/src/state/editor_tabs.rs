@@ -426,6 +426,7 @@ impl WorkbenchState {
 
     pub fn dispatch_review_intent(&mut self, intent: EditorReviewIntent, cx: &mut Context<Self>) {
         self.editor_review = reduce_editor_review(&self.editor_review, intent);
+        self.end_review_out_of_sight();
         cx.notify();
     }
 }

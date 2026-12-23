@@ -249,6 +249,7 @@ impl WorkbenchState {
 
     pub fn close_editor_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         if self.remove_editor_tab(tab_id) {
+            self.end_review_out_of_sight();
             self.save_editor_tabs_soon(cx);
             cx.notify();
         }

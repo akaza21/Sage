@@ -142,17 +142,38 @@ impl EditorView {
         Some(view)
     }
 
-    /// The Review tab goes from file to file; side by side stays as it was.
-    fn drop_view_of_other_file(&mut self, key: &SideTab, file: &ResourceRef, cx: &App) -> bool {
-        let Some(view) = self.diff_tabs.get(key).map(|view| view.read(cx)) else {
+    fn show_reviewed_file(
+        &mut self,
+        key: &SideTab,
+        file: &ResourceRef,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let Some(view) = self.diff_tabs.get(key).cloned() else {
             return false;
         };
-        let split_mode = view.split_mode;
-        if view.resource != *file {
-            self.diff_tabs.remove(key);
+        let left = view.read(cx);
+        if left.resource == *file {
+            return left.split_mode;
+        }
+        let side = &self.side_focus[key.0 as usize];
+        let stays_on_bar = window.last_input_was_keyboard()
+            && side.contains_focused(window, cx)
+            && !side.is_focused(window)
+            && !left.focus.contains_focused(window, cx);
+        if !stays_on_bar {
             self.focused_diff_tab.take_if(|tab| tab == key);
         }
-        split_mode
+        self.diff_tabs.remove(key);
+        if left.is_unfinished(cx) {
+            self.unfinished_reviews.push(view.clone());
+        }
+        let mut unfinished = self.unfinished_reviews.iter();
+        if let Some(index) = unfinished.position(|view| view.read(cx).resource == *file) {
+            let back = self.unfinished_reviews.swap_remove(index);
+            self.diff_tabs.insert(key.clone(), back);
+        }
+        left.split_mode
     }
 
     pub(super) fn side_body(
@@ -215,7 +236,7 @@ impl EditorView {
                 project_id,
                 resource,
             } => {
-                let split_mode = self.drop_view_of_other_file(&key, resource, cx);
+                let split_mode = self.show_reviewed_file(&key, resource, window, cx);
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = scope.and_then(|(_, scope)| scope);
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
