@@ -128,7 +128,7 @@ impl ThreadsPage {
                 let index = self.table.index_of(thread_id)?;
                 let thread = &self.table.threads[self.table.items[index].thread()];
                 let thread = &thread.row.thread;
-                let mark_all = self.finished_threads().next().map(|_| {
+                let mark_all = self.finished_threads(self.state.read(cx)).next().map(|_| {
                     let row = MenuRow::new("threads-menu-all-done", MARK_ALL_DONE)
                         .icon(AssetIcon::CircleCheck);
                     menu_item(row, 7, palette, cx, |this: &mut Self, cx| {

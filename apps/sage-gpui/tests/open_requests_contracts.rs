@@ -1997,7 +1997,42 @@ fn all_finished_threads_can_be_marked_done_and_brought_back(cx: &mut TestAppCont
     bench.click("toast-undo-done-btn");
     bench.play(SETTLED);
     assert_eq!(done(&mut bench), before);
-    assert!(bench.shows("threads-mark-all-done"));
+    bench.end_first_request();
+    bench.play(SETTLED);
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    assert!(bench.shows("threads-no-match"));
+    bench.click("toast-undo-done-btn");
+    bench.play(SETTLED);
+    let solo = format!("thread-solo-{}", bench.chats[1]).leak();
+    assert!(bench.shows(solo), "the rows are filled in again");
+
+    let change = |bench: &NotchBench, sql: &str| {
+        let conn = bench.rt.database().write_connection().unwrap();
+        conn.execute(sql, (&bench.chats[0], now_millis())).unwrap();
+    };
+    change(
+        &bench,
+        "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at)
+         SELECT 'again',project_id,chat_id,session_id,1,2,'again','running','correlated',1,?2,?2
+         FROM turns WHERE chat_id=?1",
+    );
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    change(
+        &bench,
+        "UPDATE turns SET state='completed',terminal_at=?2,updated_at=?2
+         WHERE chat_id=?1 AND id='again'",
+    );
+    bench.requests_changed();
+    bench.play(SETTLED);
+    let still_done = [&bench.chats[1], &done_before].map(String::clone);
+    assert_eq!(
+        done(&mut bench),
+        still_done.into(),
+        "the new result is back"
+    );
 }
 
 #[gpui::test]

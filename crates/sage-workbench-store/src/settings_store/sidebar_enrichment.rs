@@ -407,45 +407,46 @@ impl SettingsStore {
     }
 
     pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
-        self.set_chats_done(&[chat_id], done)
+        let done_at = done.then(sage_core::time::now_millis);
+        self.set_done_at([(chat_id, done_at)])
     }
 
-    pub fn set_chats_done(&self, chat_ids: &[impl AsRef<str>], done: bool) -> AppResult<()> {
+    pub fn set_done_at<'a>(
+        &self,
+        chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
+    ) -> AppResult<()> {
         let mut connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let transaction = connection.transaction().db()?;
-        {
-            let mut change = transaction
-                .prepare(if done {
-                    "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
-                     ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms"
-                } else {
-                    "DELETE FROM done_chats WHERE chat_id = ?1"
-                })
-                .db()?;
-            let now = sage_core::time::now_millis();
-            let chat_ids = chat_ids.iter().map(|id| id.as_ref().trim());
-            for chat_id in chat_ids.filter(|id| (1..=256).contains(&id.len())) {
-                if done {
-                    change.execute(params![chat_id, now])
-                } else {
-                    change.execute([chat_id])
-                }
-                .db()?;
+        for (chat_id, done_at) in chats {
+            let chat_id = chat_id.trim();
+            if chat_id.is_empty() || chat_id.len() > 256 {
+                continue;
             }
+            if let Some(done_at) = done_at {
+                transaction
+                    .prepare_cached(
+                        "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
+                         ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms",
+                    )
+                    .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
+            } else {
+                transaction
+                    .prepare_cached("DELETE FROM done_chats WHERE chat_id = ?1")
+                    .and_then(|mut reopen| reopen.execute([chat_id]))
+            }
+            .db()?;
         }
-        if done {
-            transaction
-                .execute(
-                    "DELETE FROM done_chats WHERE chat_id NOT IN (
-                       SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
-                     )",
-                    params![MAX_DONE_CHATS],
-                )
-                .db()?;
-        }
+        transaction
+            .execute(
+                "DELETE FROM done_chats WHERE chat_id NOT IN (
+                   SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
+                 )",
+                params![MAX_DONE_CHATS],
+            )
+            .db()?;
         transaction.commit().db()
     }
 }

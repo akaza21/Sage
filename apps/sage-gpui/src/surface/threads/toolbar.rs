@@ -172,7 +172,7 @@ impl ThreadsPage {
                     .overflow_x_scroll()
                     .children(tabs),
             )
-            .children(self.finished_threads().next().map(|_| {
+            .children(self.finished_threads(self.state.read(cx)).next().map(|_| {
                 let keys = crate::platform::label("⇧⌘D", "Ctrl+Shift+D");
                 action_button(
                     "threads-mark-all-done",
