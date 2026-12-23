@@ -6,7 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode::Editor;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
-use crate::editor::RunSideCommand;
+use crate::editor::{RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
 pub(super) struct CommandPlaces {
@@ -51,6 +51,16 @@ pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str
 }
 
 impl WorkbenchView {
+    pub(super) fn on_switch_branch(
+        &mut self,
+        _: &SwitchBranch,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state
+            .update(cx, |state, cx| state.pick_branch_in_front(cx));
+    }
+
     pub(super) fn on_rediscover_harnesses(
         &mut self,
         _: &RediscoverHarnesses,

@@ -339,10 +339,10 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.link = palette.accent_text;
     c.link_hover = palette.accent_hover;
     global.tokens = (&global.colors).into();
+    let code_style = &mut Arc::make_mut(&mut global.highlight_theme).style;
+    code_style.editor_background = Some(palette.card);
     if !HIGHLIGHT_ACTIVE_LINE.load(Ordering::Relaxed) {
-        Arc::make_mut(&mut global.highlight_theme)
-            .style
-            .editor_active_line = None;
+        code_style.editor_active_line = None;
     }
 }
 

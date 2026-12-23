@@ -25,6 +25,7 @@ pub(super) enum Question {
     Amend(GitRecentCommit),
     Abort(ExclusiveSequence),
     Switch(String),
+    OpenWorktree(ProjectWorktree),
     Stash,
     DropStash(Stash),
     CreateWorktree,
@@ -37,6 +38,7 @@ impl Question {
         matches!(
             self,
             Self::Switch(_)
+                | Self::OpenWorktree(_)
                 | Self::Stash
                 | Self::DropStash(_)
                 | Self::CreateWorktree
@@ -68,6 +70,11 @@ impl Question {
             ),
             Self::Switch(branch) => format!(
                 "Switch to “{branch}”? Your changes go along. Git refuses when they don't fit."
+            ),
+            Self::OpenWorktree(shown) => format!(
+                "“{}” is open in the worktree “{}”.",
+                shown.worktree.branch.as_deref().unwrap_or_default(),
+                shown.name()
             ),
             Self::Stash => {
                 "Stash all changes? Staged and new files too. The folder is clean afterwards."
@@ -110,6 +117,7 @@ impl Question {
             Self::Amend(last) => git.amend(state, root_id, last.sha, cx),
             Self::Abort(sequence) => git.abort_sequence(state, root_id, sequence, cx),
             Self::Switch(branch) => git.checkout_branch(state, root_id, branch, cx),
+            Self::OpenWorktree(shown) => rail.open_worktree(&shown, cx),
             Self::Stash => git.save_stash(state, root_id, cx),
             Self::DropStash(stash) => git.drop_stash(state, root_id, stash.oid, cx),
             Self::CreateWorktree => git.create_worktree(state, root_id, cx),
@@ -127,6 +135,7 @@ impl Question {
             Self::Amend(_) => "Amend".into(),
             Self::Abort(sequence) => format!("Abort {}", sequence.label()).into(),
             Self::Switch(_) => "Switch".into(),
+            Self::OpenWorktree(_) => "Open Worktree".into(),
             Self::Stash => "Stash".into(),
             Self::DropStash(_) => "Drop".into(),
             Self::CreateWorktree => "Create Worktree".into(),
@@ -188,6 +197,7 @@ pub(super) fn render_question(
         question,
         Question::StageAll(_)
             | Question::Switch(_)
+            | Question::OpenWorktree(_)
             | Question::Stash
             | Question::CreateWorktree
             | Question::Sync { .. }

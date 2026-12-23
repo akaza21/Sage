@@ -1,6 +1,8 @@
 //! Editor left card: the activity bar and the side bar view it opens.
 
-use gpui::{App, Context, Entity, EventEmitter, Pixels, Subscription, Window, prelude::*, px};
+use gpui::{
+    App, Context, Entity, EventEmitter, Hsla, Pixels, Subscription, Window, prelude::*, px,
+};
 use gpui_component::input::InputEvent;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -11,6 +13,7 @@ use sage_ui_model::EditorChatPopoverMode;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
+use crate::theme::SagePalette;
 
 use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
@@ -60,6 +63,15 @@ pub(super) struct EditorRail {
 impl EventEmitter<EditorRailEvent> for EditorRail {}
 
 impl EditorRail {
+    pub(super) fn change_color(
+        &self,
+        resource: &ResourceRef,
+        palette: &SagePalette,
+    ) -> Option<Hsla> {
+        let (_, tone) = self.explorer.change_of(resource)?;
+        Some(tone.color(palette))
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         terminals: Entity<TerminalDock>,
@@ -77,19 +89,6 @@ impl EditorRail {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     this.explorer.submit_crud(&this.state, cx);
                 }
-            },
-        );
-        let branch_sub = cx.subscribe_in(
-            &git.branch_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| match ev {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => {
-                    if let Some(rid) = this.git.branch_picker_root.clone() {
-                        this.git.create_branch(&this.state, rid, cx);
-                    }
-                }
-                _ => {}
             },
         );
         let state_sub = cx.observe(&state, |this, _, cx| {
@@ -119,7 +118,7 @@ impl EditorRail {
             last_settings_rev: initial_settings_rev,
             revealed_resource: None,
             was_search_visible: false,
-            _subs: vec![explorer_crud_sub, branch_sub, state_sub, outline_sub],
+            _subs: vec![explorer_crud_sub, state_sub, outline_sub],
         };
         this.explorer.read_changes(this.state.read(cx));
         this.sync_project(cx);
@@ -273,7 +272,6 @@ impl Render for EditorRail {
                 st.is_editor_side_bar_right(),
             )
         };
-        self.git.bar_is_right = is_right;
         let search_visible = !collapsed && active_tab == EditorRailTab::Search;
         if search_visible && !self.was_search_visible {
             self.search.focus_input(window, cx);

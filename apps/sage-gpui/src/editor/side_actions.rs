@@ -51,7 +51,7 @@ impl EditorView {
         let can_split = state.can_run_side_command(SideCommand::SplitRight);
         let button = |id, icon, label: SharedString| {
             ghost_icon_button(id, icon, label)
-                .small()
+                .with_size(px(21.0))
                 .size(px(26.0))
                 .text_color(palette.text_secondary)
         };

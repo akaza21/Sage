@@ -996,6 +996,72 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppContext) {
+    let files = [("app.txt", "one\n")];
+    let (base, repo, _rt, _, _, state, mut vcx) = setup_repo_workbench(cx, "branch", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let branch_is = |vcx: &mut VisualTestContext, name: &str| {
+        state.read_with(vcx, |s, _| {
+            let root = s.repositories.roots.first();
+            root.and_then(|root| root.branch.as_deref()) == Some(name)
+        })
+    };
+    let pick = |vcx: &mut VisualTestContext, typed: &[&str]| {
+        click(vcx, "editor-status-branch");
+        for text in typed {
+            vcx.simulate_input(text);
+            vcx.simulate_keystrokes("enter");
+            vcx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
+            vcx.executor().advance_clock(Duration::from_millis(50));
+            settle(vcx);
+        }
+    };
+    wait_until(&mut vcx, "Git has answered", |vcx| branch_is(vcx, "main"));
+    pick(&mut vcx, &["from", "main", "bad name"]);
+    assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    pick(&mut vcx, &["from", "main", "topic"]);
+    wait_until(&mut vcx, "the new branch is open", |vcx| {
+        branch_is(vcx, "topic")
+    });
+    git(&repo, &["commit", "--allow-empty", "-m", "only here"]);
+    pick(&mut vcx, &["main"]);
+    wait_until(&mut vcx, "main is open again", |vcx| branch_is(vcx, "main"));
+
+    let topic = repo.join(".git/refs/heads/topic");
+    pick(&mut vcx, &["delete", "topic"]);
+    wait_until(&mut vcx, "deleting was refused", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts
+                .iter()
+                .any(|toast| toast.message.contains("not merged"))
+        })
+    });
+    assert!(topic.exists());
+    git(&repo, &["merge", "--ff-only", "topic"]);
+    let branches = ["one", "three", "two"].map(|name| repo.join(".git/refs/heads").join(name));
+    for name in ["one", "three", "two"] {
+        git(&repo, &["branch", name]);
+    }
+    click(&mut vcx, "editor-status-branch");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    click(&mut vcx, "quick-open-3");
+    second_click(&mut vcx, "quick-open-3");
+    settle(&mut vcx);
+    assert!(topic.exists() && branches.iter().all(|branch| branch.exists()));
+    assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    pick(&mut vcx, &["delete", "topic"]);
+    wait_until(&mut vcx, "the merged branch is gone", |_| !topic.exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
     let long_line = format!("foo foo {}\n", "wide ".repeat(40));
     let files = [("a.txt", long_line.as_str())];
