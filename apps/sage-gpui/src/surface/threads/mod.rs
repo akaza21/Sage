@@ -34,7 +34,7 @@ pub(super) use self::inputs::Inputs;
 use self::menus::OpenMenu;
 use self::saved_views::SavedViews;
 pub(super) use self::table::thread_mark;
-use self::table::{Item, ThreadTable};
+use self::table::{Item, TableThread, ThreadTable};
 use super::peek::Peek;
 use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
@@ -306,6 +306,25 @@ impl ThreadsPage {
         toggle_done(&self.state, thread_id, cx);
         self.focus_list = true;
         cx.notify();
+    }
+
+    fn finished_threads(&self) -> impl Iterator<Item = &TableThread> {
+        let shown = (self.filter == ThreadFilter::Inbox).then_some(&self.table.threads);
+        let threads = shown.into_iter().flatten();
+        threads.filter(|thread| matches!(thread.status, Some(Status::Review | Status::Failed)))
+    }
+
+    fn mark_all_done(&mut self, cx: &mut Context<Self>) {
+        let sending = &self.state.read(cx).pending_send_turns;
+        let threads = self
+            .finished_threads()
+            .map(|thread| &thread.row)
+            .filter(|row| !row.chat_ids.iter().any(|id| sending.contains_key(id)))
+            .map(|row| row.thread.thread_id.clone())
+            .collect();
+        self.focus_list = true;
+        self.state
+            .update(cx, |state, cx| state.mark_all_done(threads, cx));
     }
 
     fn open_item(&mut self, key: &str, cx: &mut Context<Self>) {

@@ -407,37 +407,45 @@ impl SettingsStore {
     }
 
     pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
-        let chat_id = chat_id.trim();
-        if chat_id.is_empty() || chat_id.len() > 256 {
-            return Ok(());
-        }
-        let connection = self
+        self.set_chats_done(&[chat_id], done)
+    }
+
+    pub fn set_chats_done(&self, chat_ids: &[impl AsRef<str>], done: bool) -> AppResult<()> {
+        let mut connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if done {
-            let now = sage_core::time::now_millis();
-            connection
-                .execute(
+        let transaction = connection.transaction().db()?;
+        {
+            let mut change = transaction
+                .prepare(if done {
                     "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
-                     ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms",
-                    params![chat_id, now],
-                )
+                     ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms"
+                } else {
+                    "DELETE FROM done_chats WHERE chat_id = ?1"
+                })
                 .db()?;
-            let _ = connection.execute(
-                "DELETE FROM done_chats WHERE chat_id NOT IN (
-                   SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
-                 )",
-                params![MAX_DONE_CHATS],
-            );
-        } else {
-            connection
+            let now = sage_core::time::now_millis();
+            let chat_ids = chat_ids.iter().map(|id| id.as_ref().trim());
+            for chat_id in chat_ids.filter(|id| (1..=256).contains(&id.len())) {
+                if done {
+                    change.execute(params![chat_id, now])
+                } else {
+                    change.execute([chat_id])
+                }
+                .db()?;
+            }
+        }
+        if done {
+            transaction
                 .execute(
-                    "DELETE FROM done_chats WHERE chat_id = ?1",
-                    params![chat_id],
+                    "DELETE FROM done_chats WHERE chat_id NOT IN (
+                       SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
+                     )",
+                    params![MAX_DONE_CHATS],
                 )
                 .db()?;
         }
-        Ok(())
+        transaction.commit().db()
     }
 }

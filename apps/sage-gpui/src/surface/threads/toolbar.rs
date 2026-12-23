@@ -11,10 +11,10 @@ use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
-use super::menus::OpenMenu;
+use super::menus::{MARK_ALL_DONE, OpenMenu};
 use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
-use crate::ui::{icon_button, segmented_bar};
+use crate::ui::{Labeled as _, action_button, icon_button, segmented_bar};
 
 impl ThreadsPage {
     pub(super) fn render_header(
@@ -172,6 +172,19 @@ impl ThreadsPage {
                     .overflow_x_scroll()
                     .children(tabs),
             )
+            .children(self.finished_threads().next().map(|_| {
+                let keys = crate::platform::label("⇧⌘D", "Ctrl+Shift+D");
+                action_button(
+                    "threads-mark-all-done",
+                    MARK_ALL_DONE,
+                    IconName::Check,
+                    false,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.mark_all_done(cx)),
+                )
+                .tab_index(0)
+                .labeled(format!("{MARK_ALL_DONE} ({keys})"))
+            }))
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.label();
                 let icon = AssetIcon::Columns2;

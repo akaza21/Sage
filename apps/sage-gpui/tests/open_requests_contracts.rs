@@ -1954,6 +1954,53 @@ fn now_offers_finished_threads_the_sidebar_does_not_list(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn all_finished_threads_can_be_marked_done_and_brought_back(cx: &mut TestAppContext) {
+    let mut done_before = String::new();
+    let mut bench = open_seeded(cx, SurfacePage::Threads, |rt, project, chats| {
+        done_before = rt.create_chat(project).unwrap();
+        rt.settings().set_chat_done(&done_before, true).unwrap();
+        let waiting = rt.create_chat(project).unwrap();
+        for (chat, state) in [
+            (&chats[0], "completed"),
+            (&chats[1], "failed"),
+            (&chats[2], "running"),
+            (&done_before, "completed"),
+        ] {
+            seed_turn(rt, project, chat, state, 1);
+        }
+        seed_request(rt, project, &waiting, PERMISSION, 10);
+        rt.create_chat(project).unwrap();
+    });
+    bench.requests_changed();
+    bench.play(SETTLED);
+    let done = |bench: &mut NotchBench| {
+        let shown = bench
+            .state
+            .read_with(bench.vcx, |s, _| s.done_chat_ids.clone());
+        assert_eq!(bench.rt.done_chat_ids(), shown, "saved as shown");
+        shown
+    };
+    let before = done(&mut bench);
+    let shortcut = label("cmd-shift-d", "ctrl-shift-d");
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    assert_eq!(done(&mut bench), before, "only for the Inbox");
+
+    bench.click("threads-filter-inbox");
+    bench.play(SETTLED);
+    bench.press(shortcut);
+    bench.play(SETTLED);
+    let finished = [&bench.chats[0], &bench.chats[1], &done_before].map(String::clone);
+    assert_eq!(done(&mut bench), finished.into());
+    assert!(!bench.shows("threads-mark-all-done"));
+
+    bench.click("toast-undo-done-btn");
+    bench.play(SETTLED);
+    assert_eq!(done(&mut bench), before);
+    assert!(bench.shows("threads-mark-all-done"));
+}
+
+#[gpui::test]
 fn peek_answers_by_number_and_sends_when_moving_on(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Threads);
     bench.ask(0, PERMISSION);

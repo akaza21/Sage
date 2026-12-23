@@ -18,6 +18,7 @@ mod editor_tabs;
 mod events;
 mod fork_rewind;
 mod layout;
+mod marked_done;
 mod models_cache;
 mod nav_history;
 mod navigation;
@@ -164,6 +165,7 @@ pub struct WorkbenchState {
     pub sidebar_auto_pin: bool,
     pub done_chat_ids: HashSet<String>,
     pub undo_archive: Option<ArchivedUndo>,
+    marked_done: marked_done::MarkedDone,
     pub right_pane_open: bool,
     pub right_pane_expanded: bool,
     pub right_pane_follow_latest: bool,
@@ -340,6 +342,7 @@ impl WorkbenchState {
             sidebar_auto_pin: rail_view.auto_pin,
             done_chat_ids,
             undo_archive: None,
+            marked_done: marked_done::MarkedDone::default(),
             right_pane_open: layout.right_pane_open,
             right_pane_expanded: layout.right_pane_expanded,
             right_pane_follow_latest: true,
