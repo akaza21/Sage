@@ -8,12 +8,14 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{StartSessionCommand, start_session};
 use sage_gpui::runtime::BackendRuntime;
+use sage_workbench_store::{ChatCreateStore, WorkbenchStore};
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -158,12 +160,9 @@ fn seed_delegated_subthread(
 }
 
 fn poll_until(desc: &str, mut cond: impl FnMut() -> bool) {
-    let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let dl = Instant::now() + std::time::Duration::from_secs(10);
     while !cond() {
-        assert!(
-            std::time::Instant::now() < dl,
-            "timed out waiting for {desc}"
-        );
+        assert!(Instant::now() < dl, "timed out waiting for {desc}");
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
 }
@@ -495,4 +494,59 @@ fn quitting_leaves_a_database_that_opens_again_at_once() {
     assert_eq!(attached_chats(&reopened), 1);
     drop((rt, reopened));
     let _ = fs::remove_dir_all(profile);
+}
+
+#[test]
+fn creating_a_chat_keeps_one_that_appeared_after_the_last_refresh() {
+    let (profile, repo) = (temp_dir("stale-profile"), temp_dir("stale-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let open = attached_chats(&rt);
+    let layout = rt.database().project_layout(&project).unwrap();
+    rt.database()
+        .create_chat_with_parent(&project, &layout, None)
+        .unwrap();
+    rt.create_chat(&project).unwrap();
+    assert_eq!(attached_chats(&rt), open + 2);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn quitting_does_not_wait_for_an_open_read() {
+    let profile = temp_dir("busy-quit-profile");
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let reader = rt.database().read_connection();
+    reader.execute_batch("BEGIN").unwrap();
+    let count = "SELECT COUNT(*) FROM chat_tabs";
+    let _: i64 = reader.query_row(count, [], |row| row.get(0)).unwrap();
+    rt.create_private_chat().unwrap();
+    let quit = Instant::now();
+    rt.shutdown_background_workers();
+    assert!(
+        quit.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        quit.elapsed()
+    );
+    drop(reader);
+    drop(rt);
+    let _ = fs::remove_dir_all(profile);
+}
+
+#[test]
+fn chats_created_at_the_same_moment_are_all_kept() {
+    let (profile, repo) = (temp_dir("burst-profile"), temp_dir("burst-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let open = attached_chats(&rt);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| rt.create_chat(&project).unwrap());
+        }
+    });
+    assert_eq!(attached_chats(&rt), open + 8);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
 }

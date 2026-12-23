@@ -1,11 +1,11 @@
 //! Project and chat SQLite lifecycle operations (create, switch, pin, rename, archive, move).
 
 use std::path::Path;
+use std::sync::MutexGuard;
 
 use sage_core::error::AppResult;
 use sage_domain::chat::{
-    ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, ProjectLayoutRequest,
-    RenameChatRequest,
+    ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest,
 };
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
 use sage_workbench_store::{
@@ -70,48 +70,48 @@ impl BackendRuntime {
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         let _summary = self.inner.database.create_project_from_root(folder)?;
-        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         self.bootstrap()
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
+        let layout = self.lock_layout();
         let active = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current_layout = self.current_layout_for(&active)?;
+        let current_layout = self.inner.database.project_layout(&active)?;
         self.inner.database.switch_project(&ProjectSwitchRequest {
             target_project_id: target_project_id.to_owned(),
             current_layout,
         })?;
-        self.invalidate_layout_cache();
+        drop(layout);
         self.sync_active_project_to_acp();
         self.bootstrap()
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
-        let layout = self.current_layout_for(project_id)?;
+        let _layout = self.lock_layout();
+        let layout = self.inner.database.project_layout(project_id)?;
         let id = self
             .inner
             .database
             .create_chat_with_parent(project_id, &layout, None)?;
-        self.invalidate_layout_cache();
         Ok(id)
     }
 
     /// Creates a standalone chat without requiring a registered user project folder.
     pub fn create_private_chat(&self) -> AppResult<String> {
+        let _layout = self.lock_layout();
         let chat_id = uuid::Uuid::new_v4().to_string();
         let current = self
             .inner
             .database
             .active_project_id()?
-            .map(|pid| self.current_layout_for(&pid))
+            .map(|pid| self.inner.database.project_layout(&pid))
             .transpose()?;
         sage_workbench_store::create_private_chat(
             &self.inner.database,
             current.as_ref(),
             &chat_id,
         )?;
-        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         Ok(chat_id)
     }
@@ -122,28 +122,28 @@ impl BackendRuntime {
         chat_id: &str,
         target_project_id: Option<&str>,
     ) -> AppResult<()> {
+        let _layout = self.lock_layout();
         let active_pid = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current = self.current_layout_for(&active_pid)?;
+        let current = self.inner.database.project_layout(&active_pid)?;
         sage_workbench_store::set_private_chat_project(
             &self.inner.database,
             &current,
             chat_id,
             target_project_id,
         )?;
-        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         Ok(())
     }
 
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
-        let layout = self.current_layout_for(project_id)?;
+        let _layout = self.lock_layout();
+        let layout = self.inner.database.project_layout(project_id)?;
         self.inner.database.rename_chat(&RenameChatRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             title: title.to_owned(),
             current_layout: layout,
         })?;
-        self.invalidate_layout_cache();
         Ok(())
     }
 
@@ -166,24 +166,24 @@ impl BackendRuntime {
     }
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let layout = self.current_layout_for(project_id)?;
+        let _layout = self.lock_layout();
+        let layout = self.inner.database.project_layout(project_id)?;
         self.inner.database.archive_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
         })?;
-        self.invalidate_layout_cache();
         Ok(())
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let layout = self.current_layout_for(project_id)?;
+        let _layout = self.lock_layout();
+        let layout = self.inner.database.project_layout(project_id)?;
         self.inner.database.restore_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
         })?;
-        self.invalidate_layout_cache();
         Ok(())
     }
 
@@ -193,7 +193,8 @@ impl BackendRuntime {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
-        let layout = self.current_layout_for(source_project_id)?;
+        let _layout = self.lock_layout();
+        let layout = self.inner.database.project_layout(source_project_id)?;
         self.inner.database.move_chat(&MoveChatRequest {
             project_id: source_project_id.to_owned(),
             target_project_id: target_project_id.to_owned(),
@@ -201,7 +202,6 @@ impl BackendRuntime {
             current_layout: layout,
         })?;
         sage_workbench_store::cleanup_empty_private_chats(&self.inner.database);
-        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         Ok(())
     }
@@ -227,27 +227,17 @@ impl BackendRuntime {
         Ok(())
     }
 
-    pub(super) fn invalidate_layout_cache(&self) {
-        *self
-            .inner
-            .last_layout
+    pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {
+        self.inner
+            .layout_lock
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Persists the user's last selected chat in `project_layouts.active_tab_id` off the UI
     /// thread via an ordered single-writer coalescing slot (`CC4`/`FF2`/`P3-11`) without
     /// rewriting `chat_tabs` or allowing rapid switches to overwrite a newer selection.
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
-        if let Ok(mut guard) = self.inner.last_layout.lock()
-            && let Some(cached) = guard.as_mut()
-            && cached.project_id == project_id
-        {
-            if cached.active_tab_id.as_deref() == Some(chat_id) {
-                return;
-            }
-            cached.active_tab_id = Some(chat_id.to_owned());
-        }
         *self
             .inner
             .pending_active_chat
@@ -284,16 +274,5 @@ impl BackendRuntime {
                 let _ = db.set_active_tab_id(&pid, &cid);
             }
         });
-    }
-
-    pub(super) fn current_layout_for(&self, project_id: &str) -> AppResult<ProjectLayoutRequest> {
-        let cached = self
-            .inner
-            .last_layout
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .filter(|layout| layout.project_id == project_id);
-        cached.map_or_else(|| self.inner.database.project_layout(project_id), Ok)
     }
 }

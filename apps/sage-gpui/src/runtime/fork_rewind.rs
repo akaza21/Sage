@@ -6,7 +6,7 @@ use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::{AppError, AppResult};
-use sage_workbench_store::{ChatForkStore, ForkChatError};
+use sage_workbench_store::{ChatForkStore, ForkChatError, WorkbenchStore};
 
 use super::model_discovery::format_activation_error;
 use super::session_lifecycle::{
@@ -219,13 +219,14 @@ impl BackendRuntime {
             .acp
             .fork_native_session(&source)
             .map_err(bad_req)?;
-        let created = self
-            .current_layout_for(project_id)
-            .map_err(ForkChatError::Refused)
-            .and_then(|layout| {
-                let database = &self.inner.database;
-                database.create_fork_chat(&layout, &source, &external)
-            });
+        let created = {
+            let _layout = self.lock_layout();
+            let database = &self.inner.database;
+            database
+                .project_layout(project_id)
+                .map_err(ForkChatError::Refused)
+                .and_then(|layout| database.create_fork_chat(&layout, &source, &external))
+        };
         match created {
             Ok(child_id) => {
                 let _ = self.inner.acp.release_native_fork(&source, &external, true);
@@ -239,7 +240,6 @@ impl BackendRuntime {
                         sage_core::time::now_millis(),
                     );
                 }
-                self.invalidate_layout_cache();
                 Ok(child_id)
             }
             Err(ForkChatError::Refused(err)) => {
