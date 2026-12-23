@@ -46,7 +46,6 @@ pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -186,7 +185,7 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
-    forking_chats: tokio::sync::watch::Sender<HashSet<String>>,
+    chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
@@ -287,7 +286,7 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             layout_lock: Mutex::default(),
-            forking_chats: tokio::sync::watch::Sender::default(),
+            chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             rail_limits: Mutex::default(),
             pending_active_chat: Arc::new(Mutex::new(None)),

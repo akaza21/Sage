@@ -37,7 +37,7 @@ impl ComposerView {
                 match res {
                     Ok(list) => c.branch_list = Some(list),
                     Err(err) => {
-                        let msg = format!("Failed to list branches: {err}");
+                        let msg = format!("Failed to list branches: {}", err.public_message());
                         toast(&c.state, msg, true, cx);
                     }
                 }

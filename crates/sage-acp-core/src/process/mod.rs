@@ -174,7 +174,7 @@ pub fn launch_script_for_test(runtime_epoch: u64, script: &str) -> RunningTree {
     .canonicalized()
     .expect("cmd.exe exists");
     let spec = fixture_live_process_spec(runtime_epoch, candidate).expect("cmd.exe is admitted");
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
         .unwrap_or_else(|_| panic!("cmd.exe launches"))
 }
@@ -187,7 +187,7 @@ fn try_launch_fixture_live_process_for_test(
     let Some(spec) = fixture_live_process_spec(runtime_epoch, candidate) else {
         return FixtureCandidateOutcome::RejectedWithZeroProcesses;
     };
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let Ok(lease) = pool.try_acquire(spec.limits.descendants) else {
         return FixtureCandidateOutcome::RejectedWithZeroProcesses;
     };

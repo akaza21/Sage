@@ -3053,7 +3053,6 @@ const root = {root_js};
 const logPath = path.join(root, 'rpc.jsonl');
 const modePath = path.join(root, 'mode.txt');
 const seqPath = path.join(root, 'seq.txt');
-const effortPath = path.join(root, 'effort.txt');
 const writerPath = (thread) => path.join(root, `${{thread}}.writer`);
 const heldElsewhere = (thread) => {{
   if (!fs.existsSync(writerPath(thread))) return false;
@@ -3086,7 +3085,8 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'account/read') {{
     send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
   }} else if (msg.method === 'model/list') {{
-    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, supportedReasoningEfforts: [{{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }});
+    const models = {{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }};
+    if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
   }} else if (msg.method === 'thread/start') {{
@@ -3116,12 +3116,10 @@ rl.on('line', (line) => {{
     }} else if (mode === 'signed_out' && tid.startsWith('thr-fork-')) {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
-      const reasoningEffort = fs.existsSync(effortPath) ? fs.readFileSync(effortPath, 'utf8') : null;
-      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }};
+      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort: null }} }};
       setTimeout(() => send(reply), mode === 'slow_resume' ? 700 : 0);
     }}
   }} else if (msg.method === 'turn/start') {{
-    if (msg.params?.effort) fs.writeFileSync(effortPath, msg.params.effort);
     const n = nextSeq();
     const tid = msg.params?.threadId ?? 'thr-parent';
     const turnId = `turn-${{n}}`;
@@ -3133,6 +3131,9 @@ rl.on('line', (line) => {{
     }}
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+  }} else if (msg.method === 'turn/interrupt') {{
+    send({{ id: msg.id, result: {{}} }});
+    send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: 'interrupted' }} }} }});
   }} else if (msg.method === 'turn/steer') {{
     send({{ id: msg.id, result: {{ turnId: msg.params.expectedTurnId }} }});
   }} else {{
@@ -3229,12 +3230,13 @@ rl.on('line', (line) => {{
     }
 
     fn chat_with_one_turn(&self, rt: &BackendRuntime) -> (String, String) {
-        let project = rt
-            .create_project(&self.base.join("repo"))
-            .unwrap()
-            .project
-            .unwrap()
-            .id;
+        self.chat_with_one_turn_in(rt, "repo")
+    }
+
+    fn chat_with_one_turn_in(&self, rt: &BackendRuntime, repo: &str) -> (String, String) {
+        let repo = self.base.join(repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        let project = rt.create_project(&repo).unwrap().project.unwrap().id;
         let chat = rt.create_chat(&project).unwrap();
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "first"));
         self.wait_turn_complete(rt, &project, &chat, 1);
@@ -3292,16 +3294,12 @@ rl.on('line', (line) => {{
         }
     }
 
-    fn sent_messages(&self) -> Vec<String> {
+    fn sent_turns(&self) -> Vec<serde_json::Value> {
         self.rpc_log()
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|rpc| rpc["method"] == "turn/start")
-            .filter_map(|rpc| {
-                rpc["params"]["input"][0]["text"]
-                    .as_str()
-                    .map(str::to_owned)
-            })
+            .map(|rpc| rpc["params"].clone())
             .collect()
     }
 
@@ -3410,6 +3408,17 @@ fn a_message_after_a_request_the_agent_never_answered_continues_the_same_convers
 }
 
 #[test]
+fn a_ninth_project_starts_codex_while_eight_others_keep_it_open() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    for project in 0..=sage_core::limits::LIMITS.process.operational_live_trees {
+        codex.chat_with_one_turn_in(&rt, &format!("repo-{project}"));
+    }
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
 fn a_message_after_the_agent_stopped_while_idle_continues_the_same_conversation() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -3465,7 +3474,7 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
         .unwrap();
     codex.wait_turn_complete(&rt, &project, &chat, 1);
     codex.stop_agent(&rt, &project, &chat);
-    std::fs::write(codex.mode_file(), "ok").unwrap();
+    std::fs::write(codex.mode_file(), "no_levels").unwrap();
 
     send(M::WorkspaceWrite, Some("high"));
     let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
@@ -3481,8 +3490,11 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
     rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::FullAccess)
         .unwrap();
     assert_eq!(follow_up(), M::FullAccess);
-    send(M::ReadOnly, None);
+    codex.stop_agent(&rt, &project, &chat);
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    send(M::ReadOnly, Some("high"));
     codex.wait_turn_complete(&rt, &project, &chat, 3);
+    assert_eq!(codex.sent_turns()[2]["effort"], "high");
     assert_eq!(follow_up(), M::ReadOnly);
     let _ = std::fs::remove_dir_all(&codex.base);
 }
@@ -3586,7 +3598,12 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert!(page.session_notices.is_empty());
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "third"));
         codex.wait_turn_complete(&rt, &project, &chat, 3);
-        let sent = codex.sent_messages();
+        let turns = codex.sent_turns();
+        assert!(turns.iter().all(|turn| turn["effort"] == "high"));
+        let sent: Vec<&str> = turns
+            .iter()
+            .filter_map(|turn| turn["input"][0]["text"].as_str())
+            .collect();
         assert!(
             sent[2].contains("\nAssistant: half an")
                 && !sent[2].contains("User: ")
@@ -3598,6 +3615,57 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert!(matches!(shown, ItemContent::Text { text, .. } if text.as_str() == "second"));
         let _ = std::fs::remove_dir_all(&codex.base);
     }
+}
+
+#[test]
+fn a_message_sent_the_moment_an_answer_stops_or_ends_goes_once_and_alone() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.start_unfinished_turn(&rt, &project, &chat);
+    codex.send_during_the_turn(&rt, &project, &chat, "also this");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let turn = &page.turns.as_slice()[0];
+    let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    rt.cancel_turn_async(
+        project.clone(),
+        chat.clone(),
+        session.into(),
+        turn.into(),
+        "codex-app-server".into(),
+    );
+    for (completed, text) in [(2, "second"), (3, "third")] {
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
+        codex.wait_turn_complete(&rt, &project, &chat, completed);
+    }
+    let turns = codex.sent_turns();
+    let sent: Vec<_> = turns[2..].iter().map(|t| &t["input"][0]["text"]).collect();
+    assert_eq!(sent, ["second", "third"]);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn stopping_while_the_models_are_read_does_not_hold_up_the_next_message() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    std::fs::write(codex.mode_file(), "silent_models").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "first"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while codex.count_rpc("model/list") == 0 {
+        assert!(Instant::now() < deadline, "the models are being read");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rt.cancel_pending_send(&chat));
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
+    codex.wait_turn_complete(&rt, &project, &chat, 1);
+    let _ = std::fs::remove_dir_all(&codex.base);
 }
 
 #[test]
@@ -3969,7 +4037,7 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
         duration_ms: Some(3_000),
         estimated_tokens: None,
     };
-    let contents = vec![
+    let contents = [
         says(TextRole::User, "first request"),
         thought(),
         says(TextRole::Assistant, "first answer"),

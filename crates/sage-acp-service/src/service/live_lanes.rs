@@ -195,6 +195,14 @@ impl AcpService {
         let candidates = self.activation_candidates(owner);
         for index in candidates {
             let lane = &self.lanes[index];
+            let evicting = || {
+                lane.scheduler
+                    .active()
+                    .filter(|_| !lane.holds_session(owner) && !lane.has_recovery())
+            };
+            if evicting().is_some_and(|active| self.runs_background_work(&active.tree)) {
+                continue;
+            }
             if lane
                 .activating
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -204,11 +212,7 @@ impl AcpService {
             }
             let claim = ActivationClaim { lane };
             let view = self.lane_at(index);
-            let evicted = lane
-                .scheduler
-                .active()
-                .filter(|_| !lane.holds_session(owner) && !lane.has_recovery())
-                .and_then(|active| lane.runtime.for_owner(&active.tree).ok());
+            let evicted = evicting().and_then(|active| lane.runtime.for_owner(&active.tree).ok());
             if let Some(host) = evicted {
                 let Some(park) = host.claim_idle_park() else {
                     continue;

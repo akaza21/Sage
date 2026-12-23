@@ -230,7 +230,7 @@ impl AcpService {
         released
     }
 
-    fn runs_background_work(&self, owner: &RuntimeOwner) -> bool {
+    pub(super) fn runs_background_work(&self, owner: &RuntimeOwner) -> bool {
         let listed = sage_acp_store::runs_background_work(
             &self.database,
             owner.project_id.as_str(),

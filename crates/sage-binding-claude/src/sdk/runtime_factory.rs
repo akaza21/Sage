@@ -42,6 +42,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             pending_session_open: None,
             pending_config: false,
             selected_mode: None,
+            sanctioned_mode: None,
             refusal_detail: None,
             deferred: Vec::new(),
             delivery_unknown: None,

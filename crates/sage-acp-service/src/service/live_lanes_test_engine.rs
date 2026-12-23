@@ -1,4 +1,5 @@
 use super::*;
+use sage_acp_core::{BackgroundTerminal, NativeRpcReply};
 use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_runtime::*;
 use sage_acp_store::AdapterTurnCursor;
@@ -9,6 +10,7 @@ pub(super) struct IdleEngine {
     pub(super) answering: Option<Arc<Mutex<Option<NativeRpcCompletionSink>>>>,
     pub(super) prepares: Option<SageTurnId>,
     pub(super) process_gone: bool,
+    pub(super) runs_command: bool,
 }
 
 impl RuntimeEngine for IdleEngine {
@@ -24,6 +26,15 @@ impl RuntimeEngine for IdleEngine {
         match &self.answering {
             Some(pending) => {
                 *pending.lock().unwrap() = Some(completion);
+            }
+            None if self.runs_command => {
+                completion.complete(Ok(NativeRpcReply::BackgroundTerminals(vec![
+                    BackgroundTerminal {
+                        handle: "dev".into(),
+                        command: "npm run dev".into(),
+                        cwd: None,
+                    },
+                ])));
             }
             None => completion.complete(Err(HostError::State)),
         }

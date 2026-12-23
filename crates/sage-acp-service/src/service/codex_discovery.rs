@@ -31,6 +31,12 @@ pub struct PreparedCodexDiscovery {
     completed: bool,
 }
 
+impl PreparedCodexDiscovery {
+    pub fn joins_another(&self) -> bool {
+        !self.owns_flight
+    }
+}
+
 impl Drop for PreparedCodexDiscovery {
     fn drop(&mut self) {
         if self.owns_flight && !self.completed {
@@ -267,19 +273,14 @@ impl CodexDiscoveryManager {
         self.forget_snapshot();
     }
 
-    pub fn cancellation(
-        self: &Arc<Self>,
+    pub fn cancel_on_drop(
+        &self,
         prepared: &PreparedCodexDiscovery,
-    ) -> impl FnOnce() + Send + 'static + use<> {
-        let cancel = prepared
+    ) -> Option<impl Send + 'static + use<>> {
+        prepared
             .operation
             .as_ref()
-            .map(|operation| self.gate.cancellation(operation));
-        move || {
-            if let Some(cancel) = cancel {
-                cancel();
-            }
-        }
+            .map(|operation| self.gate.cancel_on_drop(operation))
     }
 
     pub fn forget_snapshot(&self) {
