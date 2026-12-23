@@ -8,7 +8,7 @@ pub fn turn_id(connection: &rusqlite::Connection, chat: &str) -> rusqlite::Resul
         "{:x}",
         Sha256::digest(format!("sage-simulator-binding-v1\0{SIMULATOR_ID}").as_bytes())
     );
-    connection.query_row(
+    connection.prepare_cached(
         "SELECT t.id FROM agent_sessions s
          JOIN chats c ON c.id=s.chat_id AND c.project_id=s.project_id
          JOIN acp_session_usage u ON u.session_id=s.id
@@ -33,7 +33,7 @@ pub fn turn_id(connection: &rusqlite::Connection, chat: &str) -> rusqlite::Resul
            AND e.state='exited' AND e.exit_kind='simulatorSynchronous'
            AND e.started_at=t.created_at AND e.terminal_at=t.created_at
            AND NOT EXISTS(SELECT 1 FROM chat_session_heads h WHERE h.session_id=s.id)
-         LIMIT 1",
+         LIMIT 1")?.query_row(
         params![chat, SIMULATOR_ID, binding_digest],
         |row| row.get(0),
     ).optional()

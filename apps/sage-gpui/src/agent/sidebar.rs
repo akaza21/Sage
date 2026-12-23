@@ -43,9 +43,12 @@ use sage_workbench_store::PinnedAppRecord;
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{ActiveOverlay, SidebarRailTab, WorkbenchState};
 
-pub(crate) use self::actions::format_relative_age;
+pub(crate) use self::actions::{
+    archive_chat_with_undo, format_relative_age, mark_chat_unread_action,
+};
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
+pub(crate) use self::inbox_projection::binding_brand;
 use self::inbox_projection::collect_done_rows;
 pub(crate) use self::inbox_projection::resolve_chat_brand;
 pub use self::inbox_projection::{

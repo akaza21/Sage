@@ -1,0 +1,370 @@
+mod details;
+mod filter;
+mod graph;
+mod keys;
+mod layout;
+mod menus;
+mod rows;
+mod subagent_row;
+mod table;
+mod toolbar;
+mod view;
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window, point, px,
+};
+use gpui_component::VirtualListScrollHandle;
+use gpui_component::input::{InputEvent, InputState};
+use sage_acp_store::OpenRequest;
+use sage_domain::chat::WorkbenchWindowMode;
+
+use self::details::{SubagentLine, ThreadDetails};
+use self::filter::{ProjectFilter, ThreadFilter};
+use self::menus::OpenMenu;
+use self::table::{Item, ThreadTable};
+use crate::loading::DelayedLoadTracker;
+use crate::popover::BoundsCell;
+use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
+use crate::ui::Status;
+
+const ROWS_LOADED_AHEAD: usize = 12;
+
+pub(super) struct ThreadsPage {
+    state: Entity<WorkbenchState>,
+    list_focus: FocusHandle,
+    menu_focus: FocusHandle,
+    search: Entity<InputState>,
+    filter: ThreadFilter,
+    project: ProjectFilter,
+    expanded: HashSet<String>,
+    selected: Option<String>,
+    menu: Option<OpenMenu>,
+    table: ThreadTable,
+    details: HashMap<String, Rc<ThreadDetails>>,
+    drawn_from: Option<Inputs>,
+    scroll: VirtualListScrollHandle,
+    visible: Range<usize>,
+    bounds: BoundsCell,
+    project_button: BoundsCell,
+    loading: DelayedLoadTracker,
+    showing: bool,
+    focus_list: bool,
+    _subscriptions: [Subscription; 2],
+}
+
+struct Inputs {
+    revision: u64,
+    error: Option<String>,
+    done: HashSet<String>,
+    requests: Arc<[OpenRequest]>,
+}
+
+impl Inputs {
+    fn capture(state: &WorkbenchState) -> Self {
+        let list = state.thread_list();
+        Self {
+            revision: list.revision(),
+            error: list.error().map(str::to_owned),
+            done: state.done_chat_ids.clone(),
+            requests: state.open_requests.list().clone(),
+        }
+    }
+
+    fn still_match(&self, state: &WorkbenchState) -> bool {
+        let list = state.thread_list();
+        self.revision == list.revision()
+            && self.error.as_deref() == list.error()
+            && self.done == state.done_chat_ids
+            && Arc::ptr_eq(&self.requests, state.open_requests.list())
+    }
+}
+
+impl ThreadsPage {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search threads and projects…"));
+        let _subscriptions = [
+            cx.observe(&state, |this, _, cx| this.sync(cx)),
+            cx.subscribe_in(
+                &search,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.show_from_top(cx),
+                    InputEvent::PressEnter { .. } => {
+                        window.focus(&this.list_focus, cx);
+                        this.select(0, cx);
+                    }
+                    _ => {}
+                },
+            ),
+        ];
+        let mut page = Self {
+            state,
+            list_focus: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
+            search,
+            filter: ThreadFilter::default(),
+            project: ProjectFilter::default(),
+            expanded: HashSet::new(),
+            selected: None,
+            menu: None,
+            table: ThreadTable::default(),
+            details: HashMap::new(),
+            drawn_from: None,
+            scroll: VirtualListScrollHandle::new(),
+            visible: 0..0,
+            bounds: BoundsCell::default(),
+            project_button: BoundsCell::default(),
+            loading: DelayedLoadTracker::default(),
+            showing: false,
+            focus_list: false,
+            _subscriptions,
+        };
+        page.sync(cx);
+        page
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let showing = state.window_mode == WorkbenchWindowMode::Surface
+            && state.surface_page == SurfacePage::Threads;
+        let opened = !std::mem::replace(&mut self.showing, showing) && showing;
+        if !showing {
+            return;
+        }
+        let first = self.visible.start.saturating_sub(ROWS_LOADED_AHEAD);
+        let last = self.visible.end.max(1) + ROWS_LOADED_AHEAD;
+        let near = self.table.threads_in(first..last);
+        self.state.update(cx, |state, cx| {
+            state.ensure_thread_list(cx);
+            state.ensure_threads(
+                near.iter()
+                    .map(|row| (&*row.thread.project_id, &*row.thread.thread_id)),
+                cx,
+            );
+        });
+
+        let state = self.state.read(cx);
+        let mut changed = opened;
+        self.details.retain(|id, _| {
+            self.expanded.contains(id) || near.iter().any(|row| row.thread.thread_id == *id)
+        });
+        for row in near {
+            let id = &row.thread.thread_id;
+            let Some(summary) = state.thread_summary(id) else {
+                continue;
+            };
+            let known = self.details.get(id);
+            if known.is_none_or(|known| !Arc::ptr_eq(&known.summary, summary)) {
+                let details = ThreadDetails::new(summary.clone());
+                self.details.insert(id.clone(), Rc::new(details));
+                changed = true;
+            }
+        }
+        let current = self
+            .drawn_from
+            .as_ref()
+            .is_some_and(|inputs| inputs.still_match(state));
+        let loading = !state.thread_list().loaded() && state.thread_list().error().is_none();
+        self.loading
+            .sync(loading, None, cx, |this| &mut this.loading);
+        self.focus_list |= opened;
+        if changed || !current {
+            self.rebuild(cx);
+        }
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        self.drawn_from = Some(Inputs::capture(state));
+        let rows = state.thread_list().rows();
+        if state.thread_list().loaded() && !rows.iter().any(|row| self.project.shows(&row.thread)) {
+            self.project = ProjectFilter::All;
+        }
+        self.expanded
+            .retain(|id| rows.iter().any(|row| row.thread.thread_id == *id));
+
+        let top = -f32::from(self.scroll.offset().y);
+        let anchor = self.table.anchor(top);
+        let selected = self.selected_index();
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.table = ThreadTable::build(
+            state,
+            self.filter,
+            &self.project,
+            &query,
+            &self.expanded,
+            &self.details,
+        );
+        if let Some((key, offset)) = anchor
+            && let Some(index) = self.table.index_of(&key)
+        {
+            let top = self.table.top_of(index) + offset;
+            self.scroll.set_offset(point(px(0.0), px(-top)));
+        }
+        if let Some(index) = selected
+            && self.selected_index().is_none()
+        {
+            let last = self.table.items.len().checked_sub(1);
+            self.selected = last.map(|last| self.table.key(index.min(last)).to_owned());
+        }
+        if let Some(OpenMenu::Thread { thread_id, .. }) = &self.menu
+            && self.table.index_of(thread_id).is_none()
+        {
+            self.close_menu(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_from_top(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        self.visible = 0..0;
+        self.rebuild(cx);
+        self.sync(cx);
+    }
+
+    fn set_filter(&mut self, filter: ThreadFilter, cx: &mut Context<Self>) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.show_from_top(cx);
+        }
+    }
+
+    fn set_project(&mut self, project: ProjectFilter, cx: &mut Context<Self>) {
+        if self.project != project {
+            self.project = project;
+            self.show_from_top(cx);
+        }
+    }
+
+    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter = ThreadFilter::All;
+        self.project = ProjectFilter::All;
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.show_from_top(cx);
+    }
+
+    fn set_expanded(&mut self, thread_id: &str, expanded: bool, cx: &mut Context<Self>) {
+        let changed = if expanded {
+            self.expanded.insert(thread_id.to_owned())
+        } else {
+            self.expanded.remove(thread_id)
+        };
+        if changed {
+            self.rebuild(cx);
+        }
+    }
+
+    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.expanded.clear();
+        self.rebuild(cx);
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        self.table.index_of(self.selected.as_deref()?)
+    }
+
+    fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let done = state.done_chat_ids.contains(thread_id);
+            state.set_done(thread_id, !done, cx);
+        });
+        self.focus_list = true;
+        cx.notify();
+    }
+
+    fn open_item(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.table.index_of(key) else {
+            return;
+        };
+        self.selected = Some(key.to_owned());
+        match &self.table.items[index] {
+            Item::Thread(thread) => {
+                let thread = &self.table.threads[*thread].row.thread;
+                let (project_id, thread_id) = (&thread.project_id, thread.thread_id.clone());
+                self.state.update(cx, |state, cx| {
+                    state.open_chat_in_agent(project_id, thread_id, cx);
+                });
+            }
+            Item::Subagent {
+                thread,
+                details,
+                line,
+            } => {
+                let thread = &self.table.threads[*thread].row.thread;
+                self.open_subagent(
+                    &thread.project_id,
+                    &thread.thread_id,
+                    &details.subagents[*line],
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_subagent(
+        &self,
+        project_id: &str,
+        thread_id: &str,
+        line: &SubagentLine,
+        cx: &mut Context<Self>,
+    ) {
+        let delegated = line.delegated.as_ref();
+        let parent = delegated
+            .filter(|agent| agent.depth <= 1)
+            .map_or(thread_id, |agent| agent.parent_chat_id.as_str());
+        self.state.update(cx, |state, cx| {
+            if !state.open_chat_in_agent(project_id, parent.to_owned(), cx) {
+                return;
+            }
+            let Some(agent) = delegated else {
+                return;
+            };
+            let request = SubagentTranscriptRequest {
+                parent_chat_id: agent.parent_chat_id.clone(),
+                item_id: agent.subthread_id.clone(),
+                child_thread_id: agent.subthread_id.clone(),
+                role_label: agent.title.clone(),
+                identity: state.resolve_sagerun_subagent_identity(agent),
+                ui_state: sage_ui_model::SubagentUiState::from_sagerun(
+                    agent.state.as_str(),
+                    agent.wait_reason.map(|reason| reason.as_str()),
+                ),
+                state_reason: agent.state_reason.clone(),
+                stalled: agent.stalled,
+            };
+            state.open_subagent(request, cx);
+        });
+    }
+
+    fn set_visible(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        let measuring = range == (0..1) && self.table.items.len() > 1;
+        if measuring || self.visible == range {
+            return;
+        }
+        self.visible = range;
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |page, cx| {
+                page.sync(cx);
+                cx.notify();
+            });
+        });
+    }
+
+    fn search_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.search.focus_handle(cx).is_focused(window)
+    }
+}

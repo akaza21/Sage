@@ -20,6 +20,7 @@ gpui_kit_assets::icon_assets!(
         ArrowUpRight,
         Bot,
         Brain,
+        ChevronsDownUp,
         CircleAlert,
         CirclePause,
         CircleQuestionMark,

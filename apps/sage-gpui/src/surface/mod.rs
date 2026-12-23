@@ -1,6 +1,7 @@
 mod empty_page;
 mod now;
 mod rail;
+mod threads;
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -14,6 +15,7 @@ use sage_workbench_store::UiTheme;
 
 use self::empty_page::render_empty_page;
 use self::now::NowPage;
+use self::threads::ThreadsPage;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
@@ -22,6 +24,7 @@ const FRAME_PAD_PX: f32 = 8.0;
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
     now: Entity<NowPage>,
+    threads: Entity<ThreadsPage>,
     open_usage: Option<HarnessBrand>,
     last_sig: Option<SurfaceRenderSig>,
     _state_sub: Subscription,
@@ -75,6 +78,7 @@ impl SurfaceView {
         Self {
             last_sig: SurfaceRenderSig::capture(state.read(cx)),
             now: cx.new(|cx| NowPage::new(state.clone(), window, cx)),
+            threads: cx.new(|cx| ThreadsPage::new(state.clone(), window, cx)),
             state,
             open_usage: None,
             _state_sub,
@@ -104,9 +108,10 @@ impl Render for SurfaceView {
                     .border_1()
                     .border_color(palette.hairline)
                     .overflow_hidden()
-                    .map(|card| match page {
-                        SurfacePage::Now => card.child(self.now.clone()),
-                        _ => card.child(render_empty_page(page, &self.state, palette)),
+                    .children(render_empty_page(page, &self.state, palette))
+                    .when(page == SurfacePage::Now, |card| card.child(self.now.clone()))
+                    .when(page == SurfacePage::Threads, |card| {
+                        card.child(self.threads.clone())
                     }),
             )
             .children(self.render_usage_popover(window, cx))

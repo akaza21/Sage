@@ -5,7 +5,7 @@ use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
-use super::{LoadedChat, MAX_DONE_CHATS, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
+use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
 
 /// Opens a native folder picker and registers the chosen directory as a Sage project.
 pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
@@ -247,18 +247,13 @@ impl WorkbenchState {
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
-        let full = self.done_chat_ids.len() >= MAX_DONE_CHATS;
-        if done && full && !self.done_chat_ids.contains(chat_id) {
-            self.push_toast("Done list limit reached; archive old chats first.", true);
+        if done {
+            self.done_chat_ids.insert(chat_id.to_owned());
         } else {
-            if done {
-                self.done_chat_ids.insert(chat_id.to_owned());
-            } else {
-                self.done_chat_ids.remove(chat_id);
-            }
-            if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
-                self.push_toast(format!("Persist done state failed: {err}"), true);
-            }
+            self.done_chat_ids.remove(chat_id);
+        }
+        if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
+            self.push_toast(format!("Persist done state failed: {err}"), true);
         }
         cx.notify();
     }
