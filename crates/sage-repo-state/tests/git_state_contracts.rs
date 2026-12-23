@@ -113,7 +113,7 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
         .iter()
         .filter_map(|event| match event {
             RepoStateEvent::GitChanged { generation, .. } => Some(*generation),
-            RepoStateEvent::PullRequestsChanged => None,
+            RepoStateEvent::FilesChanged { .. } | RepoStateEvent::PullRequestsChanged => None,
         })
         .collect();
     assert!(
@@ -178,6 +178,33 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
         service.project_branch_hint("p").unwrap().branch.as_deref(),
         Some("feature/outside")
     );
+}
+
+#[test]
+fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-files-only");
+    let (service, events) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let counts = GitCommandCounts::observe(&root);
+    service.refresh_git_on_file_changes(false);
+    service.watch_project(Some("p"));
+    let write_until = |seen: fn(&RepoStateEvent) -> bool| {
+        (0..200).any(|round| {
+            std::fs::write(root.join("readme.txt"), format!("{round}\n")).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            events.lock().unwrap().iter().any(seen)
+        })
+    };
+    assert!(write_until(|e| matches!(
+        e,
+        RepoStateEvent::FilesChanged { .. }
+    )));
+    assert_eq!(counts.count("status"), 0);
+    service.refresh_git_on_file_changes(true);
+    assert!(write_until(|e| matches!(
+        e,
+        RepoStateEvent::GitChanged { .. }
+    )));
 }
 
 #[test]

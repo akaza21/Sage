@@ -5,7 +5,10 @@
 use std::{
     collections::BTreeSet,
     path::PathBuf,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use sage_workspace_notify::{
@@ -13,7 +16,7 @@ use sage_workspace_notify::{
 };
 use serde_json::json;
 
-use crate::{Inner, RefreshReason, RepoStateService};
+use crate::{Inner, RefreshReason, RepoStateEvent, RepoStateService};
 
 /// The `sage-workspace-notify` root cap.
 const MAX_WATCHED_ROOTS: usize = 8;
@@ -29,6 +32,7 @@ struct Slot {
 #[derive(Default)]
 pub(crate) struct WatchState {
     slot: Mutex<Slot>,
+    leaves_git_alone: AtomicBool,
 }
 
 impl WatchState {
@@ -66,6 +70,15 @@ impl RepoStateService {
             inner
                 .runtime
                 .spawn_blocking(move || start(weak, project_id));
+        }
+    }
+
+    /// With `refreshes` off, outside changes are only reported and Git is not read.
+    pub fn refresh_git_on_file_changes(&self, refreshes: bool) {
+        let watch = &self.inner().watch;
+        let left_alone = watch.leaves_git_alone.swap(!refreshes, Ordering::Relaxed);
+        if let Some(project_id) = self.watched_project().filter(|_| left_alone && refreshes) {
+            self.refresh(&project_id, RefreshReason::FileWatch);
         }
     }
 
@@ -112,7 +125,13 @@ fn start(weak: Weak<Inner>, project_id: String) {
     let emit = Arc::new(move |batch: WorkspaceNotifyBatch| {
         let relevant = batch.notices.iter().any(|n| n.git_relevant != Some(false));
         if let (true, Some(inner)) = (relevant, sink.upgrade()) {
-            RepoStateService { inner }.refresh(&target, RefreshReason::FileWatch);
+            if inner.watch.leaves_git_alone.load(Ordering::Relaxed) {
+                inner.emit(RepoStateEvent::FilesChanged {
+                    project_id: target.clone(),
+                });
+            } else {
+                RepoStateService { inner }.refresh(&target, RefreshReason::FileWatch);
+            }
         }
     });
     match watch_workspace_notify(&bind, resolve, emit) {
