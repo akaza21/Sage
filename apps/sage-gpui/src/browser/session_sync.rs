@@ -2,7 +2,6 @@
 
 use gpui::Context;
 
-use super::chromium_nav::is_real_nav_url;
 use super::worker::WorkerCommand;
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
 
@@ -269,7 +268,7 @@ impl BrowserPane {
         if let Some(ref mut prev) = self.last_live_frame {
             patch(prev);
         }
-        if is_real_nav_url(&url) && !is_error {
+        if !url.is_empty() && !is_error {
             self.current_url = Some(url.clone());
             self.sync_url_display(&url, cx);
             if !self.mode.is_artifact_sandbox()
@@ -327,7 +326,7 @@ impl BrowserPane {
         {
             frame.title = prev.title.clone();
         }
-        if is_real_nav_url(&frame.url) {
+        if !frame.url.is_empty() && frame.url != "about:blank" {
             self.current_url = Some(frame.url.clone());
             self.sync_url_display(&frame.url, cx);
             if !self.mode.is_artifact_sandbox()

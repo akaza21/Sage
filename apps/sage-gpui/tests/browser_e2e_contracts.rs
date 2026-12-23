@@ -2075,7 +2075,15 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut buf = [0u8; 2048];
                 let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
                 let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /no-content ") {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
                 let (ct, extra, body) = if req.starts_with("GET /dl.exe ") {
                     (
                         "application/octet-stream",
@@ -2157,9 +2165,22 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         }
         panic!("timed out waiting for tab_title == {want:?}");
     };
-    let emptied = format!("http://127.0.0.1:{port}/emptied");
+    let unanswered = format!("http://127.0.0.1:{port}/no-content");
     bp.update_in(&mut vcx, |bp, window, cx| {
-        bp.load_url(emptied.clone(), window, cx);
+        bp.load_url(unanswered.clone(), window, cx);
+    });
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+        assert_eq!(
+            bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+            Some(unanswered.clone()),
+            "the first empty page of a browser must not replace the address"
+        );
+    }
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
     });
     wait_title(&mut vcx, &bp, "Emptied");
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -2170,8 +2191,8 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     }
     assert_eq!(
         bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
-        Some(emptied),
-        "an empty page must not replace the address"
+        Some("about:blank".to_owned()),
+        "a page that empties itself must not keep its old address"
     );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/prev"), window, cx);
