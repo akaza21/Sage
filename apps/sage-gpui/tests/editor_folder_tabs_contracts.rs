@@ -1123,18 +1123,20 @@ fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_explorer_draws_the_rows_in_view_and_follows_the_keyboard(cx: &mut TestAppContext) {
     let (_base, _rt, _api, web, state, mut vcx) = two_folders(cx);
-    for number in 0..300 {
+    for number in 0..600 {
         fs::write(web.path.join(format!("n{number:03}.txt")), "").unwrap();
     }
     switch(&state, &web, &mut vcx);
-    let (first, last) = ("explorer-entry-n000.txt", "explorer-entry-two.txt");
+    let (first, last) = ("explorer-entry-n000.txt", "explorer-entry-n498.txt");
     wait_until(&mut vcx, first, |vcx| vcx.debug_bounds(first).is_some());
     assert!(vcx.debug_bounds(last).is_none());
     click(first, &mut vcx);
     vcx.simulate_keystrokes("end");
     settle(&mut vcx);
     let panel = vcx.debug_bounds("explorer-list").unwrap();
-    assert!(panel.contains(&vcx.debug_bounds(last).unwrap().center()));
+    for row in [last, "explorer-limit"] {
+        assert!(panel.contains(&vcx.debug_bounds(row).unwrap().center()));
+    }
     assert!(vcx.debug_bounds(first).is_none());
     vcx.simulate_keystrokes("home");
     settle(&mut vcx);

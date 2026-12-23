@@ -178,7 +178,9 @@ impl ExplorerState {
                     ExplorerRow::Limit => {
                         let limit =
                             format!("Only the first {MAX_EXPLORER_ENTRIES} entries are shown.");
-                        line_of_text(limit, palette).into_any_element()
+                        line_of_text(limit, palette)
+                            .debug_selector(|| "explorer-limit".to_owned())
+                            .into_any_element()
                     }
                 })
                 .collect()

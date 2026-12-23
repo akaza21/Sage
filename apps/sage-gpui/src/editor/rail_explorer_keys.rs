@@ -77,7 +77,11 @@ impl ExplorerState {
         };
         if let Some((item, row)) = rows.get(next.min(last)) {
             self.selected_resource = Some(row.entry.resource.clone());
-            self.scroll.scroll_to_item(*item, ScrollStrategy::Nearest);
+            if next >= last {
+                self.scroll.scroll_to_bottom();
+            } else {
+                self.scroll.scroll_to_item(*item, ScrollStrategy::Nearest);
+            }
             cx.notify();
         }
         true
