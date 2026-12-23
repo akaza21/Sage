@@ -1,6 +1,6 @@
 //! Async workspace file explorer panel for Pure Editor Mode with multi-root headers & CRUD.
 
-use gpui::{Context, Entity, Task, Window, prelude::*};
+use gpui::{Context, Entity, FocusHandle, Task, Window, actions, prelude::*};
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
 
@@ -8,6 +8,8 @@ use crate::state::WorkbenchState;
 
 use super::dir_tree::{DirTreeCache, RootErrorPolicy};
 use super::rail::{EditorRail, project_and_runtime};
+
+actions!(sage_editor, [OpenToTheSide]);
 
 #[derive(Clone)]
 pub(super) enum ExplorerCrudMode {
@@ -17,6 +19,7 @@ pub(super) enum ExplorerCrudMode {
 }
 
 pub(super) struct ExplorerState {
+    pub(super) focus: FocusHandle,
     pub(super) tree: DirTreeCache,
     pub(super) files_open: bool,
     pub(super) selected_resource: Option<ResourceRef>,
@@ -37,6 +40,7 @@ impl ExplorerState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
         let crud_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name…"));
         Self {
+            focus: cx.focus_handle(),
             tree: DirTreeCache::new(RootErrorPolicy::ClearOnAnyListing),
             files_open: true,
             selected_resource: None,
@@ -75,6 +79,19 @@ impl ExplorerState {
             root_id: r.id.clone(),
             relative_path: String::new(),
         })
+    }
+
+    pub(super) fn open_selected_beside(
+        &self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let selected = self.selected_resource.as_ref();
+        if let Some(file) = selected.filter(|selected| !self.tree.is_dir(selected)) {
+            state.update(cx, |state, cx| {
+                state.open_on_other_side(cx, |state, cx| state.open_file_tab(file.clone(), cx));
+            });
+        }
     }
 
     pub(super) fn collapse_all(&mut self, cx: &mut Context<EditorRail>) {

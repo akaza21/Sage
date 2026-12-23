@@ -7,11 +7,13 @@ use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
 
+mod side_commands;
 mod sides;
 mod unsaved;
 
+pub use self::side_commands::SideCommand;
 use self::sides::EVEN_SHARE;
-pub use self::sides::{EditorSideAt, ShownEditorSide, SideCommand, TabLanding};
+pub use self::sides::{EditorSideAt, ShownEditorSide, TabLanding};
 pub use self::unsaved::UnsavedFiles;
 use self::unsaved::is_unsaved;
 use super::editor_resource_ops::editor_tab_id;

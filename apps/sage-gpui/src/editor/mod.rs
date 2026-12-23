@@ -3,6 +3,7 @@
 //! Subscribes directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates, so
 //! cursor moves do not fan out through `WorkbenchState::notify()`.
 
+mod active_code;
 mod close_question;
 mod code_document;
 mod code_tab;
@@ -62,10 +63,7 @@ mod w8_editor_tests;
 
 use std::collections::HashMap;
 
-use gpui::{
-    App, Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window, prelude::*,
-};
-use gpui_component::Rope;
+use gpui::{Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window, prelude::*};
 use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
@@ -73,26 +71,25 @@ use crate::settings::EditorSettingsTab;
 use crate::state::{EditorSideAt, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
+pub(crate) use self::active_code::ActiveCode;
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
-pub(crate) use self::code_tab::{FindInFile, GoToLine, GoToSymbol, ReplaceInFile, SaveFile};
+pub(crate) use self::code_tab::{
+    FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
+    SaveFile,
+};
 pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::frame::PANEL_DEFAULT_HEIGHT_PX;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
+pub(crate) use self::rail_explorer::OpenToTheSide;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_views_of_moved_tabs};
 pub use self::status_bar::welcome_modified_files;
-
-pub(crate) struct ActiveCode {
-    pub(crate) text: Rope,
-    pub(crate) path: String,
-    pub(crate) cursor: (usize, usize),
-}
 
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,
@@ -110,12 +107,11 @@ pub struct EditorView {
     side_focus: [FocusHandle; 2],
     keyboard_side: EditorSideAt,
     is_side_width_dragged: bool,
-    is_tab_dragged: bool,
     tab_landing: Option<TabLanding>,
     tab_scroll: [ScrollHandle; 2],
-    tab_in_view: [(Option<String>, bool, Pixels); 2],
+    tab_in_view: [(Option<String>, Option<usize>, bool, Pixels); 2],
     focus_requests: u64,
-    pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
+    pub(super) file_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
@@ -139,6 +135,10 @@ impl EditorView {
             cx.notify();
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
+            EditorRailEvent::OpenFileMenu(target) => {
+                this.file_menu = Some(target.clone());
+                cx.notify();
+            }
             EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
@@ -175,35 +175,19 @@ impl EditorView {
             side_focus: [cx.focus_handle(), cx.focus_handle()],
             keyboard_side: EditorSideAt::Left,
             is_side_width_dragged: false,
-            is_tab_dragged: false,
             tab_landing: None,
             tab_scroll: Default::default(),
             tab_in_view: Default::default(),
             focus_requests: 0,
-            tab_context_menu: None,
+            file_menu: None,
             root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
             focused_diff_tab: None,
             drag_rail_width: None,
             panel_height: PANEL_DEFAULT_HEIGHT_PX,
-            _subs: vec![
-                state_sub,
-                rail_sub,
-                bounds_sub,
-                Self::cancel_tab_drag_on_escape(cx),
-            ],
+            _subs: vec![state_sub, rail_sub, bounds_sub],
         }
-    }
-
-    pub(crate) fn active_code(&self, cx: &App) -> Option<ActiveCode> {
-        let view = self.active_code_view(cx)?;
-        let code = view.read(cx);
-        Some(ActiveCode {
-            text: code.editor.read(cx).text().clone(),
-            path: code.document.read(cx).resource.relative_path.clone(),
-            cursor: code.cursor_line_col(),
-        })
     }
 
     pub(crate) fn jump_to_match(&mut self, target: SearchJumpTarget, cx: &mut Context<Self>) {

@@ -1,19 +1,21 @@
 //! Row renderers for the Explorer rail panel.
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Hsla, Role, SharedString, Stateful, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role,
+    SharedString, Stateful, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
+use crate::file_actions::FileContextMenuTarget;
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::EditorRail;
+use super::rail::{EditorRail, EditorRailEvent, project_and_runtime};
+use super::tab_drag::{DraggedTitle, EditorDrag};
 use crate::ui::ghost_icon_button;
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
@@ -151,6 +153,9 @@ pub(super) fn render_tree_row(
     let resource = row.entry.resource.clone();
     let res_ren = row.entry.resource.clone();
     let res_trash = row.entry.resource.clone();
+    let for_menu = row.entry.resource.clone();
+    let dragged = row.entry.resource.clone();
+    let title = SharedString::from(row.entry.name.clone());
     let name_for_ren = row.entry.name.clone();
     let color = if row.entry.ignored {
         palette.text_dim
@@ -187,7 +192,8 @@ pub(super) fn render_tree_row(
             this.bg(palette.row_selected)
         })
         .hover(move |s| s.bg(palette.row_hover))
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
+            window.focus(&this.explorer.focus, cx);
             this.explorer.selected_resource = Some(resource.clone());
             if is_dir {
                 this.explorer.toggle_dir(
@@ -201,6 +207,29 @@ pub(super) fn render_tree_row(
                 this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
             }
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let Some((project_id, _)) = project_and_runtime(&this.state, cx) else {
+                    return;
+                };
+                this.explorer.selected_resource = Some(for_menu.clone());
+                cx.emit(EditorRailEvent::OpenFileMenu(FileContextMenuTarget {
+                    project_id,
+                    resource: for_menu.clone(),
+                    is_dir,
+                    in_tree: true,
+                    position: event.position,
+                }));
+                cx.notify();
+            }),
+        )
+        .when(!is_dir, |this| {
+            this.on_drag(EditorDrag::File(dragged), move |_, _, _, cx| {
+                cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
+            })
+        })
         .when(is_dir, |this| {
             this.child(Icon::new(chevron).xsmall().text_color(palette.text_muted))
         })

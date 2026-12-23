@@ -7,15 +7,16 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_component::kbd::Kbd;
 use sage_workbench_store::{EditorValue, UiTheme};
 
+use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
     EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand, SaveFile,
 };
-use crate::shell::commands::{COMMANDS, CommandId};
+use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
-    CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenQuickOpen, OpenSettings,
-    ToggleSidebar, ToggleTerminal, ToggleTheme,
+    CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
+    OpenQuickOpen, OpenSettings, ToggleSidebar, ToggleTerminal, ToggleTheme,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
+use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 pub(super) const TITLES: [&str; 7] = [
@@ -183,7 +184,6 @@ impl Contents<'_> {
             })
             .collect();
         let (new_file, revert) = (self.editor.clone(), self.editor.clone());
-        let picker = self.state.clone();
         let unsaved = editor.has_unsaved_code(self.cx);
         Rc::new([
             MenuItem::command("New File…", move |_, cx| {
@@ -191,9 +191,7 @@ impl Contents<'_> {
             })
             .only_if(open_id.is_some()),
             MenuItem::Separator,
-            MenuItem::command("Open Folder…", move |_, cx| {
-                prompt_open_project_folder(picker.clone(), cx);
-            }),
+            self.action("Open Folder…", OpenProjectFolder),
             MenuItem::submenu("Open Recent", recent),
             MenuItem::Separator,
             self.action("Save", SaveFile).only_if(unsaved),
@@ -252,12 +250,9 @@ impl Contents<'_> {
             MenuItem::Separator,
             self.action(theme, ToggleTheme),
         ]);
-        let layout = COMMANDS.iter().filter_map(|spec| match spec.id {
-            CommandId::Side(command) => Some(
-                self.action(spec.label, RunSideCommand(command))
-                    .only_if(state.can_run_side_command(command)),
-            ),
-            _ => None,
+        let layout = side_commands().map(|(command, label)| {
+            self.action(label, RunSideCommand(command))
+                .only_if(state.can_run_side_command(command))
         });
         Rc::new([
             self.action("Command Palette…", OpenCommandPalette),
@@ -285,6 +280,9 @@ impl Contents<'_> {
             self.action("Go to File…", OpenQuickOpen),
             self.action("Go to Line…", GoToLine),
             self.action("Go to Symbol…", GoToSymbol),
+            MenuItem::Separator,
+            self.action("Next Change", NextChange),
+            self.action("Previous Change", PreviousChange),
         ])
     }
 

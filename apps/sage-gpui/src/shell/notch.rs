@@ -2,6 +2,7 @@ mod answers;
 mod arrivals;
 mod arrived;
 mod content;
+mod held_enter;
 mod opened;
 mod quick_open;
 mod search;
@@ -94,7 +95,8 @@ pub(crate) struct Notch {
     room: Option<NotchRoom>,
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
-    _subscriptions: [Subscription; 4],
+    enter_held_until: Option<Instant>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl Notch {
@@ -111,6 +113,7 @@ impl Notch {
         let search_focus = search.input.focus_handle(cx);
         let subscriptions =
             [
+                Self::watch_keys(cx),
                 cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
                 cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
@@ -170,6 +173,7 @@ impl Notch {
             room: None,
             springs: (GROW_WIDTH, GROW_HEIGHT),
             measured: Rc::default(),
+            enter_held_until: None,
             _subscriptions: subscriptions,
         };
         notch.sync(window, cx);
