@@ -16,6 +16,7 @@ use super::layout::Layout;
 use super::table::THREAD_ROW_PX;
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
 use crate::popover::bounds_tracker;
+use crate::shell::MarkAllDone;
 use crate::state::ActiveOverlay;
 use crate::theme::SagePalette;
 use crate::ui::action_button;
@@ -174,6 +175,7 @@ impl Render for ThreadsPage {
             .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(|this, _: &MarkAllDone, _, cx| this.mark_all_done(cx)))
             .on_click(cx.listener(|this, _, window, cx| this.close_peek(window, cx)))
             .child(bounds_tracker(bounds))
             .child(

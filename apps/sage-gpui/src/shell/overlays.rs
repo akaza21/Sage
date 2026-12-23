@@ -260,15 +260,17 @@ impl OverlayHost {
 impl Render for OverlayHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
-        let (overlay, lightbox, toasts, undo_archive) = (
+        let (overlay, lightbox, toasts, undo_archive, marked_done) = (
             snap.overlay,
             snap.lightbox.clone(),
             snap.toasts.clone(),
             snap.undo_archive.clone(),
+            snap.marked_done_count(),
         );
         let palette = snap.palette();
 
-        if overlay.is_none() && lightbox.is_none() && toasts.is_empty() && undo_archive.is_none() {
+        let has_toasts = !toasts.is_empty() || undo_archive.is_some() || marked_done.is_some();
+        if overlay.is_none() && lightbox.is_none() && !has_toasts {
             return div().into_any_element();
         }
         let mut root = div().size_full().relative();
@@ -279,11 +281,12 @@ impl Render for OverlayHost {
             let snap_ref = self.state.read(cx);
             root = root.child(render_image_lightbox(lb, snap_ref, &self.state, palette));
         }
-        if !toasts.is_empty() || undo_archive.is_some() {
+        if has_toasts {
             root = root.child(render_toasts(
                 &self.state,
                 &toasts,
                 undo_archive.as_ref(),
+                marked_done,
                 palette,
             ));
         }

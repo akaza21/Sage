@@ -464,6 +464,7 @@ impl OverviewArtifactsState {
 /// Coalesced background refresh tasks for sidebar snapshots, git status, and streaming pages.
 #[derive(Default)]
 pub(super) struct AsyncRefreshState {
+    pub(super) marked_done: super::marked_done::MarkedDone,
     pub last_rail_refresh: Option<std::time::Instant>,
     pub rail_refresh_task: Option<gpui::Task<()>>,
     pub rail_refresh_gen: u64,
