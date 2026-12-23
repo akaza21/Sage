@@ -139,6 +139,7 @@ pub(crate) fn restore_then_cut<S>(
         });
         match restore {
             Ok(NativeRpcReply::FileRewindPlan(files)) => restored_summary(planned, &files),
+            Ok(NativeRpcReply::Controlled(_)) => restored_summary(planned, planned),
             Ok(_) => {
                 return Err(FileRewindFailure::Staged {
                     staged,

@@ -121,10 +121,7 @@ impl Written {
                 ),
                 SessionControl::RewindFiles { .. } => {
                     std::fs::write(file, BEFORE).unwrap();
-                    (
-                        "restore",
-                        Ok(NativeRpcReply::FileRewindPlan(vec![file.clone()])),
-                    )
+                    ("restore", Ok(NativeRpcReply::Controlled(None)))
                 }
                 SessionControl::RewindConversation { before } => {
                     assert_eq!(&before.turn_id, turn);

@@ -814,4 +814,27 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         Some("native-t1"),
         "P3-1: inclusive target points to T1 itself so Codex lastTurnId has zero off-by-one"
     );
+
+    sage_acp_store::record_turn_undone(
+        &db,
+        &sage_acp_store::TurnUndoneCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: session_id.clone(),
+            runtime_epoch,
+            turn_id: turn2_id.clone(),
+            rewind_turns: vec![turn2_id.clone()],
+            harness_reverted: false,
+            cut_at: Some(uuid::Uuid::new_v4().to_string()),
+            now_millis: 540,
+        },
+    )
+    .unwrap();
+    let after_undo = sage_acp_store::fork_source(&db, &project_id, &chat_id, &turn_id)
+        .expect("a chat can be forked right after an undo");
+    assert_eq!(
+        after_undo.target.map(|target| target.turn_id),
+        Some(turn2_id),
+        "the fork leaves the undone turn out"
+    );
 }

@@ -157,6 +157,32 @@ fn seed_delegated_subthread(
     cid
 }
 
+#[test]
+fn overlapping_project_changes_leave_agents_on_the_newest_project() {
+    use sage_workbench_store::ProjectRegistryStore;
+    let profile = temp_dir("overlap-profile");
+    let repos = [temp_dir("overlap-a"), temp_dir("overlap-b")];
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let projects = repos
+        .each_ref()
+        .map(|repo| rt.create_project(repo).unwrap().project.unwrap().id);
+    for project in projects.iter().cycle().take(400) {
+        std::thread::scope(|scope| {
+            for _ in 0..24 {
+                scope.spawn(|| rt.sync_active_project_to_acp());
+            }
+            scope.spawn(|| rt.switch_project(project).unwrap());
+        });
+        assert_eq!(
+            rt.synced_acp_project_id(),
+            ProjectRegistryStore::active_project_id(rt.database()).unwrap()
+        );
+    }
+    for dir in repos.into_iter().chain([profile]) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
 fn poll_until(desc: &str, mut cond: impl FnMut() -> bool) {
     let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !cond() {

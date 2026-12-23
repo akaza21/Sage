@@ -143,6 +143,9 @@ impl SdkBridge {
             Pending::Withdraw(uuid) => self.withdrawn(&uuid, Some(reply), inbound),
             Pending::Control => Self::controlled(Ok(reply), inbound),
             Pending::Barrier => Self::controlled(Ok(&Value::Null), inbound),
+            Pending::Restore if reply.get("filesChanged").is_none() => {
+                Self::controlled(Ok(reply), inbound);
+            }
             Pending::Restore => super::controls::file_plan(reply, inbound),
             Pending::Passive(request) => request.answered(Ok(reply), inbound),
             Pending::Abandoned => {}
