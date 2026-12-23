@@ -23,8 +23,6 @@ pub struct ReplaceReport {
 }
 
 impl BackendRuntime {
-    /// Replaces the chosen matches of each file whose text still has the fingerprint the
-    /// search saw. A file that cannot be replaced is skipped with its reason.
     pub fn replace_in_files(
         &self,
         project_id: &str,
@@ -67,8 +65,6 @@ impl BackendRuntime {
         Ok(self.after_workspace_edit(project_id, report))
     }
 
-    /// Puts back the text of each file that was not changed since it was replaced, and
-    /// returns the others with the reason.
     pub fn undo_replace(
         &self,
         project_id: &str,

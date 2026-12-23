@@ -162,7 +162,6 @@ pub(super) fn counted_results([found, files]: [usize; 2]) -> String {
     format!("{results} in {}", counted(files, "file", "files"))
 }
 
-/// `loading` carries the number of matches found so far.
 pub(super) fn status_label(
     loading: Option<usize>,
     error: Option<&str>,

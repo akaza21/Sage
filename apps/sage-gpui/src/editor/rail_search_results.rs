@@ -9,7 +9,6 @@ use super::rail_search_model::split_file_name_and_dir;
 
 pub struct FoundMatch {
     pub hit: SearchHit,
-    /// The text Replace would put in its place, while the replace field is open.
     pub new_text: Option<String>,
 }
 
@@ -28,7 +27,6 @@ pub(super) enum SearchRow {
     Match(usize, usize),
 }
 
-/// The part of the results that Replace or Dismiss acts on.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum ResultScope {
     All,
@@ -62,7 +60,6 @@ fn resource_key(resource: &ResourceRef) -> String {
     format!("{}:{}", resource.root_id, resource.relative_path)
 }
 
-/// Groups workspace search hits by file in the order they were found.
 pub fn group_search_hits(hits: Vec<SearchHit>) -> Vec<SearchFileGroup> {
     let mut index_by_key: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<SearchFileGroup> = Vec::new();
@@ -169,7 +166,6 @@ impl SearchResults {
         }
     }
 
-    /// Every file `scope` touches, with the matches to replace and the ones that stay.
     pub(super) fn to_replace(&self, scope: &ResultScope) -> Vec<(ShownMatches, String)> {
         self.groups
             .iter()

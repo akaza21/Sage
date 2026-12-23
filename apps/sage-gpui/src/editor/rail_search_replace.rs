@@ -100,7 +100,6 @@ impl SearchState {
 }
 
 impl EditorRail {
-    /// One match is replaced at once, like one step of Find. More than one asks first.
     pub(super) fn ask_to_replace(
         &mut self,
         scope: ResultScope,
