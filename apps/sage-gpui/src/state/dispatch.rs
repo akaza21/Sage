@@ -196,8 +196,7 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
-        let had_draft_sel = (from_draft || self.holds_unsent_content(DRAFT_CHAT_KEY))
-            && self.move_unsent_content_to(&chat_id);
+        let had_draft_sel = from_draft && self.move_unsent_content_to(&chat_id);
         self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);
         self.select_chat(chat_id.clone(), cx);

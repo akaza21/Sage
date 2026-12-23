@@ -20,6 +20,7 @@ use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
     ImageFormat, TestAppContext,
 };
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
     SageChatId, SageItemId, SageProjectId, SageTurnId,
@@ -1212,6 +1213,7 @@ fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppCont
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.active_chat_id = None;
+        s.harnesses = vec![stub_available_harness()];
         s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
     });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
@@ -1237,8 +1239,23 @@ fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppCont
     assert_eq!(shown(vcx), "first idea");
 
     vcx.simulate_input(" grows");
+    let full = Some(SessionAccessMode::FullAccess);
+    state.update(vcx, |s, cx| {
+        s.select_access_mode_for_chat(&other_chat, full, cx);
+        s.chat_selections.retain(|chat, _| *chat == other_chat);
+    });
     leave_and_open_a_new_chat(vcx);
     assert_eq!(shown(vcx), "first idea grows");
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.selected_access_mode, None);
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Typed without a chat".into());
+        s.select_chat_in_project(&pid, other_chat.clone(), cx);
+        assert_eq!(s.selected_access_mode, full);
+        s.create_chat_in_project(&pid, cx).expect("project chat");
+        assert_eq!(s.selected_access_mode, None);
+    });
+    assert_eq!(shown(vcx), "", "a project's new chat starts blank");
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);

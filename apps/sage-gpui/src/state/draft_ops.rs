@@ -241,16 +241,20 @@ impl WorkbenchState {
         if let Some((pid, cid)) = self.find_reusable_empty_private_draft() {
             self.subagent_stack.clear();
             self.return_thread = None;
+            let returns_to_content = self.holds_unsent_content(&cid);
+            let keeps_choice = returns_to_content && self.chat_selections.contains_key(&cid);
             self.select_chat_in_project(&pid, cid.clone(), cx);
-            if !self.holds_unsent_content(&cid) {
+            if !returns_to_content {
                 self.move_unsent_content_to(&cid);
+            }
+            if !keeps_choice {
                 self.apply_new_chat_defaults_to_chat(&cid, cx);
             }
             self.request_composer_focus();
             cx.notify();
             return;
         }
-        let from_draft = self.active_chat_id.is_none();
+        let from_draft = self.active_chat_id.is_none() || self.holds_unsent_content(DRAFT_CHAT_KEY);
         match self.runtime.create_private_chat() {
             Ok(chat_id) => {
                 self.subagent_stack.clear();
@@ -400,11 +404,8 @@ impl WorkbenchState {
             return;
         };
 
-        if let Some(text) = draft_text.filter(|t| !t.is_empty())
-            && let Some(typed_elsewhere) = self.composer_drafts.insert(new_cid.clone(), text)
-        {
-            self.composer_drafts
-                .insert(DRAFT_CHAT_KEY.to_owned(), typed_elsewhere);
+        if let Some(text) = draft_text.filter(|t| !t.is_empty()) {
+            self.composer_drafts.insert(new_cid.clone(), text);
         }
         if let Some(true) = plan_mode {
             self.composer_plan_modes.insert(new_cid.clone(), true);
