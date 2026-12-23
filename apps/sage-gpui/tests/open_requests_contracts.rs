@@ -715,6 +715,24 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
+
+    let run = |sql| {
+        let database = rt.database().write_connection().unwrap();
+        database.execute_batch(sql).unwrap();
+    };
+    run("CREATE TRIGGER full BEFORE INSERT ON chats BEGIN SELECT RAISE(ABORT, 'full'); END");
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
+    now.settle(0);
+    now.cx.simulate_input("Again");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now).0, "antigravity", "a retry asks the old agent");
+    assert!(now.shows("carried-summary"));
+    run("DROP TRIGGER full");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
 }
 
 #[gpui::test]

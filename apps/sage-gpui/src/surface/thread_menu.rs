@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement as _, KeyDownEvent, ParentElement as _, Pixels, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::VirtualListScrollHandle;
 use gpui_kit_assets::IconName as AssetIcon;
@@ -29,9 +29,21 @@ pub(super) fn asks_for_menu(event: &KeyDownEvent) -> bool {
     pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)
 }
 
-pub(super) fn anchor_under_row(scroll: &VirtualListScrollHandle, bottom: Pixels) -> PopoverAnchor {
+pub(super) fn anchor_under_row(
+    scroll: &VirtualListScrollHandle,
+    bottom: Pixels,
+    height: Pixels,
+) -> PopoverAnchor {
     let view = scroll.bounds();
-    let y = (view.top() + scroll.offset().y + bottom).clamp(view.top(), view.bottom());
+    anchor_in_view(view, view.top() + scroll.offset().y + bottom, height)
+}
+
+pub(super) fn anchor_in_view(
+    view: Bounds<Pixels>,
+    bottom: Pixels,
+    height: Pixels,
+) -> PopoverAnchor {
+    let y = bottom.max(view.top() + height).min(view.bottom());
     PopoverAnchor::Cursor(f32::from(view.center().x), f32::from(y))
 }
 

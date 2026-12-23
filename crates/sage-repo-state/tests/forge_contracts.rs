@@ -807,9 +807,14 @@ fn capacity_large_batch_and_rescan_bounds() {
         "launch-active must be the only linked chat before restore completes"
     );
     race_runtime.block_on(async {
-        while !race_svc.linked_pull_requests().contains_key("new") {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let restored = async {
+            while !race_svc.linked_pull_requests().contains_key("new") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), restored)
+            .await
+            .expect("race restore finished");
     });
     assert!(race_svc.link_chat_pull_requests(
         "post-launch",

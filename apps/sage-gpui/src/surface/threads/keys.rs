@@ -106,7 +106,7 @@ impl ThreadsPage {
     }
 
     fn open_selected_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.menu.is_some() || self.board.shown || !self.list_focus.is_focused(window) {
+        if self.menu.is_some() || !self.list_focus.is_focused(window) {
             return false;
         }
         let Some(index) = self.selected_index() else {
@@ -115,9 +115,19 @@ impl ThreadsPage {
         if !matches!(self.table.items[index], Item::Thread(_)) {
             return false;
         }
+        self.show_selected(index, cx);
+        let anchor = if self.board.shown {
+            self.anchor_under_selected_card()
+        } else {
+            let (top, bottom) = (self.table.top_of(index), self.table.top_of(index + 1));
+            Some(anchor_under_row(&self.scroll, px(bottom), px(bottom - top)))
+        };
+        let Some(anchor) = anchor else {
+            return false;
+        };
         let menu = OpenMenu::Thread {
             thread_id: self.table.key(index).to_owned(),
-            anchor: anchor_under_row(&self.scroll, px(self.table.top_of(index + 1))),
+            anchor,
         };
         self.toggle_menu(menu, window, cx);
         true

@@ -323,6 +323,10 @@ impl ListPage for RecentsPage {
         }
     }
 
+    fn has_menu(&self, key: &str) -> bool {
+        self.thread(key).is_some()
+    }
+
     fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
         let palette = self.state.read(cx).palette();
         match &self.items[index] {

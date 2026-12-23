@@ -806,6 +806,17 @@ fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppCont
     assert_eq!(order(&mut bench), ["t-3", "t-2", "t-1", "t-4"]);
     assert!(bench.shows("surface-rail-pin-t-3"));
 
+    bench.press("end");
+    bench.press("shift-f10");
+    bench.press("enter");
+    let archive = SurfacePage::Archive;
+    assert_eq!(
+        bench.place().1,
+        archive,
+        "a row without a menu keeps the keys"
+    );
+    bench.press(label("cmd-[", "alt-left"));
+
     for chat in ["t-1", "t-2"] {
         bench.click(format!("surface-more-{chat}").leak());
         bench.click("threads-menu-archive");
@@ -940,6 +951,9 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
     bench.press("shift-right");
     assert_eq!(bench.done(), ["t-2"]);
     assert!(bench.is_card_in("t-2", "lane-Done"));
+    bench.press("shift-f10");
+    assert!(bench.shows("threads-menu-reopen"));
+    bench.press("escape");
 
     bench.click("threads-grouping");
     bench.click("threads-grouping-By project");

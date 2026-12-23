@@ -50,6 +50,10 @@ pub(super) trait ListPage: Render + Sized {
     fn open(&mut self, key: &str, cx: &mut Context<Self>);
     fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement;
 
+    fn has_menu(&self, _: &str) -> bool {
+        true
+    }
+
     fn track_showing(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let state = self.state().read(cx);
         let showing =
@@ -108,9 +112,12 @@ pub(super) trait ListPage: Render + Sized {
         } else if asks_for_menu(event)
             && let Some(index) = list.selected_index()
             && let Some(key) = list.selected.clone()
+            && self.has_menu(&key)
         {
+            let list = self.list();
+            list.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             let bottom = list.sizes[..=index].iter().map(|size| size.height).sum();
-            let anchor = anchor_under_row(&list.scroll, bottom);
+            let anchor = anchor_under_row(&list.scroll, bottom, list.sizes[index].height);
             self.toggle_menu(&key, anchor, window, cx);
         } else {
             return;

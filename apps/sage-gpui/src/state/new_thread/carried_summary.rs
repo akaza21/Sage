@@ -155,6 +155,19 @@ impl WorkbenchState {
         }
     }
 
+    pub(in crate::state) fn continue_with_agent_again(&mut self, sent: &ChatComposerSelection) {
+        if self.new_thread.own_selection.is_some() {
+            return;
+        }
+        let own = self.selection_for_chat(NEW_THREAD_KEY);
+        let again = ChatComposerSelection {
+            access_mode: own.access_mode.or(sent.access_mode),
+            ..sent.clone()
+        };
+        self.new_thread.own_selection = Some(own);
+        self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), again);
+    }
+
     pub(crate) fn new_agent_for_carried(
         &self,
         chat_key: &str,
