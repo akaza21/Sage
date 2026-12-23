@@ -123,7 +123,9 @@ impl Shown {
                 .iter()
                 .flat_map(|row| row.side_chats.iter().map(|side| (&row.thread, side)))
                 .map(|(main_chat, side)| {
-                    let title = state.shown_chat_title(&side.chat_id);
+                    let unsent = || state.unsent_side_text(side);
+                    let unsent = (active != Some(&side.chat_id)).then(unsent).flatten();
+                    let title = unsent.unwrap_or_else(|| state.shown_chat_title(&side.chat_id));
                     ChatRow {
                         thread: Some(side_thread(state, main_chat, side)),
                         ..chat(Some(&side.chat_id), title.into(), side.work.unread)

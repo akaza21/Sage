@@ -66,7 +66,7 @@ use sage_workbench_store::{
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
-pub(crate) use self::editor_resource_ops::{commit_tab_id, editor_tab_id, short_oid};
+pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
 pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
@@ -88,8 +88,8 @@ pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
-pub use messages::MessageList;
-pub use navigation::prompt_open_project_folder;
+pub use messages::{MessageAction, MessageList, ToastMessage};
+pub use navigation::{prompt_clone_folder, prompt_open_project_folder};
 pub use new_thread::*;
 pub use open_requests::*;
 pub use pending_send::*;

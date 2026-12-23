@@ -82,7 +82,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     } else if !input.harness_available {
         (
             false,
-            Some("Install or enable this harness in Settings -> Harnesses to fork."),
+            Some("Install or enable this harness in Settings, Harnesses to fork."),
         )
     } else if !input.session_is_hot && !input.session_can_resume {
         (false, Some("This session cannot be resumed right now."))

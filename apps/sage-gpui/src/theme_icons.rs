@@ -78,6 +78,7 @@ gpui_kit_assets::icon_assets!(
         Mic,
         Pencil,
         Pin,
+        Quote,
         PinOff,
         Plug,
         RefreshCw,

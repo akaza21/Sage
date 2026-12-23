@@ -1,7 +1,6 @@
 use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
 use sage_domain::resource::ResourceRef;
-use sage_git::diff::GitDiffScope;
 
 use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
@@ -267,6 +266,7 @@ impl EditorView {
                 let meta = ActiveTabMeta {
                     language: Some(language_name(code.language()).into()),
                     line_ending: Some(code.line_ending_label(cx)),
+                    encoding: code.document.read(cx).encoding.name(),
                     indent: Some((code.options.tab_size, code.options.insert_spaces)),
                     line_col: Some(code.cursor_line_col()),
                 };
@@ -285,8 +285,9 @@ impl EditorView {
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = match &tab.kind {
                     EditorTabKind::Diff {
-                        commit: Some(oid), ..
-                    } => Some(GitDiffScope::Commit(oid.clone())),
+                        compared: Some(compared),
+                        ..
+                    } => Some(compared.scope()),
                     _ => scope.and_then(|(_, scope)| scope),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {

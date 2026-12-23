@@ -39,7 +39,9 @@ pub mod path_index;
 pub mod resource_trash;
 mod root_open;
 pub mod search;
+mod text_encoding;
 mod text_read;
+pub use text_encoding::{decode_text, encode_text, without_bom};
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
 pub use text_read::{
     content_fingerprint, decode_text_bytes, open_workspace_text_file, select_text_lines,
@@ -70,6 +72,8 @@ pub fn open_held_parent(
         relative_path,
     })
 }
+
+const OUTSIDE_THE_PROJECT: &str = "This file is behind a link to a folder outside the project.";
 
 /// Per-directory safety cap for Explorer listings (high enough for huge
 /// real-world folders; `.git` is skipped and the frontend tree is virtualized).
@@ -229,7 +233,7 @@ impl Workspace {
         // Metadata is only early rejection; the same handle gets the bounded
         // +1 probe, so a growing source cannot evade admission.
         let bytes = read_text_bytes_bounded(&mut file)?;
-        let content = decode_text_bytes(bytes)?;
+        let (content, _) = decode_text(bytes)?;
         let line_ending = detect_line_ending(&content).into();
         let modified_at = metadata
             .modified()
@@ -290,9 +294,7 @@ impl Workspace {
         let relative = Path::new(relative_path);
         let resolved = self.root.join(relative).canonicalize()?;
         if !resolved.starts_with(&self.root) {
-            return Err(AppError::InvalidRequest(
-                "resolved path escapes the workspace".into(),
-            ));
+            return Err(AppError::InvalidRequest(OUTSIDE_THE_PROJECT.into()));
         }
         Ok(resolved)
     }
@@ -375,7 +377,7 @@ fn join_contract_path(parent: &str, name: &str) -> String {
 fn canonical_contract_relative(root: &Path, resolved: &Path) -> AppResult<String> {
     let relative = resolved
         .strip_prefix(root)
-        .map_err(|_| AppError::InvalidRequest("resolved path escapes the workspace".into()))?;
+        .map_err(|_| AppError::InvalidRequest(OUTSIDE_THE_PROJECT.into()))?;
     relative
         .components()
         .map(|component| match component {

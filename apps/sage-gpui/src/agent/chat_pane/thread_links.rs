@@ -23,7 +23,13 @@ pub(super) fn render_thread_links(
         thread_link(icon, project_id, chat_id, title.into(), entity, palette)
     };
     let main_chat_id = row.thread.thread_id.as_str();
-    let links: Vec<_> = if chat_id != main_chat_id {
+    let returns_there = state
+        .return_thread
+        .as_ref()
+        .is_some_and(|back| back.target_chat_id == chat_id && back.chat_id == main_chat_id);
+    let links: Vec<_> = if returns_there {
+        return None;
+    } else if chat_id != main_chat_id {
         let back = "Back to main chat".to_owned();
         vec![link(Icon::new(IconName::Undo2), main_chat_id, back)]
     } else if state.sidebar_open() {

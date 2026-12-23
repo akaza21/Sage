@@ -1,7 +1,9 @@
 //! Editor frame: the left card, the center with the panel below it, the docked chat, and the
 //! status bar. Drag widths stay local to the view and are saved once, on drop.
 
-use gpui::{Context, Div, DragMoveEvent, Pixels, StyleRefinement, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, DragMoveEvent, Pixels, StyleRefinement, Window, div, prelude::*, px,
+};
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::{EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_ui_model::EditorChatPopoverMode;
@@ -17,7 +19,7 @@ use crate::theme::SagePalette;
 
 use super::rail_activity::activity_bar_width;
 use super::status_bar::render_status_bar;
-use super::{EditorView, FindInFile, SaveFile};
+use super::{EditorView, FindInFile};
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -57,6 +59,13 @@ pub(super) struct OpenSides {
 }
 
 impl EditorView {
+    pub(super) fn shows_center(&self, window: &Window, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let chat_covers_code =
+            state.editor_chat_mode() == EditorChatPopoverMode::Docked && is_narrow(window);
+        !chat_covers_code && !(state.terminal_open && state.editor_panel_fills_center)
+    }
+
     pub(super) fn keep_one_side_open(&mut self, window: &Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         if state.window_mode != WorkbenchWindowMode::Editor {
@@ -275,12 +284,6 @@ impl Render for EditorView {
                 if let Some(code) = this.active_code_view(cx) {
                     this.show_center(cx);
                     code.update(cx, |code, cx| code.on_find_in_file(find, window, cx));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &SaveFile, _, cx| {
-                if let Some(code) = this.active_code_view(cx) {
-                    let document = code.read(cx).document.clone();
-                    document.update(cx, |document, cx| document.save_now(cx));
                 }
             }))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {

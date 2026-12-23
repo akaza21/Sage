@@ -129,7 +129,7 @@ impl GitRailState {
                 new.iter().try_for_each(|file| {
                     runtime
                         .trash_workspace_resource(&pid, file, false)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.public_message())
                 })?;
                 Ok(left_out)
             },

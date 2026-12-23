@@ -4,7 +4,7 @@
 //! 1. 0ms `PendingSendTurn` creation on Enter/Send (both existing chat and `DRAFT_CHAT_KEY`),
 //!    flicker-free survival across intermediate empty `ProjectionChanged`, seamless reconciliation
 //!    without duplicate turn once persisted, `SendFailed` draft/attachment restore, and cold-start cancel.
-//! 2. Voice dictation speaking lifecycle: `Settings -> Voice` deep-link when models are missing,
+//! 2. Voice dictation speaking lifecycle: `Settings, Voice` deep-link when models are missing,
 //!    rolling 96-sample `waveform_samples` ring buffer, live partial tracking, `Stop & Keep`
 //!    committing finalized + interim text for editing, `Stop & Send` immediately dispatching a 0ms
 //!    `PendingSendTurn`, and `Cancel` restoring the pre-dictation draft cleanly.
@@ -642,7 +642,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     runtime.stop_voice_dictation(true);
     assert!(!runtime.has_active_voice_worker());
 
-    // 1. Missing voice models deep-links directly to Settings -> Voice (not Appearance).
+    // 1. Missing voice models deep-links directly to Settings, Voice (not Appearance).
     vcx.update(|_, cx| {
         state.update(cx, |s, cx| {
             s.select_chat(cid.clone(), cx);
@@ -652,7 +652,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             assert!(
                 s.toasts
                     .last()
-                    .is_some_and(|t| t.message.contains("Settings -> Voice"))
+                    .is_some_and(|t| t.message.contains("Settings, Voice"))
             );
         });
     });

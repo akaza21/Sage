@@ -4,7 +4,6 @@
 
 use std::future::Future;
 
-use sage_acp_store::FileEdit;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -12,6 +11,7 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::BranchDetail;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
+use sage_git::branch_diff::files_since_base;
 use sage_git::commit_graph::{
     GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
 };
@@ -91,18 +91,16 @@ impl BackendRuntime {
         self.inner.tokio.block_on(files)
     }
 
-    pub fn file_edits(
+    pub fn files_since_base(
         &self,
         project_id: &str,
-        resource: &ResourceRef,
-        count: usize,
-    ) -> AppResult<Vec<FileEdit>> {
-        let ResourceRef {
-            root_id,
-            relative_path,
-        } = resource;
-        sage_acp_store::file_edits(self.database(), project_id, root_id, relative_path, count)
-            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))
+        root_id: &str,
+        base: &str,
+        head: &str,
+    ) -> AppResult<(Vec<FileChange>, bool)> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let files = files_since_base(&workspace, base, head);
+        self.inner.tokio.block_on(files)
     }
 
     pub fn git_whole_file_diff(
@@ -170,6 +168,22 @@ impl BackendRuntime {
 
     /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
     pub(super) fn git_mutation<T, F, Fut>(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        op: F,
+    ) -> AppResult<T>
+    where
+        F: FnOnce(Workspace) -> Fut,
+        Fut: Future<Output = AppResult<T>>,
+    {
+        let _hold = self.inner.repo_state.hold_refresh(project_id);
+        self.git_side_work(project_id, root_id, op)
+    }
+
+    /// Like `git_mutation`, but the snapshot can refresh meanwhile: a remote may take long, and a
+    /// new worktree is another folder.
+    pub(super) fn git_side_work<T, F, Fut>(
         &self,
         project_id: &str,
         root_id: &str,
@@ -369,28 +383,19 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let (branch, from) = (branch.to_owned(), from.map(str::to_owned));
         self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::branch_create::create_unlisted_local_branch(&ws, &branch, from.as_deref())
-                .await?;
-            sage_git::checkout::checkout_listed_local_branch(&ws, &branch)
-                .await
-                .map_err(|error| match error {
-                    AppError::Git(_) => AppError::InvalidRequest(format!(
-                        "The branch “{branch}” is there, but your changes don't fit on it. Commit or stash them, then switch."
-                    )),
-                    error => error,
-                })
+            sage_git::branch_create::switch_to_new_branch(&ws, &branch, from.as_deref()).await
         })
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        self.git_mutation(project_id, root_id, |ws| async move {
+        self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::pull::pull_fast_forward(&ws).await
         })
     }
 
     pub fn git_fetch_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
         let remote = remote.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
+        self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::fetch_listed_remote(&ws, &remote).await
         })
     }
@@ -398,7 +403,7 @@ impl BackendRuntime {
     /// Pushes, then lets the current branch's pull requests refresh (a push can open or update one).
     pub fn git_push_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
         let remote = remote.to_owned();
-        let result = self.git_mutation(project_id, root_id, |ws| async move {
+        let result = self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::push_listed_remote(&ws, &remote).await
         });
         self.inner.repo_state.refresh_branch_pull_requests();
@@ -407,7 +412,7 @@ impl BackendRuntime {
 
     pub fn git_sync_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
         let remote = remote.to_owned();
-        let result = self.git_mutation(project_id, root_id, |ws| async move {
+        let result = self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::sync_listed_remote(&ws, &remote).await
         });
         self.inner.repo_state.refresh_branch_pull_requests();
