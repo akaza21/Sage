@@ -66,6 +66,8 @@ use super::{
     ScopedExternalId, TERMINAL_ID_BYTES, TurnBinding, TurnTombstone,
 };
 
+const OLDER_TURNS_MAX: usize = 1024;
+
 impl CodexAdapter {
     pub(crate) fn enrich_subagent_payload(&mut self, payload: &mut NormalizedPayload) {
         self.subagent_labels.apply(payload);
@@ -248,6 +250,11 @@ impl CodexAdapter {
             .is_some_and(|previous| previous.id.as_str() == value)
     }
 
+    pub(crate) fn turn_is_over(&self, value: &str) -> bool {
+        self.older_turns.iter().any(|older| older.as_str() == value)
+            || (self.provisional_turn.is_some() && self.turn_is_terminal(value))
+    }
+
     pub(crate) fn item_is_terminal(&self, turn: &str, id: &str) -> bool {
         self.item_terminals(turn)
             .is_some_and(|terminals| terminals.iter().any(|entry| entry.id == id))
@@ -308,6 +315,12 @@ impl CodexAdapter {
             .take()
             .ok_or(AdapterError::TurnIntentConflict)?;
         self.turn_start_correlations.mark_terminal(&active);
+        if let Some(older) = self.previous_turn.take() {
+            if self.older_turns.len() == OLDER_TURNS_MAX {
+                self.older_turns.pop_front();
+            }
+            self.older_turns.push_back(older.id);
+        }
         self.previous_turn = Some(TurnTombstone {
             id: active,
             client_message_id,

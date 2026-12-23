@@ -1,6 +1,6 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessCharacterisation;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -9,6 +9,41 @@ use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 pub(crate) struct TurnSettings<'a> {
     pub model: Option<&'a sage_acp_protocol::intent::ModelId>,
     pub effort: Option<&'a sage_acp_protocol::contract::RequiredText<512>>,
+    pub thread_model: Option<&'a sage_acp_protocol::intent::ModelId>,
+    pub collaboration: Option<Collaboration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Collaboration {
+    Plan,
+    Default,
+}
+
+impl TurnSettings<'_> {
+    pub(super) fn write_into(&self, params: &mut Value) -> Result<(), RequestError> {
+        if let Some(model) = self.model {
+            params["model"] = json!(model.as_str());
+        }
+        if let Some(effort) = self.effort {
+            params["effort"] = json!(effort.as_str());
+        }
+        if let Some(collaboration) = self.collaboration {
+            let model = self
+                .thread_model
+                .ok_or(RequestError::UnsupportedAccessMode)?;
+            params["collaborationMode"] = json!({
+                "mode": match collaboration {
+                    Collaboration::Plan => "plan",
+                    Collaboration::Default => "default",
+                },
+                "settings": {
+                    "model": model.as_str(),
+                    "reasoning_effort": self.effort.map(|effort| effort.as_str()),
+                },
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +124,8 @@ pub(super) fn turn_policy(
     mode: SessionAccessMode,
 ) -> Result<TurnRequestPolicy, RequestError> {
     let policy = match (surface, mode) {
-        (_, SessionAccessMode::ReadOnly) => READ_ONLY,
+        (_, SessionAccessMode::ReadOnly)
+        | (TurnPolicySurface::Supported, SessionAccessMode::Plan) => READ_ONLY,
         (TurnPolicySurface::Supported, SessionAccessMode::Ask) => ASK,
         (TurnPolicySurface::Supported, SessionAccessMode::WorkspaceWrite) => WORKSPACE_WRITE,
         (TurnPolicySurface::Supported, SessionAccessMode::AcceptEdits) => ACCEPT_EDITS,

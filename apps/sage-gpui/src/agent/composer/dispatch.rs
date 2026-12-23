@@ -182,13 +182,9 @@ pub(super) fn execute_slash_action(
         let on = *plan_mode;
         state.update(cx, |s, cx| {
             let key = resolve_slot_chat_id(s, slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-            if on {
-                s.composer_plan_modes.insert(key, true);
-                s.push_toast("Plan mode enabled", false);
-            } else {
-                s.composer_plan_modes.remove(&key);
-                s.push_toast("Plan mode disabled", false);
-            }
+            s.set_plan_mode(&key, on);
+            let now = if on { "enabled" } else { "disabled" };
+            s.push_toast(format!("Plan mode {now}"), false);
             cx.notify();
         });
         return;
@@ -234,7 +230,7 @@ pub(super) fn execute_send_or_queue(
             .iter()
             .filter_map(|a| {
                 let bytes = a.image_bytes.as_ref()?;
-                super::native_picker::remember_attached_image_name(bytes, &a.label);
+                s.runtime.remember_attached_image_name(bytes, &a.label);
                 Some((a.image_media_type?, bytes.clone()))
             })
             .collect();

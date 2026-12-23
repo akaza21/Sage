@@ -150,6 +150,10 @@ pub fn native_access_modes(binding: &str) -> &'static [NativeAccessMode] {
     }
 }
 
+pub fn plans_in_read_only(binding: &str) -> bool {
+    binding == "codex-app-server"
+}
+
 pub fn session_mode(binding: &str, mode: SessionAccessMode) -> Option<&'static str> {
     native_access_modes(binding)
         .iter()

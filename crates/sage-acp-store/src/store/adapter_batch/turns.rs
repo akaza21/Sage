@@ -20,6 +20,12 @@ pub(super) fn apply(
     now_millis: i64,
 ) -> Result<TurnMutation, StoreError> {
     let (state, delivery, revision) = current(transaction, owner)?;
+    let next = match (state, next) {
+        (TurnState::Cancelling | TurnState::Cancelled, TurnState::Completed) => {
+            TurnState::Cancelled
+        }
+        _ => next,
+    };
     if state.is_terminal() {
         return if state == next {
             duplicate(transaction, owner, state, delivery, revision)
@@ -30,19 +36,31 @@ pub(super) fn apply(
     if state == next {
         return duplicate(transaction, owner, state, delivery, revision);
     }
-    if state == TurnState::Cancelling
-        && matches!(
-            next,
-            TurnState::Running
-                | TurnState::WaitingModel
-                | TurnState::WaitingTool
-                | TurnState::WaitingApproval
-                | TurnState::WaitingUser
-        )
-    {
-        return duplicate(transaction, owner, state, delivery, revision);
-    }
+    let next = match next {
+        TurnState::Sending
+        | TurnState::Running
+        | TurnState::WaitingModel
+        | TurnState::WaitingTool
+        | TurnState::WaitingApproval
+        | TurnState::WaitingUser
+            if state == TurnState::Cancelling =>
+        {
+            let first_sign_of_the_agent = next != TurnState::Sending
+                && matches!(
+                    delivery,
+                    DeliveryState::Writing
+                        | DeliveryState::PossibleBytes
+                        | DeliveryState::CompleteBytes
+                );
+            if !first_sign_of_the_agent {
+                return duplicate(transaction, owner, state, delivery, revision);
+            }
+            TurnState::Cancelling
+        }
+        _ => next,
+    };
     let next_delivery = match next {
+        TurnState::Cancelling if state == TurnState::Cancelling => DeliveryState::Correlated,
         TurnState::Running if state == TurnState::Sending => match delivery {
             DeliveryState::Writing
             | DeliveryState::PossibleBytes

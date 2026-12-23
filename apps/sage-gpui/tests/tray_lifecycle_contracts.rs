@@ -171,3 +171,38 @@ fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_blank_or_unusable_profile_setting_stops_sage_before_it_touches_any_folder() {
+    use std::fs;
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+
+    let dir = std::env::temp_dir().join(format!("sage-blank-profile-{}", uuid::Uuid::new_v4()));
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let file = dir.join("a-file");
+    fs::write(&file, "").unwrap();
+
+    for setting in ["".as_ref(), "  ".as_ref(), file.as_os_str()] {
+        let mut sage = Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
+            .current_dir(&home)
+            .env("SAGE_PROFILE_DIR", setting)
+            .envs(["HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"].map(|key| (key, &home)))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut message = vec![0; "Sage did not start.\n\nSAGE_PROFILE_DIR".len()];
+        let read = sage.stderr.take().unwrap().read_exact(&mut message);
+        let _ = sage.kill();
+        let status = sage.wait().unwrap();
+        read.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&message),
+            "Sage did not start.\n\nSAGE_PROFILE_DIR"
+        );
+        assert!(!status.success());
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

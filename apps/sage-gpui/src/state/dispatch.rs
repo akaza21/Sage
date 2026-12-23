@@ -155,10 +155,8 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> String {
         if from_draft {
-            if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                && plan
-            {
-                self.composer_plan_modes.insert(chat_id.clone(), true);
+            if self.composer_plan_modes.remove(DRAFT_CHAT_KEY) == Some(true) {
+                self.set_plan_mode(&chat_id, true);
             }
             if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
                 && !draft.is_empty()
@@ -340,7 +338,7 @@ impl WorkbenchState {
             chips: Vec::new(),
         });
         let Some(chat_id) = target_chat_id else {
-            let access_mode = self.effective_access_mode_for(DRAFT_CHAT_KEY, plan_mode);
+            let access_mode = self.turn_access_mode_for(DRAFT_CHAT_KEY, plan_mode);
             let pending_turn = self.build_pending_send_turn(DRAFT_CHAT_KEY, &prompt, &snap);
             let client_intent_id = pending_turn.client_intent_id.clone();
             let target_project_id = self.active_project.as_ref().map(|p| p.id.clone());
@@ -373,7 +371,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
+        let access_mode = self.turn_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         if sends_the_box {

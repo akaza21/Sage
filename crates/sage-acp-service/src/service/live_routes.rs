@@ -87,6 +87,9 @@ impl AcpService {
         }
         self.restore_session_config(&owner)
             .map_err(|_| recovery_required("the session settings could not be restored"))?;
+        if !self.session_is_live(&owner) {
+            return Err(recovery_required("the agent ended while it was starting"));
+        }
         Ok(owner)
     }
 
@@ -131,6 +134,10 @@ impl AcpService {
         while self.turn_is_settling(project, chat) && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    pub fn session_is_live(&self, owner: &RuntimeOwner) -> bool {
+        self.host_for(owner).is_ok()
     }
 
     fn turn_is_settling(&self, project: &SageProjectId, chat: &SageChatId) -> bool {

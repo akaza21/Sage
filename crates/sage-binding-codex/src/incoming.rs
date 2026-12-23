@@ -398,5 +398,13 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
     if thread.is_some_and(|thread| adapter.ignore_unbound_thread_notification(thread)) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    notification(adapter, method, params, mapper, declarations)
+    match notification(adapter, method, params, mapper, declarations) {
+        Err(IngressError::Identity)
+            if thread.is_some_and(|thread| adapter.expect_thread(thread).is_ok())
+                && support::turn_of(params).is_some_and(|turn| adapter.turn_is_over(turn)) =>
+        {
+            Ok(IngressDisposition::IgnoredLate)
+        }
+        ingested => ingested,
+    }
 }

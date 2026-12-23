@@ -378,7 +378,6 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let draft_text = self.composer_drafts.remove(old_cid);
-        let plan_mode = self.composer_plan_modes.remove(old_cid);
         let attachments = self.composer_attachments.remove(old_cid);
         let chips = self.composer_context_chips.remove(old_cid);
         let selection = self.chat_selections.remove(old_cid);
@@ -397,8 +396,9 @@ impl WorkbenchState {
         if let Some(text) = draft_text.filter(|t| !t.is_empty()) {
             self.composer_drafts.insert(new_cid.clone(), text);
         }
-        if let Some(true) = plan_mode {
-            self.composer_plan_modes.insert(new_cid.clone(), true);
+        if self.composer_plan_modes.get(old_cid) == Some(&true) {
+            self.set_plan_mode(old_cid, false);
+            self.set_plan_mode(&new_cid, true);
         }
         if let Some(atts) = attachments.filter(|a| !a.is_empty()) {
             self.composer_attachments.insert(new_cid.clone(), atts);

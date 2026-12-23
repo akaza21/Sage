@@ -194,6 +194,11 @@ pub(super) async fn apply_session_model(
             overlay = Some(o);
             break;
         }
+        if !inner.acp.session_is_live(owner) {
+            return Err(AppError::InvalidRequest(
+                "The agent stopped while it was starting. Try sending again.".into(),
+            ));
+        }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     let Some(overlay) = overlay else {

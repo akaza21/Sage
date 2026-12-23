@@ -319,12 +319,7 @@ impl OutgoingRequest {
             "approvalsReviewer": policy.reviewer,
             "sandboxPolicy": Value::Object(sandbox_policy)
         });
-        if let Some(model) = settings.model {
-            params["model"] = json!(model.as_str());
-        }
-        if let Some(effort) = settings.effort {
-            params["effort"] = json!(effort.as_str());
-        }
+        settings.write_into(&mut params)?;
         Self::build(id, RequestKind::TurnStart, params)
     }
 

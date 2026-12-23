@@ -306,7 +306,6 @@ impl WorkbenchState {
                 self.finish_tracked_refresh_toast(id, "Harnesses updated.", error, cx);
             }
             BackendEvent::HarnessModelsReady { harness_id, models } => {
-                self.harnesses = self.runtime.harness_definitions();
                 self.apply_probed_models_for_harness(harness_id, models);
             }
             BackendEvent::CommandsChanged => {
