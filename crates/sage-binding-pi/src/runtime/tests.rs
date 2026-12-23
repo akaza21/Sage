@@ -396,3 +396,22 @@ fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
     assert_eq!(cancel_wire["id"], "ui-1");
     assert_eq!(cancel_wire["cancelled"], true);
 }
+
+#[test]
+fn resuming_a_chat_whose_file_is_gone_reports_a_missing_session() {
+    let dir = std::env::temp_dir().join(format!("sage-pi-gone-{}", uuid::Uuid::new_v4()));
+    let mut runtime = fixture_runtime(1);
+    initialize_with(
+        &mut runtime,
+        json!({"model":{"provider":"openai","id":"gpt","name":"GPT"},"thinkingLevel":"high",
+            "sessionFile":dir.join("other.jsonl")}),
+    );
+    assert!(matches!(
+        runtime.command(AdapterCommand::ResumeSession {
+            external_session_id: ExternalId::new("id", "gone").expect("id"),
+            native_root: r"C:\repo".into(),
+            model: None,
+        }),
+        Err(AdapterRuntimeError::SessionNotFound)
+    ));
+}

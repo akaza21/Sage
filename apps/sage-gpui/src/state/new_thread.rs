@@ -93,7 +93,7 @@ impl WorkbenchState {
             return Err(message);
         }
         let project_id = self.new_thread_project().map(|project| project.id.clone());
-        let arrival = if open_in_agent {
+        let arrival = if open_in_agent || self.surface_prefs.open_new_threads_in_agent {
             DraftArrival::OpenInAgent {
                 from_chat: self.active_chat_id.clone(),
             }
@@ -136,6 +136,7 @@ impl WorkbenchState {
         };
         self.composer_drafts.remove(draft_key);
         self.insert_pending_send(pending_key.clone(), snapshot, turn);
+        self.mark_sending(&pending_key, None);
         let auto_pin = self.sidebar_auto_pin;
         self.spawn_draft_chat_send(
             DraftSendRequest {

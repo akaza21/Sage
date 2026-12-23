@@ -289,8 +289,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             });
     }
 
-    pub(crate) fn idle_frame_aligned(&self) -> bool {
-        self.idle_decoder.is_frame_aligned()
+    pub(crate) fn ready_to_bind(&self) -> bool {
+        self.idle_decoder.is_frame_aligned() || self.adapter.native_rpc_pending()
     }
     pub(crate) fn terminal_cursor(&self) -> &AdapterTurnCursor {
         &self.terminal_cursor

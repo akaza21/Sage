@@ -2,8 +2,9 @@
 
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_workbench_store::SurfacePreferences;
 
-use super::{ActiveOverlay, NavHistoryEntry, SidebarRailTab, SurfacePage, WorkbenchState};
+use super::{NavHistoryEntry, SidebarRailTab, SurfacePage, WorkbenchState};
 
 const MAX_NAV_HISTORY: usize = 64;
 
@@ -30,13 +31,16 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn seed_nav_history(&mut self) {
+        if self.nav_history.is_empty() {
+            self.record_current_nav_entry();
+        }
+    }
+
     pub(super) fn ensure_nav_history_seeded(&mut self) {
-        if self.nav_history.is_empty()
-            && !self.nav_replaying
-            && let Some(entry) = self.current_nav_entry()
-        {
-            self.nav_history.push(entry);
-            self.nav_cursor = 0;
+        self.seed_nav_history();
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.record_current_nav_entry();
         }
     }
 
@@ -92,12 +96,8 @@ impl WorkbenchState {
         })
     }
 
-    /// Switches the Agent sidebar icon-rail destination, closing the Settings modal if open,
-    /// uncollapsing the sidebar, and recording a navigation history entry.
+    /// Switches the Agent sidebar icon-rail destination, uncollapsing the sidebar, and recording a navigation history entry.
     pub fn set_sidebar_rail_tab(&mut self, tab: SidebarRailTab, cx: &mut Context<Self>) {
-        if self.overlay == Some(ActiveOverlay::SettingsModal) {
-            self.overlay = None;
-        }
         let changed =
             self.sidebar_rail_tab != tab || self.window_mode != WorkbenchWindowMode::Agent;
         self.ensure_nav_history_seeded();
@@ -116,14 +116,23 @@ impl WorkbenchState {
 
     pub fn sidebar_open(&self) -> bool {
         match self.window_mode {
-            WorkbenchWindowMode::Surface => self.surface_rail_open,
+            WorkbenchWindowMode::Surface => self.surface_prefs.show_labels,
             WorkbenchWindowMode::Agent | WorkbenchWindowMode::Editor => !self.sidebar_collapsed,
         }
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         match self.window_mode {
-            WorkbenchWindowMode::Surface => self.surface_rail_open = !self.surface_rail_open,
+            WorkbenchWindowMode::Surface => {
+                let show_labels = !self.surface_prefs.show_labels;
+                self.set_surface_prefs(
+                    SurfacePreferences {
+                        show_labels,
+                        ..self.surface_prefs
+                    },
+                    cx,
+                );
+            }
             WorkbenchWindowMode::Agent | WorkbenchWindowMode::Editor => {
                 self.sidebar_collapsed = !self.sidebar_collapsed;
             }

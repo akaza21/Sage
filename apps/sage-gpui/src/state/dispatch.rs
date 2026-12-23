@@ -315,6 +315,22 @@ impl WorkbenchState {
         )
     }
 
+    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+        let nothing_to_restore = PendingSendSnapshot {
+            raw_draft: String::new(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        };
+        let _ = self.dispatch_prompt_with_snapshot(
+            Some(chat_id),
+            prompt,
+            false,
+            Vec::new(),
+            Some(nothing_to_restore),
+            cx,
+        );
+    }
+
     /// Dispatches a prompt using the target chat's own per-chat harness/model/effort/access
     /// selection and retains `snapshot` so async `SendFailed` restores raw draft & images intact.
     pub fn dispatch_prompt_with_snapshot(
@@ -373,17 +389,17 @@ impl WorkbenchState {
         self.composer_drafts.remove(DRAFT_CHAT_KEY);
         self.composer_drafts.remove(&chat_id);
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);
-        self.runtime
-            .send_prompt_async(crate::runtime::SendPromptRequest {
-                project_id,
-                chat_id: chat_id.clone(),
-                binding_id,
-                model_id: sel.model_id,
-                effort: sel.effort,
-                access_mode,
-                prompt_text: prompt,
-                images,
-            });
+        self.mark_sending(&chat_id, None);
+        self.send_when_marked(crate::runtime::SendPromptRequest {
+            project_id,
+            chat_id: chat_id.clone(),
+            binding_id,
+            model_id: sel.model_id,
+            effort: sel.effort,
+            access_mode,
+            prompt_text: prompt,
+            images,
+        });
         cx.notify();
         Ok(chat_id)
     }

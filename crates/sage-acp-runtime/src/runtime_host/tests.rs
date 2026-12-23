@@ -1180,7 +1180,7 @@ fn failed_delivery_unknown_record_enters_recovery_without_replay() {
     assert_eq!(
         host.send(prompt(&runtime)),
         Err(sage_acp_core::PromptSendError::unknown(
-            HostError::RecoveryRequired
+            HostError::DeliveryUnknown
         ))
     );
     assert_eq!(host.state().unwrap(), HostState::Recovery);

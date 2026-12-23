@@ -162,11 +162,13 @@ pub use settings_store::review_snapshots::{
 };
 pub use settings_store::saved_thread_views::SavedThreadView;
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
+pub use settings_store::surface_preferences::SurfacePreferences;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{
     ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
     UiFontFamily, UiTheme,
 };
+pub use settings_store::unsent_work::UnsentWorkRow;
 pub use settings_store::voice_preferences::VoicePreferences;
 pub use settings_store::window_placement::WindowPlacement;
 pub use side_chat_storage::SideChatStore;

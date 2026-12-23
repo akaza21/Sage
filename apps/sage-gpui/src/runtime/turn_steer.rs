@@ -9,7 +9,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostSteerIntent;
 use sage_core::error::{AppError, AppResult};
 
-use super::model_discovery::SteerTurnRequest;
+use super::model_discovery::{SaveFirst, SteerTurnRequest};
 use super::turn_ops::build_session_prompt;
 use super::{BackendEvent, BackendRuntime};
 
@@ -21,9 +21,10 @@ impl BackendRuntime {
     /// Dispatches a continuous mid-turn follow-up via native `dispatch_session_steer` when the
     /// active harness supports `active_turn_steer`; emits `SteerAccepted` (removing the
     /// `↳ Waiting to be read` badge) or `SteerFallback` (letting turn-end drain deliver it).
-    pub fn steer_turn_async(&self, req: SteerTurnRequest) {
+    pub fn steer_turn_async(&self, req: SteerTurnRequest, save_first: SaveFirst) {
         let rt = self.clone();
         self.inner.tokio.spawn(async move {
+            let _ = tokio::task::spawn_blocking(save_first).await;
             if rt.steer_turn_with_id(&req, None).is_ok() {
                 rt.emit(BackendEvent::SteerAccepted {
                     chat_id: req.chat_id.clone(),

@@ -10,7 +10,7 @@ use super::super::super::{
     live_lanes::Lane,
 };
 use super::super::{
-    helpers::{after_launch, map_gate_error},
+    helpers::{after_launch, map_gate_error, recovery_required},
     types::{ActivationAbortIntent, PendingCodexRecovery},
 };
 use super::{CodexSharedHostPool, CodexStdin, CodexStdout, transport::RunnerCancellation};
@@ -76,7 +76,7 @@ impl Lane<'_> {
                                     recovery,
                                 });
                             }
-                            return Err(CodexSessionError::Recovery);
+                            return Err(recovery_required("session activation is unconfirmed"));
                         }
                     }
                 } else {
@@ -227,7 +227,7 @@ impl Lane<'_> {
                     token,
                 ) {
                     self.retain_codex_recovery(pending);
-                    return Err(CodexSessionError::Recovery);
+                    return Err(recovery_required("shared agent abort is unrecorded"));
                 }
                 Err(CodexSessionError::LaunchSetup(
                     CodexLaunchSetupError::Mailbox,
@@ -236,7 +236,7 @@ impl Lane<'_> {
             Err(None) => {
                 drop(active);
                 let _ = self.runtime.mark_recovery(&abort.owner);
-                Err(CodexSessionError::Recovery)
+                Err(recovery_required("shared agent left processes"))
             }
         }
     }

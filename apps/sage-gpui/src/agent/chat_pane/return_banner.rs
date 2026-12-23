@@ -282,6 +282,9 @@ pub(super) fn render_loaded_chat_body(
             scroll_child_count += 1;
             scroll = scroll.child(centered_turn_slot(render_pending_followup_bubble(
                 pending,
+                pending
+                    .held
+                    .then(|| state_snap.queued_access_label(cid, pending)),
                 cid,
                 slot_tag,
                 chat_running,

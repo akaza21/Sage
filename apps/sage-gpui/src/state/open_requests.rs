@@ -235,7 +235,7 @@ impl WorkbenchState {
                         cx,
                     )
                     .is_ok();
-                self.set_composer_draft(chat_id, draft.unwrap_or_default());
+                self.set_composer_draft(chat_id, draft.unwrap_or_default(), cx);
                 sent
             }
             Some(false) => self.queue_prompt_with_plan(chat_id, prompt.clone(), plan_mode, cx),
@@ -266,6 +266,20 @@ impl WorkbenchState {
         if !sent {
             self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
         }
+    }
+
+    pub(crate) fn return_typed_text(
+        &mut self,
+        chat_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "The reply you typed is waiting in the chat's text box.",
+            false,
+        );
+        cx.notify();
     }
 
     fn send_to_unloaded_chat(

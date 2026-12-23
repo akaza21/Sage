@@ -22,15 +22,13 @@ pub struct ForkLineage {
 }
 
 /// Returns true when `chat_id` still exists in durable ACP storage (`P3-2`).
-pub fn chat_exists(database: &Database, chat_id: &str) -> bool {
-    database
-        .connection()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-            [chat_id],
-            |r| r.get::<_, bool>(0),
-        )
-        .unwrap_or(false)
+pub fn chat_exists(database: &Database, chat_id: &str) -> Result<bool, StoreError> {
+    let exists = database.read_connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
+        [chat_id],
+        |r| r.get(0),
+    )?;
+    Ok(exists)
 }
 
 /// Returns the durable native-fork lineage for `child_chat_id`, if any.

@@ -266,6 +266,7 @@ pub(super) fn render_user_bubble(
 /// `↳ Waiting to be read` caption while running (or `↳ Queued · not sent` + `Send now` when idle).
 pub(super) fn render_pending_followup_bubble(
     queued: &QueuedPrompt,
+    held_access: Option<String>,
     chat_id: &str,
     slot_tag: &str,
     chat_running: bool,
@@ -277,16 +278,19 @@ pub(super) fn render_pending_followup_bubble(
     let send_cid = chat_id.to_owned();
     let send_st = st.clone();
     let hover_bg = palette.row_hover;
-    let status_caption = if !chat_running {
-        "↳ Queued · not sent"
+    let status_caption: SharedString = if let Some(access) = held_access {
+        format!("↳ Queued · not sent · {access}").into()
+    } else if !chat_running {
+        "↳ Queued · not sent".into()
     } else if queued.steering {
-        "↳ Sending follow-up…"
+        "↳ Sending follow-up…".into()
     } else {
-        "↳ Waiting to be read"
+        "↳ Waiting to be read".into()
     };
     let image_count = queued.images.len();
 
     v_flex()
+        .debug_selector(move || format!("queued-prompt-{qid}"))
         .w_full()
         .items_end()
         .gap(px(4.0))

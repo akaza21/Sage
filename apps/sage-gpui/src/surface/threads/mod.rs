@@ -1,8 +1,8 @@
 mod board;
-mod details;
-mod filter;
+pub(super) mod details;
+pub(super) mod filter;
 mod graph;
-mod inputs;
+pub(super) mod inputs;
 mod keys;
 mod layout;
 mod menus;
@@ -10,7 +10,7 @@ mod peeked;
 mod rows;
 mod saved_views;
 mod subagent_row;
-mod table;
+pub(super) mod table;
 mod toolbar;
 mod view;
 
@@ -30,11 +30,12 @@ use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
-use self::inputs::Inputs;
+pub(super) use self::inputs::Inputs;
 use self::menus::OpenMenu;
 use self::saved_views::SavedViews;
 use self::table::{Item, ThreadTable};
 use super::peek::Peek;
+use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
 use crate::popover::BoundsCell;
 use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
@@ -267,9 +268,14 @@ impl ThreadsPage {
         }
     }
 
-    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_all_in(
+        &mut self,
+        project: ProjectFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.filter = ThreadFilter::All;
-        self.project = ProjectFilter::All;
+        self.project = project;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.show_from_top(cx);
@@ -296,10 +302,7 @@ impl ThreadsPage {
     }
 
     fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            let done = state.done_chat_ids.contains(thread_id);
-            state.set_done(thread_id, !done, cx);
-        });
+        toggle_done(&self.state, thread_id, cx);
         self.focus_list = true;
         cx.notify();
     }
@@ -311,11 +314,7 @@ impl ThreadsPage {
         self.selected = Some(key.to_owned());
         match &self.table.items[index] {
             Item::Thread(thread) => {
-                let thread = &self.table.threads[*thread].row.thread;
-                let (project_id, thread_id) = (&thread.project_id, thread.thread_id.clone());
-                self.state.update(cx, |state, cx| {
-                    state.open_chat_in_agent(project_id, thread_id, cx);
-                });
+                open_in_agent(&self.state, &self.table.threads[*thread].row.thread, cx);
             }
             Item::Subagent {
                 thread,

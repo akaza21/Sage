@@ -27,7 +27,11 @@ impl Notch {
         self.show(Mode::Rest, None, window, cx);
     }
 
-    pub(super) fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn give_focus_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = self.return_focus.take();
         if self.focus.contains_focused(window, cx)
             && let Some(target) = target.or_else(|| self.state.read(cx).root_focus_handle.clone())
@@ -43,6 +47,7 @@ impl Notch {
         match self.layer.mode {
             Mode::Open => self.close(window, cx),
             Mode::Arrived => self.show_details(window, cx),
+            Mode::Search => {}
             Mode::Rest | Mode::Answered => {
                 let first = self.waiting.first().map(|(request, _)| request.clone());
                 self.open(first, window, cx);
@@ -169,6 +174,7 @@ impl Notch {
             request_id: request.request_id.as_str().to_owned(),
             answer,
             title: card.title.clone(),
+            at: cx.background_executor().now(),
         });
         self.seen = Seen::capture(self.state.read(cx));
         self.refresh(cx);
@@ -232,7 +238,7 @@ impl Notch {
         self.reply
             .update(cx, |reply, cx| reply.set_value("", window, cx));
         self.state
-            .update(cx, |state, cx| state.keep_unsent_text(chat, text, cx));
+            .update(cx, |state, cx| state.return_typed_text(chat, text, cx));
     }
 
     pub(super) fn on_key_down(

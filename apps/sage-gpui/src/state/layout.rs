@@ -189,11 +189,6 @@ impl WorkbenchState {
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
         self.sync_chats_with_level();
-        if mode == WorkbenchWindowMode::Editor
-            && self.overlay == Some(super::ActiveOverlay::SettingsModal)
-        {
-            self.overlay = None;
-        }
         self.record_current_nav_entry();
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor

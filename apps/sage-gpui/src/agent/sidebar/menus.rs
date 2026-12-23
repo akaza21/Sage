@@ -1,6 +1,8 @@
 //! Sidebar popover host (cursor-anchored Chat context menu with cascading `Move` &
 //! `Sidebar enrichment` submenus, Project actions, and Headerless per-provider Usage popovers).
 
+use std::rc::Rc;
+
 use gpui::{AnyElement, App, Entity, IntoElement, Styled as _, Window, div, px};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::AgentChatSplit;
@@ -19,7 +21,7 @@ use super::actions::{
 };
 use super::chat_menu::{ChatMenuCtx, render_chat_menu};
 use super::filter_popover::{FilterPopoverProps, render_inbox_filter_popover};
-use super::project_menu::render_project_menu;
+use super::project_menu::{ProjectMenuHost, render_project_menu};
 use super::quota_ring::quota_card_bottom;
 use super::rail::close_quota_card;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
@@ -199,14 +201,28 @@ pub(super) fn render_popover(
                 gap_below: 4.0,
             });
             let (left_px, top_px) = (placed.left, placed.top);
+            let (close, ask) = (sidebar.clone(), sidebar.clone());
+            let confirm = SidebarPopover::ProjectActions {
+                project_id: project_id.clone(),
+                project_name: project_name.clone(),
+                confirm_remove: true,
+                anchor: *anchor,
+            };
+            let host = ProjectMenuHost {
+                close: Rc::new(move |cx| close.update(cx, |this, cx| this.close_popover(cx))),
+                confirm_remove: Rc::new(move |window, cx| {
+                    ask.update(cx, |this, cx| {
+                        this.set_popover(Some(confirm.clone()), window, cx);
+                    });
+                }),
+            };
             (
                 render_project_menu(
                     project_id,
                     project_name,
                     *confirm_remove,
-                    *anchor,
                     state,
-                    sidebar,
+                    &host,
                     palette,
                 )
                 .into_any_element(),

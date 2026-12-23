@@ -1,13 +1,17 @@
 //! Project and chat SQLite lifecycle operations (create, switch, pin, rename, archive, move).
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::MutexGuard;
 
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::load_chat_statuses;
 use sage_core::error::AppResult;
 use sage_domain::chat::{
     ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest,
 };
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
+use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, ChatMoveStore, ChatPinStore,
     ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
@@ -16,6 +20,24 @@ use sage_workbench_store::{
 use super::BackendRuntime;
 
 impl BackendRuntime {
+    pub(crate) fn load_rail_statuses(
+        &self,
+        chats: impl IntoIterator<Item = (String, Vec<SageChatId>)>,
+    ) -> HashMap<String, ChatRailStatusViewModel> {
+        chats
+            .into_iter()
+            .filter_map(|(project, ids)| {
+                let project = SageProjectId::parse(&project).ok()?;
+                load_chat_statuses(self.database(), project, ids).ok()
+            })
+            .flatten()
+            .map(|status| {
+                let view = project_chat_status(status);
+                (view.status.chat_id.as_str().to_owned(), view.rail)
+            })
+            .collect()
+    }
+
     /// Synchronizes `AcpService` (including `ProjectionNotifier.active_project`) whenever the
     /// active project in SQLite changes, so live projection events are never suppressed or
     /// tripped into `TupleContention` across multi-project switches.
@@ -77,11 +99,9 @@ impl BackendRuntime {
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
         let saving = self.lock_layout();
-        let active = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current_layout = self.inner.database.project_layout(&active)?;
         self.inner.database.switch_project(&ProjectSwitchRequest {
             target_project_id: target_project_id.to_owned(),
-            current_layout,
+            current_layout: None,
         })?;
         drop(saving);
         self.sync_active_project_to_acp();
@@ -109,17 +129,7 @@ impl BackendRuntime {
     pub fn create_private_chat(&self) -> AppResult<String> {
         let saving = self.lock_layout();
         let chat_id = uuid::Uuid::new_v4().to_string();
-        let current = self
-            .inner
-            .database
-            .active_project_id()?
-            .map(|pid| self.inner.database.project_layout(&pid))
-            .transpose()?;
-        sage_workbench_store::create_private_chat(
-            &self.inner.database,
-            current.as_ref(),
-            &chat_id,
-        )?;
+        sage_workbench_store::create_private_chat(&self.inner.database, &chat_id)?;
         drop(saving);
         self.sync_active_project_to_acp();
         Ok(chat_id)

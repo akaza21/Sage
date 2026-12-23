@@ -5,10 +5,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
 use gpui::{Context, DragMoveEvent, Window};
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::load_chat_statuses;
+use sage_acp_protocol::contract::SageChatId;
 use sage_domain::project::AgentRailChat;
-use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::chat_tab_attached_at;
 
 use super::actions::{create_chat_in_project, select_chat_in_project};
@@ -97,26 +95,17 @@ impl AgentSidebar {
                                 .map(|m| (m.chat_id, m.read_through)),
                         );
                     }
-                    let mut statuses: HashMap<String, ChatRailStatusViewModel> = HashMap::new();
                     let mut created: HashMap<String, i64> = HashMap::new();
-                    for (pid_str, ids) in grouped_ids {
-                        for cid in &ids {
+                    for (pid_str, ids) in &grouped_ids {
+                        for cid in ids {
                             if let Ok(Some(ts)) =
-                                chat_tab_attached_at(runtime.database(), &pid_str, cid.as_str())
+                                chat_tab_attached_at(runtime.database(), pid_str, cid.as_str())
                             {
                                 created.insert(cid.as_str().to_owned(), ts);
                             }
                         }
-                        let Ok(pid) = SageProjectId::parse(&pid_str) else {
-                            continue;
-                        };
-                        if let Ok(loaded) = load_chat_statuses(runtime.database(), pid, ids) {
-                            for st in loaded {
-                                let view = project_chat_status(st);
-                                statuses.insert(view.status.chat_id.as_str().to_owned(), view.rail);
-                            }
-                        }
                     }
+                    let statuses = runtime.load_rail_statuses(grouped_ids);
                     let mut probed_branches = HashMap::new();
                     for pid in probe_pids {
                         // Spawn-free: reads `HEAD` only, so every refresh re-reads it.

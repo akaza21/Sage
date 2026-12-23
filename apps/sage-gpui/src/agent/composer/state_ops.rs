@@ -29,7 +29,7 @@ impl ComposerView {
         let text = self.textarea.read(cx).value().to_string();
         self.last_synced_draft = text.clone();
         self.state
-            .update(cx, |s, _| s.set_composer_draft(&key, text));
+            .update(cx, |s, cx| s.set_composer_draft(&key, text, cx));
     }
 
     pub(super) fn sync_chat_draft_state(

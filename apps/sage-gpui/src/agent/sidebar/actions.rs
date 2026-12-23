@@ -109,7 +109,7 @@ pub(crate) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> Strin
     }
 }
 
-pub(super) fn create_chat_in_project(
+pub(crate) fn create_chat_in_project(
     state: &Entity<WorkbenchState>,
     project_id: Option<String>,
     cx: &mut App,
@@ -146,7 +146,7 @@ pub(super) fn select_chat_in_project(
     });
 }
 
-pub(super) fn open_chat_to_side_in_project(
+pub(crate) fn open_chat_to_side_in_project(
     state: &Entity<WorkbenchState>,
     pid: &str,
     cid: &str,
@@ -159,10 +159,13 @@ pub(super) fn open_chat_to_side_in_project(
     });
 }
 
-pub(super) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &str, cx: &mut App) {
+pub(crate) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &str, cx: &mut App) {
     state.update(cx, |s, cx| {
         match s.runtime.toggle_pin_chat(pid, cid) {
-            Ok(()) => s.reload_bootstrap(),
+            Ok(()) => {
+                s.flip_listed_pin(cid);
+                s.reload_bootstrap();
+            }
             Err(err) => s.push_toast(format!("Pin failed: {err}"), true),
         }
         cx.notify();
@@ -198,7 +201,7 @@ pub(crate) fn archive_chat_with_undo(
     });
 }
 
-pub(super) fn restore_archived_chat(
+pub(crate) fn restore_archived_chat(
     state: &Entity<WorkbenchState>,
     pid: &str,
     cid: &str,
@@ -219,7 +222,7 @@ pub(super) fn restore_archived_chat(
     });
 }
 
-pub(super) fn delete_archived_chat_confirmed(
+pub(crate) fn delete_archived_chat_confirmed(
     state: &Entity<WorkbenchState>,
     pid: &str,
     cid: &str,

@@ -68,8 +68,12 @@ impl Render for ComposerView {
                         .new_branch_input
                         .read(cx)
                         .focus_handle(cx)
-                        .is_focused(window)));
-        if hidden_filter_focused {
+                        .is_focused(window)))
+            || (self.active_popover != Some(ComposerPopover::Carried)
+                && self.is_carried_editor_focused(window, cx));
+        let is_left_without_field =
+            !dictating_now && self.active_popover.is_none() && self.focus_handle.is_focused(window);
+        if hidden_filter_focused || is_left_without_field {
             let ta = self.textarea.clone();
             window.defer(cx, move |window, cx| {
                 ta.update(cx, |inp, cx| inp.focus(window, cx));
@@ -331,6 +335,7 @@ impl Render for ComposerView {
 
         v_flex()
             .track_focus(&self.focus_handle)
+            .debug_selector(move || format!("composer-{slot_tag}"))
             .relative()
             .w_full()
             .max_w(px(744.0))

@@ -43,7 +43,10 @@ impl ThreadsPage {
             palette,
         });
         let (open_id, selector) = (id.clone(), format!("thread-card-{id}"));
-        let update = self.latest_update(thread, cx);
+        let update = thread.latest_update(
+            self.state.read(cx),
+            self.details.get(id).map(|details| &**details),
+        );
         let expanded = self.expanded.contains(id);
         let details = self.details.get(id);
         let subagents = details.map_or(&[][..], |details| &details.subagents);

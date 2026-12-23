@@ -45,7 +45,9 @@ use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{ActiveOverlay, SidebarRailTab, WorkbenchState};
 
 pub(crate) use self::actions::{
-    archive_chat_with_undo, format_relative_age, mark_chat_unread_action,
+    archive_chat_with_undo, create_chat_in_project, delete_archived_chat_confirmed,
+    format_relative_age, mark_chat_unread_action, open_chat_to_side_in_project,
+    restore_archived_chat, toggle_pin_chat,
 };
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
@@ -57,6 +59,7 @@ pub use self::inbox_projection::{
     is_empty_unsent_draft,
 };
 use self::menus::SidebarPopover;
+pub(crate) use self::project_menu::{ProjectMenuHost, render_project_menu};
 pub(crate) use self::quota_ring::{
     QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
 };

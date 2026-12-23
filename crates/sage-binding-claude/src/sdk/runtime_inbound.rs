@@ -2,14 +2,13 @@ use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, FailedPending, Inbound},
-    runtime_translate::auth_refusal_detail,
+    runtime_translate::{auth_refusal_detail, conversation_missing},
 };
 use super::{
-    ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
+    ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, settling,
 };
 use sage_acp_core::{
-    AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, ResourceMapper,
+    AdapterBatch, AdapterBatchBuilder, AdapterEvent, AdapterRuntimeError, ResourceMapper,
 };
 use sage_acp_protocol::{contract::RequiredText, intent::ExternalId};
 
@@ -21,6 +20,9 @@ impl ClaudeSdkRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.started.is_some() {
             return Err(AdapterRuntimeError::Operation);
+        }
+        if self.active.is_none() && conversation_missing(&sdk) {
+            return Err(AdapterRuntimeError::SessionNotFound);
         }
         self.log_init_tool_roster(&sdk);
         let inbound = self
@@ -400,8 +402,4 @@ impl ClaudeSdkRuntime {
         }
         Ok(false)
     }
-}
-
-pub(super) fn settling(sdk: &Value) -> Result<AdapterEgress, AdapterRuntimeError> {
-    Ok(AdapterEgress::new(sdk_frame(sdk)?, EgressToken::settling()))
 }

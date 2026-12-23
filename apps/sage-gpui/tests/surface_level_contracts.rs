@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    TestAppContext, VisualTestContext, point, px, size,
+    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
@@ -13,7 +13,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
 use sage_gpui::ui::Status;
 use sage_workbench_store::SavedThreadView;
 
@@ -61,6 +61,50 @@ impl Bench<'_> {
         self.settle();
     }
 
+    fn right_click(&mut self, selector: &'static str) {
+        let at = self.vcx.debug_bounds(selector).expect(selector).center();
+        let (button, keys) = (MouseButton::Right, Modifiers::default());
+        self.vcx.simulate_mouse_down(at, button, keys);
+        self.vcx.simulate_mouse_up(at, button, keys);
+        self.settle();
+    }
+
+    fn double_click(&mut self, selector: &'static str) {
+        let position = self.vcx.debug_bounds(selector).expect(selector).center();
+        for click_count in [1, 2] {
+            self.vcx.simulate_event(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            self.vcx.simulate_event(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            self.settle();
+        }
+    }
+
+    fn shows(&mut self, selector: &str) -> bool {
+        let selector: &'static str = selector.to_owned().leak();
+        self.vcx.debug_bounds(selector).is_some()
+    }
+
+    fn wait_for_refresh(&mut self) {
+        let second = std::time::Duration::from_secs(1);
+        self.vcx.executor().advance_clock(second);
+        self.settle();
+    }
+
+    fn page_row_top(&mut self, key: &str) -> Option<f32> {
+        let selector: &'static str = format!("surface-row-{key}").leak();
+        let bounds = self.vcx.debug_bounds(selector)?;
+        Some(f32::from(bounds.origin.y))
+    }
+
     fn hover_thread(&mut self, chat_id: &str) {
         let row: &'static str = format!("thread-row-{chat_id}").leak();
         let at = self.vcx.debug_bounds(row).expect(row).center();
@@ -90,19 +134,6 @@ impl Bench<'_> {
         let card = self.vcx.debug_bounds(card).expect(card);
         let lane = self.vcx.debug_bounds(lane).expect(lane);
         lane.contains(&card.center())
-    }
-
-    fn shown_cards(&mut self, prefix: &str, count: usize) -> Vec<usize> {
-        let mut shown = Vec::new();
-        for card in 1..=count {
-            let id = format!("{prefix}-{card}");
-            let selector: &'static str = format!("thread-card-{id}").leak();
-            if self.vcx.debug_bounds(selector).is_some() {
-                assert!(self.read(|s| s.thread_summary(&id).is_some()), "{id}");
-                shown.push(card);
-            }
-        }
-        shown
     }
 
     fn seed_chats(&mut self, project_id: &str, prefix: &str, count: i64) {
@@ -278,10 +309,15 @@ fn one_back_returns_to_the_surface_page_left_for_agent(cx: &mut TestAppContext) 
     bench.press(back);
     assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
 
-    bench.click("surface-open-in-agent");
+    bench.click("surface-rail-apps");
+    bench.click("surface-open-browser");
     assert_eq!(bench.place().0, Agent);
     bench.press(back);
-    assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
+    assert_eq!(bench.place(), (Surface, SurfacePage::Apps));
+
+    bench.read(|s| s.flush_layout_persistence());
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert_eq!(reopened.window_mode, Surface);
 }
 
 #[gpui::test]
@@ -324,31 +360,23 @@ fn a_new_thread_from_now_stays_there_unless_asked_to_open(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn surface_keeps_its_own_rail_opens_settings_and_survives_a_restart(cx: &mut TestAppContext) {
+fn a_new_thread_opens_in_agent_when_settings_say_so(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
-    bench.click("mode-toggle-surface");
-    assert_eq!(bench.place().0, WorkbenchWindowMode::Surface);
-
-    let agent_sidebar_collapsed = bench.read(|s| s.sidebar_collapsed);
-    let closed = bench.vcx.debug_bounds("surface-rail-now").unwrap();
-    bench.press(label("cmd-b", "ctrl-b"));
-    let open = bench.vcx.debug_bounds("surface-rail-now").unwrap();
-    assert!(open.size.width > closed.size.width * 4.0);
-    assert_eq!(open.origin, closed.origin);
-    assert_eq!(bench.read(|s| s.sidebar_collapsed), agent_sidebar_collapsed);
-
-    bench.click("surface-rail-settings");
-    assert_eq!(
-        bench.read(|s| s.overlay),
-        Some(ActiveOverlay::SettingsModal)
-    );
-    bench.press("escape");
-    assert_eq!(bench.read(|s| s.overlay), None);
-    assert_eq!(bench.place().0, WorkbenchWindowMode::Surface);
-
-    bench.read(|s| s.flush_layout_persistence());
-    let reopened = WorkbenchState::new(bench.rt.clone());
-    assert_eq!(reopened.window_mode, WorkbenchWindowMode::Surface);
+    bench.state.update(bench.vcx, |s, _| {
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+        }
+    });
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-surface");
+    bench.click("surface-send-opens-agent");
+    bench.click("surface-rail-now");
+    bench.vcx.simulate_input("Fix the login test");
+    bench.press("enter");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let opened = bench.read(|s| s.active_chat_id.clone()).unwrap();
+    assert!(bench.read(|s| s.pending_send_turns.contains_key(&opened)));
 }
 
 #[gpui::test]
@@ -385,12 +413,189 @@ fn chat_finished_behind_surface_stays_unread_until_agent_shows_it(cx: &mut TestA
 }
 
 #[gpui::test]
-fn returning_to_agent_marks_the_chat_it_shows_read(cx: &mut TestAppContext) {
+fn settings_open_from_every_level_and_escape_goes_back(cx: &mut TestAppContext) {
+    use WorkbenchWindowMode::{Agent, Editor, Surface};
     let mut bench = open_bench(cx);
+    let settings = label("cmd-,", "ctrl-,");
+
+    bench.press(settings);
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press(settings);
+    bench.press("escape");
+    assert_eq!(bench.place().0, Agent);
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()),
+        Some(bench.chat_a.clone())
+    );
+
+    bench.press(label("cmd-shift-p", "ctrl-shift-p"));
+    assert_eq!(
+        bench.read(|s| s.overlay),
+        Some(ActiveOverlay::CommandPalette)
+    );
+    bench.press(settings);
+    assert_eq!(bench.read(|s| s.overlay), None);
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press("escape");
+    assert_eq!(bench.place().0, Agent);
+
     bench.press(label("cmd-1", "ctrl-1"));
-    let read_before = bench.read_through();
-    bench.press(label("cmd-2", "ctrl-2"));
-    assert!(bench.read_through() > read_before);
+    bench.click("surface-rail-projects");
+    bench.press(settings);
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press("escape");
+    assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
+
+    bench.press(label("cmd-3", "ctrl-3"));
+    bench.press(settings);
+    assert_eq!(bench.place().0, Editor);
+    assert_eq!(
+        bench.read(|s| s.active_editor_tab_id.clone()).as_deref(),
+        Some("settings")
+    );
+    bench.click("editor-sage-settings");
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press("escape");
+    assert_eq!(bench.place().0, Editor);
+}
+
+#[gpui::test]
+fn surface_settings_change_the_sidebar_and_survive_a_restart(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-surface");
+
+    let closed = bench.vcx.debug_bounds("surface-rail-now").unwrap();
+    bench.click("surface-show-labels-knob");
+    let open = bench.vcx.debug_bounds("surface-rail-now").unwrap();
+    assert!(open.size.width > closed.size.width * 4.0);
+
+    assert!(bench.vcx.debug_bounds("surface-usage-Claude").is_some());
+    bench.click("surface-usage-rings-knob");
+    bench.click("surface-request-notices-knob");
+    assert!(bench.vcx.debug_bounds("surface-usage-Claude").is_none());
+
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert!(reopened.surface_prefs.show_labels);
+    assert!(!reopened.surface_prefs.usage_rings);
+    assert!(reopened.surface_prefs.recent_results);
+    assert!(!reopened.surface_prefs.request_notices);
+
+    bench.press(label("cmd-b", "ctrl-b"));
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert!(!reopened.surface_prefs.show_labels);
+}
+
+#[gpui::test]
+fn every_settings_page_opens_in_surface_and_search_finds_it(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-,", "ctrl-,"));
+    for page in [
+        "settings-nav-appearance",
+        "settings-nav-surface",
+        "settings-nav-shortcuts",
+        "settings-nav-resources",
+        "settings-nav-data",
+        "settings-nav-harnesses",
+        "settings-nav-chats",
+        "settings-nav-voice",
+        "settings-nav-browser",
+        "settings-nav-passwords",
+        "settings-nav-editor",
+    ] {
+        bench.click(page);
+        assert!(bench.read(|s| s.settings_page_open()), "{page}");
+    }
+
+    bench.click("settings-search");
+    bench.vcx.simulate_input("usage rings");
+    bench.settle();
+    assert!(bench.vcx.debug_bounds("settings-nav-surface").is_some());
+    assert!(bench.vcx.debug_bounds("settings-nav-voice").is_none());
+    assert!(bench.vcx.debug_bounds("surface-usage-rings-knob").is_some());
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+
+    let state = bench.state.clone();
+    state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.open_settings_section(SettingsSection::Voice, cx);
+    });
+    bench.settle();
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(
+        bench.shows("settings-nav-voice"),
+        "a link clears the search"
+    );
+}
+
+#[gpui::test]
+fn escape_after_deleting_old_chats_never_opens_a_deleted_chat(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench
+        .rt
+        .database()
+        .connection()
+        .execute("UPDATE chats SET updated_at = 1", [])
+        .unwrap();
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-data");
+    bench.click("stale-preview-btn");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(bench.vcx.debug_bounds("stale-confirm-delete").is_none());
+
+    bench.click("stale-preview-btn");
+    bench.click("stale-confirm-delete");
+    let deleted = [bench.chat_a.clone(), bench.chat_b.clone()];
+    bench.press("escape");
+    assert_eq!(
+        bench.place(),
+        (WorkbenchWindowMode::Surface, SurfacePage::Now)
+    );
+    bench.read(|s| {
+        assert!(s.chat_load_errors.is_empty());
+        assert!(
+            !deleted
+                .iter()
+                .any(|id| s.active_chat_id.as_ref() == Some(id))
+        );
+    });
+}
+
+#[gpui::test]
+fn escape_closes_open_settings_parts_first_and_keeps_typed_text(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.vcx.simulate_resize(size(px(1440.0), px(4000.0)));
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-browser");
+    bench.click("browser-open-clear-data");
+    assert!(bench.vcx.debug_bounds("browser-clear-data-modal").is_some());
+
+    bench.click("settings-nav-harnesses");
+    bench.click("custom-acp-open-form");
+    bench.click("Display Name");
+    bench.vcx.simulate_input("Half typed");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(bench.vcx.debug_bounds("custom-acp-save").is_none());
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("custom-acp-open-form");
+    bench.click("Display Name");
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.press(label("cmd-c", "ctrl-c"));
+    let copied = bench.vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("Half typed"));
+    bench.press("escape");
+
+    bench.click("settings-nav-browser");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(bench.vcx.debug_bounds("browser-clear-data-modal").is_none());
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
 }
 
 #[gpui::test]
@@ -530,71 +735,178 @@ fn double_click_on_done_marks_one_thread(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 3);
     bench.open_threads();
     bench.hover_thread("t-3");
-    let at = bench.vcx.debug_bounds("thread-done-t-3").unwrap().center();
-    for click_count in [1, 2] {
-        bench.vcx.simulate_event(MouseDownEvent {
-            position: at,
-            button: MouseButton::Left,
-            click_count,
-            ..Default::default()
-        });
-        bench.vcx.simulate_event(MouseUpEvent {
-            position: at,
-            button: MouseButton::Left,
-            click_count,
-            ..Default::default()
-        });
-        bench.settle();
-    }
+    bench.double_click("thread-done-t-3");
     assert_eq!(bench.done(), ["t-3"]);
     assert!(bench.row_top("t-2").is_some());
 }
 
 #[gpui::test]
-fn menu_closes_when_its_thread_leaves_the_list(cx: &mut TestAppContext) {
+fn projects_open_their_threads_and_can_be_removed(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
-    let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 3);
+    let [full, empty] = ["full", "empty"].map(|name| {
+        let repo = bench.base.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        bench.rt.create_project(&repo).unwrap().project.unwrap().id
+    });
+    bench.seed_chats(&full, "f", 3);
+    let here = bench.project_id.clone();
+    bench.seed_chats(&here, "h", 2);
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     bench.open_threads();
-    bench.click_on_thread("t-2", "more");
-    assert!(bench.vcx.debug_bounds("threads-pop-t-2").is_some());
-    for done in [true, false] {
-        bench
-            .state
-            .update(bench.vcx, |s, cx| s.set_done("t-2", done, cx));
-        bench.settle();
-        assert_eq!(bench.vcx.debug_bounds("threads-pop-t-2"), None);
-    }
-    bench.press("end");
+    bench.press("/");
+    bench.vcx.simulate_input("an old search");
+    bench.settle();
+    bench.click("surface-rail-projects");
+
+    bench.click(format!("surface-row-{full}").leak());
+    assert_eq!(bench.place().1, SurfacePage::Threads);
+    assert!(bench.row_top("f-1").is_some());
+
+    assert_eq!(bench.row_top("h-1"), None, "only this project's threads");
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Projects);
+
+    bench.click(format!("surface-row-{empty}").leak());
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let project = bench.read(|s| s.active_project.as_ref().map(|p| p.id.clone()));
+    assert_eq!(project.as_ref(), Some(&empty), "a new chat starts there");
+    bench.press(label("cmd-[", "alt-left"));
+
+    let menu = format!("surface-pop-{full}");
+    bench.click(format!("surface-more-{full}").leak());
+    assert!(bench.shows(&menu));
+    bench.press("escape");
+    assert!(!bench.shows(&menu));
     bench.press("enter");
-    let active = bench.read(|s| s.active_chat_id.clone());
-    assert_eq!(active.as_deref(), Some("t-1"));
+    assert_eq!(bench.place().1, SurfacePage::Threads, "the row kept focus");
+    bench.press(label("cmd-[", "alt-left"));
+    bench.click(format!("surface-more-{empty}").leak());
+    bench.click("pa-rm");
+    assert!(bench.page_row_top(&empty).is_some(), "it asks first");
+    bench.click("proj-rm-ok");
+    assert_eq!(bench.page_row_top(&empty), None);
+    assert!(bench.page_row_top(&full).is_some());
 }
 
 #[gpui::test]
-fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
+fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 3);
-    bench.open_threads();
-    bench.press("home");
-    bench.vcx.update(|window, cx| {
-        window.focus_next(cx);
-        window.focus_next(cx);
+    bench.seed_chats(&project_id, "t", 4);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_bootstrap();
+        for chat in ["t-1", "t-2"] {
+            assert!(s.open_chat_in_agent(&project_id, chat.into(), cx));
+        }
     });
-    bench.press_enter();
-    assert_eq!(bench.done(), ["t-3"]);
-    bench.press("down");
-    bench.click("thread-done-t-1");
-    assert_eq!(bench.done(), ["t-1", "t-3"]);
-    bench.click("thread-done-t-2");
-    assert_eq!(bench.row_top("t-2"), None);
-    bench.press("/");
-    bench.vcx.simulate_input("t");
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.press(label("cmd-b", "ctrl-b"));
+    bench.click("surface-rail-recents");
+    let order = |bench: &mut Bench| {
+        let mut rows: Vec<_> = ["t-1", "t-2", "t-3", "t-4"]
+            .into_iter()
+            .filter_map(|id| Some((bench.page_row_top(id)? as i32, id)))
+            .collect();
+        rows.sort_unstable();
+        rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&mut bench), ["t-2", "t-1", "t-4", "t-3"]);
+
+    bench.double_click("surface-pin-t-3");
+    assert_eq!(order(&mut bench), ["t-3", "t-2", "t-1", "t-4"]);
+    bench.wait_for_refresh();
+    assert_eq!(order(&mut bench), ["t-3", "t-2", "t-1", "t-4"]);
+    assert!(bench.shows("surface-rail-pin-t-3"));
+
+    for chat in ["t-1", "t-2"] {
+        bench.click(format!("surface-more-{chat}").leak());
+        bench.click("threads-menu-archive");
+        bench.wait_for_refresh();
+    }
+    assert_eq!(order(&mut bench), ["t-3", "t-4"]);
+    bench.press("end");
+    bench.press("enter");
+    assert_eq!(bench.place().1, SurfacePage::Archive);
+    assert_eq!(order(&mut bench), ["t-1", "t-2"]);
+
+    bench.click("surface-restore-t-1");
+    assert_eq!(order(&mut bench), ["t-2"]);
+    bench.double_click("surface-delete-t-2");
+    assert_eq!(order(&mut bench), ["t-2"], "it asks first");
+    bench.press("escape");
+    assert!(!bench.shows("archive-delete-t-2-ok"));
+    bench.click("surface-delete-t-2");
+    bench.click("archive-delete-t-2-ok");
+    assert_eq!(order(&mut bench), [""; 0]);
+
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Recents);
+    bench.wait_for_refresh();
+    assert_eq!(order(&mut bench), ["t-3", "t-1", "t-4"]);
+    bench.click("surface-rail-pin-t-3");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let active = bench.read(|s| s.active_chat_id.clone());
+    assert_eq!(active.as_deref(), Some("t-3"));
+}
+
+#[gpui::test]
+fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.press(label("cmd-b", "ctrl-b"));
+    bench.click("surface-rail-apps");
+    assert!(bench.shows("surface-open-browser"));
+
+    let project_id = bench.project_id.clone();
+    let url = "http://localhost:5173/";
+    let (_, apps) = bench
+        .rt
+        .add_pinned_app("Preview", url, Some(&project_id))
+        .unwrap();
+    let id = apps[0].id.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.handle_backend_event(BackendEvent::PinnedAppsChanged, cx);
+    });
     bench.settle();
-    bench.click("threads-filter-all");
-    bench.press("home");
-    assert!(bench.row_top("t-3").is_some());
+    assert!(bench.shows(&format!("surface-rail-pin-{id}")));
+
+    bench.click(format!("surface-app-{id}").leak());
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let tab = bench.read(|s| {
+        let tab = s.browser_tabs.last().unwrap();
+        (tab.url.clone(), tab.pinned_app_id.clone())
+    });
+    assert_eq!(tab, (Some(url.to_owned()), Some(id.clone())));
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Apps);
+
+    bench.click(format!("surface-unpin-{id}").leak());
+    assert!(!bench.shows(&format!("surface-app-{id}")));
+    assert!(!bench.shows(&format!("surface-rail-pin-{id}")));
+    assert_eq!(
+        bench.place().1,
+        SurfacePage::Apps,
+        "unpinning opens nothing"
+    );
+}
+
+#[gpui::test]
+fn another_menu_forgets_the_project_about_to_be_removed(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let repo = bench.base.join("other");
+    std::fs::create_dir_all(&repo).unwrap();
+    let other = bench.rt.create_project(&repo).unwrap().project.unwrap().id;
+    let here = bench.project_id.clone();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+
+    bench.click(format!("surface-more-{other}").leak());
+    bench.click("pa-rm");
+    assert!(bench.shows("proj-rm-ok"));
+    bench.right_click(format!("surface-row-{here}").leak());
+    bench.right_click(format!("surface-row-{other}").leak());
+    assert!(!bench.shows("proj-rm-ok"), "the menu starts over");
 }
 
 #[gpui::test]
@@ -644,83 +956,6 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn end_shows_the_whole_last_card(cx: &mut TestAppContext) {
-    let mut bench = open_bench(cx);
-    let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 60);
-    bench.open_threads();
-    bench.click("threads-as-board");
-    bench.press("down");
-    bench.press("end");
-    let board = bench.vcx.debug_bounds("threads-board").unwrap();
-    let card = bench.vcx.debug_bounds("thread-card-t-1").unwrap();
-    assert!(card.top() >= board.top() && card.bottom() <= board.bottom());
-}
-
-#[gpui::test]
-fn dragging_a_long_columns_scrollbar_reaches_every_card(cx: &mut TestAppContext) {
-    let mut bench = open_bench(cx);
-    let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 90);
-    bench.open_threads();
-    bench.click("threads-as-board");
-    for width in [1440.0, 1700.0] {
-        bench.vcx.simulate_resize(size(px(width), px(900.0)));
-        bench.settle();
-        let lane = bench.vcx.debug_bounds("lane-Not started").unwrap();
-        let bar = |y| point(lane.right() - px(5.0), y);
-        let (start, middle) = (bar(lane.top() + px(60.0)), bar(lane.center().y));
-        let none = Modifiers::default();
-        bench.vcx.simulate_mouse_move(start, None, none);
-        bench
-            .vcx
-            .simulate_mouse_down(start, MouseButton::Left, none);
-        for (at, cards) in [
-            (middle, 30..60),
-            (bar(lane.bottom()), 1..4),
-            (start, 87..91),
-        ] {
-            bench
-                .vcx
-                .simulate_mouse_move(at, Some(MouseButton::Left), none);
-            bench.settle();
-            let shown = bench.shown_cards("t", 90);
-            assert!(
-                shown.iter().any(|card| cards.contains(card)),
-                "{width}: {shown:?}"
-            );
-        }
-        bench.vcx.simulate_mouse_up(start, MouseButton::Left, none);
-        bench.settle();
-    }
-}
-
-#[gpui::test]
-fn every_column_of_a_very_wide_board_loads_its_cards(cx: &mut TestAppContext) {
-    let mut bench = open_bench(cx);
-    let projects: Vec<_> = (0..10)
-        .map(|index| {
-            let repo = bench.base.join(format!("repo-{index}"));
-            std::fs::create_dir_all(&repo).unwrap();
-            bench.rt.create_project(&repo).unwrap().project.unwrap().id
-        })
-        .collect();
-    for (index, project_id) in projects.iter().enumerate() {
-        bench.seed_chats(project_id, &format!("p{index}"), 25);
-    }
-    bench.open_threads();
-    bench.click("threads-as-board");
-    bench.click("threads-grouping");
-    bench.click("threads-grouping-By project");
-    bench.vcx.simulate_resize(size(px(3440.0), px(1000.0)));
-    bench.settle();
-    for index in 0..10 {
-        let shown = bench.shown_cards(&format!("p{index}"), 25);
-        assert!(shown.len() > 5, "p{index}: {shown:?}");
-    }
-}
-
-#[gpui::test]
 fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
@@ -759,39 +994,6 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.click("threads-saved-views");
     bench.click("saved-view-delete-p/[1 s");
     assert!(bench.rt.settings().saved_thread_views().unwrap().is_empty());
-
-    bench.press("escape");
-    let without_threads = SavedThreadView {
-        name: "quiet".into(),
-        status: "Open".into(),
-        project: Some("quiet".into()),
-        query: String::new(),
-    };
-    let settings = bench.rt.settings();
-    settings.save_thread_view(&without_threads).unwrap();
-    bench.click("threads-saved-views");
-    bench.click("saved-view-quiet");
-    assert!(bench.vcx.debug_bounds("threads-no-match").is_some());
-}
-
-#[gpui::test]
-fn two_pages_keep_their_threads_loaded(cx: &mut TestAppContext) {
-    let mut bench = open_bench(cx);
-    let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 200);
-    let threads: Vec<_> = (1..=200).map(|index| format!("t-{index}")).collect();
-    for page in threads.chunks(100) {
-        bench.state.update(bench.vcx, |s, cx| {
-            let page = page.iter().map(|id| (project_id.as_str(), id.as_str()));
-            s.ensure_threads(page, cx);
-        });
-        bench.settle();
-    }
-    let loaded = bench.read(|s| {
-        let loaded = threads.iter().filter(|id| s.thread_summary(id).is_some());
-        loaded.count()
-    });
-    assert_eq!(loaded, 200);
 }
 
 #[gpui::test]

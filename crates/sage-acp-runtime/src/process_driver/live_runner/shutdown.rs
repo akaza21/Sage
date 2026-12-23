@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use crate::{BoundedThread, ProjectIntentAuthority, RunnerProcessControl};
 use sage_acp_core::{
-    EXIT_GRACE, HarnessAdapter, ResourceMapper, TreeExit, close_budget, observed_exit, runtime_lost,
+    EXIT_GRACE, HarnessAdapter, ResourceMapper, TreeExit, close_budget, observed_exit,
+    output_settle_deadline, runtime_lost,
 };
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 
@@ -149,7 +150,12 @@ where
             false
         }
     };
-    let remaining = wait_deadline.saturating_duration_since(Instant::now());
+    let output_deadline = if converged {
+        output_settle_deadline(wait_deadline)
+    } else {
+        wait_deadline
+    };
+    let remaining = output_deadline.saturating_duration_since(Instant::now());
     let reader_done = reader.wait(remaining).is_ok();
     let watcher_done = watcher.wait(remaining).is_ok();
     let clean_shutdown =

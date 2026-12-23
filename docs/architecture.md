@@ -7,9 +7,10 @@ Sage is a desktop workbench built on **Rust**, **SQLite (WAL)**, **Tauri 2**, **
 The title bar owns a three-level **Surface / Agent / Editor** window switch. The level is saved in `settings.db` (`workbench_layout.window_mode`); a new profile starts in Surface:
 
 - **Surface**
-  - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings.
+  - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings. Open, it also lists pinned threads and pinned apps.
   - Now: open requests and unread results one at a time, running threads, recent results, and a composer with its own draft and project. An answer is held for four seconds so it can be undone. `settings.db` (`last_seen`) keeps when the window was last active, for "Since you left". "Continue in Surface" puts a summary of a chat into this composer. Sage writes it from stored rows without a model call, and only reads the old chat. The new thread takes over the old chat's agent and model. In the prompt the summary comes after the person's message, so the thread is named after the message.
   - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
+  - Settings is a Surface page with its own search and page list. `Ctrl/Cmd+,` opens it from Surface and Agent; Escape returns to where you were.
 - **Agent Mode**
   - Left rail: project switcher and persistent chat navigation.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
@@ -17,7 +18,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
 - **Editor Mode**
   - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
-  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted).
+  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
   - Bottom dock: integrated PTY terminal.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**
@@ -64,6 +65,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 3. Native Host vs. WebView Boundary
 
 - **Durable Truth in Rust & SQLite:** Projects, multi-root resource identities, sessions, turns, transcripts, file snapshots, dirty-buffer recovery, settings, and provider usage ledgers persist in SQLite (WAL) owned by Rust.
+- **Unsent Work:** Unsent text, attachments, context chips and queued messages of each chat are saved in `settings.db` (`unsent_work`, one row for each) about one second after a change, in the background and on a connection of its own, and once more when Sage quits. They return to their chats at the next start, a queued message with the access mode it was written with. Rows of chats that are no longer in `sage.db` are dropped. A mark written in the background just before a prompt goes out, compared with the chat's turns at the next start, keeps text the agent already has from coming back. Rows over `1 MiB` are kept only while the table stays under `64 MiB`. What is not kept is told once in a notice and saved later when there is room.
 - **Disposable WebView:** The WebView reads bounded projections over typed Tauri IPC commands and listens to normalized projection events (`acp-projection-changed-v1`). Heavy inactive views unmount or sleep automatically.
 - **No Generic Shell/FS IPC:** Every IPC command is narrowly typed, registered in `src-tauri/capabilities/main.json` for the `main` WebView only, and validates canonical path containment.
 
@@ -75,12 +77,15 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Windows: Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with bounded process limits.
   - Unix (macOS / Linux): Process groups with bounded graceful-shutdown and reap deadlines.
 - **Open Requests:** `load_open_requests` in `sage-acp-store` is the one bounded list of unanswered permission requests and questions across all projects. `sage-gpui` reloads it on `BackendEvent::OpenRequestsChanged`; every surface reads `WorkbenchState::open_requests` and answers through `answer_request`, whether or not the chat is loaded. `RequestCard` in `requests.rs` turns one into a title, question, and choices. The notch and Now answer through `hold_answer`, which waits four seconds so `undo_answer` can take the answer back; quitting sends what is still held. Peek on the Threads page answers the same way and sends what is held when it moves to another thread or closes. A chat shown in Peek is left out of the notch, and the reply box in Peek edits the same draft as the composer of that chat. `reply_to_thread` keeps the chat's Plan mode. Once the last turn has ended it sends the new text itself, so older queued messages that were held back after a failed or stopped turn stay in the queue. A restart ends open requests with their turn.
-- **Thread Summaries:** A thread is a chat with no parent together with its subagents, side chats, and forks. `load_thread` in `sage-acp-store` reads one without loading its pages. A surface calls `WorkbenchState::ensure_threads` for the rows it shows, again after each change, then reads `thread_status` and `thread_summary`. Changes only mark a summary stale, so threads nobody shows cost nothing; one call covers at most 128, at most 512 are kept, and each reloads at most once a second. The Threads page lists every thread with `list_threads` and `load_thread_members`: `WorkbenchState::ensure_thread_list` loads titles first, then statuses in pages of 128, only while Surface is open. Untouched "New chat" drafts are left out, and a Done thread is reopened by a turn of its main chat that starts after the mark, or by a fork or side chat that finishes after it.
+- **Thread Summaries:** A thread is a chat with no parent together with its subagents, side chats, and forks. `load_thread` in `sage-acp-store` reads one without loading its pages. A surface calls `WorkbenchState::ensure_threads` for the rows it shows, again after each change, then reads `thread_status` and `thread_summary`. Changes only mark a summary stale, so threads nobody shows cost nothing; one call covers at most 128, at most 512 are kept, and each reloads at most once a second. The Threads, Projects, and Recents pages and the pinned threads in the rail list every thread with `list_threads` and `load_thread_members`: `WorkbenchState::ensure_thread_list` loads titles first, then statuses in pages of 128, only while Surface is open. Untouched "New chat" drafts are left out, and a Done thread is reopened by a turn of its main chat that starts after the mark, or by a fork or side chat that finishes after it.
+- **Agent Conversation Resume:** When an agent process fails or stops, `recover_after_restart` and runtime recovery in `sage-acp-store` keep a resumable session as the chat's head, so the next message resumes the same native conversation. A new session after a failed one links to its conversation through `resumes_session_id`. If the harness no longer has it (`SessionNotFound`), `continue_in_new_session` in `sage-gpui` starts a new one and records a session notice in the chat.
 - **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
 
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
+  - Sage's Git ignores global, system and included config. Only the credential helpers for remotes, `core.autocrlf`, `core.eol`, and the name and email of the person are read from there and passed on. Sage never writes or logs them.
+  - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).

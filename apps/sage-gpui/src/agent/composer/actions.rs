@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, Focusable as _, Window};
+use gpui::{App, Context, Focusable as _, Window};
 
 use super::attachment_io::read_bounded_attachment;
 use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
@@ -312,7 +312,7 @@ impl ComposerView {
         });
     }
 
-    pub(super) fn is_dictating_slot(&self, cx: &Context<Self>) -> bool {
+    pub(in crate::agent) fn is_dictating_slot(&self, cx: &App) -> bool {
         let s = self.state.read(cx);
         let key = slot_chat_key(s, self.slot);
         s.voice_state.dictating_chat_id.as_deref() == Some(key.as_str())
@@ -324,7 +324,12 @@ impl ComposerView {
         let key = slot_chat_key(self.state.read(cx), self.slot);
         self.state
             .update(cx, |s, cx| s.start_or_toggle_voice_dictation(key, cx));
-        win.focus(&self.focus_handle, cx);
+        let focus = if self.is_dictating_slot(cx) {
+            self.focus_handle.clone()
+        } else {
+            self.textarea.focus_handle(cx)
+        };
+        win.focus(&focus, cx);
     }
 
     pub(super) fn cancel_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {

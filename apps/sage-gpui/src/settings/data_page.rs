@@ -266,13 +266,13 @@ impl SettingsView {
                         .database()
                         .stale_projects(scope)
                         .map_err(|e| e.to_string())?;
-                    let mut total_deleted = 0usize;
+                    let mut deleted = Vec::new();
                     for project in projects {
                         if let Ok(outcome) = runtime.database().clean_up(&project, scope) {
-                            total_deleted += outcome.deleted;
+                            deleted.extend(outcome.deleted);
                         }
                     }
-                    Ok::<usize, String>(total_deleted)
+                    Ok::<Vec<String>, String>(deleted)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -282,9 +282,13 @@ impl SettingsView {
                 match res {
                     Ok(deleted) => {
                         this.state.update(cx, |s, cx| {
+                            for chat_id in &deleted {
+                                s.purge_chat_ephemeral_state(chat_id, cx);
+                            }
                             s.reload_bootstrap();
                             cx.notify();
                         });
+                        let deleted = deleted.len();
                         let msg = format!(
                             "Deleted {deleted} old chat{}.",
                             if deleted == 1 { "" } else { "s" }

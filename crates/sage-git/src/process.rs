@@ -17,7 +17,9 @@ pub use command_counts::GitCommandCounts;
 mod containment;
 pub(crate) mod credential_helpers;
 mod execution;
+mod line_endings;
 mod parallel_limits;
+pub(crate) mod persons_config;
 mod policy;
 mod readers;
 mod repository_config;
@@ -146,6 +148,7 @@ pub fn fixture_git() -> std::process::Command {
     command
 }
 
+const MAX_HOST_CONFIG_BYTES: usize = 1024 * 1024;
 const PATHNAME_COMMANDS: &[&str] = &["check-ignore"];
 
 fn configured_command(
@@ -172,7 +175,7 @@ fn configured_command(
     }
     for s in repository
         .into_iter()
-        .flat_map(repository_config::AdmittedRepository::parallel_overrides)
+        .flat_map(repository_config::AdmittedRepository::config_overrides)
     {
         command.args(["-c", &s]);
     }
@@ -216,10 +219,17 @@ fn configured_command(
     command
 }
 
-async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, GitCredentialHelperFailure> {
+async fn read_host_config(
+    scope: &[&str],
+    repository: Option<(&Path, &repository_config::AdmittedRepository)>,
+) -> Result<Vec<u8>, GitCredentialHelperFailure> {
     let err = GitCredentialHelperFailure::DiscoveryFailed;
     let mut cmd = Command::new("git");
-    cmd.args(["config", scope, "--list", "--no-includes", "-z"])
+    if let Some((root, _)) = repository {
+        cmd.arg("-C").arg(repository_config::os_path(root));
+    }
+    cmd.args(["config", "--list", "-z"])
+        .args(scope)
         .env_clear()
         .envs([("GIT_TERMINAL_PROMPT", "0"), ("LC_ALL", "C")])
         .envs(credential_helpers::env_pairs(credential_helpers::HOST_ENV))
@@ -227,6 +237,16 @@ async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, GitCredentialHel
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some((_, repository)) = repository {
+        cmd.envs([
+            ("GIT_DIR", repository.git_dir()),
+            ("GIT_WORK_TREE", repository.work_tree()),
+        ]);
+    }
+    #[cfg(test)]
+    let _ = credential_helpers::HOST_CONFIG_FILES.try_with(|files| {
+        cmd.env_remove("GIT_CONFIG_NOSYSTEM").envs(files.clone());
+    });
     if let Some(p) = Some(std::env::temp_dir()).filter(|p| p.is_dir()) {
         cmd.current_dir(p);
     }
@@ -238,7 +258,7 @@ async fn read_host_config_scope(scope: &str) -> Result<Vec<u8>, GitCredentialHel
     let done = match child.stdout.take().zip(child.stderr.take()) {
         Some((o, e)) => {
             let (ot, et) = (
-                tokio::spawn(read_bounded(o, 64 * 1024)),
+                tokio::spawn(read_bounded(o, MAX_HOST_CONFIG_BYTES)),
                 tokio::spawn(read_bounded(e, 4 * 1024)),
             );
             timeout(budget::READ, async {

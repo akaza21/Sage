@@ -35,7 +35,8 @@ pub(super) fn page_header_with_actions(
         .child(
             div()
                 .flex_1()
-                .min_w(px(220.0))
+                .flex_basis(px(220.0))
+                .min_w_0()
                 .child(section_header(title, subtitle, palette).pb(px(0.0))),
         )
         .child(
@@ -90,7 +91,8 @@ pub(super) fn subsection_header_with_right(
         .child(
             div()
                 .flex_1()
-                .min_w(px(180.0))
+                .flex_basis(px(180.0))
+                .min_w_0()
                 .child(subsection_header(title, subtitle, palette)),
         )
         .child(div().flex_shrink_0().child(right))
@@ -142,7 +144,8 @@ pub(super) fn setting_row(
         .child(
             v_flex()
                 .flex_1()
-                .min_w(px(200.0))
+                .flex_basis(px(200.0))
+                .min_w_0()
                 .gap(px(2.0))
                 .child(
                     div()

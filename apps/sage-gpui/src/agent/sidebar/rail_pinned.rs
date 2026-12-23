@@ -14,7 +14,7 @@ use gpui_component::{Icon, IconName};
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::{BrowserPane, format_display_url};
-use crate::state::{ActiveOverlay, HoveredRailPinnedApp, WorkbenchState};
+use crate::state::{HoveredRailPinnedApp, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -122,9 +122,6 @@ pub(super) fn render_rail_pinned_apps(
                         .on_click(move |_, _, cx| {
                             let (aid, url) = (open_id.clone(), open_url.clone());
                             open_st.update(cx, |s, cx| {
-                                if s.overlay == Some(ActiveOverlay::SettingsModal) {
-                                    s.overlay = None;
-                                }
                                 s.open_or_focus_pinned_app(aid, url, open_scope, cx);
                             });
                         }),

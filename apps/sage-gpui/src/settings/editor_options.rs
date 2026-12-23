@@ -1,114 +1,84 @@
 //! Editor page (persisted typography, indentation, display, files & terminal preferences).
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, px};
-use gpui_component::v_flex;
-use sage_workbench_store::EditorValue;
+use std::collections::BTreeMap;
 
-use super::SettingsView;
+use gpui::{Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, px};
+use gpui_component::v_flex;
+use sage_workbench_store::{EditorSettings, EditorValue};
+
+use super::editor_choices::{
+    AUTO_SAVE_MODES, DISPLAY_BOOLS, EDITING_BOOLS, FILE_BOOLS, FONT_FAMILIES, FONT_SIZES,
+    LINE_HEIGHTS, TAB_SIZES, TERMINAL_FONT_SIZES,
+};
 use super::ui::{
     SegmentSize, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
     setting_row, switch_control,
 };
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::toast;
 
-const FONT_SIZES: &[i64] = &[12, 13, 14, 16];
-const TERMINAL_FONT_SIZES: &[i64] = &[11, 12, 13, 14, 16];
-const TAB_SIZES: &[i64] = &[2, 4, 8];
-const LINE_HEIGHTS: &[(&str, &str)] = &[
-    ("1.35", "1.35"),
-    ("1.5", "1.5"),
-    ("1.65", "1.65"),
-    ("1.8", "1.8"),
-];
-const FONT_FAMILIES: &[(&str, &str)] = &[
-    ("system", "System"),
-    ("cascadiaCode", "Cascadia"),
-    ("jetbrainsMono", "JetBrains"),
-    ("firaCode", "Fira Code"),
-];
-const AUTO_SAVE_MODES: &[(&str, &str)] = &[("off", "Off"), ("afterDelay", "After Delay")];
+/// Code-editing options, shown on Settings' Editor page and in Editor's own Settings tab.
+pub(super) struct EditorOptions {
+    state: Entity<WorkbenchState>,
+    shown_revision: u64,
+    _state_sub: Subscription,
+}
 
-const DISPLAY_BOOLS: &[(&str, &str, &str, bool)] = &[
-    (
-        "Word Wrap",
-        "Wrap long lines to fit the editor viewport.",
-        "editor.wordWrap",
-        false,
-    ),
-    (
-        "Line Numbers",
-        "Display line numbers in the editor gutter.",
-        "editor.lineNumbers",
-        true,
-    ),
-    (
-        "Highlight Active Line",
-        "Highlight the current cursor line across the buffer.",
-        "editor.highlightActiveLine",
-        true,
-    ),
-    (
-        "Render Whitespace",
-        "Show subtle dots and arrows for spaces and tabs.",
-        "editor.renderWhitespace",
-        false,
-    ),
-];
+impl EditorOptions {
+    pub(super) fn new(state: Entity<WorkbenchState>, cx: &mut Context<Self>) -> Self {
+        let _state_sub = cx.observe(&state, |this, state, cx| {
+            let revision = state.read(cx).editor_settings_revision;
+            if this.shown_revision != revision {
+                this.shown_revision = revision;
+                cx.notify();
+            }
+        });
+        Self {
+            shown_revision: state.read(cx).editor_settings_revision,
+            state,
+            _state_sub,
+        }
+    }
 
-const EDITING_BOOLS: &[(&str, &str, &str, bool)] = &[
-    (
-        "Insert Spaces",
-        "Insert spaces instead of tab characters on Tab.",
-        "editor.insertSpaces",
-        true,
-    ),
-    (
-        "Indent Guides",
-        "Display subtle vertical guides for indentation levels.",
-        "editor.indentGuides",
-        true,
-    ),
-    (
-        "Match & Auto-Close Brackets",
-        "Highlight matching brackets and auto-close pairs while typing.",
-        "editor.autoClosingBrackets",
-        true,
-    ),
-    (
-        "Code Folding",
-        "Enable collapsible fold regions in the gutter.",
-        "editor.folding",
-        true,
-    ),
-    (
-        "Git Gutter",
-        "Show added, modified, and deleted line markers in the gutter.",
-        "editor.gitGutter",
-        true,
-    ),
-];
+    fn save(&mut self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
+        let patch = BTreeMap::from([(key.to_owned(), value)]);
+        let saved = self
+            .state
+            .read(cx)
+            .runtime
+            .settings()
+            .set_editor_settings(&patch);
+        match saved {
+            Ok(updated) => self.state.update(cx, |s, cx| {
+                s.editor_settings = updated;
+                s.editor_settings_revision = s.editor_settings_revision.wrapping_add(1);
+                cx.notify();
+            }),
+            Err(err) => toast(
+                &self.state,
+                format!("Editor setting failed: {err}"),
+                true,
+                cx,
+            ),
+        }
+    }
+}
 
-const FILE_BOOLS: &[(&str, &str, &str, bool)] = &[
-    (
-        "Trim Trailing Whitespace",
-        "Strip trailing spaces from modified lines when saving files.",
-        "files.trimTrailingWhitespace",
-        false,
-    ),
-    (
-        "Insert Final Newline",
-        "Ensure saved text files end with a trailing newline.",
-        "files.insertFinalNewline",
-        false,
-    ),
-];
+impl Render for EditorOptions {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snap = self.state.read(cx);
+        let (palette, show_status_bar) = (snap.palette(), snap.show_editor_status_bar);
+        render_options(&snap.editor_settings.clone(), show_status_bar, palette, cx)
+    }
+}
 
-pub(super) fn render_editor(
-    view: &SettingsView,
+fn render_options(
+    settings: &EditorSettings,
+    show_status_bar: bool,
     palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let settings = &view.editor_settings;
+    cx: &mut Context<EditorOptions>,
+) -> impl IntoElement + use<> {
     let int_val = |key: &str, def: i64| match settings.get(key) {
         Some(EditorValue::Int(v)) => *v,
         _ => def,
@@ -121,7 +91,6 @@ pub(super) fn render_editor(
         Some(EditorValue::Bool(v)) => *v,
         _ => def,
     };
-    let show_status_bar = view.state.read(cx).show_editor_status_bar;
 
     let mut typography_card = linear_card(palette)
         .child(editor_int_row(
@@ -296,7 +265,6 @@ pub(super) fn render_editor(
             files_card,
             palette,
         ))
-        .into_any_element()
 }
 
 struct IntRowSpec {
@@ -320,7 +288,7 @@ fn editor_int_row(
     spec: IntRowSpec,
     current: i64,
     palette: SagePalette,
-    cx: &mut Context<SettingsView>,
+    cx: &mut Context<EditorOptions>,
 ) -> impl IntoElement {
     let IntRowSpec {
         title,
@@ -342,7 +310,7 @@ fn editor_int_row(
                 current == val,
                 SegmentSize::Regular,
                 palette,
-                cx.listener(move |this, _, _, cx| this.set_editor_int(key, val, cx)),
+                cx.listener(move |this, _, _, cx| this.save(key, val.into(), cx)),
             )
         })),
     )
@@ -352,7 +320,7 @@ fn editor_choice_row(
     spec: ChoiceRowSpec,
     current: &'static str,
     palette: SagePalette,
-    cx: &mut Context<SettingsView>,
+    cx: &mut Context<EditorOptions>,
 ) -> impl IntoElement {
     let ChoiceRowSpec {
         title,
@@ -373,7 +341,7 @@ fn editor_choice_row(
                 current == val,
                 SegmentSize::Regular,
                 palette,
-                cx.listener(move |this, _, _, cx| this.set_editor_text(key, val, cx)),
+                cx.listener(move |this, _, _, cx| this.save(key, val.into(), cx)),
             )
         })),
     )
@@ -385,7 +353,7 @@ fn editor_bool_row(
     key: &'static str,
     checked: bool,
     palette: SagePalette,
-    cx: &mut Context<SettingsView>,
+    cx: &mut Context<EditorOptions>,
 ) -> impl IntoElement {
     setting_row(
         title,
@@ -395,7 +363,7 @@ fn editor_bool_row(
             key,
             checked,
             palette,
-            cx.listener(move |this, _, _, cx| this.set_editor_bool(key, !checked, cx)),
+            cx.listener(move |this, _, _, cx| this.save(key, (!checked).into(), cx)),
         ),
     )
 }

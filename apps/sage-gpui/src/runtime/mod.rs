@@ -16,7 +16,7 @@ pub use self::discovery::HarnessSignInAction;
 pub use self::event_batch::coalesce_backend_events;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
-    EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
+    EffortSelection, SaveFirst, SendPromptRequest, SteerTurnRequest, select_effort_option,
 };
 pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
@@ -25,6 +25,7 @@ pub use self::turn_ops::build_command_prompt;
 mod external_vault;
 mod git;
 mod model_discovery;
+mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;
@@ -42,6 +43,8 @@ pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
+#[cfg(windows)]
+pub(crate) use self::voice::shutdown_limit;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -112,6 +115,7 @@ pub enum BackendEvent {
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {
+        session_id: String,
         target_chat_id: String,
         text: String,
         stable_text: String,
@@ -119,6 +123,7 @@ pub enum BackendEvent {
         is_final: bool,
     },
     VoiceDictationEnded {
+        session_id: String,
         error: Option<String>,
     },
     SteerAccepted {

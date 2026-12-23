@@ -3,6 +3,7 @@
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use sage_domain::harness::HarnessDefinition;
 
 use super::{
     ComposerAttachment, ComposerContextChip, MAX_QUEUED_CHATS, MAX_QUEUED_PROMPTS, QueuedPrompt,
@@ -11,6 +12,7 @@ use super::{
 
 pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_DRAFT_CHATS: usize = 16;
+const MAX_PER_CHAT_DRAFTS: usize = 64;
 pub const DRAFT_CHAT_KEY: &str = "__draft__";
 pub const NEW_THREAD_KEY: &str = "__new_thread__";
 
@@ -42,6 +44,13 @@ pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
         SessionAccessMode::Auto => "Auto",
         SessionAccessMode::FullAccess => "Full access",
     }
+}
+
+fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccessMode) -> String {
+    harness
+        .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
+        .map(|m| m.label.clone())
+        .unwrap_or_else(|| access_mode_label(mode).to_owned())
 }
 
 /// Resolves the effective ACP access mode against a harness's admitted modes.
@@ -211,10 +220,19 @@ impl WorkbenchState {
 
     pub fn effective_access_label_for(&self, chat_key: &str, plan_mode: bool) -> String {
         let mode = self.effective_access_mode_for(chat_key, plan_mode);
-        self.harness_for_chat(chat_key)
-            .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
-            .map(|m| m.label.clone())
-            .unwrap_or_else(|| access_mode_label(mode).to_owned())
+        harness_access_label(self.harness_for_chat(chat_key), mode)
+    }
+
+    pub fn queued_access_label(&self, chat_id: &str, queued: &QueuedPrompt) -> String {
+        let chosen = queued.harness_id.as_deref();
+        let harness = chosen
+            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
+            .or_else(|| self.harness_for_chat(chat_id));
+        let mut label = harness_access_label(harness, queued.access_mode);
+        if queued.plan_mode && queued.access_mode != SessionAccessMode::Plan {
+            label.push_str(" · Plan");
+        }
+        label
     }
 
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
@@ -280,12 +298,13 @@ impl WorkbenchState {
         }
     }
 
-    pub fn set_composer_draft(&mut self, chat_key: &str, text: String) {
+    pub fn set_composer_draft(&mut self, chat_key: &str, text: String, cx: &mut Context<Self>) {
+        self.save_unsent_work_soon(cx);
         if text.is_empty() {
             self.composer_drafts.remove(chat_key);
             return;
         }
-        if self.composer_drafts.len() >= MAX_DRAFT_CHATS
+        if self.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
             && !self.composer_drafts.contains_key(chat_key)
         {
             let visible = self.visible_chat_ids();
@@ -340,7 +359,7 @@ impl WorkbenchState {
         let id = queued.id;
         let steers = !queued.text.trim_start().starts_with('/');
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
-        let is_first = entry.is_empty();
+        let is_first = entry.iter().all(|queued| queued.held);
         entry.push(queued);
         if is_first && steers {
             self.try_steer_queued_entry(chat_id, id);
@@ -369,6 +388,7 @@ impl WorkbenchState {
             effort: sel.effort,
             images,
             steering: false,
+            held: false,
         }
     }
 

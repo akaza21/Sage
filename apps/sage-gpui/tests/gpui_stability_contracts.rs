@@ -26,9 +26,8 @@ use sage_gpui::shell::{
     find_case_insensitive_match_ranges, search_chats_full_text,
 };
 use sage_gpui::state::{
-    ActiveOverlay, AgentRightPaneMode, SidebarRailTab, WorkbenchState,
-    resolve_agent_right_pane_mode, resolve_default_agent_harness,
-    resolve_default_model_for_harness,
+    AgentRightPaneMode, SidebarRailTab, WorkbenchState, resolve_agent_right_pane_mode,
+    resolve_default_agent_harness, resolve_default_model_for_harness,
 };
 use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
 use sage_workbench_store::NewChatDefaults;
@@ -394,18 +393,15 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
     };
 
     state.update(cx, |s, cx| {
-        // S-56 + S-55: cross-project chat switch, rail tab click closing SettingsModal, and
+        // S-56 + S-55: cross-project chat switch, rail tab click leaving Settings, and
         // Agent <-> Editor switch all record history and navigate Back/Forward cleanly.
         assert!(s.select_chat_in_project(&proj_a.id, chat_a1.clone(), cx));
         assert!(s.select_chat_in_project(&proj_b.id, chat_b1.clone(), cx));
         assert!(s.can_navigate_back());
 
-        s.overlay = Some(ActiveOverlay::SettingsModal);
+        s.open_settings(cx);
         s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
-        assert_eq!(
-            s.overlay, None,
-            "single rail click must dismiss SettingsModal"
-        );
+        assert!(!s.settings_page_open());
         assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
 
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
@@ -413,6 +409,8 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
         s.navigate_back(cx);
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
         assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+        s.navigate_back(cx);
+        assert!(s.settings_page_open());
         s.navigate_back(cx);
         assert_eq!(s.active_chat_id.as_deref(), Some(chat_b1.as_str()));
         s.navigate_back(cx);

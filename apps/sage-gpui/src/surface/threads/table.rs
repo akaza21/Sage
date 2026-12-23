@@ -25,15 +25,54 @@ pub(super) struct ThreadTable {
     pub(super) projects: Vec<(ProjectFilter, SharedString)>,
 }
 
-pub(super) struct TableThread {
-    pub(super) row: Arc<ThreadRow>,
-    pub(super) title: SharedString,
-    pub(super) project: SharedString,
-    pub(super) mark: Option<HarnessMark>,
-    pub(super) status: Option<Status>,
-    pub(super) status_after_move: Option<Status>,
-    pub(super) done: bool,
-    pub(super) question: Option<SharedString>,
+pub(in crate::surface) struct TableThread {
+    pub(in crate::surface) row: Arc<ThreadRow>,
+    pub(in crate::surface) title: SharedString,
+    pub(in crate::surface) project: SharedString,
+    pub(in crate::surface) mark: Option<HarnessMark>,
+    pub(in crate::surface) status: Option<Status>,
+    pub(in crate::surface) status_after_move: Option<Status>,
+    pub(in crate::surface) done: bool,
+    pub(in crate::surface) question: Option<SharedString>,
+}
+
+impl TableThread {
+    pub(in crate::surface) fn new(state: &WorkbenchState, row: &Arc<ThreadRow>) -> Self {
+        let thread = &row.thread;
+        let status = state.listed_thread_status(row);
+        Self {
+            title: display_chat_title(&thread.title).into(),
+            project: project_label(thread).to_owned().into(),
+            mark: thread_mark(state, thread),
+            status,
+            status_after_move: state.status_after_done_toggle(row),
+            done: state.done_chat_ids.contains(&thread.thread_id),
+            question: (status == Some(Status::NeedsInput))
+                .then(|| open_question(state.open_requests.list(), &row.chat_ids))
+                .flatten(),
+            row: row.clone(),
+        }
+    }
+
+    pub(in crate::surface) fn latest_update(
+        &self,
+        state: &WorkbenchState,
+        details: Option<&ThreadDetails>,
+    ) -> SharedString {
+        let result = || details?.result.clone();
+        if let Some(question) = &self.question {
+            question.clone()
+        } else if state
+            .thread_load_error(&self.row.thread.thread_id)
+            .is_some()
+        {
+            "Couldn't load the latest update".into()
+        } else if self.status == Some(Status::Running) {
+            result().unwrap_or_else(|| "Working…".into())
+        } else {
+            result().unwrap_or_default()
+        }
+    }
 }
 
 pub(super) enum Item {
@@ -120,18 +159,7 @@ impl ThreadTable {
                     line,
                 }));
             }
-            table.threads.push(TableThread {
-                title: title.into(),
-                project: name.to_owned().into(),
-                mark: thread_mark(state, thread),
-                status,
-                status_after_move: state.status_after_done_toggle(row),
-                done: state.done_chat_ids.contains(&thread.thread_id),
-                question: (status == Some(Status::NeedsInput))
-                    .then(|| open_question(state.open_requests.list(), &row.chat_ids))
-                    .flatten(),
-                row: row.clone(),
-            });
+            table.threads.push(TableThread::new(state, row));
         }
         table.sizes = Rc::new(
             table

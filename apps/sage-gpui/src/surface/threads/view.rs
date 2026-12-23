@@ -11,6 +11,7 @@ use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 use super::super::peek::width_beside_page;
 use super::super::{FRAME_PAD_PX, rail::rail_width};
 use super::ThreadsPage;
+use super::filter::ProjectFilter;
 use super::layout::Layout;
 use super::table::THREAD_ROW_PX;
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
@@ -149,7 +150,9 @@ impl ThreadsPage {
                 false,
                 palette,
                 move |_, window, cx| {
-                    let _ = page.update(cx, |page, cx| page.clear_filters(window, cx));
+                    let _ = page.update(cx, |page, cx| {
+                        page.show_all_in(ProjectFilter::All, window, cx)
+                    });
                 },
             ))
             .into_any_element()
@@ -161,7 +164,8 @@ impl Render for ThreadsPage {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let palette = state.palette();
-        let width = f32::from(window.viewport_size().width) - rail_width(state.surface_rail_open);
+        let width =
+            f32::from(window.viewport_size().width) - rail_width(state.surface_prefs.show_labels);
         let layout = Layout::of_width(width);
         let bounds = Rc::clone(&self.bounds);
         v_flex()

@@ -121,7 +121,7 @@ impl ChromiumSession {
             return None;
         }
         let next = self.nav_meta_tuple();
-        (next != prev).then_some(next)
+        (next != prev && !next.1.is_empty()).then_some(next)
     }
 
     /// Parks a hidden tab (stops its screencast; the worker then idles without polling) or wakes

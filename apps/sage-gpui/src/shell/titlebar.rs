@@ -18,7 +18,8 @@ use crate::ui::Labeled as _;
 use super::notch::{Notch, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    chrome_icon_btn, render_mode_toggle, render_window_controls, svg_chrome_btn,
+    chrome_icon_btn, render_mode_toggle, render_recording_sign, render_window_controls,
+    svg_chrome_btn,
 };
 
 fn render_left(
@@ -224,6 +225,9 @@ fn render_right(
         .gap(px(4.0))
         .pr(px(4.0))
         .occlude()
+        .when(snap.is_recording(), |this| {
+            this.child(render_recording_sign(state, palette))
+        })
         .when(is_agent, |this| {
             this.child(
                 div().debug_selector(|| "titlebar-overview".into()).child(

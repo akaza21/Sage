@@ -76,8 +76,9 @@ impl WorkbenchState {
         {
             entry.steering = true;
         }
-        self.runtime
-            .steer_turn_async(crate::runtime::SteerTurnRequest {
+        let forget_first = self.forget_steered_prompt(chat_id, queue_id);
+        self.runtime.steer_turn_async(
+            crate::runtime::SteerTurnRequest {
                 project_id,
                 chat_id: chat_id.to_owned(),
                 session_id,
@@ -86,7 +87,9 @@ impl WorkbenchState {
                 queue_id,
                 prompt_text: item.text,
                 images: item.images,
-            });
+            },
+            forget_first,
+        );
     }
 
     pub(super) fn dispatch_queued_entry(
@@ -112,17 +115,17 @@ impl WorkbenchState {
                 chips: Vec::new(),
             },
         );
-        self.runtime
-            .send_prompt_async(crate::runtime::SendPromptRequest {
-                project_id,
-                chat_id: chat_id.clone(),
-                binding_id,
-                model_id: queued.model_id.clone(),
-                effort: queued.effort.clone(),
-                access_mode: queued.access_mode,
-                prompt_text: queued.text.clone(),
-                images: queued.images.clone(),
-            });
+        self.mark_sending(&chat_id, Some(queued.clone()));
+        self.send_when_marked(crate::runtime::SendPromptRequest {
+            project_id,
+            chat_id: chat_id.clone(),
+            binding_id,
+            model_id: queued.model_id.clone(),
+            effort: queued.effort.clone(),
+            access_mode: queued.access_mode,
+            prompt_text: queued.text.clone(),
+            images: queued.images.clone(),
+        });
         cx.notify();
         Ok(chat_id)
     }
@@ -165,25 +168,26 @@ impl WorkbenchState {
         if self.pending_sends.contains_key(chat_id) {
             return;
         }
-        let idle =
-            self.chat_pages.get(chat_id).is_some_and(|l| {
-                let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
-                    turn.items.as_slice().iter().any(|item| {
-                        matches!(
-                            item.content,
-                            ItemContent::PermissionRequest {
-                                state: ServerRequestState::Received | ServerRequestState::Asked,
-                                ..
-                            }
-                        )
-                    })
-                });
-                let stopped_or_failed =
-                    l.page.turns.as_slice().first().is_some_and(|t| {
-                        matches!(t.state, TurnState::Cancelled | TurnState::Failed)
-                    });
-                l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
+        let idle = self.chat_pages.get(chat_id).is_some_and(|l| {
+            let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
+                turn.items.as_slice().iter().any(|item| {
+                    matches!(
+                        item.content,
+                        ItemContent::PermissionRequest {
+                            state: ServerRequestState::Received | ServerRequestState::Asked,
+                            ..
+                        }
+                    )
+                })
             });
+            let stopped_or_failed = l.page.turns.as_slice().first().is_some_and(|t| {
+                matches!(
+                    t.state,
+                    TurnState::Cancelled | TurnState::Failed | TurnState::DeliveryUnknown
+                )
+            });
+            l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
+        });
         if !idle {
             return;
         }
@@ -238,10 +242,11 @@ impl WorkbenchState {
         );
     }
 
-    fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
+    pub(super) fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
         self.queued_prompts
             .get(chat_id)?
-            .first()
+            .iter()
+            .find(|queued| !queued.held)
             .filter(|queued| !queued.steering)
     }
 
@@ -308,8 +313,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {
+        if restore_text.trim().is_empty() {
+            return;
+        }
         if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
-            if !existing.trim().is_empty() && !restore_text.trim().is_empty() {
+            if !existing.trim().is_empty() {
                 existing.push_str("\n\n");
             }
             existing.push_str(&restore_text);

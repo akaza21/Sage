@@ -19,7 +19,7 @@ use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::PinnedAppRecord;
 
-use crate::state::{ActiveOverlay, RightPaneLens, SettingsSection, SidebarRailTab, WorkbenchState};
+use crate::state::{RightPaneLens, SettingsSection, SidebarRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
@@ -158,9 +158,6 @@ pub(super) fn render_icon_rail(
             )
             .on_click(move |_, _, cx| {
                 spaces_st.update(cx, |s, cx| {
-                    if s.overlay == Some(ActiveOverlay::SettingsModal) {
-                        s.overlay = None;
-                    }
                     s.open_right_pane_lens(RightPaneLens::NewTab, cx);
                 });
             }),
@@ -218,14 +215,7 @@ pub(super) fn render_icon_rail(
                 palette,
             )
             .on_click(move |_, _, cx| {
-                settings_st.update(cx, |s, cx| {
-                    if s.overlay == Some(ActiveOverlay::SettingsModal) {
-                        s.overlay = None;
-                        cx.notify();
-                    } else {
-                        s.open_settings(cx);
-                    }
-                });
+                settings_st.update(cx, |s, cx| s.open_settings(cx));
             }),
         )
 }
@@ -264,12 +254,6 @@ fn with_quota_popover(
     })
     .on_click(move |_, win, cx| {
         click_sb.update(cx, |this, cx| {
-            this.state.update(cx, |s, cx| {
-                if s.overlay == Some(ActiveOverlay::SettingsModal) {
-                    s.overlay = None;
-                    cx.notify();
-                }
-            });
             let pinned = matches!(
                 this.open_popover,
                 Some(SidebarPopover::ProviderUsage { brand: b }) if b == brand

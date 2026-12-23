@@ -22,6 +22,7 @@ pub const MAX_CHAT_SELECTIONS: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     Appearance,
+    Surface,
     Shortcuts,
     Resources,
     Data,
@@ -67,6 +68,7 @@ pub struct VoiceUiState {
     pub progress: Option<VoiceProgressDto>,
     pub error: Option<String>,
     pub dictating_chat_id: Option<String>,
+    pub session_id: String,
     pub partial_text: String,
     pub stable_partial_text: String,
     pub unstable_tail_text: String,
@@ -98,7 +100,9 @@ pub enum SurfacePage {
     Threads,
     Projects,
     Recents,
+    Archive,
     Apps,
+    Settings,
 }
 
 /// Sidebar chat grouping mode (`S09`, `S11`).
@@ -260,6 +264,7 @@ pub struct QueuedPrompt {
     pub effort: Option<String>,
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub steering: bool,
+    pub held: bool,
 }
 
 /// Undo state for a recently archived chat (`S06`).
@@ -308,7 +313,6 @@ pub enum ActiveOverlay {
     QuickOpen,
     CommandPalette,
     ChatSearch,
-    SettingsModal,
     Onboarding,
     ConfirmQuit,
 }
@@ -481,6 +485,7 @@ pub(super) struct AsyncRefreshState {
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub pruned_removed_project_tabs: bool,
+    pub unsent: super::unsent_work::UnsentWork,
 }
 
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.
