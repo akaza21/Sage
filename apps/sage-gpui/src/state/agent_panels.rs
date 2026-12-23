@@ -82,6 +82,13 @@ impl WorkbenchState {
         }
     }
 
+    pub fn open_right_pane_lens(&mut self, lens: RightPaneLens, cx: &mut Context<Self>) {
+        self.prepare_right_pane_lens(lens, cx);
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Agent, cx);
+        }
+    }
+
     /// Opens or focuses a closable right-pane Subagent tab; the center chat is left untouched.
     pub fn open_subagent_in_right_pane(
         &mut self,

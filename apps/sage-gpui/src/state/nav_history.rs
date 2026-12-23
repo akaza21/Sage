@@ -281,9 +281,7 @@ impl WorkbenchState {
                     self.save_editor_tabs_soon(cx);
                     self.editor_panel_fills_center = false;
                 }
-                if self.window_mode != WorkbenchWindowMode::Editor {
-                    self.set_window_mode(WorkbenchWindowMode::Editor, cx);
-                }
+                self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
             }
         }
         self.nav_replaying = false;

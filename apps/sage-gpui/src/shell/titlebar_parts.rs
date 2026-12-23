@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::UiTheme;
 
 use super::close_guard;
@@ -123,6 +124,35 @@ pub(super) fn sidebar_button(
         palette,
     )
     .on_click(move |_, _, cx| state.update(cx, |s, cx| s.toggle_sidebar(cx)))
+}
+
+pub(super) const fn right_side_icon(open: bool) -> &'static str {
+    if open {
+        "chrome/panel-right-open-filled.svg"
+    } else {
+        "chrome/panel-right-close.svg"
+    }
+}
+
+pub(super) fn chat_button(
+    state: &Entity<WorkbenchState>,
+    snap: &WorkbenchState,
+    palette: SagePalette,
+) -> Option<Button> {
+    let (_, mode) = snap.editor_chat()?;
+    let state = state.clone();
+    let open = mode == EditorChatPopoverMode::Docked;
+    Some(
+        svg_chrome_btn(
+            "titlebar-toggle-chat",
+            right_side_icon(open),
+            16.0,
+            open,
+            label("Toggle chat (Cmd+Alt+B)", "Toggle chat (Ctrl+Alt+B)"),
+            palette,
+        )
+        .on_click(move |_, _, cx| state.update(cx, |s, cx| s.toggle_right_side(cx))),
+    )
 }
 
 pub(super) fn history_buttons(

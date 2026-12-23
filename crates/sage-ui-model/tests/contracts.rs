@@ -533,11 +533,11 @@ fn chat_turn_composer_and_editor_review_contracts() {
         (Some("t2"), 1, Some(2), Scope::ThisChat)
     );
     assert_eq!(s1.last_expanded_popover_mode, ExpandedPopoverMode::Docked);
-    let s2 = reduce_editor_review(&s1, RevI::TogglePopover);
-    let s3 = reduce_editor_review(&s2, RevI::TogglePopover);
+    let show_as = |popover_mode| RevI::SetPopoverMode { popover_mode };
+    let s2 = reduce_editor_review(&s1, show_as(Pop::Pill));
     assert_eq!(s2.session.as_ref().unwrap().popover_mode, Pop::Pill);
-    assert_eq!(s3.session.as_ref().unwrap().popover_mode, Pop::Docked);
-    assert!(reduce_editor_review(&s3, RevI::Clear).session.is_none());
+    assert_eq!(s2.last_expanded_popover_mode, ExpandedPopoverMode::Docked);
+    assert!(reduce_editor_review(&s2, RevI::Clear).session.is_none());
 }
 
 #[test]

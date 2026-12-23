@@ -278,6 +278,9 @@ impl WorkbenchState {
             }
         }
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
+        let shown_as = Some(self.editor_chat_mode())
+            .filter(|mode| *mode != EditorChatPopoverMode::Closed)
+            .unwrap_or(EditorChatPopoverMode::Floating);
         let Some(project) = self.active_project.clone() else {
             self.push_toast("Open a project before opening a diff.", true);
             cx.notify();
@@ -328,7 +331,7 @@ impl WorkbenchState {
                     turn_files: Some(turn_files),
                     chat_files: Some(chat_files),
                     active_resource: Some(resource),
-                    popover_mode: Some(EditorChatPopoverMode::Floating),
+                    popover_mode: Some(shown_as),
                     ..Default::default()
                 })),
             );

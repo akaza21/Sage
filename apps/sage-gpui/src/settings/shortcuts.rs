@@ -15,6 +15,10 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+3", "Switch to Editor mode"),
     ("Ctrl+Shift+E", "Toggle Agent / Editor mode"),
     ("Ctrl+B", "Toggle left sidebar"),
+    (
+        "Ctrl+Alt+B",
+        "Toggle right pane, or the chat beside the code",
+    ),
     ("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search chats"),
     ("Ctrl+I", "Answer what needs you"),

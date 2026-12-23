@@ -388,7 +388,9 @@ pub(super) fn slot_owns_chat_controls(
     slot: ChatSlot,
     cid: Option<&str>,
 ) -> bool {
-    if s.split_chats.is_some() {
+    if slot == ChatSlot::Editor {
+        true
+    } else if s.split_chats.is_some() {
         cid.is_some() && s.active_chat_id.as_deref() == cid
     } else {
         slot == ChatSlot::Primary

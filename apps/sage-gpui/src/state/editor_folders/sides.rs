@@ -136,6 +136,10 @@ impl WorkbenchState {
         self.editor_folders.focus_requests
     }
 
+    pub(crate) const fn ask_editor_focus(&mut self) {
+        self.editor_folders.focus_requests += 1;
+    }
+
     pub fn shown_editor_sides(&self) -> Vec<ShownEditorSide> {
         let at = self.active_editor_side();
         let mut sides = vec![ShownEditorSide {
@@ -267,13 +271,13 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.use_editor_side(at, cx);
-        self.editor_folders.focus_requests += 1;
+        self.ask_editor_focus();
         self.select_editor_tab(tab_id, cx);
     }
 
     fn finish_side_change(&mut self, cx: &mut Context<Self>) {
         self.drop_empty_editor_side();
-        self.editor_folders.focus_requests += 1;
+        self.ask_editor_focus();
         self.save_editor_tabs_soon(cx);
         cx.notify();
     }

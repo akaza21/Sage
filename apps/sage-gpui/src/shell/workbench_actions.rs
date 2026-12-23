@@ -185,12 +185,7 @@ impl WorkbenchView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
-                let next = !s.right_pane_open;
-                s.set_right_pane(next, false, cx);
-            }
-        });
+        self.state.update(cx, |s, cx| s.toggle_right_side(cx));
     }
 
     pub(super) fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
@@ -206,7 +201,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let handled = self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
+            if s.window_mode == WorkbenchWindowMode::Agent || s.shows_editor_chat() {
                 s.chat_find_open = !s.chat_find_open;
                 cx.notify();
                 true
@@ -231,19 +226,21 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let agent = self.agent_view.clone();
+        let (agent, editor) = (self.agent_view.clone(), self.editor_view.clone());
         let state = self.state.clone();
         window.defer(cx, move |window, cx| {
-            let can_focus = {
-                let s = state.read(cx);
-                s.window_mode == WorkbenchWindowMode::Agent
-                    && s.overlay.is_none()
-                    && s.lightbox.is_none()
-            };
-            if can_focus {
-                let ta = agent.read(cx).active_composer_textarea(cx);
-                ta.update(cx, |st, cx| st.focus(window, cx));
+            let s = state.read(cx);
+            if s.overlay.is_some() || s.lightbox.is_some() {
+                return;
             }
+            let composer = if s.shows_editor_chat() {
+                editor.read(cx).chat_composer_focus(cx)
+            } else if s.window_mode == WorkbenchWindowMode::Agent {
+                agent.read(cx).active_composer_textarea(cx).focus_handle(cx)
+            } else {
+                return;
+            };
+            window.focus(&composer, cx);
         });
     }
 
@@ -387,7 +384,7 @@ impl WorkbenchView {
         }
         if composer_focus_seq != self.last_composer_focus_seq {
             self.last_composer_focus_seq = composer_focus_seq;
-            if mode == WorkbenchWindowMode::Agent && overlay.is_none() && !lightbox_open {
+            if mode != WorkbenchWindowMode::Surface && overlay.is_none() && !lightbox_open {
                 self.schedule_focus_active_composer(window, cx);
             }
         }

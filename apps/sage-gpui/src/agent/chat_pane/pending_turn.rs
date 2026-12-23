@@ -8,13 +8,12 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
 use super::items::FindHighlight;
 use super::shimmer::render_shimmer_text;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
-use crate::agent::resolve_slot_chat_id;
+use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -39,10 +38,10 @@ pub(super) fn sync_pending_shimmer_timer(
                     let keep = this
                         .update(cx, |pane, cx| {
                             let s = pane.state.read(cx);
-                            let in_agent = s.window_mode == WorkbenchWindowMode::Agent;
+                            let on_screen = pane.slot.is_on_screen(s);
                             let cid = resolve_slot_chat_id(s, pane.slot);
                             let key = cid.as_deref().unwrap_or(DRAFT_CHAT_KEY);
-                            let still_pending = in_agent && s.pending_send_turns.contains_key(key);
+                            let still_pending = on_screen && s.pending_send_turns.contains_key(key);
                             if still_pending {
                                 cx.notify();
                             } else {
@@ -370,14 +369,18 @@ pub(super) fn chat_has_live_work(chat: &crate::state::LoadedChat) -> bool {
         })
 }
 
-pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> (bool, bool, bool) {
-    let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent;
+pub(super) fn pane_activity_flags(
+    s: &WorkbenchState,
+    slot: ChatSlot,
+    chat_id: Option<&str>,
+) -> (bool, bool, bool) {
+    let on_screen = slot.is_on_screen(s);
     let chat_key = chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY);
     let loaded = chat_id.and_then(|id| s.chat_pages.get(id));
     let pending = s.pending_send_turns.contains_key(chat_key);
     (
-        in_agent && loaded.is_some_and(chat_has_live_work),
-        in_agent && pending,
+        on_screen && loaded.is_some_and(chat_has_live_work),
+        on_screen && pending,
         loaded.is_some_and(|l| {
             !l.view.turns.is_empty() || !s.queued_prompts_for(chat_key).is_empty()
         }),

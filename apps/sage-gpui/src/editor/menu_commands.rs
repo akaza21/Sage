@@ -9,6 +9,10 @@ impl EditorView {
         Some(code.read(cx).editor.read(cx).focus_handle(cx))
     }
 
+    pub(crate) fn chat_composer_focus(&self, cx: &App) -> FocusHandle {
+        self.review_popover.read(cx).composer_focus(cx)
+    }
+
     pub(crate) fn has_unsaved_code(&self, cx: &App) -> bool {
         self.active_code_view(cx)
             .is_some_and(|code| code.read(cx).document.read(cx).can_save())

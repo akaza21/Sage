@@ -17,7 +17,7 @@ use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
 };
 use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
-use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
+use sage_ui_model::EditorChatPopoverMode;
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -351,7 +351,7 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
     });
 
     entity.update(cx, |s, cx| {
-        s.dispatch_review_intent(EditorReviewIntent::TogglePopover, cx);
+        s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
     });
     entity.read_with(cx, |s, _| {
         assert_eq!(

@@ -3,9 +3,10 @@
 
 use gpui::{Context, Div, DragMoveEvent, Pixels, Window, div, prelude::*, px};
 use gpui_component::{h_flex, v_flex};
-use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
+use sage_domain::chat::{EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_ui_model::EditorChatPopoverMode;
 
+use crate::agent::EDITOR_CHAT_WIDTH;
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_horizontal_splitter,
     render_vertical_splitter_with_click,
@@ -22,6 +23,7 @@ pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
 const PANEL_MAX_VIEWPORT_SHARE: f32 = 0.6;
 const CARD_GAP_PX: f32 = 4.0;
+const CHAT_COVERS_CODE_BELOW_PX: f32 = 860.0;
 const SPLITTER_OVERLAP: Pixels = px((CARD_GAP_PX - SPLITTER_WIDTH_PX) / 2.0);
 
 fn frame_card(palette: SagePalette) -> Div {
@@ -35,6 +37,10 @@ fn frame_card(palette: SagePalette) -> Div {
         .overflow_hidden()
 }
 
+fn is_narrow(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) < CHAT_COVERS_CODE_BELOW_PX
+}
+
 fn clamp_panel_height(height: f32, window: &Window) -> f32 {
     let max = f32::from(window.viewport_size().height) * PANEL_MAX_VIEWPORT_SHARE;
     height
@@ -43,6 +49,25 @@ fn clamp_panel_height(height: f32, window: &Window) -> f32 {
 }
 
 impl EditorView {
+    pub(super) fn keep_one_side_open(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.window_mode != WorkbenchWindowMode::Editor {
+            return;
+        }
+        let is_docked = state.editor_chat_mode() == EditorChatPopoverMode::Docked;
+        let is_new = is_docked && !self.had_docked_chat;
+        self.had_docked_chat = is_docked;
+        if is_docked && !state.sidebar_collapsed && is_narrow(window) {
+            self.state.update(cx, |state, cx| {
+                if is_new {
+                    state.toggle_sidebar(cx);
+                } else {
+                    state.set_editor_chat_mode(EditorChatPopoverMode::Closed, cx);
+                }
+            });
+        }
+    }
+
     fn finish_side_bar_drag(&mut self, cx: &mut Context<Self>) {
         let Some(width) = self.drag_rail_width.take() else {
             return;
@@ -140,11 +165,8 @@ impl Render for EditorView {
         }
         let st = self.state.read(cx);
         let palette = st.palette();
-        let popover_mode = st
-            .editor_review
-            .session
-            .as_ref()
-            .map_or(EditorChatPopoverMode::Closed, |s| s.popover_mode);
+        let chat_mode = st.editor_chat_mode();
+        let chat_covers_code = chat_mode == EditorChatPopoverMode::Docked && is_narrow(window);
         let show_status = st.show_editor_status_bar;
         let panel_open = st.terminal_open;
         let panel_fills_center =
@@ -205,13 +227,20 @@ impl Render for EditorView {
                     .when(!show_status, |row| row.pb(px(CARD_GAP_PX)))
                     .child(self.rail.clone())
                     .child(self.render_side_bar_edge(palette))
-                    .child(center)
-                    .when(popover_mode == EditorChatPopoverMode::Docked, |row| {
+                    .when(!chat_covers_code, |row| row.child(center))
+                    .when(chat_mode == EditorChatPopoverMode::Docked, |row| {
                         row.child(
                             div()
                                 .h_full()
-                                .flex_shrink_0()
-                                .pl(px(CARD_GAP_PX))
+                                .when_else(
+                                    chat_covers_code,
+                                    |side| side.flex_1().min_w_0(),
+                                    |side| {
+                                        side.w(px(EDITOR_CHAT_WIDTH + CARD_GAP_PX))
+                                            .flex_shrink_0()
+                                            .pl(px(CARD_GAP_PX))
+                                    },
+                                )
                                 .child(self.review_popover.clone()),
                         )
                     }),
@@ -219,7 +248,7 @@ impl Render for EditorView {
             .children(status)
             .when(
                 matches!(
-                    popover_mode,
+                    chat_mode,
                     EditorChatPopoverMode::Floating | EditorChatPopoverMode::Pill
                 ),
                 |root| {

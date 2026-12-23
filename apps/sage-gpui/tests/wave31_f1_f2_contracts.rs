@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AppContext as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
-    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px, size,
 };
 use sage_acp_protocol::codex_protocol::{
     ChildItem, ChildTextRole, ChildTranscriptSnapshot, ChildTurn,
@@ -35,7 +35,7 @@ use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
 };
-use sage_ui_model::ChatViewModelCache;
+use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode};
 use uuid::Uuid;
 
 struct Wave31Host {
@@ -750,6 +750,67 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
     });
     draw_settle(vcx);
     assert!(vcx.debug_bounds("editor-back-to-chat").is_none());
+    let _ = std::fs::remove_dir_all(&ws.base);
+}
+
+#[gpui::test]
+fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAppContext) {
+    let ws = setup_workspace(cx);
+    ws.state
+        .update(cx, |s, cx| s.select_chat(ws.chat_b.clone(), cx));
+    let state = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(state, w, cx)),
+        width: 1280.0,
+    });
+    draw_settle(vcx);
+    vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs", &ws.state, cx));
+    draw_settle(vcx);
+    let draft = |vcx: &VisualTestContext| {
+        ws.state
+            .read_with(vcx, |s, _| s.composer_drafts.get(&ws.chat_b).cloned())
+    };
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+
+    vcx.simulate_keystrokes("ctrl-alt-b");
+    draw_settle(vcx);
+    let chat = vcx.debug_bounds("editor-chat").expect("docked chat");
+    assert!(vcx.debug_bounds("chat-scope-editor").is_some() && chat.size.width == px(340.0));
+    vcx.simulate_input("why this");
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this"));
+
+    ws.state.update(vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+    });
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+    click_selector(vcx, "rev-pill-expand");
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+
+    ws.state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
+    });
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("chat-pane-primary").is_some());
+    vcx.simulate_keystrokes("alt-left");
+    draw_settle(vcx);
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+
+    vcx.simulate_keystrokes("ctrl-alt-b");
+    draw_settle(vcx);
+    vcx.simulate_input("x");
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this"));
+
+    vcx.simulate_resize(size(px(800.0), px(720.0)));
+    vcx.simulate_keystrokes("ctrl-alt-b");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_some());
+    assert!(ws.state.read_with(vcx, |s, _| s.sidebar_collapsed));
+    vcx.simulate_keystrokes("ctrl-b");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none());
     let _ = std::fs::remove_dir_all(&ws.base);
 }
 

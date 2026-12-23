@@ -13,7 +13,7 @@ use crate::editor::{
 use crate::shell::commands::{COMMANDS, CommandId};
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenQuickOpen, OpenSettings,
-    ToggleSidebar, ToggleTerminal, ToggleTheme,
+    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
 use crate::terminal::TerminalDock;
@@ -245,6 +245,9 @@ impl Contents<'_> {
                 .check(state.sidebar_open()),
             self.action("Panel", ToggleTerminal)
                 .check(state.terminal_open),
+            self.action("Chat", ToggleRightPane)
+                .check(state.shows_editor_chat())
+                .only_if(state.editor_chat().is_some()),
             self.change_state("Status Bar", move |state, cx| {
                 state.set_show_editor_status_bar(!shows_status, cx);
             })

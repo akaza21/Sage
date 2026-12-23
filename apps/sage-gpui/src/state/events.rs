@@ -266,7 +266,7 @@ impl WorkbenchState {
                         .ok()
                         .is_none_or(|p| p.auto_open_artifacts);
                     if is_active && auto_open {
-                        self.open_right_pane_lens(RightPaneLens::Artifacts, cx);
+                        self.prepare_right_pane_lens(RightPaneLens::Artifacts, cx);
                     }
                 }
             }

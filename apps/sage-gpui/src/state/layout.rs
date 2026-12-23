@@ -299,7 +299,11 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn open_right_pane_lens(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
+    pub(super) fn prepare_right_pane_lens(
+        &mut self,
+        lens: super::RightPaneLens,
+        cx: &mut Context<Self>,
+    ) {
         if lens != super::RightPaneLens::NewTab && !self.right_pane_tabs.contains(&lens) {
             self.right_pane_tabs.push(lens);
         }

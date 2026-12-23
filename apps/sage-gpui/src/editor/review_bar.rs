@@ -10,6 +10,7 @@ use sage_ui_model::{
     MAX_EDITOR_REVIEW_FILES,
 };
 
+use super::review_parts::set_popover_mode;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
@@ -67,7 +68,7 @@ pub(super) fn render_review_bar(
     let session = st.editor_review.session.as_ref()?;
     let nav = review_bar_nav_state(st, session);
     let counter = nav.counter;
-    let (active_scope, active_mode) = (session.scope, session.popover_mode);
+    let (active_scope, active_mode) = (session.scope, st.editor_chat_mode());
 
     let scope_btns = [
         (EditorReviewScope::ThisTurn, "This turn"),
@@ -106,14 +107,7 @@ pub(super) fn render_review_bar(
         let b = Button::new(("rev-mode", i))
             .xsmall()
             .label(label)
-            .on_click(move |_, _, cx| {
-                s.update(cx, |st, cx| {
-                    st.dispatch_review_intent(
-                        EditorReviewIntent::SetPopoverMode { popover_mode: mode },
-                        cx,
-                    )
-                });
-            });
+            .on_click(move |_, _, cx| set_popover_mode(&s, mode, cx));
         if mode == active_mode {
             b.secondary()
         } else {

@@ -19,8 +19,8 @@ use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
 use super::notch::{Notch, NotchRoom, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    chrome_icon_btn, history_buttons, render_mode_toggle, render_recording_sign,
-    render_window_controls, sidebar_button, svg_chrome_btn,
+    chat_button, chrome_icon_btn, history_buttons, render_mode_toggle, render_recording_sign,
+    render_window_controls, right_side_icon, sidebar_button, svg_chrome_btn,
 };
 
 const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
@@ -186,11 +186,7 @@ fn render_right(
     let (ov_st, pane_st, term_st, new_st) =
         (state.clone(), state.clone(), state.clone(), state.clone());
 
-    let right_svg = if right_open {
-        "chrome/panel-right-open-filled.svg"
-    } else {
-        "chrome/panel-right-close.svg"
-    };
+    let right_svg = right_side_icon(right_open);
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
@@ -263,25 +259,27 @@ fn render_right(
             )
         })
         .when(shows_layout_buttons, |this| {
-            this.child(sidebar_button(state, snap, palette)).child(
-                svg_chrome_btn(
-                    "titlebar-toggle-bottom-panel",
-                    "chrome/panel-bottom.svg",
-                    16.0,
-                    terminal_open,
-                    label(
-                        "Toggle Bottom Panel (Cmd+J)",
-                        "Toggle Bottom Panel (Ctrl+J)",
-                    ),
-                    palette,
+            this.child(sidebar_button(state, snap, palette))
+                .child(
+                    svg_chrome_btn(
+                        "titlebar-toggle-bottom-panel",
+                        "chrome/panel-bottom.svg",
+                        16.0,
+                        terminal_open,
+                        label(
+                            "Toggle Bottom Panel (Cmd+J)",
+                            "Toggle Bottom Panel (Ctrl+J)",
+                        ),
+                        palette,
+                    )
+                    .on_click(move |_, _, cx| {
+                        term_st.update(cx, |s, cx| {
+                            s.terminal_open = !s.terminal_open;
+                            cx.notify();
+                        });
+                    }),
                 )
-                .on_click(move |_, _, cx| {
-                    term_st.update(cx, |s, cx| {
-                        s.terminal_open = !s.terminal_open;
-                        cx.notify();
-                    });
-                }),
-            )
+                .children(chat_button(state, snap, palette))
         })
         .when(shows_new_thread, |this| {
             this.child(

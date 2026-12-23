@@ -6,6 +6,7 @@ use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
+use sage_ui_model::EditorChatPopoverMode;
 
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
@@ -161,10 +162,7 @@ impl Render for EditorRail {
         let (palette, active_tab, collapsed, rail_width, is_docked, dirty_count) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
-            let docked =
-                st.editor_review.session.as_ref().is_some_and(|s| {
-                    s.popover_mode == sage_ui_model::EditorChatPopoverMode::Docked
-                });
+            let docked = st.editor_chat_mode() == EditorChatPopoverMode::Docked;
             (
                 st.palette(),
                 st.editor_rail_tab,

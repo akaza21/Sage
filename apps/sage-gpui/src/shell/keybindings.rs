@@ -68,6 +68,7 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new("[", ToggleSidebar, Some(WORKBENCH_NON_INPUT_CONTEXT)),
         KeyBinding::new("]", ToggleRightPane, Some(WORKBENCH_NON_INPUT_CONTEXT)),
         KeyBinding::new(c("cmd-b", "ctrl-b"), ToggleSidebar, np),
+        KeyBinding::new(c("cmd-alt-b", "ctrl-alt-b"), ToggleRightPane, np),
         KeyBinding::new(c("cmd-shift-e", "ctrl-shift-e"), ToggleWindowMode, ctx),
         KeyBinding::new(c("cmd-1", "ctrl-1"), SwitchToSurface, np),
         KeyBinding::new(c("cmd-2", "ctrl-2"), SwitchToAgentMode, np),

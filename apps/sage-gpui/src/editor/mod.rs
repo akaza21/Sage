@@ -120,6 +120,7 @@ pub struct EditorView {
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     focused_diff_tab: Option<SideTab>,
+    had_docked_chat: bool,
     drag_rail_width: Option<f32>,
     panel_height: f32,
     _subs: Vec<Subscription>,
@@ -134,8 +135,9 @@ impl EditorView {
     ) -> Self {
         let rail = cx.new(|cx| EditorRail::new(state.clone(), window, cx));
         let review_popover = cx.new(|cx| ReviewPopover::new(state.clone(), window, cx));
-        let state_sub = cx.observe(&state, |this, _, cx| {
+        let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.prune_closed_tabs(cx);
+            this.keep_one_side_open(window, cx);
             cx.notify();
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
@@ -158,7 +160,10 @@ impl EditorView {
                 }
             }
         });
-        let bounds_sub = cx.observe_window_bounds(window, |_, _, cx| cx.notify());
+        let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            this.keep_one_side_open(window, cx);
+            cx.notify();
+        });
         Self {
             state,
             rail,
@@ -185,6 +190,7 @@ impl EditorView {
             pending_jump: None,
             pending_diff_scope: None,
             focused_diff_tab: None,
+            had_docked_chat: false,
             drag_rail_width: None,
             panel_height: PANEL_DEFAULT_HEIGHT_PX,
             _subs: vec![

@@ -19,7 +19,7 @@ use super::queued::render_popover_anchor;
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
 use super::{ComposerPopover, ComposerView};
-use crate::agent::{ChatSlot, brand_color, resolve_slot_chat_id, slot_chat_key};
+use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
 
 const SURFACE_RAIL_MAX_PX: f32 = 228.0;
 
@@ -88,10 +88,11 @@ impl Render for ComposerView {
         let vp_w = f32::from(window.viewport_size().width);
         let (sidebar_w, layout_plan) = s.resolve_agent_layout_with_overrides(vp_w, None, None);
         let starts_thread = self.slot == ChatSlot::NewThread;
+        let beside_code = self.slot == ChatSlot::Editor;
         let effective_split = s
             .split_chats
             .as_ref()
-            .filter(|_| layout_plan.show_split && !starts_thread);
+            .filter(|_| layout_plan.show_split && !starts_thread && !beside_code);
         let split_active = effective_split.is_some();
         let right_w = match layout_plan.right_mode {
             crate::state::AgentRightPaneMode::Inline { width } => width,
@@ -105,6 +106,8 @@ impl Render for ComposerView {
             } else {
                 center_w * (1.0 - pct)
             }
+        } else if beside_code {
+            EDITOR_CHAT_WIDTH
         } else if starts_thread {
             vp_w - SURFACE_RAIL_MAX_PX
         } else {

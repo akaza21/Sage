@@ -45,8 +45,12 @@ const SHORTCUT_SIDEBAR: &str = "Ctrl+B";
 
 #[cfg(target_os = "macos")]
 const SHORTCUT_OVERVIEW: &str = "Cmd+Alt+O";
+#[cfg(target_os = "macos")]
+const SHORTCUT_RIGHT_PANE: &str = "Cmd+Alt+B";
 #[cfg(not(target_os = "macos"))]
 const SHORTCUT_OVERVIEW: &str = "Ctrl+Alt+O";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_RIGHT_PANE: &str = "Ctrl+Alt+B";
 
 #[cfg(target_os = "macos")]
 const SHORTCUT_TERMINAL: &str = "Cmd+J";
@@ -151,7 +155,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::ToggleRightPane,
         label: "Toggle Right Pane",
-        shortcut: "",
+        shortcut: SHORTCUT_RIGHT_PANE,
     },
     CommandSpec {
         id: CommandId::ToggleOverview,
@@ -229,7 +233,6 @@ pub fn filter_commands_for_mode(
                     CommandId::SwitchToEditor
                         | CommandId::NewChat
                         | CommandId::SearchChats
-                        | CommandId::ToggleRightPane
                         | CommandId::ToggleOverview
                         | CommandId::FindInChat
                 ) | (Some(WorkbenchWindowMode::Agent), CommandId::SwitchToAgent)
@@ -292,12 +295,7 @@ pub(super) fn execute_command(
             state.update(cx, |s, cx| s.toggle_sidebar(cx));
         }
         CommandId::ToggleRightPane => {
-            state.update(cx, |s, cx| {
-                if s.window_mode == WorkbenchWindowMode::Agent {
-                    let next = !s.right_pane_open;
-                    s.set_right_pane(next, false, cx);
-                }
-            });
+            state.update(cx, |s, cx| s.toggle_right_side(cx));
         }
         CommandId::ToggleOverview => {
             state.update(cx, |s, cx| s.toggle_overview(cx));
@@ -307,7 +305,7 @@ pub(super) fn execute_command(
         }
         CommandId::FindInChat => {
             state.update(cx, |s, cx| {
-                if s.window_mode == WorkbenchWindowMode::Agent {
+                if s.window_mode == WorkbenchWindowMode::Agent || s.shows_editor_chat() {
                     s.chat_find_open = !s.chat_find_open;
                     cx.notify();
                 }
