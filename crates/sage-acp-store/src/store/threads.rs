@@ -29,9 +29,9 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id,pinned) AS
        SELECT f.chat_id,d.parent_chat_id FROM family f
        JOIN delegated_subthreads d ON d.child_chat_id=f.ancestor_id
      UNION
-       SELECT f.chat_id,json_extract(w.metadata_json,'$.parentChatId') FROM family f
-       JOIN workbench_tabs w ON w.id=f.ancestor_id
-         AND json_extract(w.metadata_json,'$.ephemeral')=1
+       SELECT f.chat_id,m.id FROM family f JOIN workbench_tabs w ON w.id=f.ancestor_id
+       JOIN chats m ON m.id=json_extract(w.metadata_json,'$.parentChatId')
+         AND m.project_id=w.project_id
      )
      SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,o.pinned,
        (SELECT s.binding_id FROM agent_sessions s
@@ -45,7 +45,7 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id,pinned) AS
 
 const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS MATERIALIZED (
        SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
-       WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1
+       WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.parentChatId') IS NOT NULL
      ), thread(thread_id,chat_id,parent_chat_id,subagent,attached) AS (
        SELECT id,id,NULL,0,1 FROM chats
        WHERE project_id=?1 AND id IN (SELECT value FROM json_each(?2))
@@ -61,7 +61,7 @@ const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS
        SELECT t.thread_id,d.child_chat_id,d.parent_chat_id,1,t.attached FROM thread t
        CROSS JOIN delegated_subthreads d ON d.project_id=?1 AND d.parent_chat_id=t.chat_id
      ), ranked AS (
-       SELECT t.*,d.lifecycle,d.wait_reason,ROW_NUMBER() OVER (
+       SELECT t.*,c.created_at,d.lifecycle,d.wait_reason,ROW_NUMBER() OVER (
          PARTITION BY t.thread_id
          ORDER BY t.chat_id=t.thread_id DESC,
            COALESCE(d.lifecycle IN ('queued','starting','running','waiting'),0) DESC,
@@ -70,7 +70,7 @@ const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS
        FROM thread t JOIN chats c ON c.id=t.chat_id
        LEFT JOIN delegated_subthreads d ON d.child_chat_id=t.chat_id WHERE t.attached
      )
-     SELECT thread_id,chat_id,parent_chat_id,subagent,lifecycle,wait_reason
+     SELECT thread_id,chat_id,parent_chat_id,subagent,created_at,lifecycle,wait_reason
      FROM ranked WHERE place<=?3 ORDER BY thread_id,place";
 
 const NEWEST_TURNS: &str = concat!(
@@ -105,6 +105,7 @@ pub struct ThreadMember {
     pub thread_id: String,
     pub parent_chat_id: Option<String>,
     pub subagent: bool,
+    pub created_at: i64,
     pub lifecycle: Option<String>,
     pub wait_reason: Option<String>,
     pub status: queries::ChatStatus,
@@ -212,12 +213,21 @@ fn thread_members<'a>(
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
                 ))
             },
         )?
         .collect::<Result<Vec<MemberRow>, _>>()?;
     Ok(members.into_iter().map(
-        move |(thread_id, chat_id, parent_chat_id, subagent, lifecycle, wait_reason)| {
+        move |(
+            thread_id,
+            chat_id,
+            parent_chat_id,
+            subagent,
+            created_at,
+            lifecycle,
+            wait_reason,
+        )| {
             let chat_id =
                 SageChatId::parse(chat_id).map_err(|_| StoreError::Corrupt("thread chat id"))?;
             let welcome = legacy_welcome::turn_id(connection, chat_id.as_str())?;
@@ -231,6 +241,7 @@ fn thread_members<'a>(
                 thread_id,
                 parent_chat_id,
                 subagent,
+                created_at,
                 lifecycle,
                 wait_reason,
                 status,
@@ -245,6 +256,7 @@ type MemberRow = (
     String,
     Option<String>,
     bool,
+    i64,
     Option<String>,
     Option<String>,
 );

@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, px,
+    Subscription, Task, Window, div, px, relative,
 };
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -40,6 +40,7 @@ use sage_domain::harness::HarnessBrand;
 use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::PinnedAppRecord;
 
+use super::thread_sidebar::ThreadSidebar;
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{ActiveOverlay, SidebarRailTab, WorkbenchState};
 
@@ -74,6 +75,7 @@ const NARROW_VIEWPORT_PX: f32 = 960.0;
 
 pub(super) struct AgentSidebar {
     pub(super) state: Entity<WorkbenchState>,
+    thread: Entity<ThreadSidebar>,
     pub(super) focus_handle: FocusHandle,
     archive_filter: Entity<InputState>,
     pub(super) rename_input: Entity<InputState>,
@@ -170,6 +172,7 @@ impl AgentSidebar {
         ];
 
         let mut this = Self {
+            thread: cx.new(|cx| ThreadSidebar::new(state.clone(), cx)),
             state,
             focus_handle,
             archive_filter,
@@ -337,6 +340,12 @@ impl Render for AgentSidebar {
                 .pr(px(4.0))
                 .pl(px(2.0))
                 .pb(px(6.0))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_h(relative(0.5))
+                        .child(self.thread.clone()),
+                )
                 .child(self.render_header(snap.rail_tab, snap.inbox_prefs, snap.palette, cx));
 
             if snap.rail_tab == SidebarRailTab::Archived {

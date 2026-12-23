@@ -10,6 +10,7 @@ pub(crate) mod access;
 pub(crate) mod agent_chat_split;
 pub(crate) mod agent_panel_preferences;
 pub(crate) mod agent_rail_view;
+pub(crate) mod archived_side_threads;
 pub(crate) mod artifact_preferences;
 mod backup;
 pub(crate) mod browser_preferences;
@@ -124,6 +125,7 @@ impl SettingsStore {
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
             saved_thread_views::migrate(&migration)?;
+            archived_side_threads::migrate(&migration)?;
             window_placement::migrate(&migration)?;
             pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
             device_preferences::migrate(&migration)?;

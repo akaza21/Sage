@@ -299,3 +299,32 @@ pub fn text_button(
         .text_color(palette.text_primary)
         .child(text)
 }
+
+pub fn outlined_button(
+    id: &'static str,
+    label: &'static str,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let (hover, focus) = (palette.fill_soft, palette.accent);
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex_shrink_0()
+        .h(px(32.0))
+        .px(px(13.0))
+        .gap(px(8.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .bg(palette.row_selected)
+        .cursor_pointer()
+        .hover(move |button| button.bg(hover))
+        .tab_index(0)
+        .focus_visible(move |button| button.border_color(focus))
+        .role(Role::Button)
+        .aria_label(label)
+        .text_size(px(13.0))
+        .font_medium()
+        .text_color(palette.text_primary)
+        .child(label)
+}

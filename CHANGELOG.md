@@ -14,6 +14,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Peek on the Threads page: `Space` opens a thread beside the list to answer its question, read its latest result and changed files, and reply without opening the chat.
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
 - Saved views on the Threads page: name the current filters and bring them back later.
+- Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
+- Subagents under the reply that started them: one group with how many are done, and a row for each. A subagent opened in the chat's place shows its name, computer, and result, with `Message parent` and `Open as chat`.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
 - Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.
 - Live real-time editorial built-in artifacts (`sage_create_artifact`, `sage_patch_artifact`, `sage_update_artifact`) across harnesses with Markdown, Mermaid diagram, and sandboxed HTML previews.
@@ -24,11 +26,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Settings is a page in Surface instead of a pop-up, with a new Surface page for the sidebar, what Now shows, where a new thread opens, and request notices. In Editor, `Ctrl/Cmd+,` opens a tab with the editing options and a link to all settings.
+- The Agent sidebar starts with the open thread: its name, status, computer, main chat, and side threads. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
 - Reconciled Windows bundle configuration (`src-tauri/tauri.windows.conf.json`) to target NSIS with SHA-256 package checksums.
 
 ### Fixed
 
+- Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 
 ## [0.1.0] - Initial Architecture Milestone

@@ -7,11 +7,8 @@ use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ListedThread, ThreadMember, list_threads, load_thread_members};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_ui_model::{
-    ChatRailStatusViewModel, RailAttention, RailSessionStatus, SubagentUiState,
-    project_chat_rail_status,
-};
 
+use super::{ChatWork, SideChat, ThreadRow};
 use crate::runtime::BackendRuntime;
 use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
@@ -19,15 +16,6 @@ use crate::ui::Status;
 
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const PAGE_THREADS: usize = 128;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadRow {
-    pub thread: ListedThread,
-    pub chat_ids: Vec<String>,
-    pub rail: Option<ChatRailStatusViewModel>,
-    pub loaded: bool,
-    settled_at: i64,
-}
 
 #[derive(Default)]
 pub struct ThreadList {
@@ -47,53 +35,6 @@ enum Stale {
     Threads(HashSet<String>),
 }
 
-impl ThreadRow {
-    fn unloaded(thread: ListedThread) -> Self {
-        Self {
-            settled_at: thread.updated_at,
-            chat_ids: vec![thread.thread_id.clone()],
-            rail: None,
-            loaded: false,
-            thread,
-        }
-    }
-
-    fn relisted(&self, listed: ListedThread) -> Self {
-        Self {
-            thread: ListedThread {
-                updated_at: listed.updated_at.max(self.thread.updated_at),
-                ..listed
-            },
-            ..self.clone()
-        }
-    }
-
-    fn with_members(&self, members: &[ThreadMember]) -> Self {
-        let turns = || {
-            members
-                .iter()
-                .filter_map(|member| member.status.latest_turn.as_ref())
-        };
-        let updated_at = turns().map(|turn| turn.updated_at).max();
-        let settled_at = turns()
-            .map(|turn| turn.terminal_at.unwrap_or(turn.created_at))
-            .max();
-        Self {
-            thread: ListedThread {
-                updated_at: updated_at.max(Some(self.thread.updated_at)).unwrap_or(0),
-                ..self.thread.clone()
-            },
-            chat_ids: members
-                .iter()
-                .map(|member| member.status.chat_id.as_str().to_owned())
-                .collect(),
-            rail: thread_rail(members.iter()),
-            loaded: true,
-            settled_at: settled_at.unwrap_or(self.settled_at),
-        }
-    }
-}
-
 impl ThreadList {
     pub fn rows(&self) -> &[Arc<ThreadRow>] {
         &self.rows
@@ -111,19 +52,37 @@ impl ThreadList {
         self.error.as_deref()
     }
 
-    pub(super) fn chat_changed(&mut self, chat_id: &str) {
-        let Stale::Threads(stale) = &mut self.stale else {
-            return;
-        };
-        let changed = self
-            .rows
+    pub(super) fn row_of_chat(&self, chat_id: &str) -> Option<&Arc<ThreadRow>> {
+        self.rows
             .iter()
-            .find(|row| row.chat_ids.iter().any(|id| id == chat_id));
-        match changed {
-            Some(row) => {
-                stale.insert(row.thread.thread_id.clone());
+            .find(|row| row.chat_ids.iter().any(|id| id == chat_id))
+    }
+
+    pub(in crate::state) fn add_side_chat(&mut self, opened_from: &str, chat_id: &str) {
+        let mut rows = self.rows.clone();
+        let mut threads = rows.iter_mut();
+        if let Some(row) = threads.find(|row| row.chat_ids.iter().any(|id| id == opened_from)) {
+            let row = Arc::make_mut(row);
+            row.chat_ids.push(chat_id.to_owned());
+            row.side_chats.push(SideChat {
+                chat_id: chat_id.to_owned(),
+                title: String::new(),
+                work: ChatWork::default(),
+            });
+            self.replace(rows);
+        }
+    }
+
+    pub(super) fn chat_changed(&mut self, chat_id: &str) {
+        let thread_id = self
+            .row_of_chat(chat_id)
+            .map(|row| row.thread.thread_id.clone());
+        match (&mut self.stale, thread_id) {
+            (Stale::All, _) => {}
+            (Stale::Threads(stale), Some(thread_id)) => {
+                stale.insert(thread_id);
             }
-            None => self.stale = Stale::All,
+            (Stale::Threads(_), None) => self.stale = Stale::All,
         }
     }
 
@@ -218,7 +177,7 @@ impl WorkbenchState {
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.async_refresh.threads.list;
-        if self.window_mode != WorkbenchWindowMode::Surface
+        if self.window_mode == WorkbenchWindowMode::Editor
             || list.load.is_some()
             || !list.is_stale()
         {
@@ -361,46 +320,4 @@ fn newest_result(member: &ThreadMember) -> Option<(&str, i64)> {
     (result && !member.subagent)
         .then_some(at)?
         .map(|at| (member.thread_id.as_str(), at))
-}
-
-pub(super) fn thread_rail<'a>(
-    members: impl Iterator<Item = &'a ThreadMember> + Clone,
-) -> Option<ChatRailStatusViewModel> {
-    let latest = members
-        .clone()
-        .filter(|member| !member.subagent)
-        .filter_map(|member| member.status.latest_turn.as_ref())
-        .max_by_key(|turn| turn.created_at)?;
-    let rails: Vec<_> = members
-        .clone()
-        .map(|member| project_chat_rail_status(member.status.latest_turn.as_ref()))
-        .collect();
-    let states = || {
-        members.clone().filter_map(|member| {
-            let lifecycle = member.lifecycle.as_deref()?;
-            Some(SubagentUiState::from_sagerun(
-                lifecycle,
-                member.wait_reason.as_deref(),
-            ))
-        })
-    };
-    let waiting = rails
-        .iter()
-        .find(|rail| rail.status == RailSessionStatus::Waiting)
-        .and_then(|rail| rail.attention)
-        .or_else(|| {
-            states()
-                .any(|state| state == SubagentUiState::WaitingSpawnApproval)
-                .then_some(RailAttention::Approval)
-        });
-    let working = rails
-        .iter()
-        .any(|rail| rail.status == RailSessionStatus::Working)
-        || states().any(SubagentUiState::is_active);
-    let rail = if working {
-        ChatRailStatusViewModel::new(RailSessionStatus::Working, None)
-    } else {
-        project_chat_rail_status(Some(latest))
-    };
-    Some(rail.with_open_request(waiting))
 }

@@ -43,10 +43,13 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_center;
+mod subagent_group;
 mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod summary_box;
+mod thread_links;
 mod tool_detail;
 mod tool_extra;
 mod tool_groups;
@@ -340,7 +343,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                collapse_project_label: effective_pane_w <= 460.0,
+                narrow: effective_pane_w <= 460.0,
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },

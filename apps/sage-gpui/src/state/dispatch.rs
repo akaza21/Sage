@@ -24,11 +24,10 @@ impl WorkbenchState {
     pub fn chat_title(&self, chat_id: &str) -> Option<&str> {
         let loaded = self.chat_pages.get(chat_id);
         let rail = self.all_chat_containers().flat_map(|p| p.rail_chats.iter());
-        loaded
-            .map(|loaded| loaded.page.title.as_str())
-            .into_iter()
-            .chain(rail.filter(|c| c.id == chat_id).map(|c| c.title.as_str()))
-            .find(|title| !title.trim().is_empty())
+        rail.filter(|c| c.id == chat_id)
+            .map(|c| c.title.as_str())
+            .chain(loaded.map(|loaded| loaded.page.title.as_str()))
+            .find(|title| crate::shell::display_chat_title(title) != "New chat")
     }
 
     pub fn project_id_for_chat(&self, chat_id: &str) -> Option<String> {

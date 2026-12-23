@@ -56,7 +56,7 @@ pub(super) struct SnapshotCaptureArgs<'a> {
     pub slot_tag: &'a str,
     pub chat_id: Option<&'a str>,
     pub is_split: bool,
-    pub collapse_project_label: bool,
+    pub narrow: bool,
     pub overflow_open: bool,
     pub on_toggle_overflow: super::header_breadcrumb::OverflowToggleHandler,
 }
@@ -120,7 +120,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 subagent_stack: &sub_stack,
                 overflow_open: args.overflow_open
                     && sub_stack_len > super::header_breadcrumb::MAX_INLINE_SUBAGENT_CRUMBS,
-                collapse_project_label: args.collapse_project_label,
+                narrow: args.narrow,
                 on_toggle_overflow: args.on_toggle_overflow,
                 is_split: args.is_split,
             },

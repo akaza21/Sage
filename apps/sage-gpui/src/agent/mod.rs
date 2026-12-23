@@ -7,6 +7,7 @@ mod drag;
 mod error_banner;
 mod right_pane;
 mod sidebar;
+mod thread_sidebar;
 mod widgets;
 
 use gpui::{
@@ -71,6 +72,7 @@ pub(crate) use self::sidebar::{
     rail_button_shell, render_project_menu, render_quota_card, render_quota_ring,
     resolve_chat_brand, restore_archived_chat, toggle_pin_chat,
 };
+pub(crate) use self::thread_sidebar::thread_mark;
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
