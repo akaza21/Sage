@@ -63,6 +63,13 @@ impl ProcessTree {
         }
         self.group.as_ref().is_some_and(ProcessGroup::terminate)
     }
+    pub async fn end_on_request(&self, grace: std::time::Duration) {
+        if let Some(group) = &self.group
+            && !self.root_reaped.load(Ordering::Acquire)
+        {
+            group.end_on_request(grace).await;
+        }
+    }
     pub fn is_empty(&self) -> bool {
         self.group.as_ref().is_none_or(ProcessGroup::is_empty)
     }
@@ -130,6 +137,10 @@ mod windows {
         /// Terminates every process in the tree; true when the job accepted it.
         pub fn terminate(&self) -> bool {
             self.0.terminate().is_ok()
+        }
+
+        pub fn has_open(&self, file: &std::fs::File) -> bool {
+            self.0.holds_open(file.as_raw_handle() as HANDLE)
         }
 
         /// Closes the job handle; kill-on-close ends anything still running.

@@ -6,18 +6,37 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+use windows_sys::Wdk::Storage::FileSystem::{
+    FileProcessIdsUsingFileInformation, NtQueryInformationFile,
+};
 use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject,
 };
 
 use crate::error::LaunchError;
 use crate::handle::NativeHandle;
+
+const MAX_LISTED_PROCESSES: usize = 64;
+
+#[repr(C)]
+struct JobProcessIds {
+    assigned: u32,
+    listed: u32,
+    ids: [usize; MAX_LISTED_PROCESSES],
+}
+
+#[repr(C)]
+struct FileProcessIds {
+    listed: u32,
+    ids: [usize; MAX_LISTED_PROCESSES],
+}
 
 pub struct JobBoundary(NativeHandle);
 
@@ -86,6 +105,44 @@ impl JobBoundary {
 
     pub fn total_processes(&self) -> Result<u32, LaunchError> {
         Ok(self.accounting()?.TotalProcesses)
+    }
+
+    pub(crate) fn holds_open(&self, file: HANDLE) -> bool {
+        let mut users = FileProcessIds {
+            listed: 0,
+            ids: [0; MAX_LISTED_PROCESSES],
+        };
+        let mut members = JobProcessIds {
+            assigned: 0,
+            listed: 0,
+            ids: [0; MAX_LISTED_PROCESSES],
+        };
+        let mut status = IO_STATUS_BLOCK::default();
+        // SAFETY: the caller's file handle is live, `users` is writable for the
+        // size passed, and its layout is the one this information class fills.
+        let queried = unsafe {
+            NtQueryInformationFile(
+                file,
+                &raw mut status,
+                (&raw mut users).cast(),
+                size_of::<FileProcessIds>() as u32,
+                FileProcessIdsUsingFileInformation,
+            )
+        };
+        // SAFETY: the Job is live, `members` is writable for the size passed,
+        // and its layout is the one this information class fills.
+        let listed = unsafe {
+            QueryInformationJobObject(
+                self.0.raw(),
+                JobObjectBasicProcessIdList,
+                (&raw mut members).cast(),
+                size_of::<JobProcessIds>() as u32,
+                null_mut(),
+            )
+        };
+        let users = users.ids.iter().take(users.listed as usize);
+        let members = members.ids.iter().take(members.listed as usize);
+        queried == 0 && listed != 0 && users.into_iter().any(|id| members.clone().any(|m| m == id))
     }
 
     fn accounting(&self) -> Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, LaunchError> {

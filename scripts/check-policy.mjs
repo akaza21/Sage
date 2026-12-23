@@ -151,10 +151,12 @@ const FORBIDDEN_RUNTIME_PATTERNS = [
 ];
 
 const WINDOWS_FEATURES = [
+  "Wdk_Storage_FileSystem",
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
+  "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_Performance",
