@@ -10,14 +10,9 @@ pub(super) const REJECT: &str = "reject";
 pub(super) const ALLOW_INTO: &str = "allow-always-";
 
 const SESSION: &str = "session";
-const DESTINATIONS: [(&str, &str); 4] = [
+const DESTINATIONS: [(&str, &str); 2] = [
     (SESSION, "Yes, and don't ask again this session"),
     ("localSettings", "Yes, and don't ask again in this project"),
-    (
-        "projectSettings",
-        "Yes, and don't ask again in this project, for everyone",
-    ),
-    ("userSettings", "Yes, and don't ask again in any project"),
 ];
 
 pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
@@ -86,6 +81,10 @@ pub(super) fn always_options(rules: &[Value], accepts_edits: bool) -> Vec<Permis
         .collect()
 }
 
+fn saves_beyond_this_person(rule: &Value) -> bool {
+    rule["destination"] == "projectSettings" || rule["destination"] == "userSettings"
+}
+
 pub(super) fn admitted_suggestions(rules: &[Value]) -> Vec<Value> {
     rules
         .iter()
@@ -103,11 +102,13 @@ pub(super) fn permission_response_payload(
 ) -> Value {
     match selected {
         Some(ALLOW_ONCE) => json!({"behavior": "allow", "updatedInput": input}),
-        Some(ALLOW_EDITS) => json!({
-            "behavior": "allow",
-            "updatedInput": input,
-            "updatedPermissions": suggestions.unwrap_or_else(|| json!([])),
-        }),
+        Some(ALLOW_EDITS) => {
+            let mut rules = suggestions.unwrap_or_else(|| json!([]));
+            if let Some(rules) = rules.as_array_mut() {
+                rules.retain(|rule| !saves_beyond_this_person(rule));
+            }
+            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
+        }
         Some(option) if option.starts_with(ALLOW_INTO) => {
             let destination = &option[ALLOW_INTO.len()..];
             let mut rules = match suggestions {

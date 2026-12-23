@@ -32,8 +32,8 @@ mod voice_bar;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window,
-    prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, WeakEntity,
+    Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
@@ -41,7 +41,7 @@ use sage_git::LocalBranchList;
 
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
-use super::{ChatSlot, resolve_slot_chat_id};
+use super::{ChatPane, ChatSlot, resolve_slot_chat_id};
 use crate::runtime::SlashCommandEntry;
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 
@@ -90,6 +90,7 @@ pub(super) enum ModelFlyout {
 pub(super) struct ComposerView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
+    pane: WeakEntity<ChatPane>,
     pub(super) focus_handle: FocusHandle,
     pub(super) textarea: Entity<TextareaState>,
     pub(super) project_filter_input: Entity<InputState>,
@@ -130,6 +131,7 @@ impl ComposerView {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         slot: ChatSlot,
+        pane: WeakEntity<ChatPane>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -268,6 +270,7 @@ impl ComposerView {
         Self {
             state,
             slot,
+            pane,
             focus_handle: cx.focus_handle(),
             textarea,
             project_filter_input,

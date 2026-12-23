@@ -208,7 +208,7 @@ impl WorkbenchState {
             .collect()
     }
 
-    fn send_after_answer(
+    pub fn send_after_answer(
         &mut self,
         project_id: &str,
         chat_id: &str,

@@ -300,14 +300,23 @@ fn bash_card(runtime: &mut ClaudeSdkRuntime, suggestions: Value) -> (String, Nor
 }
 
 #[test]
-fn each_suggested_rule_destination_is_its_own_always_allow_scope() {
+fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_project() {
     use sage_acp_protocol::contract::SafeText;
     let session = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test"}],
         "behavior":"allow","destination":"session"});
     let local = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
         "behavior":"allow","destination":"localSettings"});
+    let saved_in = |destination: &str| {
+        let mut rule = local.clone();
+        rule["destination"] = destination.into();
+        rule
+    };
+    let (everyone, all_projects) = (saved_in("projectSettings"), saved_in("userSettings"));
     let mut runtime = ready();
-    let (request_id, payload) = bash_card(&mut runtime, json!([session, local]));
+    let (request_id, payload) = bash_card(
+        &mut runtime,
+        json!([session, local, everyone, all_projects]),
+    );
     let NormalizedPayload::PermissionRequest {
         always_allow_scopes,
         ..
@@ -345,7 +354,7 @@ fn each_suggested_rule_destination_is_its_own_always_allow_scope() {
 #[test]
 fn a_rule_claude_would_save_can_be_allowed_for_this_session_only() {
     let mut rule = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
-        "behavior":"allow","destination":"localSettings"});
+        "behavior":"allow","destination":"userSettings"});
     let mut runtime = ready();
     let (request_id, _) = bash_card(&mut runtime, json!([rule]));
     let sdk = body(&resolve(

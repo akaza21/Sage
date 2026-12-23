@@ -3221,6 +3221,11 @@ rl.on('line', (line) => {{
       send({{ id: 900, method: 'item/commandExecution/requestApproval', params: {{ ...asked, command: 'ls', cwd: process.cwd() }} }});
       return;
     }}
+    if (mode.startsWith('asks_')) {{
+      const question = {{ id: 'db', header: 'Database', question: 'Which one?', isOther: true, isSecret: mode === 'asks_secret', options: null }};
+      send({{ id: 901, method: 'item/tool/requestUserInput', params: {{ threadId: tid, turnId, itemId: 'ask', questions: mode === 'asks_two' ? [question, {{ ...question, id: 'region' }}] : [question] }} }});
+      return;
+    }}
     if (mode === 'background') send({{ method: 'item/started', params: {{ threadId: tid, turnId, item: command }} }});
     const plans = msg.params.collaborationMode?.mode === 'plan';
     const item = plans ? {{ type: 'plan', text: '# Add a file\n\n1. Create `a.txt`' }} : {{ type: 'agentMessage', text: 'ok' }};
@@ -3343,9 +3348,9 @@ rl.on('line', (line) => {{
         (project, chat)
     }
 
-    fn chat_that_is_asked(&self, rt: &BackendRuntime) -> (String, String) {
+    fn chat_that_is_asked(&self, rt: &BackendRuntime, mode: &str) -> (String, String) {
         let (project, chat) = self.chat_with_one_turn(rt);
-        std::fs::write(self.mode_file(), "asks").unwrap();
+        std::fs::write(self.mode_file(), mode).unwrap();
         let mut prompt = codex_prompt(&project, &chat, Some("high"), "list the files");
         prompt.access_mode = M::Ask;
         rt.send_prompt_async(prompt);
@@ -4424,7 +4429,7 @@ fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agen
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
     let _shutdown = ShutdownRuntime(rt.clone());
-    let (project, chat) = codex.chat_that_is_asked(&rt);
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks");
     let page = rt.load_chat_page(&project, &chat).unwrap();
     let (state, vcx) = show_chat(cx, rt.clone(), page, false);
     state.update(vcx, |s, cx| {
@@ -4443,11 +4448,63 @@ fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agen
 }
 
 #[gpui::test]
+fn a_typed_message_answers_an_open_question_and_reaches_the_agent_once(cx: &mut TestAppContext) {
+    for (mode, already_answered, is_answer) in [
+        ("asks_question", false, true),
+        ("asks_question", true, false),
+        ("asks_secret", false, false),
+        ("asks_two", false, false),
+    ] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_that_is_asked(&rt, mode);
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let target = (page.turns.as_slice().iter())
+            .flat_map(|turn| turn.items.as_slice())
+            .find_map(PermissionTarget::from_item)
+            .unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+        settle(vcx);
+        if already_answered {
+            rt.resolve_permission(sage_acp_service::PermissionDecisionIntent {
+                project_id: target.project_id,
+                chat_id: target.chat_id,
+                session_id: target.session_id,
+                turn_id: target.turn_id,
+                runtime_epoch: target.runtime_epoch,
+                request_id: target.request_id,
+                decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
+            })
+            .unwrap();
+        }
+        vcx.simulate_input("postgres");
+        vcx.simulate_keystrokes("enter");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !codex.rpc_log().contains("postgres") {
+            assert!(Instant::now() < deadline, "{mode}: {}", codex.rpc_log());
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        settle(vcx);
+        let log = codex.rpc_log();
+        assert_eq!(log.matches("postgres").count(), 1, "{mode}: {log}");
+        let answered = log.contains(r#""answers":["user_note: postgres"]"#);
+        assert_eq!(answered, is_answer, "{mode}: {log}");
+        assert_eq!(codex.count_rpc("turn/steer"), usize::from(!is_answer));
+        let _ = std::fs::remove_dir_all(&codex.base);
+    }
+}
+
+#[gpui::test]
 fn starting_an_approved_plan_ends_plan_mode_for_the_chat(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
     let _shutdown = ShutdownRuntime(rt.clone());
-    let (project, chat) = codex.chat_that_is_asked(&rt);
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks");
     let page = rt.load_chat_page(&project, &chat).unwrap();
     let mut target = (page.turns.as_slice().iter())
         .flat_map(|turn| turn.items.as_slice())
