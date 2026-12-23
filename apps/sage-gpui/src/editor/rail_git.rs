@@ -169,7 +169,8 @@ impl GitRailState {
                             }
                             if left_out > 0 {
                                 let files = if left_out == 1 { "file" } else { "files" };
-                                let msg = format!("Left out {left_out} {files} behind a folder link.");
+                                let msg =
+                                    format!("Left out {left_out} {files} behind a folder link.");
                                 st.push_toast(msg, false);
                             }
                             cx.notify();

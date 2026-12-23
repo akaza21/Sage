@@ -6,9 +6,7 @@ use sage_acp_service::access_rank;
 use sage_acp_store::{ChatSession, StoreError};
 use sage_domain::harness::HarnessDefinition;
 
-use super::composer::{
-    resolve_harness_access_mode, resolve_harness_switch_access_mode,
-};
+use super::composer::{resolve_harness_access_mode, resolve_harness_switch_access_mode};
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
     is_unsent_key,
