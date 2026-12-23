@@ -108,7 +108,8 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
     assert!(toggles("secondary-shift-l", cx) && !toggles("secondary-b", cx));
     let toggle_sidebar = "View: Toggle Primary Side Bar Visibility";
     click(format!("shortcut-reset-{toggle_sidebar}"), 1, cx);
-    click(format!("shortcut-clear-{THEME}"), 1, cx);
+    click(format!("shortcut-clear-{THEME}"), 2, cx);
+    assert!(!records(cx));
     assert!(!toggles("secondary-shift-l", cx));
     let was_open = sidebar(cx);
     cx.simulate_keystrokes("secondary-b");

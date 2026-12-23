@@ -50,6 +50,7 @@ pub(super) struct ShortcutsPage {
     search: Entity<InputState>,
     rows: Vec<ShortcutRow>,
     recording: Option<RecordBox>,
+    last_pressed_row: Option<&'static str>,
     _list_changed: [Subscription; 2],
 }
 
@@ -70,9 +71,10 @@ impl ShortcutsPage {
             search,
             rows: Vec::new(),
             recording: None,
+            last_pressed_row: None,
             _list_changed: [
                 search_changed,
-                cx.observe_global::<ChosenKeys>(Self::list_commands),
+                cx.observe_global::<ChosenKeys>(Self::show_new_keys),
             ],
         };
         page.list_commands(cx);
@@ -103,6 +105,16 @@ impl ShortcutsPage {
         cx.notify();
     }
 
+    fn show_new_keys(&mut self, cx: &mut Context<Self>) {
+        for row in &mut self.rows {
+            if let Some(command) = row.command {
+                row.keys = all_keys_of(command.action, cx);
+                row.is_chosen = command.has_chosen_keys(cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn change_store<R>(
         &self,
         cx: &mut App,
@@ -121,7 +133,7 @@ impl ShortcutsPage {
         self.change_store(cx, |store, cx| choose_keys(command, None, store, cx));
     }
 
-    fn reset(&self, command: &Command, cx: &mut App) {
+    fn reset(&self, command: &Command, cx: &mut App) -> bool {
         let taken = self.change_store(cx, |store, cx| reset_keys(command, store, cx));
         if let Some(Some(other)) = taken {
             let message = format!(
@@ -130,6 +142,7 @@ impl ShortcutsPage {
             );
             toast(&self.state, message, true, cx);
         }
+        matches!(taken, Some(None))
     }
 
     fn render_row(
@@ -144,7 +157,13 @@ impl ShortcutsPage {
                 .debug_selector(|| format!("shortcut-{id}-{label}"))
                 .size(px(BUTTON_SIZE))
                 .tab_index(0)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.last_pressed_row = None;
+                        cx.stop_propagation();
+                    }),
+                )
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .opacity(0.0)
@@ -161,12 +180,27 @@ impl ShortcutsPage {
                 .on_click(cx.listener(move |this, _, window, cx| this.record(command, window, cx)))
         });
         let clear = row.command.filter(|_| !row.keys.is_empty()).map(|command| {
-            button("clear", Icon::new(IconName::Close), "Clear shortcut")
-                .on_click(cx.listener(move |this, _, _, cx| this.clear(command, cx)))
+            button("clear", Icon::new(IconName::Close), "Clear shortcut").on_click(cx.listener(
+                move |this, click: &ClickEvent, window, cx| {
+                    this.clear(command, cx);
+                    if click.is_keyboard() {
+                        window.focus_prev(cx);
+                    }
+                },
+            ))
         });
+        let has_keys = !row.keys.is_empty();
         let reset = row.command.filter(|_| row.is_chosen).map(|command| {
-            button("reset", Icon::new(IconName::Undo), "Reset to default")
-                .on_click(cx.listener(move |this, _, _, cx| this.reset(command, cx)))
+            button("reset", Icon::new(IconName::Undo), "Reset to default").on_click(cx.listener(
+                move |this, click: &ClickEvent, window, cx| {
+                    if this.reset(command, cx) && click.is_keyboard() {
+                        window.focus_prev(cx);
+                        if has_keys {
+                            window.focus_prev(cx);
+                        }
+                    }
+                },
+            ))
         });
         let keys = row.keys.iter().map(|keys| key_caps(keys, palette));
         let source = match (row.is_chosen, row.keys.is_empty()) {
@@ -198,7 +232,8 @@ impl ShortcutsPage {
         .hover(move |line| line.bg(palette.row_hover))
         .when_some(row.command, |line, command| {
             line.on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
-                if click.click_count() == 2 {
+                let was_pressed = this.last_pressed_row.replace(label) == Some(label);
+                if was_pressed && click.click_count() == 2 {
                     this.record(command, window, cx);
                 }
             }))

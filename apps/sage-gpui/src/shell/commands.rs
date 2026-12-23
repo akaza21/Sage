@@ -36,6 +36,7 @@ pub(super) fn commands_for(state: &WorkbenchState) -> impl Iterator<Item = &'sta
     all_commands().filter(move |command| {
         command.levels.contains(&state.window_mode)
             && (has_right_side || !ToggleRightPane.partial_eq(command.action))
+            && (state.shows_composer() || !ToggleDictation.partial_eq(command.action))
             && side_of(command).is_none_or(|side| state.can_run_side_command(side))
     })
 }
@@ -81,6 +82,23 @@ impl WorkbenchView {
     ) {
         self.state
             .update(cx, |state, cx| state.show_messages(true, cx));
+    }
+
+    pub(super) fn on_toggle_dictation(
+        &mut self,
+        _: &ToggleDictation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).is_recording() {
+            self.state
+                .update(cx, |state, cx| state.stop_dictation_keeping_words(cx));
+        } else if let Some(composer) = self
+            .shown_composer(cx)
+            .or_else(|| self.surface_view.read(cx).composer_focus(cx))
+        {
+            composer.dispatch_action(&ToggleDictation, window, cx);
+        }
     }
 
     pub(super) fn on_open_inbox(

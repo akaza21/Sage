@@ -4,9 +4,7 @@ use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Wind
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
-use super::keybindings::{
-    DismissOverlay, FindInChat, NewChat, ToggleDictation, ToggleRightPane, ToggleSidebar,
-};
+use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -239,7 +237,7 @@ impl WorkbenchView {
         });
     }
 
-    fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
         let s = self.state.read(cx);
         if s.shows_editor_chat() {
             Some(self.editor_view.read(cx).chat_composer_focus(cx))
@@ -248,20 +246,6 @@ impl WorkbenchView {
             Some(composer.focus_handle(cx))
         } else {
             None
-        }
-    }
-
-    pub(super) fn on_toggle_dictation(
-        &mut self,
-        _: &ToggleDictation,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.state.read(cx).is_recording() {
-            self.state
-                .update(cx, |state, cx| state.stop_dictation_keeping_words(cx));
-        } else if let Some(composer) = self.shown_composer(cx) {
-            composer.dispatch_action(&ToggleDictation, window, cx);
         }
     }
 

@@ -192,7 +192,7 @@ pub(crate) fn choose_keys(
     store: &SettingsStore,
     cx: &mut App,
 ) -> AppResult<()> {
-    let mut chosen = all_chosen(cx);
+    let mut chosen = all_chosen(store, cx)?;
     let others = keys.map(|keys| (keys, command.others_with(keys, cx)));
     for (keys, other) in others
         .into_iter()
@@ -221,16 +221,16 @@ pub(crate) fn reset_keys(
         others.first().copied()
     });
     if taken.is_none() {
-        let mut chosen = all_chosen(cx);
+        let mut chosen = all_chosen(store, cx)?;
         chosen.remove(command.id);
         save(chosen, store, cx)?;
     }
     Ok(taken)
 }
 
-fn all_chosen(cx: &App) -> ByCommand {
+fn all_chosen(store: &SettingsStore, cx: &App) -> AppResult<ByCommand> {
     cx.try_global::<ChosenKeys>()
-        .map_or_else(ByCommand::new, |chosen| chosen.0.clone())
+        .map_or_else(|| store.keyboard_shortcuts(), |chosen| Ok(chosen.0.clone()))
 }
 
 fn save(chosen: ByCommand, store: &SettingsStore, cx: &mut App) -> AppResult<()> {

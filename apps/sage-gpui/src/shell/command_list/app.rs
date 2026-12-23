@@ -97,7 +97,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "chat-toggle-voice-dictation",
         "Chat: Toggle Voice Dictation",
         &ToggleDictation,
-        &[Agent],
+        EVERYWHERE,
         &[],
     ),
     command(
