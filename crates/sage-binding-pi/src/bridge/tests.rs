@@ -342,7 +342,15 @@ import { pathToFileURL } from "node:url";
 mock.timers.enable({ apis: ["setTimeout"] });
 const mod = await import(pathToFileURL(process.argv[2]).href);
 const handlers = {};
-mod.default({ getAllTools: () => [], on: (name, fn) => (handlers[name] = fn) });
+const tools = [];
+mod.default({
+  getAllTools: () => tools,
+  registerTool: (tool) => tools.push({ ...tool, sourceInfo: { path: process.argv[2] } }),
+  getActiveTools: () => [],
+  setActiveTools() {},
+  on: (name, fn) => (handlers[name] = fn),
+});
+handlers.session_start({}, { ui: { setStatus() {} } });
 const open = new Map();
 const withdrawn = [];
 const input = (title, body, { signal, timeout } = {}) => {
@@ -383,6 +391,15 @@ for (const call of await Promise.all(nested)) assert.equal(call.block, true);
 open.get("second")("approved");
 assert.equal(await second, undefined);
 
+const ctx = { signal: turn.signal, ui: { input } };
+const bash = { toolName: "bash", toolCallId: "bash", parentToolCallId: "script", input: {} };
+await handlers.tool_call(bash, ctx);
+const left = tools.find((tool) => tool.name === "bash").execute("bash", {}, turn.signal, null, ctx);
+await settle();
+assert.deepEqual([...open.keys()], ["bash"]);
+handlers.tool_execution_end({ toolCallId: "script" });
+await assert.rejects(left, /Cancelled/);
+
 const orphan = ask("orphan", "late");
 await settle();
 handlers.agent_end();
@@ -391,7 +408,7 @@ const stopped = [ask("stopped"), ask("waiting")];
 await settle();
 turn.abort();
 for (const call of await Promise.all(stopped)) assert.equal(call.block, true);
-assert.deepEqual([withdrawn, open.size], [["orphan", "stopped"], 0]);
+assert.deepEqual([withdrawn, open.size], [["bash", "orphan", "stopped"], 0]);
 const next = ask("next", undefined, new AbortController().signal);
 await settle();
 open.get("next")("approved");

@@ -65,8 +65,10 @@ export default function approvalFixture(pi) {
         // and release the eight behind it.
         for (let index = 0; index < 9; index++)
           void ctx.executeTool(
-            "fixture_echo",
-            { text: `abandoned-${index}` },
+            index === 0 ? "bash" : "fixture_echo",
+            index === 0
+              ? { command: "echo abandoned" }
+              : { text: `abandoned-${index}` },
             { signal },
           );
         await new Promise((resolve) => setTimeout(resolve, 25));
