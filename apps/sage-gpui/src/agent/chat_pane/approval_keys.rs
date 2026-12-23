@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Focusable as _, Keystroke, Window};
+use gpui::{App, Context, Focusable as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::input::Paste;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
@@ -33,6 +34,7 @@ impl ChatPane {
         let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
         if self.last_approval_request_id != pending_approval_id {
             let has_new = pending_approval_id.is_some();
+            self.approval_shown_at = cx.background_executor().now();
             let still_unanswered = chat_id
                 .and_then(|id| self.state.read(cx).chat_pages.get(id))
                 .zip(self.last_approval_request_id.as_deref())
@@ -43,7 +45,6 @@ impl ChatPane {
                 return;
             }
             let own_field_is_empty = self.own_field_is_empty(window, cx);
-            self.approval_shown_at = cx.background_executor().now();
             self.last_approval_request_id = pending_approval_id;
             self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
             self.question_choices.clear();
@@ -69,16 +70,37 @@ impl ChatPane {
                 })
     }
 
-    pub(super) fn approval_just_appeared(&self, cx: &App) -> bool {
+    pub(super) fn too_soon_to_answer(&mut self, cx: &App) -> bool {
         let now = cx.background_executor().now();
-        now.saturating_duration_since(self.approval_shown_at) < IGNORE_KEYS
+        let too_soon = now.saturating_duration_since(self.approval_shown_at) < IGNORE_KEYS;
+        if too_soon {
+            self.approval_shown_at = now;
+        }
+        too_soon
     }
 
-    pub(super) fn type_refusal(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn write_refusal(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let pasted = keystroke.modifiers.secondary(cx) && keystroke.key == "v";
+        let words = typed_words(keystroke).filter(|_| !event.is_held);
+        if words.is_none() && !pasted {
+            return false;
+        }
         self.approval_input.update(cx, |input, cx| {
-            input.insert(text.to_owned(), window, cx);
             input.focus(window, cx);
+            if let Some(words) = words {
+                input.insert(words.to_owned(), window, cx);
+            }
         });
+        if pasted {
+            window.dispatch_action(Box::new(Paste), cx);
+        }
+        true
     }
 }
 
@@ -90,7 +112,7 @@ fn in_a_field(window: &Window) -> bool {
     })
 }
 
-pub(super) fn typed_words(keystroke: &Keystroke) -> Option<&str> {
+fn typed_words(keystroke: &Keystroke) -> Option<&str> {
     let modifiers = keystroke.modifiers;
     if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
         return None;
@@ -114,9 +136,9 @@ fn request_still_unanswered(loaded: &LoadedChat, item_id: &str) -> bool {
     let ItemContent::PermissionRequest { state, .. } = &last.content else {
         return false;
     };
-    !matches!(
+    matches!(
         state,
-        ServerRequestState::ResolvedAllowed | ServerRequestState::ResolvedDeclined
+        ServerRequestState::Received | ServerRequestState::Asked | ServerRequestState::Cancelled
     ) && latest_pending_permission_item(loaded).is_none_or(|open| asked(last) == asked(open))
 }
 

@@ -20,7 +20,6 @@ use super::approval::{
     build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
     is_plan_approval_card, resolve_permission,
 };
-use super::approval_keys::typed_words;
 use super::plan_card::{render_approval_header, render_approval_summary_body};
 use crate::state::PermissionTarget;
 use crate::theme::SagePalette;
@@ -156,18 +155,17 @@ pub(super) fn render_docked_approval_card(
                     win.focus(&click_focus, cx);
                 })
                 .on_key_down(move |ev: &KeyDownEvent, win, cx| {
-                    if !key_focus.is_focused(win)
-                        || ev.is_held
-                        || key_pane.read(cx).approval_just_appeared(cx)
-                    {
+                    if !key_focus.is_focused(win) {
                         return;
                     }
-                    if let Some(text) = typed_words(&ev.keystroke) {
+                    if key_pane.update(cx, |pane, cx| pane.write_refusal(ev, win, cx)) {
                         cx.stop_propagation();
-                        key_pane.update(cx, |pane, cx| pane.type_refusal(text, win, cx));
                         return;
                     }
-                    if ev.keystroke.modifiers.modified() {
+                    if key_pane.update(cx, |pane, cx| pane.too_soon_to_answer(cx))
+                        || ev.is_held
+                        || ev.keystroke.modifiers.modified()
+                    {
                         return;
                     }
                     match ev.keystroke.key.as_str() {

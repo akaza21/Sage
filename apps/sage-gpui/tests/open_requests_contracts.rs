@@ -378,12 +378,12 @@ fn set_request(turn: &mut TurnProjection, change: impl FnOnce(&mut ItemProjectio
     turn.items = BoundedVec::new("items", vec![item]).unwrap();
 }
 
-fn close_request(turns: &mut [TurnProjection]) {
+fn close_request(turns: &mut [TurnProjection], closed: ServerRequestState) {
     set_request(&mut turns[0], |item| {
         let ItemContent::PermissionRequest { state, .. } = &mut item.content else {
             panic!("the seeded item is a request");
         };
-        *state = ServerRequestState::Cancelled;
+        *state = closed;
     });
 }
 
@@ -446,7 +446,9 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
     settle(vcx);
     assert!(vcx.debug_bounds("perm-writein-selected").is_some());
 
-    change_turns(&state, &chat, vcx, |turns| close_request(turns));
+    change_turns(&state, &chat, vcx, |turns| {
+        close_request(turns, ServerRequestState::Cancelled)
+    });
     assert!(vcx.debug_bounds("perm-card-generic").is_none());
     change_turns(&state, &chat, vcx, |turns| {
         ask_in_a_new_turn(turns, "npm test");
@@ -465,7 +467,7 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
     vcx.simulate_input("next");
     settle(vcx);
     change_turns(&state, &chat, vcx, |turns| {
-        close_request(turns);
+        close_request(turns, ServerRequestState::Cancelled);
         ask_in_a_new_turn(turns, "npm publish");
     });
     vcx.simulate_input(" step 2");
@@ -478,37 +480,53 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
 #[gpui::test]
 fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
     let (state, chat, vcx) = open_chat_with_a_request(cx);
-    let next_card = |vcx: &mut VisualTestContext, command: &str| {
+    let next_card = |vcx: &mut VisualTestContext, closed, command: &str| {
         change_turns(&state, &chat, vcx, |turns| {
-            close_request(turns);
+            close_request(turns, closed);
             ask_in_a_new_turn(turns, command);
         });
+    };
+    let nothing_answered = |vcx: &mut VisualTestContext| {
+        settle(vcx);
+        assert!(state.read_with(vcx, |s, _| s.toasts.is_empty()));
     };
     let shown = |vcx: &mut VisualTestContext, selector: &'static str| {
         settle(vcx);
         assert!(vcx.debug_bounds(selector).is_some(), "{selector}");
     };
     let wait = Duration::from_millis(350);
+    let pause = Duration::from_millis(200);
+    let (cancelled, answered) = (
+        ServerRequestState::Cancelled,
+        ServerRequestState::AllowPending,
+    );
 
     vcx.executor().advance_clock(wait);
     vcx.simulate_keystrokes("2");
     shown(vcx, "perm-opt-deny-selected");
-    vcx.simulate_keystrokes("1");
+    next_card(vcx, answered, "npm test");
     shown(vcx, "perm-opt-allow-selected");
+    vcx.simulate_keystrokes("enter");
+    nothing_answered(vcx);
 
     let model = vcx.debug_bounds("comp-model-primary").expect("composer");
     let composer = gpui::point(model.origin.x, model.origin.y - px(24.0));
     vcx.simulate_click(composer, Modifiers::none());
-    next_card(vcx, "npm publish");
-    vcx.simulate_input("2 more files, ");
-    vcx.simulate_keystrokes("enter");
+    next_card(vcx, cancelled, "npm publish");
+    for key in ["2", "enter", "enter"] {
+        vcx.simulate_keystrokes(key);
+        vcx.executor().advance_clock(pause);
+    }
     shown(vcx, "perm-opt-allow-selected");
-    assert!(
-        state.read_with(vcx, |s, _| s.toasts.is_empty()),
-        "nothing was answered"
-    );
-    vcx.executor().advance_clock(wait);
-    vcx.simulate_input("Please run 1 test first");
+    nothing_answered(vcx);
+    vcx.simulate_keystrokes("n");
+    shown(vcx, "perm-writein-selected");
+
+    vcx.simulate_click(composer, Modifiers::none());
+    next_card(vcx, cancelled, "npm install");
+    shown(vcx, "perm-writein-idle");
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("use pnpm".into()));
+    vcx.simulate_keystrokes("ctrl-v");
     shown(vcx, "perm-writein-selected");
 
     state.update(vcx, |s, cx| {
@@ -516,7 +534,7 @@ fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
         cx.notify();
     });
     settle(vcx);
-    next_card(vcx, "npm test");
+    next_card(vcx, cancelled, "npm test");
     vcx.executor().advance_clock(wait);
     vcx.simulate_input("2x");
     shown(vcx, "perm-opt-allow-selected");
