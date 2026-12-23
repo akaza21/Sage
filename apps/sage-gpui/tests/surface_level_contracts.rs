@@ -14,7 +14,7 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
-use sage_workbench_store::SavedThreadView;
+use sage_workbench_store::{SavedThreadView, SideChatStore as _};
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -857,7 +857,9 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     bench.click("thread-side-threads");
     assert_eq!(shown(&mut bench), [true, false, false, false, false]);
     bench.click("thread-side-threads");
-    bench.vcx.update(|window, cx| window.focus_next(cx));
+    for _ in 0..2 {
+        bench.vcx.update(|window, cx| window.focus_next(cx));
+    }
     bench.press_enter();
     assert_eq!(
         bench.read(|s| s.active_chat_id.clone()).as_deref(),
@@ -867,4 +869,52 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
 
     open(&mut bench, "t-5");
     assert_eq!(shown(&mut bench), [false, false, false, false, true]);
+}
+
+#[gpui::test]
+fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 2);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.select_chat("t-1".to_owned(), cx);
+    });
+    bench.settle();
+
+    let mut opened = Vec::new();
+    for _ in 0..2 {
+        bench.click("new-side-thread");
+        opened.extend(bench.read(|s| s.active_chat_id.clone()));
+    }
+    let side_threads = |bench: &mut Bench<'_>| {
+        bench.read(|s| {
+            let row = s.thread_of_chat("t-1").unwrap();
+            let side_chats = row.side_chats.iter();
+            side_chats
+                .map(|side| side.chat_id.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(side_threads(&mut bench), opened);
+    assert_eq!(opened.len(), 2);
+    bench.read(|s| assert_eq!(s.thread_title(Some(&opened[1])), "t 1"));
+
+    let renamed = bench
+        .rt
+        .rename_chat(&project_id, &opened[0], "Offline access");
+    renamed.unwrap();
+    bench.rt.database().purge_side_chats().unwrap();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.chat_changed(&project_id, "t-1");
+    assert_eq!(side_threads(&mut bench), opened);
+
+    bench.chat_a.clone_from(&opened[1]);
+    let (turn, session) = (SageTurnId::new(), SageAgentSessionId::new());
+    bench.project_turn(&turn, &session, TurnState::Completed);
+    bench.settle();
+    bench.click("thread-link-t-1");
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()).as_deref(),
+        Some("t-1")
+    );
 }

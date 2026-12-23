@@ -17,6 +17,7 @@ use crate::ui::Status;
 
 mod list;
 mod names;
+mod side_thread;
 
 use list::{REFRESH_INTERVAL, thread_rail};
 pub use list::{SideChat, ThreadList, ThreadRow};

@@ -46,6 +46,7 @@ mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod summary_box;
+mod thread_links;
 mod tool_detail;
 mod tool_extra;
 mod tool_groups;

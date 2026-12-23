@@ -5,7 +5,7 @@ use gpui::{
     ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ListedThread;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -16,7 +16,7 @@ use super::binding_brand;
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
 use crate::theme::{DarkThemePreset, SagePalette, harness_mark};
-use crate::ui::{Labeled as _, Status, status_label};
+use crate::ui::{Labeled as _, Status, quiet_button, status_label};
 
 pub(super) struct ThreadSidebar {
     state: Entity<WorkbenchState>,
@@ -33,6 +33,7 @@ struct Shown {
     computer: SharedString,
     mark: Option<HarnessMark>,
     main_chat: ChatRow,
+    listed: bool,
     side_chats: Vec<ChatRow>,
     active_chat_id: Option<String>,
     error: Option<String>,
@@ -71,6 +72,7 @@ impl Shown {
             computer: state.local_device_name().to_owned().into(),
             mark: row.and_then(|row| thread_mark(state, &row.thread)),
             main_chat: chat(main_chat_id, "Main chat".into()),
+            listed: row.is_some(),
             side_chats: row
                 .iter()
                 .flat_map(|row| &row.side_chats)
@@ -201,8 +203,33 @@ impl ThreadSidebar {
     }
 
     fn render_side_threads(&self, palette: &SagePalette, cx: &Context<Self>) -> Vec<AnyElement> {
+        let new_side_thread = cx.listener(|this, _, _, cx| {
+            this.side_threads_folded = false;
+            this.state
+                .update(cx, |state, cx| state.start_side_thread(cx));
+        });
         if self.shown.side_chats.is_empty() {
-            return Vec::new();
+            let row = focusable_row("new-side-thread", palette)
+                .debug_selector(|| "new-side-thread".to_owned())
+                .h(px(36.0))
+                .mt(px(4.0))
+                .px(px(10.0))
+                .gap(px(10.0))
+                .rounded(px(8.0))
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_muted)
+                .role(Role::Button)
+                .aria_label("New side thread")
+                .on_click(new_side_thread)
+                .child(Icon::new(IconName::Plus).size(px(15.0)).flex_shrink_0())
+                .child("New side thread");
+            return self
+                .shown
+                .listed
+                .then(|| row.into_any_element())
+                .into_iter()
+                .collect();
         }
         let folded = self.side_threads_folded;
         let chevron = if folded {
@@ -212,8 +239,9 @@ impl ThreadSidebar {
         };
         let caption = focusable_row("thread-side-threads", palette)
             .debug_selector(|| "thread-side-threads".to_owned())
+            .flex_1()
+            .min_w_0()
             .h(px(28.0))
-            .mt(px(14.0))
             .px(px(8.0))
             .gap(px(7.0))
             .rounded(px(6.0))
@@ -230,6 +258,20 @@ impl ThreadSidebar {
             .child(Icon::new(chevron).size(px(12.0)).flex_shrink_0())
             .child(div().flex_1().child("Side threads"))
             .child(self.shown.side_chats.len().to_string());
+        let caption = h_flex().mt(px(14.0)).flex_shrink_0().child(caption).child(
+            quiet_button(
+                "new-side-thread",
+                IconName::Plus,
+                "New side thread",
+                palette,
+            )
+            .debug_selector(|| "new-side-thread".to_owned())
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(|button| button.border_color(palette.accent))
+            .on_click(new_side_thread),
+        );
         let rows = self.shown.side_chats.iter().filter(|_| !folded);
         std::iter::once(caption.into_any_element())
             .chain(rows.map(|chat| self.render_chat(chat, AssetIcon::CornerDownRight, palette, cx)))

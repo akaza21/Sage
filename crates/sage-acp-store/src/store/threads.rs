@@ -29,9 +29,9 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERI
        SELECT f.chat_id,d.parent_chat_id FROM family f
        JOIN delegated_subthreads d ON d.child_chat_id=f.ancestor_id
      UNION
-       SELECT f.chat_id,json_extract(w.metadata_json,'$.parentChatId') FROM family f
-       JOIN workbench_tabs w ON w.id=f.ancestor_id
-         AND json_extract(w.metadata_json,'$.ephemeral')=1
+       SELECT f.chat_id,m.id FROM family f JOIN workbench_tabs w ON w.id=f.ancestor_id
+       JOIN chats m ON m.id=json_extract(w.metadata_json,'$.parentChatId')
+         AND m.project_id=w.project_id
      )
      SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,
        (SELECT s.binding_id FROM agent_sessions s
@@ -45,7 +45,7 @@ const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERI
 
 const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS MATERIALIZED (
        SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
-       WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1
+       WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.parentChatId') IS NOT NULL
      ), thread(thread_id,chat_id,parent_chat_id,subagent,attached) AS (
        SELECT id,id,NULL,0,1 FROM chats
        WHERE project_id=?1 AND id IN (SELECT value FROM json_each(?2))

@@ -137,6 +137,20 @@ impl ThreadList {
             .find(|row| row.chat_ids.iter().any(|id| id == chat_id))
     }
 
+    pub(super) fn add_side_chat(&mut self, thread_id: &str, chat_id: &str) {
+        let mut rows = self.rows.clone();
+        let mut threads = rows.iter_mut();
+        if let Some(row) = threads.find(|row| row.thread.thread_id == thread_id) {
+            let row = Arc::make_mut(row);
+            row.chat_ids.push(chat_id.to_owned());
+            row.side_chats.push(SideChat {
+                chat_id: chat_id.to_owned(),
+                title: String::new(),
+            });
+            self.replace(rows);
+        }
+    }
+
     pub(super) fn chat_changed(&mut self, chat_id: &str) {
         let thread_id = self
             .row_of_chat(chat_id)

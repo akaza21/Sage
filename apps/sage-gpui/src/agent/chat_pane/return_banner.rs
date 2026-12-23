@@ -25,6 +25,7 @@ use super::retry_folding::{ChronologicalTurnsRenderArgs, render_chronological_tu
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
+use super::thread_links::render_thread_links;
 use super::user_bubble::render_pending_followup_bubble;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
@@ -279,6 +280,10 @@ pub(super) fn render_loaded_chat_body(
                 pane_ref.state.clone(),
                 palette,
             )));
+        }
+        if let Some(links) = render_thread_links(cid, &pane_ref.state, state_snap, palette) {
+            scroll_child_count += 1;
+            scroll = scroll.child(centered_turn_slot(links));
         }
     }
     pane_ref.resize_anchor.set_child_count(scroll_child_count);
