@@ -1,5 +1,6 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessCharacterisation;
+use serde_json::{Map, Value};
 
 use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -99,6 +100,35 @@ pub(super) fn turn_policy(
     Ok(policy)
 }
 
+pub(super) fn modes_forbidden_by(requirements: &Map<String, Value>) -> Vec<SessionAccessMode> {
+    let allows = |list: &str, wanted: &str| {
+        (requirements.get(list).and_then(Value::as_array))
+            .is_none_or(|allowed| allowed.iter().any(|value| value.as_str() == Some(wanted)))
+    };
+    [
+        SessionAccessMode::ReadOnly,
+        SessionAccessMode::Ask,
+        SessionAccessMode::WorkspaceWrite,
+        SessionAccessMode::AcceptEdits,
+        SessionAccessMode::Auto,
+        SessionAccessMode::FullAccess,
+    ]
+    .into_iter()
+    .filter(|mode| {
+        turn_policy(TurnPolicySurface::Supported, *mode).is_ok_and(|policy| {
+            let sandbox = match policy.sandbox {
+                "readOnly" => "read-only",
+                "workspaceWrite" => "workspace-write",
+                _ => "danger-full-access",
+            };
+            !(allows("allowedApprovalPolicies", policy.approval)
+                && allows("allowedApprovalsReviewers", policy.reviewer)
+                && allows("allowedSandboxModes", sandbox))
+        })
+    })
+    .collect()
+}
+
 pub(super) fn validate_turn_policy(
     surface: TurnPolicySurface,
     mode: SessionAccessMode,
@@ -116,7 +146,6 @@ mod tests {
     use super::*;
     use sage_acp_core::Prompt;
     use sage_acp_protocol::contract::RequiredText;
-    use serde_json::Value;
 
     #[test]
     fn the_turn_policy_admits_floor_versions_and_blocks_uncharacterised_builds() {
@@ -178,11 +207,16 @@ mod tests {
             .unwrap();
             let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
             let sandbox = match capability.id {
-                SessionAccessMode::WorkspaceWrite => "workspaceWrite",
                 SessionAccessMode::FullAccess => "dangerFullAccess",
-                _ => "readOnly",
+                SessionAccessMode::ReadOnly | SessionAccessMode::Ask => "readOnly",
+                _ => "workspaceWrite",
             };
-            assert_eq!(wire["params"]["approvalPolicy"], "never");
+            let approval = match capability.id {
+                SessionAccessMode::Ask => "untrusted",
+                SessionAccessMode::AcceptEdits | SessionAccessMode::Auto => "on-request",
+                _ => "never",
+            };
+            assert_eq!(wire["params"]["approvalPolicy"], approval);
             assert_eq!(wire["params"]["sandboxPolicy"]["type"], sandbox);
             if capability.id == SessionAccessMode::FullAccess {
                 assert_eq!(
@@ -231,6 +265,32 @@ mod tests {
                 serde_json::json!({"type":sandbox,"networkAccess":false})
             );
             assert!(wire["params"].get("collaborationMode").is_none());
+        }
+    }
+
+    #[test]
+    fn managed_requirements_forbid_the_modes_codex_would_refuse() {
+        use SessionAccessMode::{Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite};
+        for (requirements, forbidden) in [
+            (serde_json::json!({"allowedSandboxModes":null}), vec![]),
+            (
+                serde_json::json!({"allowedSandboxModes":["read-only","workspace-write"]}),
+                vec![FullAccess],
+            ),
+            (
+                serde_json::json!({
+                    "allowedApprovalPolicies":["untrusted","on-request"],
+                    "allowedApprovalsReviewers":["user"]
+                }),
+                vec![ReadOnly, WorkspaceWrite, Auto, FullAccess],
+            ),
+            (
+                serde_json::json!({"allowedApprovalPolicies":["never","on-request"]}),
+                vec![Ask],
+            ),
+        ] {
+            let requirements = requirements.as_object().unwrap();
+            assert_eq!(modes_forbidden_by(requirements), forbidden);
         }
     }
 

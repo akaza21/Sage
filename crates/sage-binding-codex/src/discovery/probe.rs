@@ -11,21 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_protocol::{contract::RuntimeEpoch, usage::UsageSnapshot};
-use sage_domain::harness::ModelOption;
+use sage_acp_protocol::contract::RuntimeEpoch;
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup as ProbeTree;
 #[cfg(windows)]
 use sage_process::process_tree::ProcessTree as ProbeTree;
 
-use super::CodexDiscoveryModel;
 use super::{
     CodexDiscoveryProtocol,
     runner::{
         CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryTransport, DiscoveryZeroProcess,
         RevalidationCheckpoint,
     },
-    usage_probe::{run_discovery_protocol_with_usage, run_usage_only},
+    usage_probe::{ProbedAccount, run_discovery_protocol_with_usage, run_usage_only},
 };
 use crate::AdmittedCodexBinding;
 use sage_acp_core::{Frame, FrameError, FrameWriteOutcome, OutboundFrame, profile_directory};
@@ -46,20 +44,11 @@ fn probe(
     binding: &AdmittedCodexBinding,
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
-) -> Option<(Vec<ModelOption>, Option<UsageSnapshot>)> {
+) -> Option<ProbedAccount> {
     let mut transport = spawn_probe_transport(binding, deadline, unresolved)?;
     let runtime_epoch = RuntimeEpoch::new(PROBE_EPOCH).ok()?;
     let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
-    run_discovery_protocol_with_usage(&mut protocol, &mut transport, PROBE_EPOCH, deadline)
-        .ok()
-        .map(|(content, usage)| {
-            let models = content
-                .models
-                .iter()
-                .map(|model| (&CodexDiscoveryModel::from(model)).into())
-                .collect();
-            (models, usage)
-        })
+    run_discovery_protocol_with_usage(&mut protocol, &mut transport, PROBE_EPOCH, deadline).ok()
 }
 
 fn probe_usage_only(

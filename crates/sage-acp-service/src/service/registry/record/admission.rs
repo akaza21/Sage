@@ -195,18 +195,22 @@ impl BindingRecord {
                 characterisation: HarnessCharacterisation::Characterised,
                 account_model_discovery: false,
                 start_mode: None,
+                forbidden_modes: Vec::new(),
             }),
             Admission::Codex(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
                 account_model_discovery: binding.model_discovery_available().unwrap_or(false),
                 start_mode: None,
+                forbidden_modes: (admission.model_catalog())
+                    .forbidden_modes(binding.binding_digest()),
             }),
             Admission::ClaudeSdk(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
                 account_model_discovery: false,
                 start_mode: sage_binding_claude::sdk::known_start_mode(&binding),
+                forbidden_modes: Vec::new(),
             }),
             Admission::OpenCode(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
@@ -215,6 +219,7 @@ impl BindingRecord {
                 ),
                 account_model_discovery: false,
                 start_mode: None,
+                forbidden_modes: Vec::new(),
             }),
             Admission::Antigravity(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
@@ -223,18 +228,21 @@ impl BindingRecord {
                 ),
                 account_model_discovery: false,
                 start_mode: None,
+                forbidden_modes: Vec::new(),
             }),
             Admission::CustomAcp(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: HarnessCharacterisation::Uncharacterised,
                 account_model_discovery: false,
                 start_mode: None,
+                forbidden_modes: Vec::new(),
             }),
             Admission::PiNative(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
                 account_model_discovery: false,
                 start_mode: None,
+                forbidden_modes: Vec::new(),
             }),
         }
     }

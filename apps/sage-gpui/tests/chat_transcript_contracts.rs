@@ -4211,7 +4211,7 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
         diagnostic: false,
         text: sage_acp_protocol::contract::RequiredText::new(
             "notice",
-            sage_acp_core::CODEX_REFUSES_EDITS,
+            sage_acp_core::CODEX_REFUSES_EDITS_START,
         )
         .unwrap(),
         source: None,

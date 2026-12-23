@@ -1380,14 +1380,14 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
         ),
         ("antigravity-acp", Some(M::Ask), false, M::Ask),
         ("codex-app-server", None, false, M::ReadOnly),
-        ("codex-app-server", Some(M::AcceptEdits), false, M::ReadOnly),
+        ("codex-app-server", Some(M::Ask), false, M::Ask),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
             false,
             M::WorkspaceWrite,
         ),
-        ("codex-app-server", Some(M::Auto), false, M::WorkspaceWrite),
+        ("codex-app-server", Some(M::Auto), false, M::Auto),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
