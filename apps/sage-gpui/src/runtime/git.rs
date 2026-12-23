@@ -11,7 +11,9 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
-use sage_git::commit_graph::{GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph};
+use sage_git::commit_graph::{
+    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
+};
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
 use sage_workspace::Workspace;
@@ -58,6 +60,11 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let history = file_history(&workspace, &resource.relative_path, count);
         self.inner.tokio.block_on(history)
+    }
+
+    pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner.tokio.block_on(graph_refs(&workspace))
     }
 
     pub fn commit_graph(

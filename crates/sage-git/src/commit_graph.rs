@@ -28,7 +28,7 @@ use crate::{
 pub const MAX_GRAPH_PAGE: usize = 200;
 const READ_AHEAD: usize = 200;
 const MAX_GRAPH_BYTES: usize = 4 * 1024 * 1024;
-const MAX_TIPS_BYTES: usize = 1024 * 1024;
+const MAX_REFS_BYTES: usize = 4 * 1024 * 1024;
 const FORMAT: &str = "--format=%H%x00%P%x00%an%x00%at%x00%D%x00%s";
 const FIELDS: usize = 6;
 
@@ -73,7 +73,7 @@ pub async fn commit_graph(
     } = match from {
         Some(cursor) => cursor,
         None => GraphCursor {
-            tips: branch_tips(workspace).await?.into(),
+            tips: tips(&graph_refs(workspace).await?),
             skip: 0,
             read_ahead: Vec::new(),
         },
@@ -220,8 +220,9 @@ fn parse_commit(record: &[&[u8]]) -> Option<GraphCommit> {
     })
 }
 
-/// One object id per line, the current commit first.
-async fn branch_tips(workspace: &Workspace) -> AppResult<Vec<u8>> {
+/// The current commit, then every branch and tag with its commit. The list of
+/// commits stays the same for as long as this does.
+pub async fn graph_refs(workspace: &Workspace) -> AppResult<Vec<u8>> {
     let head = run_git(
         workspace,
         &["rev-parse", "--verify", "--quiet", "HEAD"],
@@ -232,21 +233,29 @@ async fn branch_tips(workspace: &Workspace) -> AppResult<Vec<u8>> {
         workspace,
         &[
             "for-each-ref",
-            "--format=%(objectname)",
+            "--format=%(objectname) %(refname)%(HEAD)",
             "refs/heads",
             "refs/remotes",
             "refs/tags",
         ],
-        MAX_TIPS_BYTES,
+        MAX_REFS_BYTES,
     )
     .await?;
     ensure_success(&refs)?;
-    let mut tips = head.stdout;
-    tips.extend_from_slice(&refs.stdout);
-    tips.truncate(
-        tips.iter()
+    let mut listed = head.stdout;
+    listed.extend_from_slice(&refs.stdout);
+    listed.truncate(
+        listed
+            .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |end| end + 1),
     );
-    Ok(tips)
+    Ok(listed)
+}
+
+fn tips(refs: &[u8]) -> Arc<[u8]> {
+    refs.split_inclusive(|byte| *byte == b'\n')
+        .filter_map(|line| line.split(u8::is_ascii_whitespace).next())
+        .flat_map(|oid| oid.iter().copied().chain(*b"\n"))
+        .collect()
 }

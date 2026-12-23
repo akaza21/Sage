@@ -1674,3 +1674,67 @@ fn a_commit_of_the_graph_shows_its_changes_and_stays_open_when_a_new_one_arrives
     assert!(third < second && second < file);
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn the_graph_keeps_a_clicked_commit_in_place_and_shows_a_branch_far_down(cx: &mut TestAppContext) {
+    let names: Vec<_> = (0..40).map(|index| format!("{index}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "one\n")).collect();
+    let (base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "graph-far", &files);
+    let run = |args: &[&str], input: &str| -> String {
+        let input_file = base.join("input");
+        fs::write(&input_file, input).unwrap();
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .stdin(fs::File::open(input_file).unwrap())
+            .output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    let commit = |branch: &str, day: usize| {
+        format!(
+            "commit refs/heads/{branch}\ncommitter A <a@example.com> {day}00000 +0000\ndata 0\n"
+        )
+    };
+    let row = |name: &str| -> &'static str {
+        format!("graph-commit-{}", run(&["rev-parse", name], "").trim()).leak()
+    };
+    let old: String = (1..=230).map(|day| commit("old", day)).collect();
+    run(&["fast-import", "--quiet"], &old);
+    let (top, next, last) = (row("main"), row("old"), row("old~229"));
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the commits are listed", |vcx| {
+        vcx.debug_bounds(next).is_some()
+    });
+    click(&mut vcx, top);
+    wait_until(&mut vcx, "the files are listed", |vcx| {
+        vcx.debug_bounds("graph-file-0.txt").is_some()
+    });
+    let at = vcx.debug_bounds(top).unwrap().center();
+    let scroll = |vcx: &mut VisualTestContext, rows: f32| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-22.0 * rows))),
+            ..Default::default()
+        });
+        settle(vcx);
+    };
+    scroll(&mut vcx, 40.0);
+    let clicked = vcx.debug_bounds(next).unwrap();
+    click(&mut vcx, next);
+    assert_eq!(vcx.debug_bounds(next).unwrap(), clicked);
+
+    wait_until(&mut vcx, "the last commit is listed", |vcx| {
+        scroll(vcx, 400.0);
+        vcx.debug_bounds(last).is_some()
+    });
+    let late = commit("late", 2) + "from refs/heads/old~229\n";
+    run(&["fast-import", "--quiet"], &late);
+    let late = row("late");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(
+        &mut vcx,
+        "a branch among the last commits is listed",
+        |vcx| vcx.debug_bounds(late).is_some(),
+    );
+    let _ = fs::remove_dir_all(&base);
+}

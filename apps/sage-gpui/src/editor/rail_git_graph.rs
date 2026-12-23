@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{
     AppContext as _, Context, Entity, Pixels, Point, ScrollStrategy, Subscription, Task,
     UniformListScrollHandle, WeakEntity, point, px,
@@ -92,6 +94,7 @@ pub(super) struct CommitGraph {
     pub(super) open: bool,
     pub(super) repository: Option<Repository>,
     git_revision: Option<u64>,
+    refs: Option<Arc<[u8]>>,
     pub(super) commits: Vec<ListedCommit>,
     lanes: OpenLanes,
     next: Option<GraphCursor>,
@@ -118,6 +121,7 @@ impl CommitGraph {
             open: true,
             repository: None,
             git_revision: None,
+            refs: None,
             commits: Vec::new(),
             lanes: OpenLanes::default(),
             next: None,
@@ -177,6 +181,7 @@ impl CommitGraph {
         self.menu = None;
         self.shown = None;
         self.show(Listed::default());
+        self.refs = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.look_for_news(true, cx);
     }
@@ -189,45 +194,32 @@ impl CommitGraph {
             return;
         };
         let runtime = self.state.read(cx).runtime.clone();
-        let count = self.commits.len();
+        let count = self.commits.len().max(1);
+        let known = self.refs.clone().filter(|_| !read_all);
         self.task = Some(cx.spawn(async move |this, cx| {
-            let first = {
-                let (runtime, repository) = (runtime.clone(), repository.clone());
-                cx.background_spawn(async move { Listed::default().read(&runtime, &repository, 1) })
-                    .await
-            };
-            let is_same = this
-                .read_with(cx, |this, _| !read_all && this.starts_like(&first))
-                .unwrap_or(true);
-            let found = match first {
-                _ if is_same => Ok(None),
-                Ok(first) if first.next.is_some() && first.commits.len() < count => cx
-                    .background_spawn(async move { first.read(&runtime, &repository, count) })
-                    .await
-                    .map(Some),
-                first => first.map(Some),
-            };
+            let found = cx
+                .background_spawn(async move {
+                    let refs = runtime.graph_refs(&repository.project_id, &repository.root_id)?;
+                    if known.is_some_and(|known| *known == *refs) {
+                        return Ok(None);
+                    }
+                    let listed = Listed::default().read(&runtime, &repository, count)?;
+                    AppResult::Ok(Some((refs, listed)))
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.task = None;
                 match found {
-                    Ok(Some(listed)) => this.show(listed),
+                    Ok(Some((refs, listed))) => {
+                        this.show(listed);
+                        this.refs = Some(refs.into());
+                    }
                     Ok(None) => {}
                     Err(error) => this.problem = Some(error.public_message()),
                 }
                 cx.notify();
             });
         }));
-    }
-
-    fn starts_like(&self, first: &AppResult<Listed>) -> bool {
-        first.as_ref().is_ok_and(|first| {
-            let shown = self.commits.iter().map(|listed| &listed.commit);
-            first.next.is_some()
-                == (self.next.is_some() || self.commits.len() > first.commits.len())
-                && shown
-                    .take(first.commits.len())
-                    .eq(first.commits.iter().map(|listed| &listed.commit))
-        })
     }
 
     pub(super) fn read_more(&mut self, cx: &mut Context<Self>) {
@@ -270,32 +262,40 @@ impl CommitGraph {
     }
 
     fn show(&mut self, listed: Listed) {
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let mut offset = handle.offset();
+        let offset = self.scroll.0.borrow().base_handle.offset();
         let top = (f32::from(-offset.y) / ROW_HEIGHT) as usize;
         let at_top = match self.row(top) {
             GraphRow::Commit(at) => self.commits.get(at),
             _ => self.shown.as_ref().and_then(|it| self.commits.get(it.at)),
         };
         let at_top = at_top.filter(|_| top > 0).map(|it| it.commit.oid.clone());
-        let old_row = at_top.as_ref().and_then(|oid| self.row_of(oid));
+        let old_row = at_top.as_deref().and_then(|oid| self.row_of(oid));
 
         (self.commits, self.lanes, self.next) = (listed.commits, listed.lanes, listed.next);
         self.shown = self.shown.take().and_then(|mut shown| {
             shown.at = self.position(&shown.oid)?;
             Some(shown)
         });
-        let new_row = at_top.as_ref().and_then(|oid| self.row_of(oid));
-        if let (Some(old), Some(new)) = (old_row, new_row) {
-            offset.y -= px((new as f32 - old as f32) * ROW_HEIGHT);
-            handle.set_offset(point(offset.x, offset.y));
+        if let Some(oid) = at_top {
+            self.keep_in_place(&oid, old_row);
+        }
+    }
+
+    fn keep_in_place(&self, oid: &str, old_row: Option<usize>) {
+        if let (Some(old), Some(new)) = (old_row, self.row_of(oid)) {
+            let handle = self.scroll.0.borrow().base_handle.clone();
+            let offset = handle.offset();
+            let moved = px((new as f32 - old as f32) * ROW_HEIGHT);
+            handle.set_offset(point(offset.x, offset.y - moved));
         }
     }
 
     pub(super) fn toggle_commit(&mut self, oid: &str, cx: &mut Context<Self>) {
         self.files_task = None;
         cx.notify();
+        let old_row = self.row_of(oid);
         let was_shown = self.shown.take().is_some_and(|shown| shown.oid == oid);
+        self.keep_in_place(oid, old_row);
         let (Some(at), Some(repository)) = (self.position(oid), self.repository.clone()) else {
             return;
         };
