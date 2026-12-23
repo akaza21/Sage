@@ -140,6 +140,10 @@ impl EditorView {
             EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
                 render_file_icon(&resource.relative_path, 13.0, &palette)
             }
+            EditorTabKind::Review { .. } => Icon::new(IconName::Bot)
+                .size(px(13.0))
+                .text_color(color)
+                .into_any_element(),
             EditorTabKind::Settings => Icon::new(IconName::Settings)
                 .size(px(13.0))
                 .text_color(color)

@@ -90,7 +90,7 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
             EditorTabKind::Diff { resource, .. } => SavedEditorTab::Diff {
                 resource: resource.clone(),
             },
-            EditorTabKind::Settings => continue,
+            EditorTabKind::Settings | EditorTabKind::Review { .. } => continue,
         };
         if active_tab_id == Some(tab.id.as_str()) {
             saved.active = Some(saved.tabs.len());
@@ -248,6 +248,13 @@ impl WorkbenchState {
     }
 
     pub fn close_editor_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if self.remove_editor_tab(tab_id) {
+            self.save_editor_tabs_soon(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn remove_editor_tab(&mut self, tab_id: &str) -> bool {
         let folders = &mut self.editor_folders;
         let mut closed = close_tab_in(
             &mut self.editor_tabs,
@@ -268,9 +275,8 @@ impl WorkbenchState {
         }
         if closed {
             self.drop_empty_editor_side();
-            self.save_editor_tabs_soon(cx);
-            cx.notify();
         }
+        closed
     }
 
     pub(crate) fn editor_place(&self, at: EditorSideAt, tab_id: &str) -> Option<EditorPlace> {

@@ -2,7 +2,7 @@ use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{EditorSide, FolderTabs, close_tab_in};
-use crate::state::{EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use crate::state::{EditorTab, MAX_EDITOR_TABS, WorkbenchState};
 
 pub(super) const EVEN_SHARE: f32 = 0.5;
 
@@ -74,10 +74,6 @@ pub(super) fn drop_empty_side(
     }
     *other_side = None;
     *right_is_active = false;
-}
-
-fn exists_once(tab: &EditorTab) -> bool {
-    matches!(tab.kind, EditorTabKind::Settings)
 }
 
 impl FolderTabs {
@@ -286,7 +282,7 @@ impl WorkbenchState {
         self.window_mode == WorkbenchWindowMode::Editor
             && match command {
                 SideCommand::SplitRight => {
-                    !two && index.is_some_and(|i| tabs.len() > 1 || !exists_once(&tabs[i]))
+                    !two && index.is_some_and(|i| tabs.len() > 1 || !tabs[i].kind.exists_once())
                 }
                 SideCommand::MoveTabRight => index.is_some() && !right && (two || tabs.len() > 1),
                 SideCommand::MoveTabLeft => index.is_some() && (right || !two && tabs.len() > 1),
@@ -363,7 +359,7 @@ impl WorkbenchState {
             return;
         };
         let tab = source.tabs[old_index].clone();
-        let copy = copy && !exists_once(&tab);
+        let copy = copy && !tab.kind.exists_once();
         match landing {
             TabLanding::Side(at) if at == from => {}
             TabLanding::Strip { at, index } if at == from => {
@@ -399,7 +395,7 @@ impl WorkbenchState {
             }
             TabLanding::NewSide(at) => {
                 let alone = self.editor_tabs.len() == 1;
-                if self.has_two_editor_sides() || alone && exists_once(&tab) {
+                if self.has_two_editor_sides() || alone && tab.kind.exists_once() {
                     return;
                 }
                 if !copy && !alone {

@@ -32,6 +32,7 @@ pub(super) struct DiffCommand {
     pub(super) label: &'static str,
     pub(super) keys: &'static str,
     pub(super) is_enabled: bool,
+    is_for_reading: bool,
     run: fn(&mut DiffTabView, &mut Window, &mut Context<DiffTabView>),
 }
 
@@ -54,6 +55,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     let shows_staged = view.scope != Some(GitDiffScope::Unstaged);
     let previous = DiffCommand {
         tag: "diff-previous-change",
+        is_for_reading: true,
         icon: Icon::new(IconName::ArrowUp),
         label: "Previous Change",
         keys: "Shift+Alt+F5",
@@ -62,6 +64,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     };
     let next = DiffCommand {
         tag: "diff-next-change",
+        is_for_reading: true,
         icon: Icon::new(IconName::ArrowDown),
         label: "Next Change",
         keys: "Alt+F5",
@@ -70,6 +73,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     };
     let stage = shows_unstaged.then(|| DiffCommand {
         tag: "diff-stage",
+        is_for_reading: false,
         icon: Icon::new(IconName::Plus),
         label: "Stage Changes",
         keys: "",
@@ -78,6 +82,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     });
     let unstage = shows_staged.then(|| DiffCommand {
         tag: "diff-unstage",
+        is_for_reading: false,
         icon: Icon::new(IconName::Minus),
         label: "Unstage Changes",
         keys: "",
@@ -86,6 +91,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     });
     let discard = shows_unstaged.then(|| DiffCommand {
         tag: "diff-discard",
+        is_for_reading: false,
         icon: Icon::new(AssetIcon::Undo2),
         label: "Discard Changes",
         keys: "",
@@ -94,6 +100,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     });
     let side_by_side = DiffCommand {
         tag: "diff-side-by-side",
+        is_for_reading: true,
         icon: Icon::new(AssetIcon::Columns2),
         label: if view.split_mode {
             "Show Changes Inline"
@@ -106,6 +113,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     };
     let open_file = DiffCommand {
         tag: "diff-open-file",
+        is_for_reading: false,
         icon: Icon::new(IconName::FileText),
         label: "Open File",
         keys: "",
@@ -123,7 +131,10 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
 pub(super) fn render_diff_buttons(view: &DiffTabView, cx: &mut Context<DiffTabView>) -> AnyElement {
     let eid = cx.entity_id();
     let split_mode = view.split_mode;
-    let buttons = diff_commands(view).into_iter().map(|command| {
+    let is_review = view.is_review();
+    let commands = diff_commands(view).into_iter();
+    let shown = commands.filter(move |command| !is_review || command.is_for_reading);
+    let buttons = shown.map(|command| {
         let tag = command.tag;
         ghost_icon_button(
             (tag, eid),
@@ -166,8 +177,9 @@ pub(super) fn render_diff_path_line(
             .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope, cx)))
     };
 
+    let is_review = view.is_review();
     h_flex()
-        .h(px(24.0))
+        .h(px(if is_review { 32.0 } else { 24.0 }))
         .w_full()
         .flex_shrink_0()
         .px(px(12.0))
@@ -216,7 +228,19 @@ pub(super) fn render_diff_path_line(
                 .child(
                     ghost_icon_button(("diff-refresh", eid), IconName::RefreshCw, "Refresh diff")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                ),
+                )
+                .when(is_review, |line| {
+                    line.child(
+                        Button::new(("review-open-file", eid))
+                            .debug_selector(|| "review-open-file".into())
+                            .ghost()
+                            .xsmall()
+                            .text_color(palette.accent_text)
+                            .icon(IconName::FileText)
+                            .label("Open File")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+                    )
+                }),
         )
         .into_any_element()
 }

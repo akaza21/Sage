@@ -14,7 +14,6 @@ use crate::theme::SagePalette;
 
 use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
-use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
 use super::tab_strip::render_tab_context_menu;
 
@@ -150,7 +149,6 @@ impl Render for EditorView {
         let panel_fills_center =
             panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
 
-        let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
         let tab_menu = render_tab_context_menu(self, window, cx);
@@ -158,7 +156,6 @@ impl Render for EditorView {
 
         let editor_card = frame_card(palette)
             .flex_1()
-            .children(review_bar)
             .child(div().flex_1().min_h_0().w_full().child(sides));
         let panel_card = frame_card(palette)
             .debug_selector(|| "editor-panel".to_owned())

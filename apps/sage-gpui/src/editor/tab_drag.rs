@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use crate::platform::TargetPlatform;
-use crate::state::{EditorSideAt, EditorTab, EditorTabKind, TabLanding};
+use crate::state::{EditorSideAt, EditorTab, TabLanding};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -195,11 +195,11 @@ impl EditorView {
             return (drag.from != at).then_some(TabLanding::Side(at));
         }
         let only_tab = tab_count == 1;
-        let is_settings = state
+        let exists_once = state
             .editor_tabs
             .iter()
-            .any(|tab| tab.id == drag.tab_id && matches!(tab.kind, EditorTabKind::Settings));
-        if only_tab && is_settings {
+            .any(|tab| tab.id == drag.tab_id && tab.kind.exists_once());
+        if only_tab && exists_once {
             return None;
         }
         let third = event.bounds.size.width / 3.0;

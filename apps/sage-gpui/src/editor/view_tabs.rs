@@ -1,5 +1,7 @@
 use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
 
+use sage_domain::resource::ResourceRef;
+
 use crate::settings::EditorSettingsTab;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide};
 use crate::theme::SagePalette;
@@ -12,6 +14,13 @@ use super::image_tab::{ImageTabView, image_format_for_path};
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
+
+const fn shows_changes(kind: &EditorTabKind) -> bool {
+    matches!(
+        kind,
+        EditorTabKind::Diff { .. } | EditorTabKind::Review { .. }
+    )
+}
 
 impl EditorView {
     pub(super) fn select_tab(&self, at: EditorSideAt, tab_id: String, cx: &mut Context<Self>) {
@@ -53,7 +62,7 @@ impl EditorView {
         let diff_target = st
             .editor_tabs
             .iter()
-            .find(|t| Some(t.id.as_str()) == active && matches!(t.kind, EditorTabKind::Diff { .. }))
+            .find(|t| Some(t.id.as_str()) == active && shows_changes(&t.kind))
             .and_then(|t| t.kind.project_resource())
             .map(|(pid, res)| (pid.to_owned(), res.clone()));
         let Some((project_id, resource)) = diff_target else {
@@ -133,6 +142,19 @@ impl EditorView {
         Some(view)
     }
 
+    /// The Review tab goes from file to file; side by side stays as it was.
+    fn drop_view_of_other_file(&mut self, key: &SideTab, file: &ResourceRef, cx: &App) -> bool {
+        let Some(view) = self.diff_tabs.get(key).map(|view| view.read(cx)) else {
+            return false;
+        };
+        let split_mode = view.split_mode;
+        if view.resource != *file {
+            self.diff_tabs.remove(key);
+            self.focused_diff_tab.take_if(|tab| tab == key);
+        }
+        split_mode
+    }
+
     pub(super) fn side_body(
         &mut self,
         side: &ShownEditorSide,
@@ -149,7 +171,7 @@ impl EditorView {
             );
         };
         let jump = self.pending_jump.take_if(|_| side.is_active);
-        if side.is_active && !matches!(tab.kind, EditorTabKind::Diff { .. }) {
+        if side.is_active && !shows_changes(&tab.kind) {
             self.focused_diff_tab = None;
         }
         let state = self.state.clone();
@@ -188,14 +210,22 @@ impl EditorView {
             EditorTabKind::Diff {
                 project_id,
                 resource,
+            }
+            | EditorTabKind::Review {
+                project_id,
+                resource,
             } => {
+                let split_mode = self.drop_view_of_other_file(&key, resource, cx);
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = scope.and_then(|(_, scope)| scope);
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
                     let (id, project_id) = (tab.id.clone(), project_id.clone());
                     let resource = resource.clone();
                     cx.new(|cx| {
-                        DiffTabView::new(state, id, project_id, resource, scope, window, cx)
+                        let mut view =
+                            DiffTabView::new(state, id, project_id, resource, scope, window, cx);
+                        view.split_mode = split_mode;
+                        view
                     })
                 });
                 if side.is_active && self.focused_diff_tab.as_ref() != Some(&key) {

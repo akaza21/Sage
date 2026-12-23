@@ -17,7 +17,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
 use crate::runtime::BackendRuntime;
-use crate::state::WorkbenchState;
+use crate::state::{EditorTab, WorkbenchState};
 
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
@@ -286,6 +286,10 @@ impl DiffTabView {
             });
         }));
         cx.notify();
+    }
+
+    pub(super) fn is_review(&self) -> bool {
+        self.tab_id == EditorTab::REVIEW_ID
     }
 
     pub(super) fn open_file(&mut self, cx: &mut Context<Self>) {
