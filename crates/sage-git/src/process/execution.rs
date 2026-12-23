@@ -200,7 +200,7 @@ pub(super) async fn run_admitted(
             message: "the post-spawn Git deadline expired".into(), reaped: false,
         })),
         () = cancellation::cancelled() => Err(PostSpawnFailure {
-            message: "Git watch window cancelled".into(), reaped: false,
+            message: "the Git command was cancelled".into(), reaped: false,
         }),
     };
 

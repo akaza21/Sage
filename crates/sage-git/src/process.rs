@@ -29,7 +29,7 @@ use execution::run_admitted;
 use readers::{ReaderTasks, read_bounded};
 use sage_process::process_tree::{GitChild, ProcessTree};
 
-pub use cancellation::wait_for_cleanup;
+pub use cancellation::{cancellable, wait_for_cleanup};
 pub use containment::abandon_cleanup_on_exit;
 pub use policy::GitProcessPolicy;
 #[cfg(any(test, feature = "test-support"))]
@@ -83,9 +83,7 @@ pub async fn run_cancellable(
 ) -> AppResult<GitOutput> {
     let mut policy = GitProcessPolicy::read(budget::READ);
     policy.stdin = input;
-    cancellation::CANCELLED
-        .scope(cancelled, run(root, args, stdout_limit, policy))
-        .await
+    cancellable(cancelled, run(root, args, stdout_limit, policy)).await
 }
 
 pub(crate) async fn run_with_authority(
@@ -146,7 +144,9 @@ pub fn fixture_git() -> std::process::Command {
     command
 }
 
-const PATHNAME_COMMANDS: &[&str] = &["check-ignore"];
+/// `stash` removes the untracked files it saved through a `:/` pathspec of its
+/// own, which would match nothing.
+const WITHOUT_LITERAL_PATHSPECS: &[&str] = &["check-ignore", "stash"];
 
 fn configured_command(
     root: &Path,
@@ -161,7 +161,7 @@ fn configured_command(
     }
     if !args
         .first()
-        .is_some_and(|name| PATHNAME_COMMANDS.contains(name))
+        .is_some_and(|name| WITHOUT_LITERAL_PATHSPECS.contains(name))
     {
         command.arg("--literal-pathspecs");
     }
