@@ -20,7 +20,7 @@ use crate::agent::format_relative_age;
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{section_heading, status_icon};
+use crate::ui::{section_heading, status_mark};
 
 const ROW_PX: f32 = 67.0;
 const HEADING_PX: f32 = 56.0;
@@ -235,7 +235,7 @@ impl RecentsPage {
             });
         let status = thread.status.map(|status| {
             let id = SharedString::from(format!("recent-status-{id}"));
-            status_icon(id, status, &palette)
+            status_mark(id, status, &palette)
         });
         let (pin_label, pin_color) = if listed.pinned {
             ("Unpin", palette.accent_text)

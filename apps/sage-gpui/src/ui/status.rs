@@ -73,21 +73,16 @@ impl Status {
     }
 }
 
-pub fn status_icon(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> AnyElement {
-    if status == Status::Running {
-        status
-            .icon(palette)
-            .with_animation(
-                id,
-                Animation::new(Duration::from_secs(1))
-                    .repeat()
-                    .with_max_fps(20.0),
-                |icon, turn| icon.rotate(percentage(turn)),
-            )
-            .into_any_element()
-    } else {
-        status.icon(palette).into_any_element()
+pub fn status_mark(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> AnyElement {
+    let icon = status.icon(palette);
+    if status != Status::Running {
+        return icon.into_any_element();
     }
+    let turn = Animation::new(Duration::from_secs(1))
+        .repeat()
+        .with_max_fps(20.0);
+    icon.with_animation(id, turn, |icon, turn| icon.rotate(percentage(turn)))
+        .into_any_element()
 }
 
 pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
@@ -101,6 +96,6 @@ pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePale
         .text_size(px(12.0))
         .font_medium()
         .text_color(if asks { color } else { palette.text_secondary })
-        .child(status_icon(id, status, palette))
+        .child(status_mark(id, status, palette))
         .child(label)
 }

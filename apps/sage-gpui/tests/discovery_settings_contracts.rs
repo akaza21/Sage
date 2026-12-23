@@ -187,6 +187,7 @@ fn settings_visibility_gate_contract(cx: &mut TestAppContext) {
     let profile = temp_dir("vis");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
 
     cx.read(|cx| {
         let s = state.read(cx);

@@ -25,7 +25,7 @@ pub struct ApprovalOptionSpec {
 
 /// Returns true when a permission card's command summary was hidden/redacted by safety policy
 /// so the UI must default to Deny (never Allow once) and warn the user.
-pub(super) fn is_hidden_command_summary(summary: &str) -> bool {
+pub(crate) fn is_hidden_command_summary(summary: &str) -> bool {
     let trimmed = summary.trim();
     trimmed.starts_with("command hidden:")
         || trimmed == "command too long to display"
@@ -34,7 +34,7 @@ pub(super) fn is_hidden_command_summary(summary: &str) -> bool {
 
 /// Returns true when a permission item carries the typed `is_plan_approval` marker
 /// (or a legacy pre-Wave-40 `"Ready to code?\n"` plan prompt without the new field — `P3-6`).
-pub(super) fn is_plan_approval_card(is_plan_approval: bool, summary: &str) -> bool {
+pub(crate) fn is_plan_approval_card(is_plan_approval: bool, summary: &str) -> bool {
     let trimmed = summary.trim();
     !trimmed.is_empty()
         && (is_plan_approval
@@ -43,7 +43,7 @@ pub(super) fn is_plan_approval_card(is_plan_approval: bool, summary: &str) -> bo
 }
 
 /// Strips a redundant `"Ready to code?\n\n"` header prefix from `ExitPlanMode` summaries.
-pub(super) fn extract_plan_markdown_body(summary: &str) -> &str {
+pub(crate) fn extract_plan_markdown_body(summary: &str) -> &str {
     let trimmed = summary.trim();
     for prefix in ["Ready to code?\n\n", "Ready to code?\n"] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
@@ -93,7 +93,7 @@ pub fn build_approval_options(offered: Option<&[PermissionOptionKind]>) -> Vec<A
 
 /// Builds approval radio options honoring `offered_option_kinds`, harness-supplied
 /// `always_allow_scopes`, and the typed `is_plan_approval` marker (`BB13`).
-pub(super) fn build_approval_options_for_request(
+pub(crate) fn build_approval_options_for_request(
     offered: Option<&[PermissionOptionKind]>,
     scopes: &[AlwaysAllowScope],
     is_plan_approval: bool,
@@ -212,6 +212,17 @@ pub(super) fn resolve_permission_clearing(
         .detach();
 }
 
+pub(crate) fn deny_with_instruction(
+    accepts_deny_reason: bool,
+    instruction: String,
+) -> (PermissionDecision, Option<String>) {
+    if accepts_deny_reason && let Ok(Some(reason)) = DenyReason::parse(&instruction) {
+        (PermissionDecision::Deny(Some(reason)), None)
+    } else {
+        (PermissionDecision::DENY, Some(instruction))
+    }
+}
+
 pub(super) fn deny_and_send_alternative(
     state: &Entity<WorkbenchState>,
     target: &PermissionTarget,
@@ -223,13 +234,7 @@ pub(super) fn deny_and_send_alternative(
     if instruction.is_empty() {
         return;
     }
-    let (decision, follow_up) = if target.accepts_deny_reason
-        && let Ok(Some(reason)) = DenyReason::parse(&instruction)
-    {
-        (PermissionDecision::Deny(Some(reason)), None)
-    } else {
-        (PermissionDecision::DENY, Some(instruction))
-    };
+    let (decision, follow_up) = deny_with_instruction(target.accepts_deny_reason, instruction);
     resolve_permission_clearing(
         state,
         target,

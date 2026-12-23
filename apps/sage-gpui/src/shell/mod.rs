@@ -11,6 +11,7 @@ pub mod commands;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
+mod notch;
 mod onboarding;
 mod onboarding_cards;
 mod overlay_parts;
@@ -35,7 +36,7 @@ pub mod window_placement;
 mod workbench_actions;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -60,10 +61,12 @@ use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
-    OpenChatSearch, OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
-    SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane, ToggleSidebar,
-    ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings, workbench_bindings_for,
+    OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
+    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
+    workbench_bindings_for,
 };
+use self::notch::Notch;
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
@@ -75,6 +78,7 @@ pub use crate::browser::keys::{
 
 use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
+use crate::popover::BoundsCell;
 use crate::ui::toast;
 
 pub struct WorkbenchView {
@@ -84,6 +88,8 @@ pub struct WorkbenchView {
     surface_view: Entity<SurfaceView>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
+    pub(super) notch: Entity<Notch>,
+    titlebar_buttons: BoundsCell,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
     pub(super) was_terminal_open: bool,
@@ -221,6 +227,8 @@ impl WorkbenchView {
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
         let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
+        let titlebar_buttons = BoundsCell::default();
+        let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let root_fh = focus_handle.clone();
@@ -246,8 +254,10 @@ impl WorkbenchView {
         })
         .detach();
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            this.state
-                .update(cx, |s, _| s.flush_browser_tab_persistence());
+            this.state.update(cx, |s, _| {
+                s.send_held_answers_before_quit();
+                s.flush_browser_tab_persistence();
+            });
             async {}
         });
 
@@ -258,6 +268,8 @@ impl WorkbenchView {
             surface_view,
             terminal_dock,
             overlay_host,
+            notch,
+            titlebar_buttons,
             focus_handle,
             saved_focus: None,
             was_terminal_open,
@@ -282,31 +294,6 @@ impl WorkbenchView {
                 quit_persist_sub,
             ],
         }
-    }
-
-    /// Exposes the root workbench focus handle (used by contract tests).
-    pub fn focus_handle(&self) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-
-    /// Exposes the terminal dock focus handle (used by contract tests).
-    pub fn terminal_focus_handle(&self, cx: &App) -> FocusHandle {
-        self.terminal_dock.read(cx).focus_handle()
-    }
-
-    pub fn composer_snapshot(
-        &self,
-        secondary: bool,
-        cx: &App,
-    ) -> (FocusHandle, String, bool, bool) {
-        self.agent_view.read(cx).composer_snapshot(secondary, cx)
-    }
-
-    pub fn primary_composer_textarea(
-        &self,
-        cx: &App,
-    ) -> Entity<gpui_component::input::TextareaState> {
-        self.agent_view.read(cx).primary_composer_textarea(cx)
     }
 }
 
@@ -371,6 +358,10 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
                 this.open_overlay(ActiveOverlay::ChatSearch, cx)
             }))
+            .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
+                this.notch
+                    .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
+            }))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
@@ -395,7 +386,13 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
                 close_guard::handle_explicit_quit(&this.state, w, cx)
             }))
-            .child(titlebar::render_titlebar(&self.state, window, cx))
+            .child(titlebar::render_titlebar(
+                &self.state,
+                &self.notch,
+                &self.titlebar_buttons,
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -411,6 +408,7 @@ impl Render for WorkbenchView {
                         WorkbenchWindowMode::Editor => self.editor_view.clone().into_any_element(),
                     }),
             )
+            .child(self.notch.clone())
             .when(show_overlay_layer, |this| {
                 this.child(div().absolute().inset_0().child(self.overlay_host.clone()))
             })

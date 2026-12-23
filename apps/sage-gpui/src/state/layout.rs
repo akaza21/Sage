@@ -162,7 +162,7 @@ impl WorkbenchState {
             }
         } else {
             InitialLayout {
-                window_mode: WorkbenchWindowMode::Agent,
+                window_mode: WorkbenchWindowMode::Surface,
                 agent_sidebar_width: f32::from(AGENT_SIDEBAR_BOUNDS.1),
                 editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
                 right_pane_open: false,

@@ -61,7 +61,11 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 ### A. Window Frame & TitleBar (`40px` — `App.dc.html`)
 - **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, and `Sage · Split (2 chats)` label when split.
 - **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Surface | Agent | Editor ]` level switch** (`Ctrl+1/2/3`, `padding: 2px`, `seg_active` filled `24px` pill), and native window controls (`44×40`).
-- **Center (Surface and Editor):** search pill centered in the window, `280px` wide from `1200px`, `200px` below, icon only below `900px` in Surface. Opens Search threads (`Ctrl+K`) in Surface and Quick Open (`Ctrl+P`) in Editor.
+- **Center, the notch (`shell/notch.rs`, every level):** one element for search and for requests that need an answer. It is drawn above the workspace and below dialogs.
+  - **At rest:** `28px` high, `4px` from the top, `280px` wide from `1200px`, `200px` below, icon and count only below `900px`. It moves left when the buttons on the right need the room. The text opens Search threads (`Ctrl+K`) in Surface and Agent and Quick Open (`Ctrl+P`) in Editor. The count opens the inbox.
+  - **New request:** `632px` wide, with the question, the command, and the first and last answer. When the text does not fit, Show all replaces the answer that allows it. It never takes focus and shrinks after 8 seconds unless the pointer is on it. On Now it stays closed, and a chat on screen is not counted.
+  - **Opened (`Ctrl+I`, the count, or Show details):** the full text, every answer (`1`–`9`), a reply box, Open in Agent, and up to three more requests. Escape or an outside click shrinks it and keeps the typed text. It stays closed behind a dialog. When its request ends by itself it shrinks, and typed text goes to the chat.
+  - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. A request ignores answers for its first 350 ms.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 - **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
 - **Projects, Recents, Archive, Apps (Surface):** one centered column, at most `780px`, under a `30px` title. Arrows move through the rows, `Enter` opens, right-click or `More` opens the menu.
@@ -69,6 +73,14 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Recents:** `67px` rows. Pinned threads, then the last `30` opened, then the way to the archive.
   - **Archive:** search, Restore, Delete with a confirmation in the row, and the link to bulk cleanup in Settings.
   - **Apps:** `122px` tiles, three in a row, two below `620px`. A tile opens the app in the browser beside the chat; its pin removes it.
+
+- **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
+
+### Surface · Now
+- **Content:** `1080px` wide, centered, `28px` side margins. Inbox left, `382px` column right (Running, Recent results). The columns stack when the page is narrower than `960px`. One running thread alone uses a `760px` page.
+- **Inbox:** one card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three titles under "Up next". `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms`, and Undo stays for 4 seconds. "Skip for now" moves the card to the back. A command or plan that does not fit offers "Show all" in place of the allowing answers until it is opened. A held key answers one card. When a request ends by itself, a half-typed reply moves to that chat's text box and the numbers wait for the next click, Tab or Escape.
+- **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
+- **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. With no threads yet, the page is only "What should we work on?", the composer and three starters.
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**

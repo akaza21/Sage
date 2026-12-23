@@ -97,6 +97,13 @@ impl BackendRuntime {
         Ok(id)
     }
 
+    pub fn create_private_chat_in_background(&self) -> AppResult<String> {
+        let chat_id = uuid::Uuid::new_v4().to_string();
+        sage_workbench_store::create_background_private_chat(&self.inner.database, &chat_id)?;
+        self.invalidate_layout_cache();
+        Ok(chat_id)
+    }
+
     /// Creates a standalone chat without requiring a registered user project folder.
     pub fn create_private_chat(&self) -> AppResult<String> {
         let chat_id = uuid::Uuid::new_v4().to_string();

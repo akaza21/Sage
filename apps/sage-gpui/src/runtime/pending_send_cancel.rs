@@ -66,6 +66,14 @@ pub(super) fn register_in_flight_send(
     map.insert(key, InFlightSendHandle { cancelled, abort });
 }
 
+pub(super) fn is_send_in_flight(runtime_ptr: usize, chat_id: &str) -> bool {
+    in_flight_sends()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(runtime_ptr, chat_id.to_owned()))
+        .is_some_and(|send| !send.abort.is_finished())
+}
+
 pub(super) fn cancel_in_flight_send(runtime_ptr: usize, chat_id: &str) -> bool {
     let key = (runtime_ptr, chat_id.to_owned());
     let handle = in_flight_sends()

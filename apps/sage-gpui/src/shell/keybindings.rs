@@ -10,6 +10,7 @@ use crate::browser::keys::{
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
 const WORKBENCH_NON_INPUT_CONTEXT: &str =
     "Workbench && !Input && !Terminal && !CodeEditor && !BrowserPage";
+const WORKBENCH_NON_TERMINAL_CONTEXT: &str = "Workbench && !BrowserPage && !Terminal";
 const WORKBENCH_NON_BROWSER_PAGE_CONTEXT: &str = "Workbench && !BrowserPage";
 
 actions!(
@@ -27,6 +28,7 @@ actions!(
         OpenQuickOpen,
         OpenCommandPalette,
         OpenChatSearch,
+        OpenInbox,
         ToggleOverview,
         ToggleTerminal,
         OpenSettings,
@@ -68,6 +70,11 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
         KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
+        KeyBinding::new(
+            c("cmd-i", "ctrl-i"),
+            OpenInbox,
+            Some(WORKBENCH_NON_TERMINAL_CONTEXT),
+        ),
         KeyBinding::new(c("cmd-alt-o", "ctrl-alt-o"), ToggleOverview, ctx),
         KeyBinding::new(c("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
         KeyBinding::new(c("cmd-j", "ctrl-j"), ToggleTerminal, ctx),

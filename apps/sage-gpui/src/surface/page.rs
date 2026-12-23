@@ -6,9 +6,8 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::loading::render_load_error_box;
-use crate::state::{SidebarRailTab, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::action_button;
 
 pub(super) const PAGE_MAX_PX: f32 = 780.0;
 pub(super) const PAGE_INSET_PX: f32 = 24.0;
@@ -145,28 +144,4 @@ pub(super) fn threads_error(
     Some(page_error(id, message, palette, move |cx| {
         state.update(cx, |state, cx| state.ensure_thread_list(cx));
     }))
-}
-
-pub(super) fn render_now(state: &Entity<WorkbenchState>, palette: SagePalette) -> Div {
-    let state = state.clone();
-    let open_inbox = action_button(
-        "surface-open-in-agent",
-        "Open inbox",
-        IconName::ArrowRight,
-        false,
-        palette,
-        move |_, _, cx| {
-            state.update(cx, |s, cx| s.set_sidebar_rail_tab(SidebarRailTab::Home, cx));
-        },
-    );
-    page_frame("now", "Now", None::<Div>, palette).child(page_column(
-        v_flex()
-            .items_start()
-            .gap(px(12.0))
-            .child(page_note(
-                "Nothing here yet. Your inbox is in Agent.",
-                palette,
-            ))
-            .child(open_inbox),
-    ))
 }

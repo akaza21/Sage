@@ -1,5 +1,6 @@
 mod apps;
 mod archive;
+mod now;
 mod page;
 mod projects;
 mod rail;
@@ -20,7 +21,7 @@ use sage_workbench_store::UiTheme;
 
 use self::apps::AppsPage;
 use self::archive::ArchivePage;
-use self::page::render_now;
+use self::now::NowPage;
 use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
 use self::threads::ThreadsPage;
@@ -35,6 +36,7 @@ const MAX_RAIL_PINS: usize = 6;
 
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
+    now: Entity<NowPage>,
     threads: Entity<ThreadsPage>,
     projects: Entity<ProjectsPage>,
     recents: Entity<RecentsPage>,
@@ -126,6 +128,7 @@ impl SurfaceView {
         ];
         let mut view = Self {
             last_sig: None,
+            now: cx.new(|cx| NowPage::new(state.clone(), window, cx)),
             threads,
             projects,
             recents: cx.new(|cx| RecentsPage::new(state.clone(), cx)),
@@ -176,7 +179,7 @@ impl Render for SurfaceView {
                     .border_color(palette.hairline)
                     .overflow_hidden()
                     .child(match page {
-                        SurfacePage::Now => render_now(&self.state, palette).into_any_element(),
+                        SurfacePage::Now => self.now.clone().into_any_element(),
                         SurfacePage::Threads => self.threads.clone().into_any_element(),
                         SurfacePage::Projects => self.projects.clone().into_any_element(),
                         SurfacePage::Recents => self.recents.clone().into_any_element(),
