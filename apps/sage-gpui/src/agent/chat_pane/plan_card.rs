@@ -13,7 +13,6 @@ use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 
 use super::format::is_mcp_tool_label;
 use super::md_style::chat_text_view_style;
-use super::proposed_plan::proposed_plan;
 use crate::theme::SagePalette;
 
 pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> Icon {
@@ -76,6 +75,16 @@ pub(super) fn render_approval_header(
             )
         })
         .into_any_element()
+}
+
+pub(super) fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&str> {
+    match &item.content {
+        sage_acp_store::ItemContent::Plan {
+            markdown: Some(plan),
+            ..
+        } => Some(plan.as_str().trim()).filter(|plan| !plan.is_empty()),
+        _ => None,
+    }
 }
 
 pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
