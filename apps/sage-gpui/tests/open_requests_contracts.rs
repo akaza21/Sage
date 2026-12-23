@@ -378,6 +378,28 @@ fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn numbers_answer_again_after_a_visit_to_another_page(cx: &mut TestAppContext) {
+    let pages = [
+        SurfacePage::Threads,
+        SurfacePage::Projects,
+        SurfacePage::Recents,
+        SurfacePage::Archive,
+        SurfacePage::Apps,
+    ];
+    let mut now = open_now(cx, &[PERMISSION; 5]);
+    for (answered, page) in (1..).zip(pages) {
+        now.state
+            .update(now.cx, |s, cx| s.open_surface_page(page, cx));
+        now.settle(0);
+        now.click("surface-rail-now");
+        now.settle(350);
+        now.press("1");
+        now.settle(150);
+        assert_eq!(now.held().len(), answered, "after {page:?}");
+    }
+}
+
+#[gpui::test]
 fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContext) {
     let steps = (1..40).map(|step| format!("step {step} &&\\n"));
     let long = PERMISSION.replace("npm test", &(steps.collect::<String>() + "rm -rf build"));

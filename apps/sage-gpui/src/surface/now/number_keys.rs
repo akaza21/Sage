@@ -21,7 +21,13 @@ impl NowPage {
         let idle = window
             .focused(cx)
             .is_none_or(|focused| root == Some(&focused));
-        if idle && self.sig.as_ref().is_some_and(|sig| !sig.covered) {
+        if idle {
+            self.take_focus(window, cx);
+        }
+    }
+
+    pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sig.as_ref().is_some_and(|sig| !sig.covered) {
             window.focus(&self.focus, cx);
         }
     }

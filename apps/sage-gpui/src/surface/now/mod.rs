@@ -97,8 +97,10 @@ impl NowPage {
     ) -> Self {
         let composer =
             cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, window, cx));
-        let mut subscriptions =
-            vec![cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx))];
+        let mut subscriptions = vec![
+            cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
+            cx.on_focus_lost(window, Self::take_focus),
+        ];
         subscriptions.extend(Self::watch_absence(window, cx));
         let mut page = Self {
             away: Away::load(&state, cx),
