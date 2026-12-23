@@ -1,6 +1,10 @@
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::win32_path::simplified;
 
 pub use crate::diff_parse::MAX_DIFF_LINES;
 use crate::{
@@ -25,15 +29,17 @@ pub(crate) const ONE_COMMIT: [&str; 8] = [
     "--no-color",
     "--format=",
 ];
+const FILES_DIFFER: i32 = 1;
 const DEFAULT_CONTEXT_LINES: usize = 3;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
-#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GitDiffScope {
     Staged,
     Unstaged,
     Commit(String),
+    File(PathBuf),
 }
 
 enum RawDiff {
@@ -89,6 +95,25 @@ async fn load_raw_diff(
     scope: Option<&GitDiffScope>,
     context_lines: usize,
 ) -> AppResult<RawDiff> {
+    let context = format!("--unified={context_lines}");
+    if let Some(GitDiffScope::File(original)) = scope {
+        let path = workspace.validate_resource(resource, false)?;
+        let original = simplified(original);
+        let original = original.to_str().ok_or_else(|| {
+            AppError::InvalidRequest("the name of the other file can't be read".into())
+        })?;
+        let mut args = vec!["diff", "--no-index", "--no-ext-diff", "--no-textconv"];
+        args.extend(["--no-color", &context, "--", original, &path]);
+        let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
+        if output.status.code() != Some(FILES_DIFFER) {
+            ensure_success(&output)?;
+        }
+        return Ok(RawDiff::Unified {
+            resource: resource.clone(),
+            stdout: output.stdout,
+            truncated: output.stdout_truncated,
+        });
+    }
     let ref_stamp = status_cache::current_ref_stamp(workspace.root());
     if !status_cache::is_cached_exact_boundary(workspace.root(), ref_stamp)
         && !matches!(
@@ -100,7 +125,6 @@ async fn load_raw_diff(
             "diffs require a selected root that equals the Git top level".into(),
         ));
     }
-    let context = format!("--unified={context_lines}");
     if let Some(GitDiffScope::Commit(oid)) = scope {
         admit_oid(oid)?;
         let mut args = vec!["log", "--max-count=1", "--follow", "--patch", &context];
