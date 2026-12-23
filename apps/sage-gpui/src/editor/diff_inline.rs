@@ -1,15 +1,16 @@
 //! Diff toolbar (with `All | Staged | Unstaged` scope toggle), precomputed span renderer, and
 //! notices for `DiffTabView`.
 
-use gpui::{Action, AnyElement, Context, Hsla, SharedString, div, prelude::*, px};
+use gpui::{Action, AnyElement, Context, Entity, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use sage_git::diff::GitDiffScope;
 
 use crate::theme::SagePalette;
 
+use super::diff_surface::DiffHost;
 use super::diff_tab::{DIFF_EDITOR_KEY_CONTEXT, DiffTabView, NextChange, PreviousChange};
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{Labeled as _, copy_and_toast, ghost_icon_button};
 
 pub(super) fn render_diff_toolbar(
     view: &DiffTabView,
@@ -211,4 +212,33 @@ pub(crate) fn render_prepared_spans(
 
 fn emphasis_bg(base: Hsla) -> Hsla {
     Hsla { a: 0.28, ..base }
+}
+
+pub(super) fn copy_line_chip<V: DiffHost>(
+    id: (&'static str, usize),
+    text: String,
+    right: f32,
+    ent: &Entity<V>,
+    p: SagePalette,
+) -> AnyElement {
+    let ent = ent.clone();
+    div()
+        .id(SharedString::from(format!("{}-cpy-{}", id.0, id.1)))
+        .px_1p5()
+        .mr(px(right))
+        .my(px(2.0))
+        .rounded(px(4.0))
+        .bg(p.fill_soft)
+        .text_size(px(10.0))
+        .line_height(px(16.0))
+        .text_color(p.text_secondary)
+        .cursor_pointer()
+        .flex_shrink_0()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let state = ent.read(cx).workbench().clone();
+            copy_and_toast(&state, text.clone(), "Copied diff line.", cx);
+        })
+        .child("Copy")
+        .into_any_element()
 }

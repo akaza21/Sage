@@ -7,10 +7,11 @@ use gpui_component::{h_flex, v_flex};
 use sage_domain::editor::FileDiff;
 
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 
-use super::diff_blocks::{CHANGE_BUTTONS_GROUP, render_change_mark, render_fold_row};
-use super::diff_inline::render_prepared_spans;
+use super::diff_blocks::{
+    CHANGE_BUTTONS_GROUP, CHANGE_BUTTONS_SPACE_PX, render_change_mark, render_fold_row,
+};
+use super::diff_inline::{copy_line_chip, render_prepared_spans};
 use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
 use super::diff_surface::{DiffHost, render_inline_comment_box};
 
@@ -210,10 +211,16 @@ fn render_diff_row<V: DiffHost>(
     let bg = unified_row_bg(row, palette);
     let hover = palette.row_hover;
     let e_sel = ent.clone();
+    let change_parts = render_change_mark(host, ent, row_idx, palette);
+    let copy_right = if change_parts.is_empty() {
+        4.0
+    } else {
+        CHANGE_BUTTONS_SPACE_PX
+    };
     let copy = selected
         .then(|| prepared.row_raw_text(row_idx))
         .flatten()
-        .map(|text| copy_line_chip((id_tag, row_idx), text, ent, palette));
+        .map(|text| copy_line_chip((id_tag, row_idx), text, copy_right, ent, palette));
     h_flex()
         .id((id_tag, row_idx))
         .group(row_grp.clone())
@@ -238,7 +245,7 @@ fn render_diff_row<V: DiffHost>(
         ))
         .children(body)
         .when_some(copy, |row, chip| row.child(chip))
-        .children(render_change_mark(host, ent, row_idx, palette))
+        .children(change_parts)
         .into_any_element()
 }
 
@@ -380,34 +387,6 @@ fn comment_gutter_btn<V: DiffHost>(
             });
         })
         .child("+")
-        .into_any_element()
-}
-
-fn copy_line_chip<V: DiffHost>(
-    id: (&'static str, usize),
-    text: String,
-    ent: &Entity<V>,
-    p: SagePalette,
-) -> AnyElement {
-    let ent = ent.clone();
-    div()
-        .id(SharedString::from(format!("{}-cpy-{}", id.0, id.1)))
-        .px_1p5()
-        .mr_1()
-        .my(px(2.0))
-        .rounded(px(4.0))
-        .bg(p.fill_soft)
-        .text_size(px(10.0))
-        .line_height(px(16.0))
-        .text_color(p.text_secondary)
-        .cursor_pointer()
-        .flex_shrink_0()
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            let state = ent.read(cx).workbench().clone();
-            copy_and_toast(&state, text.clone(), "Copied diff line.", cx);
-        })
-        .child("Copy")
         .into_any_element()
 }
 

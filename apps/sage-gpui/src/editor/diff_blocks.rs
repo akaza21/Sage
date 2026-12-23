@@ -18,6 +18,7 @@ use super::diff_tab::DiffTabView;
 
 const CHANGE_BUTTON_PX: f32 = 22.0;
 const CHANGE_BUTTONS_RIGHT_PX: f32 = 10.0;
+pub(super) const CHANGE_BUTTONS_SPACE_PX: f32 = 64.0;
 pub(super) const CHANGE_BUTTONS_GROUP: &str = "diff-change-buttons";
 
 fn action_label(action: BlockAction) -> &'static str {
