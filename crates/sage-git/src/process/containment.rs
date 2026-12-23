@@ -326,33 +326,41 @@ pub(super) async fn reserve_reaper_owner_with_priority(
     admission_timeout: Duration,
     high_priority: bool,
 ) -> AppResult<ReaperLease> {
-    registry.release_settled_owners();
-    let started = Instant::now();
+    let deadline = Instant::now() + admission_timeout;
     let background = if high_priority {
         None
     } else {
-        Some(
-            timeout(
-                admission_timeout,
-                Arc::clone(&registry.background_capacity).acquire_owned(),
-            )
-            .await
-            .map_err(|_| AppError::ResourceLimit("the bounded Git reaper is at capacity".into()))?
-            .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))?,
-        )
+        Some(acquire_slot(&registry, &registry.background_capacity, deadline).await?)
     };
-    let remaining = admission_timeout.saturating_sub(started.elapsed());
-    let reaper = timeout(
-        remaining,
-        Arc::clone(&registry.reaper_capacity).acquire_owned(),
-    )
-    .await
-    .map_err(|_| AppError::ResourceLimit("the bounded Git reaper is at capacity".into()))?
-    .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))?;
+    let reaper = acquire_slot(&registry, &registry.reaper_capacity, deadline).await?;
     Ok(ReaperLease {
         _reaper: reaper,
         _background: background,
     })
+}
+
+async fn acquire_slot(
+    registry: &ContainmentRegistry,
+    slots: &Arc<Semaphore>,
+    deadline: Instant,
+) -> AppResult<OwnedSemaphorePermit> {
+    let mut slot = std::pin::pin!(Arc::clone(slots).acquire_owned());
+    loop {
+        registry.release_settled_owners();
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match timeout(remaining.min(REAPER_WAIT_TIMEOUT), slot.as_mut()).await {
+            Ok(slot) => {
+                return slot
+                    .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()));
+            }
+            Err(_) if Instant::now() >= deadline => {
+                return Err(AppError::ResourceLimit(
+                    "the bounded Git reaper is at capacity".into(),
+                ));
+            }
+            Err(_) => {}
+        }
+    }
 }
 
 pub(super) fn git_containment() -> Arc<ContainmentRegistry> {
