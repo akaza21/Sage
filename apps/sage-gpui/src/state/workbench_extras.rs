@@ -6,7 +6,9 @@ use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
-use super::{ActiveOverlay, PendingTerminalCommand, SettingsSection, WorkbenchState};
+use super::{
+    ActiveOverlay, EditorRailTab, PendingTerminalCommand, SettingsSection, WorkbenchState,
+};
 
 impl WorkbenchState {
     pub(crate) fn request_composer_focus(&mut self) {
@@ -282,12 +284,29 @@ impl WorkbenchState {
 
     pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
         self.show_editor_status_bar = show;
-        let mut map = std::collections::BTreeMap::new();
-        map.insert("editor.statusBar".to_owned(), serde_json::Value::Bool(show));
-        if let Ok(updated) = self.runtime.settings().set_editor_settings(&map) {
-            self.editor_settings = updated;
-            self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+        self.save_editor_setting("editor.statusBar", show.into(), cx);
+    }
+
+    pub fn save_editor_setting(
+        &mut self,
+        key: &str,
+        value: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let patch = std::collections::BTreeMap::from([(key.to_owned(), value)]);
+        match self.runtime.settings().set_editor_settings(&patch) {
+            Ok(updated) => {
+                self.editor_settings = updated;
+                self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+            }
+            Err(err) => self.push_toast(format!("Editor setting failed: {err}"), true),
         }
+        cx.notify();
+    }
+
+    pub fn show_editor_side_bar(&mut self, tab: EditorRailTab, cx: &mut Context<Self>) {
+        self.editor_rail_tab = tab;
+        self.sidebar_collapsed = false;
         cx.notify();
     }
 

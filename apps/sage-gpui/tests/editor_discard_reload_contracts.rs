@@ -611,3 +611,61 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (base, repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    state.update(vcx, |s, cx| {
+        s.open_file_tab(
+            ResourceRef {
+                root_id,
+                relative_path: "a.txt".into(),
+            },
+            cx,
+        );
+    });
+    focus_code_editor(vcx);
+    let on_disk = || fs::read_to_string(repo.join("a.txt")).unwrap();
+
+    vcx.simulate_keystrokes("f10");
+    settle(vcx);
+    assert!(vcx.debug_bounds("editor-menu-New File…").is_some());
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds("editor-menu-New File…").is_none());
+    vcx.simulate_input("two ");
+    settle(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save");
+    wait_until(vcx, "the file is saved", |_| on_disk().contains("two "));
+
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save");
+    assert!(
+        vcx.debug_bounds("editor-menu-Save").is_some(),
+        "nothing left to save"
+    );
+    vcx.simulate_keystrokes("right enter");
+    settle(vcx);
+    assert_eq!(read_active_editor_text(vcx), "one\n", "Edit, Undo");
+
+    for (width, first) in [(1280.0, "editor-menu-view"), (720.0, "editor-menu-all")] {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
+        settle(vcx);
+        let was_open = state.read_with(vcx, |s, _| s.sidebar_open());
+        click(vcx, first);
+        if width < 1240.0 {
+            click(vcx, "editor-menu-View");
+        }
+        click(vcx, "editor-menu-Appearance");
+        let row = vcx.debug_bounds("editor-menu-Side Bar").unwrap();
+        assert!(row.right() < gpui::px(width), "{row:?}");
+        click(vcx, "editor-menu-Side Bar");
+        assert_ne!(state.read_with(vcx, |s, _| s.sidebar_open()), was_open);
+        assert!(vcx.debug_bounds("editor-menu-Appearance").is_none());
+    }
+    let _ = fs::remove_dir_all(base);
+}

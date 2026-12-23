@@ -8,6 +8,7 @@ pub mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;
 pub mod commands;
+mod editor_menus;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
@@ -57,14 +58,15 @@ pub use self::chat_search_text::{
 pub use self::commands::{
     COMMANDS, CommandId, CommandSpec, filter_commands, filter_commands_for_mode,
 };
+use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
-    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
-    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
-    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
-    workbench_bindings_for,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenQuickOpen,
+    OpenSettings, QuitApp, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
+    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
+    register_keybindings, workbench_bindings_for,
 };
 use self::notch::Notch;
 use self::overlays::OverlayHost;
@@ -89,6 +91,7 @@ pub struct WorkbenchView {
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
     pub(super) notch: Entity<Notch>,
+    editor_menus: Entity<EditorMenus>,
     titlebar_buttons: BoundsCell,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
@@ -212,6 +215,14 @@ impl WorkbenchView {
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
         let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
+        let editor_menus = cx.new(|cx| {
+            EditorMenus::new(
+                state.clone(),
+                editor_view.clone(),
+                terminal_dock.clone(),
+                cx,
+            )
+        });
         let titlebar_buttons = BoundsCell::default();
         let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
@@ -252,6 +263,7 @@ impl WorkbenchView {
             terminal_dock,
             overlay_host,
             notch,
+            editor_menus,
             titlebar_buttons,
             focus_handle,
             saved_focus: None,
@@ -346,6 +358,12 @@ impl Render for WorkbenchView {
                 this.notch
                     .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
             }))
+            .on_action(cx.listener(|this, _: &OpenMenuBar, window, cx| {
+                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+                    this.editor_menus
+                        .update(cx, |menus, cx| menus.toggle(window, cx));
+                }
+            }))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
@@ -373,6 +391,7 @@ impl Render for WorkbenchView {
             .child(titlebar::render_titlebar(
                 &self.state,
                 &self.notch,
+                &self.editor_menus,
                 &self.titlebar_buttons,
                 window,
                 cx,

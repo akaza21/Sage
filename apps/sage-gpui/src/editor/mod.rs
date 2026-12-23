@@ -17,6 +17,7 @@ mod diff_tab;
 pub mod dir_tree;
 pub mod git_rules;
 pub mod image_tab;
+mod menu_commands;
 mod rail;
 mod rail_activity;
 mod rail_explorer;
@@ -63,6 +64,7 @@ use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
+pub(crate) use self::code_tab::{FindInFile, GoToLine, SaveFile};
 pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;

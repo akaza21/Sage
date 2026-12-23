@@ -170,6 +170,13 @@ impl MenuRow {
                         .child(keys),
                 )
             })
+            .when(self.submenu, |row| {
+                row.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(14.0))
+                        .text_color(label_color),
+                )
+            })
     }
 
     fn label_color(&self, palette: &SagePalette) -> Hsla {

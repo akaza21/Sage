@@ -342,8 +342,7 @@ impl TerminalDock {
     }
 
     fn active_shell_is_starting(&self) -> bool {
-        self.registry
-            .active_tab_id(&self.active_project_key())
+        self.active_tab_id()
             .is_some_and(|id| self.registry.is_pending(id))
     }
 
@@ -354,8 +353,7 @@ impl TerminalDock {
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
-        let project_key = self.active_project_key();
-        let id = self.registry.active_tab_id(&project_key)?;
+        let id = self.active_tab_id()?;
         self.sessions.get_mut(&id)
     }
 }

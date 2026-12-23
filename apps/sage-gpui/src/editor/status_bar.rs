@@ -106,11 +106,8 @@ pub(super) fn render_status_bar(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.state.update(cx, |st, cx| {
-                        st.editor_rail_tab = EditorRailTab::Git;
-                        st.sidebar_collapsed = false;
-                        cx.notify();
-                    });
+                    this.state
+                        .update(cx, |st, cx| st.show_editor_side_bar(EditorRailTab::Git, cx));
                 }))
                 .child(
                     Icon::new(AssetIcon::GitBranch)
