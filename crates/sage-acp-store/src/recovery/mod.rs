@@ -143,15 +143,17 @@ fn recover_candidate(
     let transaction = connection.transaction()?;
     let undo_rolled_back =
         crate::store::turn_undo::recovery::settle_live(&transaction, &candidate, now_millis)?;
+    let live = matches!(
+        candidate.session_state,
+        SessionState::Ready | SessionState::Active
+    );
+    let rewind = crate::store::pending_thread_rewind(&transaction, candidate.session_id.as_str())?;
     // A pending cut proves the undo committed, not that a later prompt was
     // never delivered. Include terminal deliveryUnknown turns too: their
     // native effects remain uncertain even though they are no longer live.
-    let park = !undo_rolled_back
-        && matches!(
-            candidate.session_state,
-            SessionState::Ready | SessionState::Active
-        )
-        && match crate::store::pending_thread_rewind(&transaction, candidate.session_id.as_str())? {
+    let park_undone = !undo_rolled_back
+        && live
+        && match &rewind {
             Some(rewind) => transaction.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM turns t
                  JOIN turns undone ON undone.session_id=t.session_id AND undone.id=?3
@@ -166,12 +168,17 @@ fn recover_candidate(
             )?,
             None => false,
         };
+    let park = park_undone
+        || (!undo_rolled_back
+            && live
+            && rewind.is_none()
+            && resumes_conversation(&transaction, &candidate)?);
     let projection = next_projection_revision(
         &transaction,
         candidate.project_id.as_str(),
         candidate.chat_id.as_str(),
     )?;
-    let terminal_turn = if park {
+    let terminal_turn = if park_undone {
         crate::store::terminalize_epoch(
             &transaction,
             &candidate.project_id,
@@ -253,6 +260,20 @@ fn recover_candidate(
         terminal_turn,
         projection_revision: Some(projection),
     })
+}
+
+fn resumes_conversation(
+    transaction: &rusqlite::Transaction<'_>,
+    candidate: &RecoveryCandidate,
+) -> Result<bool, StoreError> {
+    Ok(transaction.query_row(
+        &format!(
+            "SELECT {} FROM agent_sessions WHERE id=?1",
+            crate::store::session_head::RESUMABLE
+        ),
+        [candidate.session_id.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {

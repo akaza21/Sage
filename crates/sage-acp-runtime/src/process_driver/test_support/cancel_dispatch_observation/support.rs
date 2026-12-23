@@ -238,7 +238,6 @@ pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> 
 }
 
 pub(crate) struct SeededActivatedSession {
-    #[cfg(feature = "fixture")]
     pub(crate) database: Database,
     pub(crate) now_millis: i64,
     pub(crate) publisher: Arc<ProjectionMailbox>,
@@ -351,7 +350,6 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
         runtime_epoch: epoch,
     };
     SeededActivatedSession {
-        #[cfg(feature = "fixture")]
         database,
         now_millis,
         publisher,

@@ -104,7 +104,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         } else if !input.turn_in_current_session {
             (
                 false,
-                Some("Rewind is only available for messages sent in this forked chat."),
+                Some("Rewind is only available for messages in the agent's current session."),
             )
         } else if input.session_is_hot
             || (rewind.on_resume && rewind.targets != RewindTargets::LatestTurn)

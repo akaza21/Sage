@@ -25,6 +25,7 @@ pub use self::turn_ops::build_command_prompt;
 mod external_vault;
 mod git;
 mod model_discovery;
+mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;
