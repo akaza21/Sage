@@ -21,6 +21,7 @@ use super::find::render_find_bar;
 use super::grid_paint::render_cell_grid_canvas;
 use super::header::{render_header, render_terminal_status_body};
 use super::menu::{render_context_menu, render_other_projects_popover, render_paste_guard_bar};
+use super::output::render_output;
 use super::session::TerminalTab;
 use super::{TerminalDock, ViewportGeometry};
 
@@ -80,6 +81,10 @@ pub(super) fn render_dock(
 
     if !embedded {
         root = root.child(render_header(dock, palette, cx));
+    }
+
+    if !embedded && dock.output_on_top() {
+        return root.child(render_output(dock, palette));
     }
 
     root.when_some(paste_bar, |el, bar| el.child(bar))

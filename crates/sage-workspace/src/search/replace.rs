@@ -1,20 +1,19 @@
 //! The Search query's own matcher finds the matches, so Replace changes
 //! exactly what Search showed.
 
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use sage_core::error::{AppError, AppResult};
+use sage_domain::resource::ResourceRef;
 use serde::{Deserialize, Serialize};
 
 use super::{
     file_scan::{LineMatches, one_based},
     literal_match::{LiteralQuery, search_query},
-    types::{MAX_QUERY_BYTES, MAX_SEARCH_PREVIEW_CHARS},
+    types::{MAX_QUERY_BYTES, MAX_SEARCH_PREVIEW_CHARS, WorkspaceSearchMatch},
 };
 
 pub const MAX_REPLACEMENT_BYTES: usize = 2 * 1024;
-pub const MAX_PREVIEW_LINES_PER_FILE: usize = 50;
-pub const MAX_PREVIEW_LINES: usize = 2_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -33,30 +32,19 @@ pub struct ReplaceSpec {
     pub preserve_case: bool,
 }
 
-/// One match, as Search reports it: 1-based line and character column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MatchPosition {
-    pub line_number: u32,
-    pub column_number: u32,
+/// The matches Search shows in one File, by line and column: whether each one is
+/// replaced or stays as a result.
+pub struct ShownMatches {
+    pub resource: ResourceRef,
+    pub replaced: HashMap<(u32, u32), bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplaceLinePreview {
-    pub(crate) line_number: u32,
-    /// The first replaced match on the line.
-    pub(crate) column_number: u32,
-    pub before: String,
-    pub after: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct ReplacedText {
     pub content: String,
     pub count: u64,
-    pub lines: Vec<ReplaceLinePreview>,
-    pub lines_truncated: bool,
+    /// The shown matches that were not replaced, where they are now.
+    pub kept: Vec<WorkspaceSearchMatch>,
 }
 
 pub struct Replacer {
@@ -141,103 +129,76 @@ impl Replacer {
         )
     }
 
-    /// `content`'s lines end in `\n`; `only` limits it to the match Search reported
-    /// there. Past `max_bytes` of output it stops with a resource limit error.
+    /// `shown` limits it to the matches Search shows. Past `max_bytes` of output
+    /// it stops with a resource limit error.
     pub fn replace(
         &self,
         content: &str,
-        only: Option<MatchPosition>,
-        preview_lines: usize,
+        shown: Option<&ShownMatches>,
         max_bytes: usize,
     ) -> AppResult<ReplacedText> {
-        let mut output = String::with_capacity(content.len().min(max_bytes));
-        let mut count = 0_u64;
-        let mut lines = Vec::new();
-        let mut lines_truncated = false;
+        let mut replaced = ReplacedText {
+            content: String::with_capacity(content.len().min(max_bytes)),
+            count: 0,
+            kept: Vec::new(),
+        };
         for (index, raw_line) in content.split('\n').enumerate() {
             if index > 0 {
-                output.push('\n');
+                replaced.content.push('\n');
             }
-            let line_number = one_based(index);
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-            let ending = &raw_line[line.len()..];
-            if only.is_some_and(|position| position.line_number != line_number) {
-                output.push_str(raw_line);
-                over_budget(&output, max_bytes)?;
-                continue;
-            }
-            let budget = max_bytes.saturating_sub(output.len());
-            let (replaced, first_column, found) = self.replace_line(line, only, budget)?;
-            if found == 0 {
-                output.push_str(raw_line);
-                over_budget(&output, max_bytes)?;
-                continue;
-            }
-            count += found;
-            if lines.len() < preview_lines {
-                lines.push(ReplaceLinePreview {
-                    line_number,
-                    column_number: first_column,
-                    before: bounded(line),
-                    after: bounded(&replaced),
-                });
-            } else {
-                lines_truncated = true;
-            }
-            output.push_str(&replaced);
-            output.push_str(ending);
-            over_budget(&output, max_bytes)?;
+            self.replace_line(line, one_based(index), shown, max_bytes, &mut replaced)?;
+            replaced.content.push_str(&raw_line[line.len()..]);
+            over_budget(&replaced.content, max_bytes)?;
         }
-        Ok(ReplacedText {
-            content: output,
-            count,
-            lines,
-            lines_truncated,
-        })
+        Ok(replaced)
     }
 
-    /// The replaced line, the column of the first match and how many there were.
     fn replace_line(
         &self,
         line: &str,
-        only: Option<MatchPosition>,
-        budget: usize,
-    ) -> AppResult<(String, u32, u64)> {
+        line_number: u32,
+        shown: Option<&ShownMatches>,
+        max_bytes: usize,
+        output: &mut ReplacedText,
+    ) -> AppResult<()> {
         let mut ranges = Vec::new();
         let mut columns = LineMatches::new(line, 1);
         self.query
             .for_each_match(line, self.whole_word, |(start, end)| {
-                let column = columns.column(start);
-                match only {
-                    Some(position) if position.column_number != column => {
-                        position.column_number > column
-                    }
-                    Some(_) => {
-                        ranges.push((start, end, column));
-                        false
-                    }
-                    None => {
-                        ranges.push((start, end, column));
-                        true
-                    }
-                }
+                let position = (line_number, columns.column(start));
+                let replace = shown.map_or(Some(&true), |shown| shown.replaced.get(&position));
+                ranges.extend(replace.map(|&replace| (start..end, replace)));
+                true
             });
-        let Some(&(_, _, first_column)) = ranges.first() else {
-            return Ok((line.into(), 0, 0));
-        };
-        let mut replaced = String::with_capacity(line.len().min(budget));
+        let line_start = output.content.len();
+        let mut kept = Vec::new();
         let mut copied = 0;
-        for &(start, end, _) in &ranges {
-            replaced.push_str(&line[copied..start]);
-            let text =
-                self.replacement_for(line, start, end, budget - replaced.len().min(budget))?;
-            replaced.push_str(&text);
-            over_budget(&replaced, budget)?;
-            copied = end;
+        for (found, replace) in ranges {
+            output.content.push_str(&line[copied..found.start]);
+            copied = found.end;
+            let start = output.content.len() - line_start;
+            if replace {
+                let budget = max_bytes.saturating_sub(output.content.len());
+                let text = self.replacement_for(line, found.start, found.end, budget)?;
+                output.content.push_str(&text);
+                output.count += 1;
+                over_budget(&output.content, max_bytes)?;
+            } else {
+                output.content.push_str(&line[found]);
+                kept.push(start..output.content.len() - line_start);
+            }
         }
-        replaced.push_str(&line[copied..]);
-        over_budget(&replaced, budget)?;
-        Ok((replaced, first_column, ranges.len() as u64))
+        output.content.push_str(&line[copied..]);
+        if let Some(shown) = shown {
+            let new_line = &output.content[line_start..];
+            let mut columns = LineMatches::new(new_line, MAX_SEARCH_PREVIEW_CHARS);
+            output.kept.extend(
+                kept.into_iter()
+                    .map(|found| columns.at(&shown.resource, line_number, found)),
+            );
+        }
+        Ok(())
     }
 
     fn replacement_for(
@@ -251,23 +212,25 @@ impl Replacer {
         let mut text = String::new();
         match self.query.pattern() {
             Some(pattern) if self.use_regex => {
-                match pattern.captures_at(line, start) {
-                    Some(captures) if captures.get(0).map(|m| m.start()) == Some(start) => {
-                        // Every group lies inside the match, so this bounds
-                        // the expansion before it is built.
-                        let references = self.replacement.matches('$').count();
-                        let matched_len = captures.get(0).map_or(0, |m| m.len());
-                        let most = self
-                            .replacement
-                            .len()
-                            .saturating_add(references.saturating_mul(matched_len));
-                        if most > budget {
-                            return Err(too_large());
-                        }
-                        captures.expand(&self.replacement, &mut text);
-                    }
-                    _ => text.push_str(&self.replacement),
+                let captures = pattern.captures_at(line, start).filter(|captures| {
+                    captures.get(0).map(|found| found.range()) == Some(start..end)
+                });
+                let Some(captures) = captures else {
+                    return Err(AppError::InvalidRequest(
+                        "the line is too short to tell what the match becomes".into(),
+                    ));
+                };
+                // Every group lies inside the match, so this bounds
+                // the expansion before it is built.
+                let references = self.replacement.matches('$').count();
+                let most = self
+                    .replacement
+                    .len()
+                    .saturating_add(references.saturating_mul(matched.len()));
+                if most > budget {
+                    return Err(too_large());
                 }
+                captures.expand(&self.replacement, &mut text);
             }
             _ => text.push_str(&self.replacement),
         }
@@ -340,17 +303,4 @@ pub(crate) fn preserve_case(matched: &str, replacement: &str) -> String {
         };
     }
     replacement.into()
-}
-
-fn bounded(line: &str) -> String {
-    let trimmed = line.trim();
-    if trimmed.chars().count() <= MAX_SEARCH_PREVIEW_CHARS {
-        return trimmed.into();
-    }
-    let mut preview = trimmed
-        .chars()
-        .take(MAX_SEARCH_PREVIEW_CHARS - 1)
-        .collect::<String>();
-    preview.push('…');
-    preview
 }

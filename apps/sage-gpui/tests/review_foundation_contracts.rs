@@ -1,9 +1,9 @@
 //! PR-10b Review Foundation 3-bug contracts (`R1`, `R2`, `R5`, `R7`, `R9`):
 //! 1. Bug 1 + R5 + R7 + R9: `ThisTurn` isolates turns, preserves pinned older turns on `TurnSettled`,
-//!    advances latest turn through `apply_chat_page_update`, and reports `"- / N"` when out-of-scope.
+//!    advances latest turn through `apply_chat_page_update`, and reports `"- of N"` when out-of-scope.
 //! 2. Bug 2 + R2: Row click stays in Agent mode right-pane (`open_diff_in_right_pane_for_chat`);
-//!    Review/Editor entry opens per-file Diff tab scoped to `(chat_id, turn_id)` and focuses split chat.
-//! 3. Bug 3 + R1 + R7: `review_bar_nav_state` + `step_to_review_file` + `select_editor_tab` step across
+//!    Review/Editor entry opens the one Review tab scoped to `(chat_id, turn_id)` and focuses split chat.
+//! 3. Bug 3 + R1 + R7: `review_bar_nav_state` + `step_to_review_file` step across
 //!    colliding multi-root `src/lib.rs` cleanly; `agent_comment_path` keeps primary root relative.
 
 use std::{fs, path::Path};
@@ -172,7 +172,7 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         let sess = s.editor_review.session.as_ref().unwrap();
         assert!(sess.turn_pinned && sess.turn_id.as_deref() == Some("t1") && sess.scope == EditorReviewScope::ThisTurn);
         assert!(sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(3));
-        assert!(matches!(s.editor_tabs.last().map(|t| &t.kind), Some(EditorTabKind::Diff { resource, .. }) if resource == &res_a));
+        assert!(matches!(s.editor_tabs.last().map(|t| &t.kind), Some(EditorTabKind::Review { resource, .. }) if resource == &res_a));
 
         let running = page(&rt2, &pid, &c2, vec![mk("t3", 3, TurnState::Running, &[]), t2(), t1()]);
         s.apply_chat_page_update(&pid, &c2, running, true, cx);
@@ -197,36 +197,35 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         s.apply_chat_page_update(&pid, &c2, end4, true, cx);
         assert!(s.queued_prompts.get(&c2).is_none_or(Vec::is_empty) && s.pending_sends.contains_key(&c2));
         let nav = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
-        assert!(nav.counter == "- / 1" && nav.next == Some(r(&ra, "src/end.rs")));
+        assert!(nav.counter == "- of 1" && nav.next == Some(r(&ra, "src/end.rs")));
 
-        // Bug 3 + R1 + R7: Multi-root review-bar Next stepping & `select_editor_tab` sync across `a:src/lib.rs` & `b:src/lib.rs`.
+        // Bug 3 + R1 + R7: Multi-root review-bar Next stepping across `a:src/lib.rs` & `b:src/lib.rs`.
         s.apply_chat_page_update(&pid, &c2, page(&rt2, &pid, &c2, vec![t2()]), false, cx);
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
         let nav1 = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
-        assert!(nav1.counter == "1 / 2" && nav1.next == Some(lib_b.clone()));
+        assert!(nav1.counter == "1 of 2" && nav1.next == Some(lib_b.clone()));
         let sec_path = s.agent_comment_path(&pid, &lib_b);
         assert!(s.agent_comment_path(&pid, &lib_a) == "src/lib.rs" && Path::new(&sec_path).is_absolute() && sec_path.ends_with("/src/lib.rs"));
         assert!(s.disambiguated_resource_path(&lib_a) == "a/src/lib.rs" && s.disambiguated_resource_path(&lib_b) == "b/src/lib.rs");
     });
 
-    // Step Next via the exact review-bar handler, then click `a`'s Diff tab via `select_editor_tab`.
+    // Step Next via the exact review-bar handler, then finish the review.
     cx.update(|cx| step_to_review_file(&ent, lib_b.clone(), cx));
     ent.update(cx, |s, cx| {
         let nav2 = review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap());
-        assert!(nav2.counter == "2 / 2" && nav2.prev == Some(lib_a.clone()));
-        let titles: Vec<&str> = s.editor_tabs.iter().map(|t| t.title.as_str()).collect();
-        assert!(titles.contains(&"a/lib.rs (Diff)") && titles.contains(&"b/lib.rs (Diff)"));
-        let a_tab = s
+        assert!(nav2.counter == "2 of 2" && nav2.prev == Some(lib_a.clone()));
+        let tabs: Vec<_> = s
             .editor_tabs
             .iter()
-            .find(|t| t.title == "a/lib.rs (Diff)")
-            .unwrap()
-            .id
-            .clone();
-        s.select_editor_tab(a_tab, cx);
-        assert!(
-            review_bar_nav_state(s, s.editor_review.session.as_ref().unwrap()).counter == "1 / 2"
+            .map(|t| (t.title.as_str(), t.kind.project_resource()))
+            .collect();
+        assert_eq!(
+            tabs,
+            [("Review", Some((pid.as_str(), &lib_b)))],
+            "one tab for all files"
         );
+        s.finish_review(cx);
+        assert!(s.editor_tabs.is_empty() && s.editor_review.session.is_none());
     });
 
     // R16: With `follow_latest = true`, first right-pane open for row 0 (`lib_a`) stays on `lib_a` (not `lib_b`).

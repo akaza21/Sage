@@ -8,7 +8,7 @@ use crate::popover::{
     clamp_popover_rect, render_anchored_popover,
 };
 use crate::shell::{side_command_keys, side_commands};
-use crate::state::{ActiveOverlay, EditorTabKind, ShownEditorSide, SideCommand};
+use crate::state::{ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
 
@@ -16,6 +16,7 @@ use super::EditorView;
 use super::code_tab::CodeTabView;
 use super::diff_inline::{diff_commands, render_diff_buttons};
 use super::image_tab::image_format_for_path;
+use super::review_bar::{REVIEW_CHAT_PLACES, REVIEW_SCOPES};
 
 const MENU_ID: &str = "editor-side-menu";
 const MENU_WIDTH: f32 = 330.0;
@@ -146,6 +147,32 @@ impl EditorView {
         was_open
     }
 
+    fn review_rows(&self, palette: SagePalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let state = self.state.read(cx);
+        let session = state.editor_review.session.clone();
+        let is_shown = state.active_editor_tab_id.as_deref() == Some(EditorTab::REVIEW_ID);
+        let Some(session) = session.filter(|_| is_shown) else {
+            return Vec::new();
+        };
+        let scopes = REVIEW_SCOPES.iter();
+        let scopes = scopes.map(|(label, choice)| (*label, choice));
+        let places = REVIEW_CHAT_PLACES.iter();
+        let places = places.map(|(_, label, choice)| (*label, choice));
+        scopes
+            .chain(places)
+            .map(|(label, choice)| {
+                MenuRow::new(format!("side-menu-{label}"), label)
+                    .checked(choice.is_chosen(self.state.read(cx), &session))
+                    .build_compact(&palette)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_side_menu(cx);
+                        choice.choose(&this.state, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     pub(super) fn render_side_menu(
         &self,
         palette: SagePalette,
@@ -232,6 +259,7 @@ impl EditorView {
             })
             .collect();
         let file_rows: Vec<AnyElement> = file_rows.into_iter().chain(diff_rows).collect();
+        let review_rows = self.review_rows(palette, cx);
         let state = self.state.read(cx);
         let side_rows = side_commands()
             .filter(|(command, _)| state.can_run_side_command(*command))
@@ -251,6 +279,10 @@ impl EditorView {
                 v_flex()
                     .when(!file_rows.is_empty(), |this| {
                         this.children(file_rows)
+                            .child(context_menu_separator(&palette))
+                    })
+                    .when(!review_rows.is_empty(), |this| {
+                        this.children(review_rows)
                             .child(context_menu_separator(&palette))
                     })
                     .children(side_rows),

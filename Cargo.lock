@@ -6459,7 +6459,6 @@ dependencies = [
  "sage-test-support",
  "sage-workbench-store",
  "sage-workspace",
- "sha2 0.10.9",
  "tracing",
  "uuid",
  "windows-sys 0.61.2",

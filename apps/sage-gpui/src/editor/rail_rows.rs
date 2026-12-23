@@ -83,7 +83,6 @@ pub(super) fn pane_header(
         )
         .child(
             div()
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(px(12.0))

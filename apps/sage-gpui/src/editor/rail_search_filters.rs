@@ -2,14 +2,15 @@
 //! the "Use exclude settings and ignore files" toggle, plus the panel's status line.
 
 use gpui::{Context, Div, Entity, Window, accesskit::Toggled, div, prelude::*, px};
-use gpui_component::input::{Input, InputState};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::input::InputState;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_workspace::search::{WorkspaceSearchOptions, search_globs};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
+use super::code_tab_find_view::field;
 use super::rail::EditorRail;
 
 const USE_EXCLUDES_LABEL: &str = "Use exclude settings and ignore files";
@@ -19,43 +20,6 @@ pub(super) struct SearchFilters {
     pub(super) include_input: Entity<InputState>,
     pub(super) exclude_input: Entity<InputState>,
     use_exclude_settings: bool,
-}
-
-/// Rounded composer-colored field around a borderless `Input`, with an optional leading icon.
-pub(super) fn input_shell(
-    input: &Entity<InputState>,
-    leading: Option<IconName>,
-    [height, text_px]: [f32; 2],
-    palette: SagePalette,
-) -> Div {
-    h_flex()
-        .flex_1()
-        .min_w_0()
-        .h(px(height))
-        .px(px(9.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(7.0))
-        .bg(palette.composer)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .children(leading.map(|icon| {
-            Icon::new(icon)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_muted)
-        }))
-        .child(
-            div().flex_1().min_w_0().child(
-                Input::new(input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false)
-                    .cleanable(true)
-                    .text_size(px(text_px))
-                    .p_0(),
-            ),
-        )
 }
 
 impl SearchFilters {
@@ -92,7 +56,12 @@ impl SearchFilters {
         }
     }
 
-    pub(super) fn render_details(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> Div {
+    pub(super) fn render_details(
+        &self,
+        palette: SagePalette,
+        window: &Window,
+        cx: &mut Context<EditorRail>,
+    ) -> Div {
         let caption = |text: &'static str| {
             div()
                 .text_size(px(11.0))
@@ -105,7 +74,7 @@ impl SearchFilters {
         } else {
             palette.hairline_strong
         };
-        let field = |input| input_shell(input, None, [28.0, 12.0], palette);
+        let field = |input| h_flex().child(field(input, false, palette, window, cx));
         let check = div()
             .mt(px(1.0))
             .size(px(14.0))
@@ -121,6 +90,9 @@ impl SearchFilters {
                 )
             });
         v_flex()
+            .flex_shrink_0()
+            .pl(px(24.0))
+            .pr(px(10.0))
             .gap(px(4.0))
             .child(caption("files to include"))
             .child(field(&self.include_input))
@@ -149,32 +121,37 @@ impl SearchFilters {
     }
 }
 
-/// Status line: live `Searching… N matches` (`loading` carries the count so far), the final
-/// count with a cap or partial note, or the error.
+pub(super) fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+pub(super) fn counted_results([found, files]: [usize; 2]) -> String {
+    let results = counted(found, "result", "results");
+    format!("{results} in {}", counted(files, "file", "files"))
+}
+
 pub(super) fn status_label(
     loading: Option<usize>,
     error: Option<&str>,
     ran: bool,
-    [hits, files]: [usize; 2],
+    count: [usize; 2],
     [truncated, capped]: [bool; 2],
-) -> String {
-    let noun = |n: usize| if n == 1 { "match" } else { "matches" };
-    match (loading, error) {
+) -> Option<String> {
+    Some(match (loading, error) {
         (Some(0), _) => "Searching…".to_owned(),
-        (Some(found), _) => format!("Searching… {found} {}", noun(found)),
-        (None, Some(err)) => err.to_owned(),
-        _ if !ran => "Search files across all roots (.gitignore respected)".to_owned(),
-        _ if hits == 0 && !truncated => "No matches found".to_owned(),
+        (Some(found), _) => format!("Searching… {}", counted(found, "result", "results")),
+        (None, Some(error)) => error.to_owned(),
+        _ if !ran => return None,
+        _ if count[0] == 0 && !truncated => "No results found. Review your settings for configured exclusions and check your gitignore files.".to_owned(),
         _ => {
-            let file_noun = if files == 1 { "file" } else { "files" };
-            if capped {
-                let lines = if hits == 1 { "line" } else { "lines" };
-                return format!(
-                    "{hits} matching {lines} in {files} {file_noun} (stopped at {MAX_SEARCH_MATCHES}-match cap)"
-                );
-            }
-            let note = if truncated { " (partial)" } else { "" };
-            format!("{hits} {} in {files} {file_noun}{note}", noun(hits))
+            let note = if capped {
+                format!(" (stopped at {MAX_SEARCH_MATCHES}, narrow the search to see the rest)")
+            } else if truncated {
+                " (not every file was read)".to_owned()
+            } else {
+                String::new()
+            };
+            format!("{}{note}", counted_results(count))
         }
-    }
+    })
 }

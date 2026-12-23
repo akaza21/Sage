@@ -17,6 +17,7 @@ use crate::editor::{
     RunSideCommand, SaveFile,
 };
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
+use crate::terminal::OutputCommand;
 
 const EVERYWHERE: &[WorkbenchWindowMode] = &[Surface, Agent, Editor];
 
@@ -66,6 +67,7 @@ const COMMANDS: &[Command] = &[
     command("Find", &FindInFile, EVERYWHERE),
     command("Find Next", &FindNext, EVERYWHERE),
     command("Find Previous", &FindPrevious, EVERYWHERE),
+    command("Git: Show Git Output", &OutputCommand::Show, &[Editor]),
     command("Go Back", &NavigateBack, EVERYWHERE),
     command("Go Forward", &NavigateForward, EVERYWHERE),
     command("Go to File…", &OpenQuickOpen, EVERYWHERE),
@@ -78,6 +80,7 @@ const COMMANDS: &[Command] = &[
         &ShowQuickAccess,
         EVERYWHERE,
     ),
+    command("Output: Clear Output", &OutputCommand::Clear, &[Editor]),
     command("Paste", &Paste, EVERYWHERE),
     command("Preferences: Open Settings", &OpenSettings, EVERYWHERE),
     command("Redo", &Redo, EVERYWHERE),
@@ -91,6 +94,7 @@ const COMMANDS: &[Command] = &[
         EVERYWHERE,
     ),
     command("Sage: Show What Needs You", &OpenInbox, EVERYWHERE),
+    command("Search: Find in Files", &SearchInFiles, &[Editor]),
     command("Search: Quick Search", &SearchAllText, EVERYWHERE),
     command("Select All", &SelectAll, EVERYWHERE),
     command("Undo", &Undo, EVERYWHERE),
@@ -111,6 +115,7 @@ const COMMANDS: &[Command] = &[
         &[Agent, Editor],
     ),
     command("View: Toggle Dark/Light Theme", &ToggleTheme, EVERYWHERE),
+    command("View: Toggle Output", &OutputCommand::Toggle, &[Editor]),
     command(
         "View: Toggle Primary Side Bar Visibility",
         &ToggleSidebar,

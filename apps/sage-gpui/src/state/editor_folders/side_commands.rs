@@ -1,7 +1,7 @@
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use super::sides::{EVEN_SHARE, EditorSideAt, TabLanding, exists_once};
+use super::sides::{EVEN_SHARE, EditorSideAt, TabLanding};
 use crate::state::WorkbenchState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl WorkbenchState {
         self.window_mode == WorkbenchWindowMode::Editor
             && match command {
                 SideCommand::SplitRight => {
-                    !two && index.is_some_and(|i| tabs.len() > 1 || !exists_once(&tabs[i]))
+                    !two && index.is_some_and(|i| tabs.len() > 1 || !tabs[i].kind.exists_once())
                 }
                 SideCommand::MoveTabRight => index.is_some() && !right && (two || tabs.len() > 1),
                 SideCommand::MoveTabLeft => index.is_some() && (right || !two && tabs.len() > 1),

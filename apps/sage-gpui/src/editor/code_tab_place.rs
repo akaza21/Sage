@@ -64,7 +64,7 @@ impl CodeTabView {
     }
 
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_to_match(SearchJumpTarget { line, query: None }, window, cx);
+        self.go_to_match(SearchJumpTarget { line, found: None }, window, cx);
     }
 
     pub(super) fn go_to_match(

@@ -3085,3 +3085,38 @@ fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAp
         assert!(s.toasts.is_empty(), "the new card was answered");
     });
 }
+
+#[test]
+fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
+    let (profile, repo) = (temp_dir("edits"), temp_dir("edits-repo"));
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap();
+    let file = ResourceRef {
+        root_id: project.roots[0].id.clone(),
+        relative_path: "src/a.rs".into(),
+    };
+    let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
+    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+        let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
+        for at in times {
+            let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
+            let connection = rt.database().write_connection().unwrap();
+            connection
+                .execute(
+                    "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,
+                       turn_id,runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,
+                       old_blob,new_blob,old_bytes,new_bytes,content_digest,created_at)
+                     SELECT id,project_id,chat_id,session_id,turn_id,1,0,1,?2,?3,X'61',X'62',1,1,
+                       payload_digest,updated_at FROM items WHERE id=?1",
+                    [&item, &file.root_id, &file.relative_path],
+                )
+                .unwrap();
+        }
+    }
+    let edits = rt.file_edits(&project.id, &file, 10).unwrap();
+    let edits: Vec<_> = edits
+        .iter()
+        .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
+        .collect();
+    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+}

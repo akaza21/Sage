@@ -333,7 +333,7 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         );
     });
 
-    // 3. Editor review enters Editor mode with per-file Diff tab + bounded review popover.
+    // 3. Editor review enters Editor mode with the Review tab + bounded review popover.
     let res = ResourceRef {
         root_id: root_id.clone(),
         relative_path: "lib.rs".into(),
@@ -346,7 +346,7 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(
             s.editor_tabs
                 .iter()
-                .any(|t| matches!(t.kind, EditorTabKind::Diff { .. }))
+                .any(|t| matches!(t.kind, EditorTabKind::Review { .. }))
         );
     });
 

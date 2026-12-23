@@ -15,7 +15,6 @@ use crate::theme::SagePalette;
 
 use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
-use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
 use super::tab_strip::render_file_menu;
 
@@ -49,10 +48,10 @@ fn clamp_panel_height(height: f32, window: &Window) -> f32 {
         .clamp(PANEL_MIN_HEIGHT_PX, max.max(PANEL_MIN_HEIGHT_PX))
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum SteppedAside {
-    SideBar,
-    Chat,
+#[derive(Default)]
+pub(super) struct SteppedAside {
+    chat: bool,
+    side_bar: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -81,20 +80,17 @@ impl EditorView {
         let asks_for_code = self
             .state
             .update(cx, |state, _| std::mem::take(&mut state.editor_code_asked));
-        let is_back = match self.side_stepped_aside {
-            Some(SteppedAside::SideBar) => open.side_bar,
-            Some(SteppedAside::Chat) => open.chat,
-            None => true,
-        };
-        if is_back {
-            self.side_stepped_aside = None;
-        }
+        self.stepped_aside.side_bar &= !open.side_bar;
+        self.stepped_aside.chat &= !open.chat;
         if !fits_one {
-            let returning = self.side_stepped_aside.take();
-            self.state.update(cx, |state, cx| match returning {
-                Some(SteppedAside::SideBar) => state.toggle_sidebar(cx),
-                Some(SteppedAside::Chat) => state.dock_editor_chat_again(cx),
-                None => {}
+            let returning = std::mem::take(&mut self.stepped_aside);
+            self.state.update(cx, |state, cx| {
+                if returning.side_bar {
+                    state.toggle_sidebar(cx);
+                }
+                if returning.chat {
+                    state.dock_editor_chat_again(cx);
+                }
             });
             return;
         }
@@ -105,11 +101,11 @@ impl EditorView {
         let side_bar_is_new = open.side_bar && !before.side_bar;
         let chat_is_wanted = !side_bar_is_new && (!before.chat || chat_has_keyboard);
         if chat_is_wanted && !code_is_wanted {
-            self.side_stepped_aside = Some(SteppedAside::SideBar);
+            self.stepped_aside.side_bar = true;
             self.state.update(cx, |state, cx| state.toggle_sidebar(cx));
             return;
         }
-        self.side_stepped_aside = Some(SteppedAside::Chat);
+        self.stepped_aside.chat = true;
         let closed = EditorChatPopoverMode::Closed;
         self.state.update(cx, |state, cx| {
             if open.panel && !before.panel {
@@ -235,8 +231,10 @@ impl Render for EditorView {
         let panel_fills_center =
             panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
 
-        let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
+        let (code, document) = (self.active_code_view(cx), self.active_document(cx));
+        let rail = self.rail.clone();
+        cx.defer(move |cx| rail.update(cx, |rail, cx| rail.follow_file(code, document, cx)));
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
         let file_menu = render_file_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
@@ -247,7 +245,6 @@ impl Render for EditorView {
 
         let editor_card = frame_card(palette)
             .flex_1()
-            .children(review_bar)
             .child(div().flex_1().min_h_0().w_full().child(sides));
         let panel_card = frame_card(palette)
             .debug_selector(|| "editor-panel".to_owned())

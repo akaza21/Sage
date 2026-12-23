@@ -1,7 +1,7 @@
 use gpui::Context;
 
 use super::{EditorSide, FolderTabs, close_tab_in};
-use crate::state::{EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use crate::state::{EditorTab, MAX_EDITOR_TABS, WorkbenchState};
 
 pub(super) const EVEN_SHARE: f32 = 0.5;
 
@@ -61,10 +61,6 @@ pub(super) fn drop_empty_side(
     }
     *other_side = None;
     *right_is_active = false;
-}
-
-pub(super) fn exists_once(tab: &EditorTab) -> bool {
-    matches!(tab.kind, EditorTabKind::Settings)
 }
 
 impl FolderTabs {
@@ -247,6 +243,7 @@ impl WorkbenchState {
     pub(crate) fn close_tab_on_active_side(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         let active = &mut self.active_editor_tab_id;
         if close_tab_in(&mut self.editor_tabs, active, tab_id) {
+            self.end_review_out_of_sight();
             self.finish_side_change(cx);
         }
     }
@@ -290,7 +287,7 @@ impl WorkbenchState {
             return;
         };
         let tab = source.tabs[old_index].clone();
-        let copy = copy && !exists_once(&tab);
+        let copy = copy && !tab.kind.exists_once();
         match landing {
             TabLanding::Side(at) if at == from => {}
             TabLanding::Strip { at, index } if at == from => {
@@ -326,7 +323,7 @@ impl WorkbenchState {
             }
             TabLanding::NewSide(at) => {
                 let alone = self.editor_tabs.len() == 1;
-                if self.has_two_editor_sides() || alone && exists_once(&tab) {
+                if self.has_two_editor_sides() || alone && tab.kind.exists_once() {
                     return;
                 }
                 if !copy && !alone {
