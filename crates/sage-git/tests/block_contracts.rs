@@ -395,3 +395,21 @@ fn an_executable_stays_executable() {
     let left = fs::read_dir(repository.root()).unwrap().count();
     assert_eq!(left, 2, "no temporary file stays behind");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_name_that_git_quotes_can_be_staged_and_unstaged() {
+    let name = "a \"b\"\tc é.txt";
+    let repository = Repository::with(&[(name, SEED.as_bytes())]);
+    repository.write(name, EDITED);
+    let shown = repository.blocks(name, GitDiffScope::Unstaged);
+    repository
+        .change(name, &shown, 0, BlockAction::Stage)
+        .unwrap();
+    assert_ne!(repository.staged(name), SEED);
+    let shown = repository.blocks(name, GitDiffScope::Staged);
+    repository
+        .change(name, &shown, 0, BlockAction::Unstage)
+        .unwrap();
+    assert_eq!(repository.staged(name), SEED);
+}

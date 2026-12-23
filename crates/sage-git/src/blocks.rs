@@ -247,6 +247,9 @@ fn too_large() -> AppError {
     AppError::ResourceLimit("This file is too large to use one block of it".into())
 }
 
+/// Swaps one index entry with `git apply`, which compares the staged content
+/// under Git's own index lock. A binary patch without data names both versions
+/// by their full ids, so another program's staging is never overwritten.
 async fn write_index(
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -265,26 +268,39 @@ async fn write_index(
     .await?;
     ensure_success(&stored)?;
     let oid = bounded_oid(&stored, "file")?;
-    let path = &resource.relative_path;
-    let listed = run_git(
-        workspace,
-        &["ls-files", "--stage", "-z", "--", path],
-        MAX_ATTRIBUTE_BYTES,
-    )
-    .await?;
-    ensure_success(&listed)?;
-    if listed.stdout != format!("{mode} {shown_oid} 0\t{path}\0").into_bytes() {
-        return Err(changed());
-    }
-    let entry = format!("{mode} {oid}\t{path}\0");
+    let path = quoted(&resource.relative_path);
+    let swap = format!(
+        "diff --git \"a/{path}\" \"b/{path}\"\nindex {shown_oid}..{oid} {mode}\n\
+         Binary files a and b differ\n"
+    );
     let output = run_git_with_policy(
         workspace,
-        &["update-index", "-z", "--index-info"],
+        &["apply", "--cached", "-"],
         MAX_GIT_OID_BYTES,
-        policy.with_stdin(entry.into_bytes()),
+        policy.with_stdin(swap.into_bytes()),
     )
     .await?;
+    let problem = String::from_utf8_lossy(&output.stderr);
+    if [
+        "does not match the current contents",
+        "does not exist in index",
+    ]
+    .iter()
+    .any(|refusal| problem.contains(refusal))
+    {
+        return Err(changed());
+    }
     ensure_success(&output)
+}
+
+fn quoted(path: &str) -> String {
+    path.chars()
+        .map(|char| match char {
+            '"' | '\\' => format!("\\{char}"),
+            char if char.is_ascii_control() => format!("\\{:03o}", u32::from(char)),
+            char => char.to_string(),
+        })
+        .collect()
 }
 
 fn undo_on_disk(
