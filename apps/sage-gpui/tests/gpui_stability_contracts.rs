@@ -422,6 +422,8 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
                 .iter()
                 .any(|t| !t.is_error && t.message.contains("Pi"))
         );
+        s.select_harness_for_chat(&key, "claude-code".into(), cx);
+        assert!(s.toasts.is_empty(), "the notice is about Pi");
     });
 
     let _ = fs::remove_dir_all(profile);

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Task};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_service::SubthreadView;
-use sage_acp_store::{ItemContent, ItemProjection, ThreadChat, load_thread};
+use sage_acp_store::{ItemContent, ItemProjection, ThreadChat};
 use sage_core::text::clip_utf8;
 use sage_domain::repository::FileChange;
 use sage_ui_model::{ChatRailStatusViewModel, TranscriptSubagent, transcript_subagents};
@@ -280,7 +280,10 @@ fn summarize_thread(
 ) -> Result<Option<ThreadSummary>, String> {
     let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
     let thread = SageChatId::parse(thread_id).map_err(|error| error.to_string())?;
-    let chats = load_thread(runtime.database(), &project, &thread).map_err(|e| e.to_string())?;
+    let chats = runtime
+        .acp()
+        .load_thread(&project, &thread)
+        .map_err(|e| e.to_string())?;
     if chats.is_empty() {
         return Ok(None);
     }
