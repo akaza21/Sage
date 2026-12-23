@@ -168,9 +168,7 @@ pub(super) fn resolve_delegated_turn_access_mode(
     requested: Option<SessionAccessMode>,
 ) -> AppResult<SessionAccessMode> {
     let base = match requested {
-        Some(SessionAccessMode::AcceptEdits | SessionAccessMode::Auto)
-            if binding_id == "codex-app-server" =>
-        {
+        Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
             return Err(sage_core::error::AppError::InvalidRequest(
                 "A Codex child agent can't use this access mode.".into(),
             ));

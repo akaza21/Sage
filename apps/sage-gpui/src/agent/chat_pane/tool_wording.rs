@@ -15,9 +15,8 @@ fn file_verbs(
         ToolPresentation::Create { .. } => ("Created", "Creating", "create"),
         ToolPresentation::Delete { .. } => ("Deleted", "Deleting", "delete"),
         ToolPresentation::Move { .. } => ("Moved", "Moving", "move"),
-        ToolPresentation::Read { .. } | ToolPresentation::List { .. } => {
-            ("Read", "Reading", "read")
-        }
+        ToolPresentation::Read { .. } => ("Read", "Reading", "read"),
+        ToolPresentation::List { .. } => ("Listed", "Listing", "list"),
         ToolPresentation::ImageView { .. } => ("Viewed", "Viewing", "view"),
         _ => return None,
     })

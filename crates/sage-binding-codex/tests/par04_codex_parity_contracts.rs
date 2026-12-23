@@ -486,3 +486,82 @@ fn par04_captured_codex_turn_parity_contracts() {
     assert_eq!(fork_json["params"]["cwd"], json!("/repo"));
     assert!(fork_json["params"].get("beforeTurnId").is_none());
 }
+
+#[test]
+fn each_reviewer_decision_is_one_plain_line_in_its_turn() {
+    let mut adapter = live_adapter();
+    let mut say = |method: &str, extra: serde_json::Value| {
+        let mut message =
+            json!({"method":method,"params":{"threadId":"thread-par04","turnId":"turn-par04"}});
+        let params = message["params"].as_object_mut().unwrap();
+        params.extend(extra.as_object().unwrap().clone());
+        adapter
+            .ingest(&serde_json::to_vec(&message).unwrap(), &RepoMapper)
+            .unwrap()
+    };
+    let command = |id: &str, command: &str| json!({"item":{"type":"commandExecution","id":id,"command":command,"cwd":"D:\\repo","status":"inProgress","commandActions":[{"type":"unknown","command":command}]}});
+    say("item/started", command("c1", "Remove-Item old -Recurse"));
+    say("item/started", command("c2", "login --password hunter2"));
+    say(
+        "item/started",
+        json!({"item":{"type":"fileChange","id":"f1","status":"inProgress","changes":[{"path":"D:\\repo\\obsolete.txt","kind":{"type":"add"},"diff":"x"}]}}),
+    );
+    for (target, action, status, line) in [
+        (
+            Some("c1"),
+            json!({"type":"command"}),
+            "approved",
+            "Codex's reviewer approved (risk: high): Remove-Item old -Recurse",
+        ),
+        (
+            Some("c2"),
+            json!({"type":"command"}),
+            "denied",
+            "Codex's reviewer denied (risk: high): a command",
+        ),
+        (
+            Some("f1"),
+            json!({"type":"applyPatch"}),
+            "approved",
+            "Codex's reviewer approved (risk: high): Create obsolete.txt",
+        ),
+        (
+            None,
+            json!({"type":"networkAccess","host":"example.com"}),
+            "timedOut",
+            "Codex's reviewer ran out of time (risk: high): network access to example.com",
+        ),
+    ] {
+        let review = json!({"reviewId":line,"targetItemId":target,"action":action,"review":{"status":status,"riskLevel":"high","rationale":"because C:\\a\\b"}});
+        let warning = json!({"message":format!("Automatic approval review {status} (risk: high, authorization: high): because C:\\a\\b")});
+        assert_eq!(
+            say("guardianWarning", warning),
+            IngressDisposition::IgnoredLate
+        );
+        let IngressDisposition::Events(events) =
+            say("item/autoApprovalReview/completed", review.clone())
+        else {
+            panic!("{line}");
+        };
+        let [
+            IncomingEvent::Item {
+                lifecycle: ItemLifecycle::Completed,
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category: ToolCategory::Think,
+                        label,
+                        ..
+                    },
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(label.as_str(), line);
+        assert_eq!(
+            say("item/autoApprovalReview/completed", review),
+            IngressDisposition::DuplicateTerminal
+        );
+    }
+}

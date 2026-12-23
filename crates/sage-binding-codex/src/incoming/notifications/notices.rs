@@ -98,6 +98,9 @@ pub(super) fn guardian_warning(
         record_unprojected("guardianWarning");
         return Ok(IngressDisposition::IgnoredLate);
     };
+    if message.starts_with("Automatic approval review ") && message.contains(" (risk: ") {
+        return Ok(IngressDisposition::IgnoredLate);
+    }
     let notice = notice(
         SessionNoticeLevel::Warning,
         "codex approval reviewer",

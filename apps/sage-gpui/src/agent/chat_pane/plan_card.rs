@@ -121,12 +121,14 @@ pub(super) fn render_approval_summary_body(
     v_flex()
         .w_full()
         .min_w_0()
+        .min_h(px(36.0))
         .gap(px(6.0))
         .child(
             div()
                 .id(SharedString::from(format!("perm-sum-{slot_tag}-{item_id}")))
                 .w_full()
                 .min_w_0()
+                .min_h(px(36.0))
                 .px(px(10.0))
                 .py(px(8.0))
                 .max_h(px(140.0))
@@ -151,7 +153,7 @@ pub(super) fn render_approval_summary_body(
                     .debug_selector(|| "perm-hidden-deny-warning".into())
                     .text_size(px(11.5))
                     .text_color(palette.warning)
-                    .child("Deny is selected by default because Sage could not safely display this command."),
+                    .child("Deny is selected by default because Sage could not safely display all of this."),
             )
         })
         .into_any_element()

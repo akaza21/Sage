@@ -511,6 +511,16 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
         s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        let mut stopped = synthetic_page(&pid, &chat, &["stopped"]);
+        let mut turns = stopped.turns.as_slice().to_vec();
+        turns[0].state = TurnState::Cancelled;
+        turns[0].terminal_at = Some(sage_core::time::now_millis());
+        stopped.turns = BoundedVec::new("turns", turns).unwrap();
+        s.chat_pages.insert(chat.clone(), loaded_chat(stopped));
+        s.retry_sent_prompt(chat.clone(), "Fix this".into(), cx);
+        assert!(s.pending_send_turns.is_empty(), "too soon after the stop");
+        s.chat_pages
+            .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
         for _ in 0..2 {
             s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
         }

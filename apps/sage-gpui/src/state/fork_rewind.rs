@@ -2,8 +2,11 @@
 
 use gpui::Context;
 use sage_acp_store::{ItemContent, TextRole};
+use sage_core::time::now_millis;
 
 use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
+
+const IGNORE_RETRY_MS: i64 = 1000;
 
 fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
     let loaded = state.chat_pages.get(chat_id)?;
@@ -161,6 +164,13 @@ impl WorkbenchState {
     }
 
     pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+        let ended_at = self
+            .chat_pages
+            .get(&chat_id)
+            .and_then(|chat| chat.page.turns.as_slice().first()?.terminal_at);
+        if ended_at.is_some_and(|at| (0..IGNORE_RETRY_MS).contains(&(now_millis() - at))) {
+            return;
+        }
         if self.resend_from_box(&chat_id, &prompt, cx) {
             return;
         }

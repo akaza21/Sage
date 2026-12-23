@@ -245,9 +245,7 @@ fn describe_one<'a, M: ResourceMapper + ?Sized>(
     };
     let resource = match mapper.map_existing(absolute) {
         Ok(resource) => sage_acp_protocol::intent::SafeResourceLocation::Resource { resource },
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Missing)
-            if operation == sage_acp_protocol::intent::FileChangeOperation::Deleted =>
-        {
+        Err(sage_acp_protocol::intent::UnavailableResourceReason::Missing) => {
             match mapper.map_missing_display(absolute) {
                 Some(display) => {
                     sage_acp_protocol::intent::SafeResourceLocation::unavailable_with_display(
