@@ -261,7 +261,7 @@ impl WorkerCtx {
                 }
             }
             C::ReadSelection(intent) => match s.read_sandbox_selection() {
-                Ok(text) => return self.ok(|b| b.sandbox_selection = Some((intent, text))),
+                Ok(text) => return self.ok(|b| b.sandbox_selections.push((intent, text))),
                 Err(e) if e.is_transport() => e,
                 Err(_) => return true,
             },

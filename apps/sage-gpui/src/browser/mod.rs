@@ -227,6 +227,7 @@ pub struct BrowserPane {
     pub(super) menu_trigger_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) pointer_selecting: bool,
+    pub(super) pointer_presses: u64,
     pub(super) last_pointer_css: Option<(f64, f64)>,
     pub(super) last_pointer_move: Option<std::time::Instant>,
     pub(super) hover_trailing: Option<(f64, f64)>,
