@@ -307,6 +307,7 @@ impl WorkbenchState {
                             }
                             if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
                                 state.insert_chat_selection(chat_id.clone(), sel);
+                                state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
                             }
                             state.active_project = snap.project;
                             state.active_chat_id = Some(chat_id.clone());

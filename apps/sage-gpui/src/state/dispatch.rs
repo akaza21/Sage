@@ -183,6 +183,7 @@ impl WorkbenchState {
             return false;
         };
         self.insert_chat_selection(chat(), selection);
+        self.carry_access_step_down(DRAFT_CHAT_KEY, &chat());
         true
     }
 

@@ -267,8 +267,7 @@ pub(in super::super) fn render_subagent_tool_item(
                 input_summary,
                 input.label,
             ),
-            // D1/D2: never synthesize "Completed" from the spawn tool call before the child row loads.
-            ui_state: SubagentUiState::Unknown,
+            ui_state: SubagentUiState::of_sage_run_call(child_id, item),
             state_reason: None,
             stalled: false,
             duration_tag: dur,

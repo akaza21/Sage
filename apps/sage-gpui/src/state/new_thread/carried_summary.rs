@@ -166,6 +166,7 @@ impl WorkbenchState {
         };
         self.new_thread.own_selection = Some(own);
         self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), again);
+        self.access_step_downs.remove(NEW_THREAD_KEY);
     }
 
     pub(crate) fn new_agent_for_carried(

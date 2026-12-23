@@ -50,7 +50,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A thread that finishes while it is open is no longer marked unread, and the notice about a changed access mode closes when the agent changes again.
 - Now and Threads count a subagent that starts or ends while its thread or project is not open.
 - When an agent stops, the tab of its subagent stops working too, and the chat, the tab, and Threads all say "Interrupted".
-- Changing back to an agent that supports the access you chose restores that access and closes the notice about the change, also in the message box on Now.
+- A Sage subagent that is starting or could not start says so instead of "Unknown".
+- Changing back to an agent that supports the access you chose restores that access and closes the notice about the change, also in the message box on Now. Plan mode hides the notice while it is on.
 - A Claude subagent's report shows once when it repeats its last message.
 - A chat started without a chosen model shows the model its agent runs after the first message, not only after a restart.
 

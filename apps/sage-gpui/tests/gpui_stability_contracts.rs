@@ -429,8 +429,16 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
             SessionAccessMode::FullAccess,
             "Claude has the chosen access again"
         );
-        s.select_harness_for_chat(&key, "pi".into(), cx);
+        let notice = s
+            .select_harness_for_chat_with_notice(&key, "pi".into(), cx)
+            .unwrap();
+        assert!(s.is_access_stepped_down(&key, false, &notice));
+        assert!(
+            !s.is_access_stepped_down(&key, true, &notice),
+            "plan mode is Read-only, not the access in the notice"
+        );
         s.select_access_mode_for_chat(&key, Some(SessionAccessMode::ReadOnly), cx);
+        assert!(!s.is_access_stepped_down(&key, false, &notice));
         s.select_harness_for_chat(&key, "claude-code".into(), cx);
         assert_eq!(
             s.effective_access_mode_for(&key, false),

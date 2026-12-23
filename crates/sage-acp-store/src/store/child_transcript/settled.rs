@@ -439,7 +439,7 @@ fn settle_lost_item(
     }
     for (_, state) in agent_states.as_mut_slice() {
         if live(state.as_str()) {
-            *state = SafeText::new("agentState", "unknown")
+            *state = SafeText::new("agentState", "interrupted")
                 .map_err(|_| StoreError::Corrupt("agent state"))?;
         }
     }

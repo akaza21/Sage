@@ -17,15 +17,16 @@ use sage_acp_protocol::{
     access_mode::SessionAccessMode::{ReadOnly, WorkspaceWrite},
     contract::{
         BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId, SchemaVersionV1,
+        SageActivityId, SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
+        SchemaVersionV1,
     },
     intent::{CapabilitySnapshotV1, RewindCapability},
     lifecycle::{ItemLifecycle as L, Residency, SessionState, ToolState as TS, TurnState as T},
 };
 use sage_acp_store::{
     AcpChatPage, ItemContent as IC, ItemOrigin, ItemProjection, ProjectionDeltaV1,
-    ProjectionItemAppendV1, SessionProjection, TextRole, ToolPresentation as TP, TurnProjection,
-    TurnStatus,
+    ProjectionItemAppendV1, SessionProjection, SubagentPresentationOrigin, TextRole,
+    ToolPresentation as TP, TurnProjection, TurnStatus,
 };
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
@@ -669,4 +670,26 @@ fn codex_steps_become_one_named_subagent_per_child_with_its_newest_state() {
         row("i5", "check_links", SubagentUiState::Running),
     ];
     assert_eq!(shown(&[&second, &first]), ended);
+}
+
+#[test]
+fn a_sage_subagent_without_its_own_row_shows_what_its_start_says() {
+    let shown = |state, child: Option<&str>| {
+        let start = TP::Subagent {
+            label: lbl("Reader"),
+            activity_id: child.map(|id| SageActivityId::parse(id).unwrap()),
+            task_lifecycle: None,
+            origin: SubagentPresentationOrigin::SageRun,
+        };
+        let call = [tool("call", 1, L::Started, state, start)];
+        transcript_subagents([&call[..]], Default::default())[0].state
+    };
+    assert_eq!(shown(TS::InProgress, None), SubagentUiState::Running);
+    assert_eq!(
+        shown(TS::WaitingForApproval, None),
+        SubagentUiState::WaitingApproval
+    );
+    assert_eq!(shown(TS::Failed, None), SubagentUiState::Failed);
+    assert_eq!(shown(TS::Completed, None), SubagentUiState::Unknown);
+    assert_eq!(shown(TS::InProgress, Some("r")), SubagentUiState::Unknown);
 }

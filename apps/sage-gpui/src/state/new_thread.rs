@@ -151,6 +151,7 @@ impl WorkbenchState {
             let own = self.new_thread.own_selection.take();
             if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
+                self.access_step_downs.remove(NEW_THREAD_KEY);
                 if own != self.selection_for_chat(NEW_THREAD_KEY) {
                     self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
                 }
