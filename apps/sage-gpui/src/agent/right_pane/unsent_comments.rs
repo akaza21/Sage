@@ -47,8 +47,28 @@ impl AgentRightPane {
         })
     }
 
+    /// The first message of a new chat gives it an id. Its comments go with it.
+    fn move_comments_of_draft(&mut self, cx: &mut Context<Self>) {
+        let state = &self.state;
+        let Some(chat_id) = state.update(cx, |state, _| state.chat_of_draft.take()) else {
+            return;
+        };
+        let project_id = state.read(cx).strict_project_id_for_chat(&chat_id);
+        let waiting = self
+            .unsent
+            .waiting
+            .iter_mut()
+            .map(|unsent| &mut unsent.file);
+        for file in waiting.chain(&mut self.unsent.open_in) {
+            if file.chat_id.is_none() && Some(&file.project_id) == project_id.as_ref() {
+                file.chat_id = Some(chat_id.clone());
+            }
+        }
+    }
+
     /// Keeps the file of an open comment selected until the person picks another one.
-    pub(super) fn select_commented_file(&mut self, changes: &[FileChange], cx: &Context<Self>) {
+    pub(super) fn select_commented_file(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
+        self.move_comments_of_draft(cx);
         let picked = std::mem::take(&mut self.unsent.picked_file);
         if self.diff_surface.comment.is_none() {
             self.unsent.open_in = None;

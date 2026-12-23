@@ -656,3 +656,41 @@ fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext
         let _ = fs::remove_dir_all(&fx.base);
     }
 }
+
+#[gpui::test]
+fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    fs::write(fx.repo_a.join("src/lib.rs"), "pub fn b() {}\n").unwrap();
+    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    refresh_repo(&fx, vcx);
+    fx.state.update(vcx, |s, cx| {
+        s.active_chat_id = None;
+        let harness = s.harnesses.first_mut().unwrap();
+        harness.install_state = "available".into();
+        harness.binding_id = Some("test-binding".into());
+        s.selected_harness_id = Some(harness.id.clone());
+        s.set_overview_open(false, cx);
+        let resource = ResourceRef {
+            root_id: fx.proj_a.roots[0].id.clone(),
+            relative_path: "src/lib.rs".into(),
+        };
+        s.open_diff_in_right_pane(resource, cx);
+    });
+    draw_settle(vcx);
+    click(vcx, "diff-cmt-1");
+    vcx.simulate_keystrokes("n o");
+    draw_settle(vcx);
+    fx.state.update(vcx, |s, cx| {
+        s.dispatch_prompt_to_chat(None, "hello".into(), false, cx)
+            .unwrap();
+    });
+    draw_settle(vcx);
+    let chat = fx.state.read_with(vcx, |s, _| s.active_chat_id.clone());
+    let chat = chat.expect("the first message creates the chat");
+    click(vcx, "diff-comment-submit");
+    let sent = fx.state.read_with(vcx, |s, _| {
+        s.context_chips_for(&chat).last().unwrap().payload.clone()
+    });
+    assert_eq!(sent, "src/lib.rs:1\nno");
+    let _ = fs::remove_dir_all(&fx.base);
+}

@@ -311,6 +311,7 @@ impl WorkbenchState {
                             state.active_project = snap.project;
                             state.show_active_folder_tabs();
                             state.active_chat_id = Some(chat_id.clone());
+                            state.chat_of_draft.get_or_insert_with(|| chat_id.clone());
                         } else {
                             state.insert_chat_selection(chat_id.clone(), req.selection.clone());
                             if req.plan_mode {

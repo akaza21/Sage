@@ -167,6 +167,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> String {
         if from_draft {
+            self.chat_of_draft.get_or_insert_with(|| chat_id.clone());
             if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
                 && plan
             {

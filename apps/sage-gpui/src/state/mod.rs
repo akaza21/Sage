@@ -180,6 +180,8 @@ pub struct WorkbenchState {
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
+    /// The chat that the unsent chat became, until the open comments have moved to it.
+    pub(crate) chat_of_draft: Option<String>,
     /// True when `pending_right_pane_diff` came from a turn card row so `ThisTurn` is checked first.
     pub pending_right_pane_prefer_turn: bool,
     /// Optional `(chat_id, turn_id)` pinned only when viewing an older turn in right-pane `ThisTurn`.
@@ -346,6 +348,7 @@ impl WorkbenchState {
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,
+            chat_of_draft: None,
             pending_right_pane_prefer_turn: false,
             right_pane_diff_turn_id: None,
             chat_find_open: false,
