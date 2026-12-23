@@ -268,10 +268,10 @@ fn resumes_conversation(
     candidate: &RecoveryCandidate,
 ) -> Result<bool, StoreError> {
     Ok(transaction.query_row(
-        "SELECT external_session_id IS NOT NULL
-           AND (json_extract(capabilities_json,'$.resumeSession')
-             OR json_extract(capabilities_json,'$.loadSession'))
-         FROM agent_sessions WHERE id=?1",
+        &format!(
+            "SELECT {} FROM agent_sessions WHERE id=?1",
+            crate::store::session_head::RESUMABLE
+        ),
         [candidate.session_id.as_str()],
         |row| row.get(0),
     )?)

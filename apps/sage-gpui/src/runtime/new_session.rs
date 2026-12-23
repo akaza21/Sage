@@ -154,10 +154,13 @@ impl BackendRuntime {
     }
 
     pub(super) fn warn_if_messages_forgotten(&self, req: &SendPromptRequest, owner: &RuntimeOwner) {
-        if !sage_acp_store::forgets_earlier_messages(&self.inner.database, &owner.session_id)
-            .is_ok_and(|forgotten| forgotten)
-        {
-            return;
+        match sage_acp_store::forgets_earlier_messages(&self.inner.database, &owner.session_id) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(?error, "earlier messages of the chat could not be checked");
+                return;
+            }
         }
         let harness = self
             .harness_definitions()
@@ -165,7 +168,7 @@ impl BackendRuntime {
             .find(|h| h.binding_id.as_deref() == Some(&req.binding_id))
             .map_or_else(|| "The agent".to_owned(), |h| h.name);
         let text = format!(
-            "{harness} could not reopen this conversation, so it started a new one and does not remember the earlier messages."
+            "{harness} started a new conversation in this chat and does not remember the messages before it."
         );
         if let Err(error) = self.inner.acp.warn_in_chat(owner, text) {
             tracing::warn!(?error, "new conversation notice was not recorded");

@@ -11,7 +11,7 @@ use sage_acp_store::{
     store_session_notice,
 };
 
-use super::{AcpService, CodexSessionError};
+use super::{AcpService, CodexLaunchSetupError, CodexSessionError};
 use sage_acp_core::{ProjectionChangedV1, PromptSendError};
 
 impl AcpService {
@@ -275,6 +275,13 @@ impl CodexSessionError {
             }
             Self::SteerOutcomeUnknown => {
                 "The message timed out; it may have already been delivered.".into()
+            }
+            Self::LaunchSetup(
+                CodexLaunchSetupError::RunnerStartSessionResume
+                | CodexLaunchSetupError::RunnerStartSessionLoad,
+            ) => {
+                "The agent could not reopen this conversation. Send again to retry, or start a new chat. A new chat will not remember this one."
+                    .into()
             }
             Self::LaunchFailure(_) | Self::LaunchSetup(_) => {
                 "Could not start the harness process. Check Settings -> Harnesses and try again."

@@ -121,36 +121,9 @@ pub fn ended_head(
     .transpose()
 }
 
-/// The latest session of the Chat that ran a delivered Turn, when no session on another binding
-/// ran one after it: the conversation a user of `session` expects it to remember.
-fn earlier_conversation(
-    connection: &Connection,
-    project: &str,
-    chat: &str,
-    binding: &str,
-    before_ordinal: i64,
-) -> rusqlite::Result<Option<(String, bool)>> {
-    Ok(connection
-        .query_row(
-            "SELECT p.id, p.binding_id,
-                    p.state IN ('failed','closed') AND p.external_session_id IS NOT NULL
-                    AND COALESCE(json_extract(p.capabilities_json,'$.resumeSession')
-                              OR json_extract(p.capabilities_json,'$.loadSession'),0)
-                    AND NOT EXISTS(SELECT 1 FROM session_facts f WHERE f.session_id=p.id
-                      AND f.kind='turnUndoSettled'
-                      AND json_extract(f.payload_json,'$.state')='rolledBack')
-             FROM agent_sessions p
-             WHERE p.project_id=?1 AND p.chat_id=?2 AND p.legacy=0 AND p.ordinal<?3
-               AND EXISTS(SELECT 1 FROM turns t
-                          WHERE t.session_id=p.id AND t.delivery_state='correlated')
-             ORDER BY p.ordinal DESC LIMIT 1",
-            params![project, chat, before_ordinal],
-            |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .filter(|(_, earlier_binding, _)| earlier_binding == binding)
-        .map(|(id, _, resumable)| (id, resumable)))
-}
+pub(crate) const RESUMABLE: &str = "external_session_id IS NOT NULL
+  AND COALESCE(json_extract(capabilities_json,'$.resumeSession')
+            OR json_extract(capabilities_json,'$.loadSession'),0)";
 
 pub(super) fn resumable_conversation(
     connection: &Connection,
@@ -159,7 +132,24 @@ pub(super) fn resumable_conversation(
     binding: &str,
     before_ordinal: i64,
 ) -> Result<Option<String>, StoreError> {
-    match earlier_conversation(connection, project, chat, binding, before_ordinal)? {
+    let latest = connection
+        .query_row(
+            &format!(
+                "SELECT p.id, p.binding_id=?4 AND p.state IN ('failed','closed') AND {RESUMABLE}
+                    AND NOT EXISTS(SELECT 1 FROM session_facts f WHERE f.session_id=p.id
+                      AND f.kind='turnUndoSettled'
+                      AND json_extract(f.payload_json,'$.state')='rolledBack')
+                 FROM agent_sessions p
+                 WHERE p.project_id=?1 AND p.chat_id=?2 AND p.legacy=0 AND p.ordinal<?3
+                   AND EXISTS(SELECT 1 FROM turns t
+                              WHERE t.session_id=p.id AND t.delivery_state='correlated')
+                 ORDER BY p.ordinal DESC LIMIT 1"
+            ),
+            params![project, chat, before_ordinal, binding],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+        )
+        .optional()?;
+    match latest {
         Some((earlier, true))
             if super::turn_undo::pending_thread_rewind(connection, &earlier)?.is_none() =>
         {
@@ -169,35 +159,30 @@ pub(super) fn resumable_conversation(
     }
 }
 
-/// Whether `session` starts blank although the Chat shows earlier messages to the same harness.
 pub fn forgets_earlier_messages(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<bool, StoreError> {
-    let connection = database.connection();
-    let blank = connection
-        .query_row(
-            "SELECT s.project_id,s.chat_id,s.binding_id,s.ordinal FROM agent_sessions s
-             WHERE s.id=?1 AND s.resumes_session_id IS NULL
-               AND NOT EXISTS(SELECT 1 FROM turns t
-                              WHERE t.session_id=s.id AND t.delivery_state='correlated')
-               AND NOT EXISTS(SELECT 1 FROM session_facts f
-                              WHERE f.session_id=s.id AND f.kind='sessionRestarted')",
-            [session.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((project, chat, binding, ordinal)) = blank else {
-        return Ok(false);
-    };
-    Ok(earlier_conversation(&connection, &project, &chat, &binding, ordinal)?.is_some())
+    Ok(database.connection().query_row(
+        concat!(
+            "WITH RECURSIVE conversation(id,project_id,chat_id,ordinal,resumes) AS (
+               SELECT id,project_id,chat_id,ordinal,resumes_session_id
+                 FROM agent_sessions WHERE id=?1
+               UNION
+               SELECT s.id,s.project_id,s.chat_id,s.ordinal,s.resumes_session_id
+                 FROM agent_sessions s JOIN conversation c ON s.id=c.resumes)
+             SELECT EXISTS(SELECT 1 FROM (SELECT project_id,chat_id,MIN(ordinal) AS ordinal
+                                          FROM conversation) start
+               JOIN agent_sessions p ON p.project_id=start.project_id
+                 AND p.chat_id=start.chat_id AND p.ordinal<start.ordinal AND p.legacy=0
+               JOIN turns t ON t.session_id=p.id AND t.delivery_state='correlated'
+               WHERE ",
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            ")"
+        ),
+        [session.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 /// Whether `session` is the one its Chat's next send runs: the Chat's head,
