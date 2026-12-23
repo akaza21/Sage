@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,7 +7,7 @@ use sage_acp_service::SubthreadView;
 use sage_acp_store::OpenRequest;
 use sage_core::text::clip_utf8;
 use sage_domain::harness::HarnessBrand;
-use sage_domain::project::{AgentRailChat, ProjectListItem};
+use sage_domain::project::AgentRailChat;
 use sage_ui_model::{HarnessMark, SubagentUiState};
 
 use super::super::threads::filter::ThreadFilter;
@@ -162,7 +163,7 @@ impl NowModel {
                 || read_marks.is_some_and(|marks| {
                     let read_through = marks.get(&chat.id).copied().unwrap_or_default();
                     is_chat_unread(
-                        chat,
+                        &chat,
                         summary.and_then(|summary| summary.rail),
                         None,
                         read_through,
@@ -170,8 +171,8 @@ impl NowModel {
                 });
             let row = ThreadRow {
                 id: chat.id.clone(),
-                project_id: Some(project.id.clone()),
-                project: project_name(s, &project.id),
+                project_id: Some(project.to_owned()),
+                project: project_name(s, project),
                 title: match unsent {
                     Some(prompt) if !started => first_line(prompt),
                     _ => display_chat_title(&chat.title),
@@ -187,7 +188,7 @@ impl NowModel {
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),
                 },
-                brand: resolve_chat_brand(chat, &brands, &s.harnesses),
+                brand: resolve_chat_brand(&chat, &brands, &s.harnesses),
                 status,
                 unread,
                 at: match status {
@@ -310,15 +311,49 @@ pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
     left_at < at && at <= back_at
 }
 
-pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&ProjectListItem, &AgentRailChat)> {
-    let mut threads: Vec<_> = s
+pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRailChat>)> {
+    let mut listed: HashMap<&str, _> = s
+        .thread_list()
+        .rows()
+        .iter()
+        .map(|row| (row.thread.thread_id.as_str(), row))
+        .collect();
+    let rank = |row: &Arc<_>| match s.listed_thread_status(row) {
+        status if ThreadFilter::Running.shows(status) => 0,
+        status if ThreadFilter::Inbox.shows(status) => 1,
+        _ => 2,
+    };
+    let in_sidebar = s
         .all_chat_containers()
         .flat_map(|project| project.rail_chats.iter().map(move |chat| (project, chat)))
-        .filter(|(_, chat)| s.is_started_thread(chat))
+        .filter(|(_, chat)| s.is_started_thread(chat));
+    let mut threads: Vec<_> = in_sidebar
+        .map(|(project, chat)| {
+            let rank = listed.remove(chat.id.as_str()).map_or(0, rank);
+            (rank, project.id.as_str(), Cow::Borrowed(chat))
+        })
         .collect();
-    threads.sort_by_key(|(_, chat)| Reverse(chat.updated_at));
+    let older = listed.into_values().map(|row| (rank(row), row));
+    let older = older.filter(|(rank, _)| *rank < 2);
+    threads.extend(older.map(|(rank, row)| {
+        let thread = &row.thread;
+        let chat = AgentRailChat {
+            id: thread.thread_id.clone(),
+            title: thread.title.clone(),
+            pinned: thread.pinned,
+            position: 0,
+            status: None,
+            updated_at: Some(thread.updated_at),
+            finished_at: Some(row.settled_at),
+            last_binding_id: thread.binding_id.clone(),
+            active_subagent_count: 0,
+        };
+        (rank, thread.project_id.as_str(), Cow::Owned(chat))
+    }));
+    threads.sort_by_key(|(rank, _, chat)| (*rank, Reverse(chat.updated_at)));
     threads.truncate(MAX_THREADS_PER_CALL);
-    threads
+    let threads = threads.into_iter();
+    threads.map(|(_, project, chat)| (project, chat)).collect()
 }
 
 fn project_name(s: &WorkbenchState, project_id: &str) -> String {

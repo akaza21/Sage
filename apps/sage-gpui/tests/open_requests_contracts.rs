@@ -1979,6 +1979,26 @@ fn now_puts_requests_first_and_shows_results_only_when_wanted(cx: &mut TestAppCo
         bench.end_first_request();
         bench.play(SETTLED);
     }
+    let review = bench.vcx.debug_bounds("now-choice-1").unwrap().center();
+    bench
+        .vcx
+        .simulate_mouse_move(review, None, Modifiers::default());
+    bench.play(SETTLED);
+    bench.click("now-choice-1");
+    bench.play(SETTLED);
+    assert!(!bench.shows("now-card"), "Review opens the thread");
+    let away = gpui::point(px(1.0), px(1.0));
+    bench
+        .vcx
+        .simulate_mouse_move(away, None, Modifiers::default());
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.play(SETTLED);
+    bench.chats[1] = bench.rt.create_chat(&bench.project).unwrap();
+    bench.ask(1, QUESTION);
+    bench.play(SETTLED);
+    assert!(bench.shows("now-dismiss"), "the card is no longer in use");
+    bench.end_first_request();
+
     let chat = bench.chats[0].clone();
     bench
         .state
@@ -1992,6 +2012,32 @@ fn now_puts_requests_first_and_shows_results_only_when_wanted(cx: &mut TestAppCo
     assert_eq!(shown(&mut bench), [false, true]);
     bench.set_prefs(|prefs| prefs.since_you_left = false);
     assert_eq!(shown(&mut bench), [false, false]);
+}
+
+#[gpui::test]
+fn now_offers_finished_threads_the_sidebar_does_not_list(cx: &mut TestAppContext) {
+    let finished = now_millis() - 60_000;
+    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, _| {
+        for at in 0..20 {
+            let chat = rt.create_chat(project).unwrap();
+            let ids = seed_turn(rt, project, &chat, "completed", finished + at);
+            seed_item(rt, &chat, &ids, "completed", RESULT, finished + at);
+        }
+        rt.create_chat(project).unwrap();
+    });
+    bench.play(SETTLED);
+    let listed: Vec<_> = bench.state.read_with(bench.vcx, |s, _| {
+        let chats = s.projects.iter().flat_map(|project| &project.rail_chats);
+        chats.map(|chat| chat.id.clone()).collect()
+    });
+    assert!((10..20).contains(&listed.len()));
+    bench.state.update(bench.vcx, |s, cx| {
+        for chat in &listed {
+            s.set_done(chat, true, cx);
+        }
+    });
+    bench.play(SETTLED);
+    assert!(bench.shows("now-card"), "older threads still wait");
 }
 
 #[gpui::test]
