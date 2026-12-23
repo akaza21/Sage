@@ -198,6 +198,7 @@ impl CodeTabView {
             ghost_icon_button(SharedString::from(label), icon, label)
                 .small()
                 .debug_selector(move || label.into())
+                .with_size(px(20.0))
                 .size(px(22.0))
                 .disabled(disabled)
                 .on_click(first_click(

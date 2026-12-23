@@ -18,6 +18,8 @@ actions!(
     [OpenToTheSide, CutFile, PasteFile, RenameFile, DeleteEntry]
 );
 
+pub(super) const CHANGE_INSIDE: &str = "•";
+
 #[derive(Clone)]
 pub(super) enum ExplorerCrudMode {
     NewFile(ResourceRef),
@@ -88,7 +90,8 @@ impl ExplorerState {
             let mut folder = folder_of(&change.resource);
             while !folder.relative_path.is_empty() && !self.changes.contains_key(&folder) {
                 let parent = folder_of(&folder);
-                self.changes.insert(folder, ("•", GitStatusTone::Warning));
+                self.changes
+                    .insert(folder, (CHANGE_INSIDE, GitStatusTone::Warning));
                 folder = parent;
             }
             self.changes.insert(change.resource.clone(), badge);

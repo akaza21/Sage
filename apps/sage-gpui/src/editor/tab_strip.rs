@@ -179,9 +179,15 @@ impl EditorView {
         } else {
             palette.text_secondary
         };
+        let title_color = match &tab.kind {
+            EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
+                self.rail.read(cx).change_color(resource, &palette)
+            }
+            _ => None,
+        };
         let icon = match &tab.kind {
             EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
-                render_file_icon(&resource.relative_path, 13.0, &palette)
+                render_file_icon(&resource.relative_path, 14.0, &palette)
             }
             EditorTabKind::Review { .. } => Icon::new(IconName::Bot)
                 .size(px(13.0))
@@ -270,7 +276,7 @@ impl EditorView {
                 div()
                     .min_w_0()
                     .text_size(px(13.0))
-                    .text_color(color)
+                    .text_color(title_color.unwrap_or(color))
                     .truncate()
                     .child(tab.title.clone()),
             )
@@ -285,7 +291,7 @@ impl EditorView {
                     .when(is_hovered || is_active && !is_unsaved, |slot| {
                         slot.child(
                             ghost_icon_button(element_id("close"), IconName::Close, "Close tab")
-                                .size(px(20.0))
+                                .with_size(px(20.0))
                                 .rounded(px(4.0))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
@@ -321,9 +327,12 @@ impl EditorView {
             h_flex()
                 .flex_shrink_0()
                 .h_full()
-                .pl(px(6.0))
+                .px(px(6.0))
+                .border_r_1()
+                .border_color(palette.hairline)
                 .child(
                     BackButton::new("editor-back-to-chat", title, palette)
+                        .icon(IconName::ArrowLeft)
                         .max_w_px(max_width)
                         .tooltip(tip)
                         .on_click(move |_, _, cx| {

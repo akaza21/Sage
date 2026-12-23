@@ -1,6 +1,8 @@
 //! Editor left card: the activity bar and the side bar view it opens.
 
-use gpui::{App, Context, Entity, EventEmitter, Pixels, Subscription, Window, prelude::*, px};
+use gpui::{
+    App, Context, Entity, EventEmitter, Hsla, Pixels, Subscription, Window, prelude::*, px,
+};
 use gpui_component::input::InputEvent;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -11,6 +13,7 @@ use sage_ui_model::EditorChatPopoverMode;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
+use crate::theme::SagePalette;
 
 use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
@@ -60,6 +63,15 @@ pub(super) struct EditorRail {
 impl EventEmitter<EditorRailEvent> for EditorRail {}
 
 impl EditorRail {
+    pub(super) fn change_color(
+        &self,
+        resource: &ResourceRef,
+        palette: &SagePalette,
+    ) -> Option<Hsla> {
+        let (_, tone) = self.explorer.change_of(resource)?;
+        Some(tone.color(palette))
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         terminals: Entity<TerminalDock>,

@@ -11,8 +11,9 @@ use super::EditorView;
 use super::code_document::CodeDocument;
 use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
+use super::code_tab_bar::language_name;
 use super::diff_tab::DiffTabView;
-use super::image_tab::{ImageTabView, image_format_for_path};
+use super::image_tab::{ImageTabView, image_format_for_path, image_format_label};
 use super::rail::MovedFile;
 use super::rail_git_branches::BranchAction;
 use super::rail_search_model::SearchJumpTarget;
@@ -247,7 +248,7 @@ impl EditorView {
                         cx.new(|cx| ImageTabView::new(state, project_id, resource, format, cx))
                     });
                     let meta = ActiveTabMeta {
-                        language: Some(format.extension()),
+                        language: Some(image_format_label(format).into()),
                         ..Default::default()
                     };
                     return (view.clone().into_any_element(), meta);
@@ -263,7 +264,7 @@ impl EditorView {
                 }
                 let code = view.read(cx);
                 let meta = ActiveTabMeta {
-                    language: Some(code.language()),
+                    language: Some(language_name(code.language()).into()),
                     line_ending: Some(code.line_ending_label(cx)),
                     line_col: Some(code.cursor_line_col()),
                 };
@@ -303,11 +304,10 @@ impl EditorView {
                     }
                     self.focused_diff_tab = Some(key);
                 }
-                let meta = ActiveTabMeta {
-                    language: Some("diff"),
-                    ..Default::default()
-                };
-                (view.clone().cached(full_size).into_any_element(), meta)
+                (
+                    view.clone().cached(full_size).into_any_element(),
+                    ActiveTabMeta::default(),
+                )
             }
             EditorTabKind::Settings => {
                 let view = self

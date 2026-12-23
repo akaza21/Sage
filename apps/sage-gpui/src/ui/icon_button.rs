@@ -66,6 +66,14 @@ pub fn ghost_icon_button(
         .labeled(label)
 }
 
+pub fn panel_icon_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+) -> Button {
+    ghost_icon_button(id, icon, label).with_size(px(20.0))
+}
+
 pub fn quiet_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,

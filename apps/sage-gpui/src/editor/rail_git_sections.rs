@@ -9,7 +9,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
-use crate::ui::{first_click, ghost_icon_button};
+use crate::ui::{first_click, panel_icon_button};
 
 use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
@@ -118,7 +118,7 @@ fn group_actions(
     if rows.group == ChangeGroup::Changes && entries.iter().any(|change| is_safe_discard(change)) {
         let root_id = rows.root_id.to_owned();
         buttons.push(
-            ghost_icon_button(id("discard-all"), IconName::Undo2, "Discard All Changes")
+            panel_icon_button(id("discard-all"), IconName::Undo2, "Discard All Changes")
                 .disabled(rows.git.busy)
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     cx.stop_propagation();
@@ -133,7 +133,7 @@ fn group_actions(
         .collect();
     let name = format!("scm-{}-all", rows.group.key());
     buttons.push(
-        ghost_icon_button(id(label), icon, label)
+        panel_icon_button(id(label), icon, label)
             .debug_selector(move || name.clone())
             .disabled(rows.git.busy)
             .on_click(first_click(cx.listener(move |rail, _, _, cx| {

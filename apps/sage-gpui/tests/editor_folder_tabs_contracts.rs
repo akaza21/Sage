@@ -744,6 +744,24 @@ fn a_file_opens_on_the_other_side_from_search_menu_and_tree(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_status_bar_and_the_empty_page_open_what_they_name(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    let overlay = |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
+    open(&state, api.file("one.txt"), &mut vcx);
+    click("editor-status-line", &mut vcx);
+    assert_eq!(overlay(&vcx), Some(ActiveOverlay::GoToLine));
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    press("w", &mut vcx);
+    wait_until(&mut vcx, "the page without a file", |vcx| {
+        vcx.debug_bounds("editor-start-Go to File").is_some()
+    });
+    click("editor-start-Go to File", &mut vcx);
+    assert_eq!(overlay(&vcx), Some(ActiveOverlay::QuickOpen));
+}
+
+#[gpui::test]
 fn the_open_tab_of_a_full_strip_stays_in_view_and_lands_under_the_pointer(cx: &mut TestAppContext) {
     let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
     open(&state, api.file("one.txt"), &mut vcx);

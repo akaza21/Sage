@@ -155,6 +155,7 @@ pub(super) fn render_diff_buttons(view: &DiffTabView, cx: &mut Context<DiffTabVi
         ghost_icon_button((tag, eid), command.icon.clone(), command.tooltip(cx))
             .small()
             .debug_selector(move || tag.into())
+            .with_size(px(20.0))
             .size(px(22.0))
             .disabled(!command.is_enabled)
             .selected(split_mode && tag == "diff-side-by-side")
