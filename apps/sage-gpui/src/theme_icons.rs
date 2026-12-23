@@ -35,6 +35,7 @@ gpui_kit_assets::icon_assets!(
         FileDiff,
         FileText,
         Folder,
+        FolderInput,
         FolderOpen,
         FolderPlus,
         GitBranch,

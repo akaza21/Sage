@@ -332,6 +332,9 @@ impl Peek {
             self.reading.start_question();
         }
         let chats = shown.chat_ids.clone();
+        if let Some(thread) = &mut self.thread {
+            thread.project_id.clone_from(&shown.project_id);
+        }
         self.shown = Some(shown);
         self.state
             .update(cx, |state, cx| state.set_peeked_chats(chats, cx));

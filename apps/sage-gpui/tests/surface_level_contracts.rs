@@ -10,7 +10,7 @@ use sage_acp_store::TurnProjection;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::WorkbenchView;
+use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
 use sage_workbench_store::SavedThreadView;
 
@@ -175,6 +175,17 @@ impl Bench<'_> {
 
     fn read<T>(&mut self, read: impl FnOnce(&WorkbenchState) -> T) -> T {
         self.state.read_with(self.vcx, |s, _| read(s))
+    }
+
+    fn listed(&mut self, chat_id: &str) -> (String, String) {
+        self.wait_for_refresh();
+        self.read(|s| {
+            let mut rows = s.thread_list().rows().iter();
+            let row = rows.find(|row| row.thread.thread_id == chat_id);
+            let thread = &row.expect("listed").thread;
+            let title = display_chat_title(&thread.title);
+            (title, thread.project_id.clone())
+        })
     }
 
     fn read_through(&self) -> i64 {
@@ -815,6 +826,50 @@ fn menu_closes_when_its_thread_leaves_the_list(cx: &mut TestAppContext) {
     bench.press("enter");
     let active = bench.read(|s| s.active_chat_id.clone());
     assert_eq!(active.as_deref(), Some("t-1"));
+}
+
+#[gpui::test]
+fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    let other_repo = bench.base.join("other");
+    std::fs::create_dir_all(&other_repo).unwrap();
+    let other = bench.rt.create_project(&other_repo).unwrap();
+    let other = other.project.unwrap().id;
+    bench.rt.switch_project(&project_id).unwrap();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.open_threads();
+
+    for (end, title) in [("escape", "t 2"), ("enter", "t 2 1 / x")] {
+        bench.click_on_thread("t-2", "more");
+        bench.click("threads-menu-rename");
+        bench.press("end");
+        bench.press("space 1 space / space x");
+        bench.press(end);
+        assert!(!bench.shows("threads-pop-t-2"));
+        assert_eq!(bench.listed("t-2").0, title);
+    }
+    bench.press("home");
+    bench.tab_and_press_enter(2);
+    assert_eq!(bench.done(), ["t-3"], "the list has the keyboard again");
+
+    bench.click_on_thread("t-2", "more");
+    bench.click("threads-menu-move");
+    bench.click(format!("threads-move-{project_id}").leak());
+    bench.click("threads-menu-back");
+    assert!(bench.shows("threads-menu-rename"));
+    bench.click("threads-menu-move");
+    bench.click(format!("threads-move-{other}").leak());
+    assert!(!bench.shows("threads-pop-t-2"));
+    assert_eq!(bench.listed("t-2").1, other);
+
+    bench.click("surface-rail-recents");
+    bench.click("surface-more-t-2");
+    bench.click("threads-menu-rename");
+    bench.press("end");
+    bench.press("y enter");
+    assert_eq!(bench.listed("t-2"), ("t 2 1 / xy".to_owned(), other));
 }
 
 #[gpui::test]

@@ -3,7 +3,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Pixels, SharedString, Size, px, size};
+use gpui::{
+    Div, FontWeight, InteractiveElement as _, ParentElement as _, Pixels, Role, SharedString, Size,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, px, size,
+};
+use gpui_component::h_flex;
 use sage_acp_store::ListedThread;
 use sage_ui_model::HarnessMark;
 
@@ -13,6 +17,7 @@ use super::{Status, WorkbenchState};
 use crate::agent::binding_brand;
 use crate::shell::display_chat_title;
 use crate::state::ThreadRow;
+use crate::theme::SagePalette;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
 pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
@@ -74,6 +79,36 @@ impl TableThread {
             result().unwrap_or_default()
         }
     }
+}
+
+pub(in crate::surface) fn thread_title(thread: &TableThread, palette: &SagePalette) -> Div {
+    let (weight, color) = if thread.row.unread {
+        (FontWeight::MEDIUM, palette.text_primary)
+    } else {
+        (FontWeight::NORMAL, palette.text_body)
+    };
+    h_flex()
+        .min_w_0()
+        .gap(px(7.0))
+        .font_weight(weight)
+        .text_color(color)
+        .child(div().min_w_0().truncate().child(thread.title.clone()))
+        .children(unread_dot(thread, palette))
+}
+
+pub(super) fn unread_dot(thread: &TableThread, palette: &SagePalette) -> Option<Stateful<Div>> {
+    let id = SharedString::from(format!("thread-unread-{}", thread.row.thread.thread_id));
+    thread.row.unread.then(|| {
+        div()
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .role(Role::Image)
+            .aria_label("Unread")
+            .size(px(6.0))
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(palette.accent)
+    })
 }
 
 pub(super) enum Item {

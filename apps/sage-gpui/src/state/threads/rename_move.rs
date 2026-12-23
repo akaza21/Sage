@@ -1,0 +1,79 @@
+use gpui::{AppContext as _, Context};
+use sage_core::error::AppResult;
+
+use crate::runtime::BackendRuntime;
+use crate::state::WorkbenchState;
+
+impl WorkbenchState {
+    pub fn rename_thread(
+        &self,
+        project_id: &str,
+        thread_id: &str,
+        title: &str,
+        cx: &Context<Self>,
+    ) {
+        let title = title.trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        let (project_id, thread_id) = (project_id.to_owned(), thread_id.to_owned());
+        self.change_thread(
+            move |runtime| runtime.rename_chat(&project_id, &thread_id, &title),
+            |state, renamed, _| match renamed {
+                Ok(()) => state.reload_bootstrap(),
+                Err(error) => {
+                    let message = error.public_message();
+                    state.push_toast(format!("Couldn't rename this thread: {message}"), true);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub fn move_thread(
+        &self,
+        from: &str,
+        to: &str,
+        name: &str,
+        thread_id: &str,
+        cx: &Context<Self>,
+    ) {
+        let (from, to, name) = (from.to_owned(), to.to_owned(), name.to_owned());
+        let thread_id = thread_id.to_owned();
+        let (source, target, moved_id) = (from.clone(), to.clone(), thread_id.clone());
+        self.change_thread(
+            move |runtime| runtime.move_chat(&source, &target, &moved_id),
+            move |state, moved, cx| match moved {
+                Ok(()) => {
+                    let was_active = state.active_chat_id.as_ref() == Some(&thread_id);
+                    state.clear_project_split_if_contains(&from, &thread_id);
+                    state.reload_bootstrap();
+                    if was_active {
+                        state.select_chat_in_project(&to, thread_id, cx);
+                    }
+                    state.push_toast(format!("Moved to {name}"), false);
+                }
+                Err(error) => state.push_toast(error.public_message(), true),
+            },
+            cx,
+        );
+    }
+
+    fn change_thread(
+        &self,
+        change: impl FnOnce(&BackendRuntime) -> AppResult<()> + Send + 'static,
+        show: impl FnOnce(&mut Self, AppResult<()>, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) {
+        let runtime = self.runtime.clone();
+        let change = cx.background_spawn(async move { change(&runtime) });
+        cx.spawn(async move |state, cx| {
+            let changed = change.await;
+            let _ = state.update(cx, |state, cx| {
+                show(state, changed, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

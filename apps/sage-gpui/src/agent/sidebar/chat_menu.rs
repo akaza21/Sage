@@ -352,21 +352,7 @@ fn render_move_submenu(
                 .when(!is_cur, |d| {
                     d.on_click(move |_, _, cx| {
                         st.update(cx, |s, cx| {
-                            let was_active = s.active_chat_id.as_deref() == Some(cid.as_str());
-                            match s.runtime.move_chat(&src, &dst, &cid) {
-                                Ok(()) => {
-                                    s.clear_project_split_if_contains(&src, &cid);
-                                    s.reload_bootstrap();
-                                    if was_active {
-                                        s.select_chat_in_project(&dst, cid.clone(), cx);
-                                    }
-                                    s.push_toast(format!("Moved chat to {name}"), false);
-                                }
-                                Err(err) => {
-                                    s.push_toast(err.public_message(), true);
-                                }
-                            }
-                            cx.notify();
+                            s.move_thread(&src, &dst, &name, &cid, cx);
                         });
                         sb.update(cx, |this, cx| this.close_popover(cx));
                     })

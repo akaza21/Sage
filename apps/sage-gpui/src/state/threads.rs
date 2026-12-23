@@ -16,6 +16,7 @@ use crate::runtime::BackendRuntime;
 use crate::ui::Status;
 
 mod list;
+mod rename_move;
 
 use list::{REFRESH_INTERVAL, thread_rail};
 pub use list::{ThreadList, ThreadRow};

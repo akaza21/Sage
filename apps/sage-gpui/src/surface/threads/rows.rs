@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _,
-    IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
+    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -13,7 +13,7 @@ use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::menus::OpenMenu;
 use super::subagent_row::render_subagent;
-use super::table::{Item, THREAD_ROW_PX, TableThread};
+use super::table::{Item, THREAD_ROW_PX, TableThread, thread_title};
 use crate::agent::format_relative_age;
 use crate::popover::PopoverAnchor;
 use crate::theme::{SagePalette, harness_mark};
@@ -95,13 +95,9 @@ impl ThreadsPage {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div()
-                                    .truncate()
+                                thread_title(thread, &palette)
                                     .text_size(px(14.0))
-                                    .line_height(px(21.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.text_primary)
-                                    .child(thread.title.clone()),
+                                    .line_height(px(21.0)),
                             )
                             .child(
                                 h_flex()

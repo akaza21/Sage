@@ -23,8 +23,7 @@ use sage_gpui::state::{
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
 use sage_workbench_store::{
-    ChatReadMark, CleanupScope, DataCleanupStore as _, SurfacePreferences,
-    UnsentWorkRow,
+    ChatReadMark, CleanupScope, DataCleanupStore as _, SurfacePreferences, UnsentWorkRow,
 };
 use uuid::Uuid;
 
@@ -2214,6 +2213,38 @@ fn a_reply_from_now_takes_its_card_away(cx: &mut TestAppContext) {
         assert_eq!(s.pending_send_turns[&chat].display_text, "go");
         assert!(!s.last_send_errors.contains_key(&chat));
     });
+}
+
+#[gpui::test]
+fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "completed", 10);
+    seed_turn(&bench.rt, &bench.project, &bench.chats[1], "cancelled", 11);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    let dots = [&chat, &bench.chats[1]].map(|chat| format!("thread-unread-{chat}"));
+    let [dot, cancelled]: [&'static str; 2] = dots.map(|dot| &*dot.leak());
+    assert!(bench.shows(dot));
+    assert!(!bench.shows(cancelled));
+
+    bench.press("home");
+    bench.click(format!("thread-row-{chat}").leak());
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.play(SETTLED);
+    assert!(!bench.shows(dot), "opening the chat reads it");
+
+    bench.click(format!("thread-more-{chat}").leak());
+    bench.play(SETTLED);
+    bench.click("threads-menu-unread");
+    bench.play(SETTLED);
+    assert!(bench.shows(dot));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_surface_page(SurfacePage::Recents, cx)
+    });
+    bench.play(SETTLED);
+    assert!(bench.shows("surface-page-recents") && bench.shows(dot));
 }
 
 #[gpui::test]

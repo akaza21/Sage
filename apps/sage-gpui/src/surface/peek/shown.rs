@@ -13,6 +13,7 @@ use crate::ui::Status;
 #[derive(PartialEq)]
 pub(super) struct Shown {
     pub(super) title: SharedString,
+    pub(super) project_id: String,
     pub(super) place: SharedString,
     pub(super) mark: Option<HarnessMark>,
     pub(super) status: Option<Status>,
@@ -72,6 +73,7 @@ impl Shown {
         };
         Some(Self {
             title: display_chat_title(&row.thread.title).into(),
+            project_id: row.thread.project_id.clone(),
             place: format!(
                 "· {} · {}",
                 project_label(&row.thread),

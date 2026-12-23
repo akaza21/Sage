@@ -89,7 +89,7 @@ pub(super) fn page_note(line: impl Into<SharedString>, palette: SagePalette) -> 
 }
 
 pub(super) fn row_text(
-    title: SharedString,
+    title: impl IntoElement,
     detail: impl IntoElement,
     palette: &SagePalette,
 ) -> Div {

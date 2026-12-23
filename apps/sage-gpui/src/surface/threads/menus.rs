@@ -127,7 +127,14 @@ impl ThreadsPage {
                 let thread = &self.table.threads[self.table.items[index].thread()];
                 let thread = &thread.row.thread;
                 (
-                    thread_menu(thread, &self.state, Self::close_menu, palette, cx),
+                    thread_menu(
+                        thread,
+                        &self.state,
+                        &self.menu_focus,
+                        Self::close_menu,
+                        palette,
+                        cx,
+                    ),
                     THREAD_MENU_SIZE.1,
                     *anchor,
                 )

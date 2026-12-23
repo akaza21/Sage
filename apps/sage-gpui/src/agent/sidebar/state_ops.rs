@@ -349,16 +349,9 @@ impl AgentSidebar {
         let Some((pid, cid)) = self.renaming_chat.take() else {
             return;
         };
-        let next = self.rename_input.read(cx).value().trim().to_owned();
-        if !next.is_empty() {
-            self.state.update(cx, |s, cx| {
-                match s.runtime.rename_chat(&pid, &cid, &next) {
-                    Ok(()) => s.reload_bootstrap(),
-                    Err(err) => s.push_toast(format!("Rename failed: {err}"), true),
-                }
-                cx.notify();
-            });
-        }
+        let next = self.rename_input.read(cx).value();
+        self.state
+            .update(cx, |s, cx| s.rename_thread(&pid, &cid, &next, cx));
         cx.notify();
     }
 
