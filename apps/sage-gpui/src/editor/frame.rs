@@ -1,7 +1,7 @@
 //! Editor frame: the left card, the center with the panel below it, the docked chat, and the
 //! status bar. Drag widths stay local to the view and are saved once, on drop.
 
-use gpui::{Context, Div, DragMoveEvent, Pixels, Window, div, prelude::*, px};
+use gpui::{Context, Div, DragMoveEvent, Pixels, StyleRefinement, Window, div, prelude::*, px};
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::{EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_ui_model::EditorChatPopoverMode;
@@ -55,22 +55,35 @@ pub(super) enum SteppedAside {
     Chat,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct OpenSides {
+    chat: bool,
+    side_bar: bool,
+    panel: bool,
+}
+
 impl EditorView {
     pub(super) fn keep_one_side_open(&mut self, window: &Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         if state.window_mode != WorkbenchWindowMode::Editor {
             return;
         }
-        let is_docked = state.editor_chat_mode() == EditorChatPopoverMode::Docked;
-        let is_new = is_docked && !self.had_docked_chat;
-        self.had_docked_chat = is_docked;
+        let open = OpenSides {
+            chat: state.editor_chat_mode() == EditorChatPopoverMode::Docked,
+            side_bar: !state.sidebar_collapsed,
+            panel: state.terminal_open,
+        };
+        let before = std::mem::replace(&mut self.open_sides, open);
         let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + ACTIVITY_BAR_WIDTH_PX;
         let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
         let fits_one = is_narrow(window) || code < CODE_MIN_WIDTH_PX;
-        let is_side_bar_open = !state.sidebar_collapsed;
+        let chat_has_keyboard = self.review_popover.read(cx).has_keyboard(window, cx);
+        let asks_for_code = self
+            .state
+            .update(cx, |state, _| std::mem::take(&mut state.editor_code_asked));
         let is_back = match self.side_stepped_aside {
-            Some(SteppedAside::SideBar) => is_side_bar_open,
-            Some(SteppedAside::Chat) => is_docked,
+            Some(SteppedAside::SideBar) => open.side_bar,
+            Some(SteppedAside::Chat) => open.chat,
             None => true,
         };
         if is_back {
@@ -83,20 +96,28 @@ impl EditorView {
                 Some(SteppedAside::Chat) => state.dock_editor_chat_again(cx),
                 None => {}
             });
-        } else if is_docked && is_side_bar_open {
-            self.side_stepped_aside = Some(if is_new {
-                SteppedAside::SideBar
-            } else {
-                SteppedAside::Chat
-            });
-            self.state.update(cx, |state, cx| {
-                if is_new {
-                    state.toggle_sidebar(cx);
-                } else {
-                    state.set_editor_chat_mode(EditorChatPopoverMode::Closed, cx);
-                }
-            });
+            return;
         }
+        let code_is_wanted = is_narrow(window) && (asks_for_code || open.panel != before.panel);
+        if !open.chat || !(open.side_bar || code_is_wanted) {
+            return;
+        }
+        let side_bar_is_new = open.side_bar && !before.side_bar;
+        let chat_is_wanted = !side_bar_is_new && (!before.chat || chat_has_keyboard);
+        if chat_is_wanted && !code_is_wanted {
+            self.side_stepped_aside = Some(SteppedAside::SideBar);
+            self.state.update(cx, |state, cx| state.toggle_sidebar(cx));
+            return;
+        }
+        self.side_stepped_aside = Some(SteppedAside::Chat);
+        let closed = EditorChatPopoverMode::Closed;
+        self.state.update(cx, |state, cx| {
+            if open.panel && !before.panel {
+                state.place_editor_chat(closed, cx);
+            } else {
+                state.set_editor_chat_mode(closed, cx);
+            }
+        });
     }
 
     fn finish_side_bar_drag(&mut self, cx: &mut Context<Self>) {
@@ -187,10 +208,21 @@ impl EditorView {
                 palette,
             ))
     }
+
+    fn redraw_if_focus_moved_while_drawing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            let focus = window.focused(cx);
+            if this.drawn_focus != focus {
+                this.drawn_focus = focus;
+                window.refresh();
+            }
+        });
+    }
 }
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.redraw_if_focus_moved_while_drawing(window, cx);
         if self.drag_rail_width.is_some() && !cx.has_active_drag() {
             self.finish_side_bar_drag(cx);
         }
@@ -208,6 +240,10 @@ impl Render for EditorView {
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
         let file_menu = render_file_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
+        let side_bar = StyleRefinement::default()
+            .h_full()
+            .flex_shrink_0()
+            .w(self.rail.read(cx).full_width(window, cx));
 
         let editor_card = frame_card(palette)
             .flex_1()
@@ -256,7 +292,7 @@ impl Render for EditorView {
                     .w_full()
                     .px(px(CARD_GAP_PX))
                     .when(!show_status, |row| row.pb(px(CARD_GAP_PX)))
-                    .child(self.rail.clone())
+                    .child(self.rail.clone().cached(side_bar))
                     .child(self.render_side_bar_edge(palette))
                     .when(!chat_covers_code, |row| row.child(center))
                     .when(chat_mode == EditorChatPopoverMode::Docked, |row| {

@@ -7,9 +7,17 @@ use super::WorkbenchState;
 impl WorkbenchState {
     pub fn editor_chat(&self) -> Option<(&str, EditorChatPopoverMode)> {
         let (project_id, chat_id, mode) = match (&self.editor_review.session, &self.editor_origin) {
-            (Some(review), _) => (&review.project_id, &review.chat_id, review.popover_mode),
-            (None, Some(origin)) => (&origin.project_id, &origin.chat_id, self.editor_chat_mode),
-            (None, None) => return None,
+            (Some(review), origin)
+                if origin
+                    .as_ref()
+                    .is_none_or(|origin| origin.chat_id == review.chat_id) =>
+            {
+                (&review.project_id, &review.chat_id, review.popover_mode)
+            }
+            (_, origin) => {
+                let origin = origin.as_ref()?;
+                (&origin.project_id, &origin.chat_id, self.editor_chat_mode)
+            }
         };
         if &self.active_project.as_ref()?.id != project_id {
             return None;
@@ -54,10 +62,12 @@ impl WorkbenchState {
         }
     }
 
-    fn place_editor_chat(&mut self, mode: EditorChatPopoverMode, cx: &mut Context<Self>) {
-        if self.editor_review.session.is_none() {
-            self.editor_chat_mode = mode;
-        }
+    pub(crate) fn place_editor_chat(
+        &mut self,
+        mode: EditorChatPopoverMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_chat_mode = mode;
         self.dispatch_review_intent(
             EditorReviewIntent::SetPopoverMode { popover_mode: mode },
             cx,
@@ -68,6 +78,11 @@ impl WorkbenchState {
         if self.editor_chat_mode() == EditorChatPopoverMode::Closed {
             self.place_editor_chat(EditorChatPopoverMode::Docked, cx);
         }
+    }
+
+    pub(crate) fn show_editor_code(&mut self) {
+        self.editor_panel_fills_center = false;
+        self.editor_code_asked = true;
     }
 
     pub fn toggle_right_side(&mut self, cx: &mut Context<Self>) {

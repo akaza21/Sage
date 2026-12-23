@@ -69,7 +69,8 @@ impl EditorView {
         let code = tab.as_ref().and_then(|tab| self.code_tabs.get(tab));
         let diff = tab.as_ref().and_then(|tab| self.diff_tabs.get(tab));
         if let Some((view, _)) = code {
-            view.update(cx, |view, cx| view.focus_editor(cx));
+            let view = view.clone();
+            cx.defer(move |cx| view.update(cx, |view, cx| view.focus_editor(cx)));
         } else if let Some(view) = diff {
             let focus = view.read(cx).focus.clone();
             if !focus.contains_focused(window, cx) {

@@ -279,7 +279,7 @@ impl WorkbenchState {
                 {
                     self.active_editor_tab_id = Some(tid);
                     self.save_editor_tabs_soon(cx);
-                    self.editor_panel_fills_center = false;
+                    self.show_editor_code();
                 }
                 self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
             }

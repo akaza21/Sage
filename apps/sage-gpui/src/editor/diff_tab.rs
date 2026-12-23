@@ -56,7 +56,6 @@ pub(super) struct DiffTabView {
     pub(super) split_mode: bool,
     last_git_rev: u64,
     last_save_rev: u64,
-    last_theme_sig: (u8, u8),
     code_theme: Arc<HighlightTheme>,
     diff_task: Option<Task<()>>,
     git_task: Option<Task<()>>,
@@ -64,9 +63,8 @@ pub(super) struct DiffTabView {
 }
 
 /// Git / save revisions and theme signature that trigger a reload or repaint.
-fn revisions(st: &WorkbenchState) -> (u64, u64, (u8, u8)) {
-    let theme = (st.theme as u8, st.dark_preset as u8);
-    (st.git_revision, st.editor_save_revision, theme)
+fn revisions(st: &WorkbenchState) -> (u64, u64) {
+    (st.git_revision, st.editor_save_revision)
 }
 
 type LoadedDiff = (Result<FileDiff, String>, DiffSyntax);
@@ -100,17 +98,15 @@ impl DiffTabView {
     ) -> Self {
         let surface = DiffSurface::new("Add a line comment for agent…", window, cx);
         let comment_sub = comment_enter_subscription(&surface, window, cx);
-        let (git_rev, save_rev, theme_sig) = revisions(state.read(cx));
+        let (git_rev, save_rev) = revisions(state.read(cx));
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (next_git, next_save, next_theme) = revisions(state.read(cx));
+            let (next_git, next_save) = revisions(state.read(cx));
             if next_git != this.last_git_rev || next_save != this.last_save_rev {
                 this.last_git_rev = next_git;
                 this.last_save_rev = next_save;
                 this.reload(cx);
-            } else if next_theme != this.last_theme_sig {
-                this.last_theme_sig = next_theme;
-                cx.notify();
             }
+            cx.notify();
         });
         let path_bar =
             cx.new(|_| PathBar::new(state.clone(), project_id.clone(), resource.clone()));
@@ -137,7 +133,6 @@ impl DiffTabView {
             split_mode: false,
             last_git_rev: git_rev,
             last_save_rev: save_rev,
-            last_theme_sig: theme_sig,
             code_theme: cx.theme().highlight_theme.clone(),
             diff_task: None,
             git_task: None,

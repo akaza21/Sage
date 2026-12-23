@@ -30,6 +30,10 @@ impl ReviewPopover {
         }
     }
 
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.chat.read(cx).has_keyboard(window, cx)
+    }
+
     pub(super) fn composer_focus(&self, cx: &App) -> FocusHandle {
         let composer = self.chat.read(cx).composer.read(cx);
         composer.textarea_focus_handle(cx)

@@ -83,7 +83,7 @@ pub(crate) use self::code_tab::{
 pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
-use self::frame::{PANEL_DEFAULT_HEIGHT_PX, SteppedAside};
+use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX, SteppedAside};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_explorer::OpenToTheSide;
@@ -120,7 +120,8 @@ pub struct EditorView {
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     focused_diff_tab: Option<SideTab>,
-    had_docked_chat: bool,
+    drawn_focus: Option<FocusHandle>,
+    open_sides: OpenSides,
     side_stepped_aside: Option<SteppedAside>,
     drag_rail_width: Option<f32>,
     panel_height: f32,
@@ -194,7 +195,8 @@ impl EditorView {
             pending_jump: None,
             pending_diff_scope: None,
             focused_diff_tab: None,
-            had_docked_chat: false,
+            drawn_focus: None,
+            open_sides: OpenSides::default(),
             side_stepped_aside: None,
             drag_rail_width: None,
             panel_height: PANEL_DEFAULT_HEIGHT_PX,

@@ -756,8 +756,15 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
 #[gpui::test]
 fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAppContext) {
     let ws = setup_workspace(cx);
-    ws.state
-        .update(cx, |s, cx| s.select_chat(ws.chat_b.clone(), cx));
+    ws.state.update(cx, |s, cx| {
+        let file = sage_domain::resource::ResourceRef {
+            root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+            relative_path: "src/sample.rs".into(),
+        };
+        s.enter_editor_review_for_file_in_chat(Some(ws.chat_a.clone()), None, file, cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(ws.chat_b.clone(), cx);
+    });
     let state = ws.state.clone();
     let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
         view: cx.new(|cx| WorkbenchView::new(state, w, cx)),
@@ -820,7 +827,25 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
         vcx.debug_bounds("editor-chat").is_none(),
         "room for the code"
     );
-    assert_eq!(draft(vcx).as_deref(), Some("why this"));
+
+    vcx.simulate_resize(size(px(1280.0), px(720.0)));
+    draw_settle(vcx);
+    vcx.simulate_keystrokes("ctrl-alt-b ctrl-alt-b");
+    draw_settle(vcx);
+    vcx.simulate_resize(size(px(800.0), px(720.0)));
+    draw_settle(vcx);
+    vcx.simulate_input("?");
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this?"), "still writing");
+    vcx.simulate_keystrokes("ctrl-j");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none(), "the panel shows");
+    vcx.simulate_keystrokes("ctrl-j ctrl-alt-b");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_some());
+    vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs", &ws.state, cx));
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none(), "the file shows");
     let _ = std::fs::remove_dir_all(&ws.base);
 }
 

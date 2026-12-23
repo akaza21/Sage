@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
 use crate::settings::EditorSettingsTab;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide};
@@ -49,7 +49,7 @@ impl EditorView {
 
     pub(super) fn show_center(&self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.editor_panel_fills_center = false;
+            state.show_editor_code();
             cx.notify();
         });
     }
@@ -162,6 +162,7 @@ impl EditorView {
             self.focused_diff_tab = None;
         }
         let state = self.state.clone();
+        let full_size = StyleRefinement::default().size_full();
         let key: SideTab = (side.at, tab.id.clone());
         match &tab.kind {
             EditorTabKind::File {
@@ -184,7 +185,10 @@ impl EditorView {
                     return (gpui::Empty.into_any_element(), ActiveTabMeta::default());
                 };
                 if let Some(target) = jump {
-                    view.update(cx, |code, cx| code.go_to_match(target, window, cx));
+                    let code = view.clone();
+                    window.defer(cx, move |window, cx| {
+                        code.update(cx, |code, cx| code.go_to_match(target, window, cx));
+                    });
                 }
                 let code = view.read(cx);
                 let meta = ActiveTabMeta {
@@ -192,7 +196,7 @@ impl EditorView {
                     line_ending: Some(code.line_ending_label(cx)),
                     line_col: Some(code.cursor_line_col()),
                 };
-                (view.into_any_element(), meta)
+                (view.cached(full_size).into_any_element(), meta)
             }
             EditorTabKind::Diff {
                 project_id,
@@ -218,7 +222,7 @@ impl EditorView {
                     language: Some("diff"),
                     ..Default::default()
                 };
-                (view.clone().into_any_element(), meta)
+                (view.clone().cached(full_size).into_any_element(), meta)
             }
             EditorTabKind::Settings => {
                 let view = self

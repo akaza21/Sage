@@ -189,14 +189,7 @@ impl CodeTabView {
         let focus = editor.read(cx).focus_handle(cx);
         let focus_sub = cx.on_focus_in(&focus, window, |_, _, cx| cx.emit(CodeTabEvent::Focused));
         let cursor_sub = cx.observe(&editor, Self::sync_cursor_position);
-        let state_sub = cx.observe(&state, |this, state, cx| {
-            let s = state.read(cx);
-            if this.applied_settings_rev != s.editor_settings_revision
-                || this.document.read(cx).last_git_rev != s.git_revision
-            {
-                cx.notify();
-            }
-        });
+        let state_sub = cx.observe(&state, |_, _, cx| cx.notify());
 
         let place = PlaceMemory::of_tab(side, &tab_id, state.read(cx));
         Self {

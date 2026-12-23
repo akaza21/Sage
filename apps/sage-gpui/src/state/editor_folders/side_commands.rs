@@ -42,7 +42,7 @@ impl WorkbenchState {
         if !self.can_run_side_command(command) {
             return;
         }
-        self.editor_panel_fills_center = false;
+        self.show_editor_code();
         let from = self.active_editor_side();
         let index = self.active_tab_index().unwrap_or_default();
         let two = self.has_two_editor_sides();

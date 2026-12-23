@@ -1,6 +1,6 @@
 //! Editor left card: the activity bar and the side bar view it opens.
 
-use gpui::{App, Context, Entity, EventEmitter, Subscription, Window, prelude::*, px};
+use gpui::{App, Context, Entity, EventEmitter, Pixels, Subscription, Window, prelude::*, px};
 use gpui_component::input::InputEvent;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -106,6 +106,27 @@ impl EditorRail {
         }
     }
 
+    pub(super) fn full_width(&self, window: &Window, cx: &App) -> Pixels {
+        let state = self.state.read(cx);
+        let bar = ACTIVITY_BAR_WIDTH_PX + 2.0;
+        if state.sidebar_collapsed {
+            return px(bar);
+        }
+        let viewport = f32::from(window.viewport_size().width);
+        let chat = match state.editor_chat_mode() {
+            EditorChatPopoverMode::Docked => 360.0,
+            _ => 0.0,
+        };
+        let widest = (viewport - ACTIVITY_BAR_WIDTH_PX - chat - 240.0).max(200.0);
+        let widest = if viewport <= 1040.0 {
+            widest.min((viewport * 0.28).max(200.0))
+        } else {
+            widest
+        };
+        let width = self.live_width.unwrap_or(state.editor_tool_rail_width);
+        px(bar + width.min(widest))
+    }
+
     pub(super) fn toggle_view(&mut self, view: EditorRailTab, cx: &mut Context<Self>) {
         self.state.update(cx, |st, cx| {
             st.sidebar_collapsed = st.editor_rail_tab == view && !st.sidebar_collapsed;
@@ -161,16 +182,13 @@ impl Render for EditorRail {
             .collect();
         self.git.sync_inputs_and_clears(&root_ids, window, cx);
         self.explorer.sync_crud_input(window, cx);
-        let (palette, active_tab, collapsed, rail_width, is_docked, dirty_count) = {
+        let (palette, active_tab, collapsed, dirty_count) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
-            let docked = st.editor_chat_mode() == EditorChatPopoverMode::Docked;
             (
                 st.palette(),
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
-                self.live_width.unwrap_or(st.editor_tool_rail_width),
-                docked,
                 dirty.min(MAX_GIT_CHANGES),
             )
         };
@@ -180,17 +198,6 @@ impl Render for EditorRail {
         }
         self.was_search_visible = search_visible;
 
-        let viewport_w = f32::from(window.viewport_size().width);
-        let docked_reserve = if is_docked { 360.0 } else { 0.0 };
-        let base_max = (viewport_w - ACTIVITY_BAR_WIDTH_PX - docked_reserve - 240.0).max(200.0);
-        // S-035: keep the Editor side panel compact on narrow viewports so editor text stays readable.
-        let max_rail = if viewport_w <= 1040.0 {
-            base_max.min((viewport_w * 0.28).max(200.0))
-        } else {
-            base_max
-        };
-        let effective_rail_w = rail_width.min(max_rail);
-
         let activity_bar =
             render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
         let view = (!collapsed).then(|| match active_tab {
@@ -199,8 +206,7 @@ impl Render for EditorRail {
             EditorRailTab::Git => self.git.render(self, palette, cx),
         });
         h_flex()
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .overflow_hidden()
             .rounded(px(8.0))
             .border_1()
@@ -209,9 +215,9 @@ impl Render for EditorRail {
             .child(activity_bar)
             .children(view.map(|view| {
                 v_flex()
-                    .w(px(effective_rail_w))
+                    .flex_1()
+                    .min_w_0()
                     .h_full()
-                    .flex_shrink_0()
                     .overflow_hidden()
                     .border_l_1()
                     .border_color(palette.hairline)
