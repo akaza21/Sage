@@ -48,6 +48,7 @@ impl Bridge {
     }
     pub(crate) fn runs_unasked(&self, request: &files::Request) -> bool {
         match self.mode {
+            SessionAccessMode::ReadOnly => false,
             SessionAccessMode::FullAccess => true,
             SessionAccessMode::AcceptEdits if request.is_edit() => true,
             SessionAccessMode::WorkspaceWrite if request.is_read_only_command() => true,
@@ -64,6 +65,7 @@ impl Bridge {
     pub(crate) fn standing_offer(&self, request: &files::Request) -> Option<[u8; 32]> {
         request
             .digest()
+            .filter(|_| self.mode != SessionAccessMode::ReadOnly)
             .filter(|_| self.standing.len() < STANDING_APPROVALS)
     }
     pub(crate) fn start_tool(&mut self, tool_id: String) {

@@ -894,10 +894,19 @@ fn dont_ask_again_covers_only_the_same_request_in_later_turns_and_never_an_edit(
     assert!(answer(&mut j, "prepare-4", PermissionDecision::ALLOW_ALWAYS).is_err());
     j.settle();
 
+    j.turn("extension-turn", SessionAccessMode::Ask);
+    let echo = || json!({"text":"hello"});
+    j.prepare_as("tool-5", "prepare-5", "fixture_echo", echo());
+    let allowed = answer(&mut j, "prepare-5", PermissionDecision::ALLOW_ALWAYS).unwrap();
+    assert_eq!(deliver(&mut j.runtime, allowed)["value"], "approved");
+    j.settle();
+
     j.turn("read-only-turn", SessionAccessMode::ReadOnly);
-    let refused = j.prepare_as("tool-5", "prepare-5", "bash", test);
+    let refused = j.prepare_as("tool-6", "prepare-6", "bash", test);
     assert_eq!(
         request(&refused.egress()[0])["value"],
         Refusal::ReadOnly.message()
     );
+    let asked = j.prepare_as("tool-7", "prepare-7", "fixture_echo", echo());
+    assert!(!offers_always(&asked));
 }
