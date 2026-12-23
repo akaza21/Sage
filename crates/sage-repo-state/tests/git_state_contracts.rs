@@ -126,6 +126,27 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
 }
 
 #[test]
+fn refreshes_wait_for_a_held_repository_and_then_run_once() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-held");
+    let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let counts = GitCommandCounts::observe(&root);
+    let (outer, inner) = (service.hold_refresh("p"), service.hold_refresh("p"));
+    let waits = [RefreshReason::UserRefresh, RefreshReason::GitMutation].map(|reason| {
+        let service = service.clone();
+        runtime.spawn(async move { service.refresh_and_wait("p", reason).await })
+    });
+    drop(inner);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(counts.count("status"), 0);
+    drop(outer);
+    for wait in waits {
+        assert!(runtime.block_on(wait).unwrap().is_some());
+    }
+    assert_eq!(counts.count("status"), 1);
+}
+
+#[test]
 fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("branch-diff-commands");
