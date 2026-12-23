@@ -232,8 +232,10 @@ impl EditorView {
             })
             .collect();
         let file_rows: Vec<AnyElement> = file_rows.into_iter().chain(diff_rows).collect();
-        let side_rows = side_commands().filter_map(|(command, label)| {
-            self.state.read(cx).can_run_side_command(command).then(|| {
+        let state = self.state.read(cx);
+        let side_rows = side_commands()
+            .filter(|(command, _)| state.can_run_side_command(*command))
+            .map(|(command, label)| {
                 MenuRow::new(format!("side-menu-{command:?}"), label)
                     .shortcut(side_command_keys(command, cx))
                     .build_compact(&palette)
@@ -242,8 +244,7 @@ impl EditorView {
                         this.state
                             .update(cx, |st, cx| st.run_side_command(command, cx));
                     }))
-            })
-        });
+            });
         let card = context_menu_surface(&palette)
             .w(px(MENU_WIDTH))
             .child(
