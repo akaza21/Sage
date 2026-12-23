@@ -103,6 +103,9 @@ impl EditorView {
                 ActiveTabMeta::default(),
             );
         };
+        if !matches!(tab.kind, EditorTabKind::Diff { .. }) {
+            self.focused_diff_tab = None;
+        }
         let state = self.state.clone();
         match tab.kind {
             EditorTabKind::File {
@@ -178,7 +181,7 @@ impl EditorView {
                         cx.new(|cx| {
                             DiffTabView::new(
                                 state,
-                                tid,
+                                tid.clone(),
                                 project_id,
                                 resource,
                                 initial_scope,
@@ -188,6 +191,10 @@ impl EditorView {
                         })
                     })
                     .clone();
+                if self.focused_diff_tab.as_ref() != Some(&tid) {
+                    view.read(cx).focus.clone().focus(window, cx);
+                    self.focused_diff_tab = Some(tid);
+                }
                 (
                     view.into_any_element(),
                     ActiveTabMeta {

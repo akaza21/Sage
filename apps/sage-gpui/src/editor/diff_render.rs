@@ -9,6 +9,7 @@ use sage_domain::editor::FileDiff;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
 
+use super::diff_blocks::{CHANGE_BUTTONS_GROUP, render_change_mark, render_fold_row};
 use super::diff_inline::render_prepared_spans;
 use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
 use super::diff_surface::{DiffHost, render_inline_comment_box};
@@ -104,6 +105,14 @@ fn render_diff_list<V: DiffHost>(
     })
     .size_full();
     let viewport_w = surface.viewport_w.clone();
+    let visible_right = surface.visible_right.clone();
+    let measure_visible_right = canvas(
+        move |bounds, window, _| {
+            let mask = window.content_mask().bounds;
+            visible_right.set((mask.right() - bounds.left()).into());
+        },
+        |_, _, _, _| {},
+    );
     let measure = canvas(
         move |b, window, _| {
             if (viewport_w.replace(b.size.width.into()) - f32::from(b.size.width)).abs() > 0.5 {
@@ -113,6 +122,7 @@ fn render_diff_list<V: DiffHost>(
         |_, _, _, _| {},
     );
     v_flex()
+        .group(CHANGE_BUTTONS_GROUP)
         .relative()
         .flex_1()
         .min_h_0()
@@ -126,7 +136,9 @@ fn render_diff_list<V: DiffHost>(
                 .min_w(px(min_content_w))
                 .w_full()
                 .h_full()
+                .relative()
                 .pb(px(chrome.bottom_pad))
+                .child(measure_visible_right.absolute().inset_0())
                 .child(virtual_list)
                 .into_any_element(),
         ))
@@ -166,6 +178,9 @@ fn render_diff_row<V: DiffHost>(
         PreparedDiffRow::HunkHeader { header } => {
             return section_row(header, palette.accent_text, Some(mono), palette);
         }
+        PreparedDiffRow::Fold { first_line, hidden } => {
+            return render_fold_row(ent, *first_line, *hidden, palette);
+        }
         PreparedDiffRow::Unified {
             row_key, line_no, ..
         }
@@ -202,6 +217,7 @@ fn render_diff_row<V: DiffHost>(
     h_flex()
         .id((id_tag, row_idx))
         .group(row_grp.clone())
+        .relative()
         .w_full()
         .min_h(px(20.0))
         .items_stretch()
@@ -222,6 +238,7 @@ fn render_diff_row<V: DiffHost>(
         ))
         .children(body)
         .when_some(copy, |row, chip| row.child(chip))
+        .children(render_change_mark(host, ent, row_idx, palette))
         .into_any_element()
 }
 

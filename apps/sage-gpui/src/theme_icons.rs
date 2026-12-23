@@ -75,6 +75,8 @@ gpui_kit_assets::icon_assets!(
         Sparkles,
         SquarePen,
         Terminal,
+        Undo2,
+        UnfoldVertical,
         Wrench
     ]
 );

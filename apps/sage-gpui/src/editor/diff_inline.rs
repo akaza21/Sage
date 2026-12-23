@@ -1,15 +1,15 @@
 //! Diff toolbar (with `All | Staged | Unstaged` scope toggle), precomputed span renderer, and
 //! notices for `DiffTabView`.
 
-use gpui::{AnyElement, Context, Hsla, SharedString, div, prelude::*, px};
+use gpui::{Action, AnyElement, Context, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use sage_git::diff::GitDiffScope;
 
 use crate::theme::SagePalette;
 
-use super::diff_tab::DiffTabView;
-use crate::ui::Labeled as _;
+use super::diff_tab::{DIFF_EDITOR_KEY_CONTEXT, DiffTabView, NextChange, PreviousChange};
+use crate::ui::{Labeled as _, ghost_icon_button};
 
 pub(super) fn render_diff_toolbar(
     view: &DiffTabView,
@@ -21,6 +21,11 @@ pub(super) fn render_diff_toolbar(
         .prepared
         .as_ref()
         .map_or((0, 0), |p| (p.additions, p.deletions));
+    let change_count = view
+        .surface
+        .prepared
+        .as_ref()
+        .map_or(0, |p| p.changes.len());
     let eid = cx.entity_id();
     let scope_btn = |tag: &'static str, lbl: &'static str, target: Option<GitDiffScope>| {
         let active = view.scope == target;
@@ -40,6 +45,18 @@ pub(super) fn render_diff_toolbar(
         } else {
             btn.ghost()
         }
+    };
+    let step_btn = |tag: &'static str, icon: IconName, label: &'static str, forward: bool| {
+        let action: Box<dyn Action> = if forward {
+            Box::new(NextChange)
+        } else {
+            Box::new(PreviousChange)
+        };
+        ghost_icon_button((tag, eid), icon, label)
+            .tooltip_with_action(label, action.as_ref(), Some(DIFF_EDITOR_KEY_CONTEXT))
+            .debug_selector(move || tag.into())
+            .disabled(change_count == 0)
+            .on_click(cx.listener(move |this, _, _, cx| this.step_change(forward, cx)))
     };
     let git_btn = |tag: &'static str, lbl: &'static str, tip: &'static str, stage: bool| {
         Button::new((tag, eid))
@@ -73,6 +90,7 @@ pub(super) fn render_diff_toolbar(
             h_flex()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .gap_2()
                 .child(
                     div()
@@ -100,6 +118,18 @@ pub(super) fn render_diff_toolbar(
             h_flex()
                 .gap_1()
                 .flex_shrink_0()
+                .child(step_btn(
+                    "diff-previous-change",
+                    IconName::ArrowUp,
+                    "Previous Change",
+                    false,
+                ))
+                .child(step_btn(
+                    "diff-next-change",
+                    IconName::ArrowDown,
+                    "Next Change",
+                    true,
+                ))
                 .child(scope_btn("diff-sc-all", "All", None))
                 .child(scope_btn(
                     "diff-sc-stg",

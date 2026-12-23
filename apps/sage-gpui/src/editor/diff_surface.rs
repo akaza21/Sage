@@ -3,11 +3,12 @@
 //! Agent right-pane Changes diff.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, ListAlignment, ListState,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, ListAlignment, ListOffset,
+    ListState, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, h_flex, v_flex};
@@ -16,6 +17,8 @@ use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
+
+const ROWS_ABOVE_CHANGE: usize = 5;
 
 /// Which chat composer receives a diff line comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +105,11 @@ pub(crate) struct DiffSurface {
     /// Visible width of the hosting diff viewport, measured each prepaint so the inline comment
     /// box stays inside the pane even when long lines widen the scrollable content.
     pub(crate) viewport_w: Rc<Cell<f32>>,
+    /// Right edge of the visible part, measured from the left edge of the scrolled rows.
+    pub(crate) visible_right: Rc<Cell<f32>>,
     pub(crate) prepared: Option<PreparedDiff>,
+    pub(crate) open_folds: BTreeSet<u32>,
+    pub(crate) current_change: Option<usize>,
     pub(crate) list_state: ListState,
     pub(crate) selected_row: Option<usize>,
     pub(crate) comment_line: Option<(usize, u32)>,
@@ -118,7 +125,10 @@ impl DiffSurface {
     ) -> Self {
         Self {
             viewport_w: Rc::default(),
+            visible_right: Rc::default(),
             prepared: None,
+            open_folds: BTreeSet::new(),
+            current_change: None,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             selected_row: None,
             comment_line: None,
@@ -129,6 +139,11 @@ impl DiffSurface {
 
     pub(crate) fn set_prepared(&mut self, prepared: Option<PreparedDiff>) {
         self.prepared = prepared;
+        let changes = self.prepared.as_ref().map_or(0, |p| p.changes.len());
+        self.current_change = match (self.current_change, changes) {
+            (None, _) | (_, 0) => None,
+            (Some(current), _) => Some(current.min(changes - 1)),
+        };
         self.sync_list_len();
     }
 
@@ -137,7 +152,30 @@ impl DiffSurface {
             .prepared
             .as_ref()
             .map_or(0, |p| p.virtual_len(self.comment_line));
+        let top = self.list_state.logical_scroll_top();
         self.list_state.reset(len);
+        self.list_state.scroll_to(top);
+    }
+
+    /// Moves to the next or previous change, around the ends, and brings it into view.
+    pub(crate) fn step_change(&mut self, forward: bool) {
+        let Some(prepared) = &self.prepared else {
+            return;
+        };
+        let count = prepared.changes.len();
+        let next = match self.current_change {
+            _ if count == 0 => return,
+            None if forward => 0,
+            None => count - 1,
+            Some(current) if forward => (current + 1) % count,
+            Some(current) => (current + count - 1) % count,
+        };
+        let first_row = prepared.changes[next].rows.start;
+        self.current_change = Some(next);
+        self.list_state.scroll_to(ListOffset {
+            item_ix: first_row.saturating_sub(ROWS_ABOVE_CHANGE),
+            offset_in_item: px(0.0),
+        });
     }
 
     pub(crate) fn toggle_comment(&mut self, row_key: usize, line_no: u32) {
@@ -159,7 +197,9 @@ impl DiffSurface {
     /// Drops the selected row and open comment (scope / layout / file switches).
     pub(crate) fn reset_interaction(&mut self) {
         self.selected_row = None;
+        self.current_change = None;
         self.clear_comment();
+        self.list_state.scroll_to(ListOffset::default());
     }
 
     pub(crate) fn focus_pending_comment(&mut self, window: &mut Window, cx: &mut App) {
@@ -176,6 +216,15 @@ pub(crate) trait DiffHost: 'static + Sized {
     fn diff_surface_mut(&mut self) -> &mut DiffSurface;
     fn workbench(&self) -> &Entity<WorkbenchState>;
     fn comment_destination(&self) -> CommentDestination;
+    fn open_fold(&mut self, _first_line: u32, _window: &mut Window, _cx: &mut Context<Self>) {}
+    fn change_buttons(
+        &self,
+        _change: usize,
+        _ent: &Entity<Self>,
+        _palette: SagePalette,
+    ) -> Option<AnyElement> {
+        None
+    }
     /// Agent-resolvable path included in the prompt payload sent to harnesses.
     fn comment_path(&self, cx: &App) -> String;
     /// Display-only short label for the composer context chip (may carry a multi-root prefix).

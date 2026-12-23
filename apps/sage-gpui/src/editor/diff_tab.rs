@@ -2,12 +2,19 @@
 //! `WorkbenchState` live observation, precomputed Unified & Split word-emphasis rows,
 //! horizontal scroll, line copy/selection, contextual Git actions, and inline comments.
 
-use gpui::{App, Context, Entity, KeyDownEvent, Subscription, Task, Window, prelude::*};
+use std::collections::BTreeSet;
+
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window,
+    actions, prelude::*,
+};
 use gpui_component::{ActiveTheme as _, v_flex};
-use sage_domain::editor::FileDiff;
+use sage_core::error::AppResult;
+use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
+use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
 use super::diff_inline::render_diff_toolbar;
@@ -15,10 +22,15 @@ use super::diff_model::PreparedDiff;
 use super::diff_render::{DiffListChrome, render_diff_body};
 use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
 use super::tab_strip::open_tab_for_project;
+use crate::shell::DismissOverlay;
+use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
 use crate::ui::toast;
 
 const MAX_DIFF_LINES: usize = 2_000;
+pub(crate) const DIFF_EDITOR_KEY_CONTEXT: &str = "DiffEditor";
+
+actions!(sage_diff_editor, [NextChange, PreviousChange]);
 
 pub(super) struct DiffTabView {
     pub(super) state: Entity<WorkbenchState>,
@@ -26,7 +38,11 @@ pub(super) struct DiffTabView {
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
     pub(super) scope: Option<GitDiffScope>,
-    diff: Option<Result<FileDiff, String>>,
+    pub(super) diff: Option<Result<FileDiff, String>>,
+    pub(super) focus: FocusHandle,
+    pub(super) question_focus: FocusHandle,
+    pub(super) changes_can_be_used_alone: bool,
+    pub(super) confirm_undo: Option<Vec<DiffLine>>,
     pub(super) surface: DiffSurface,
     pub(super) busy: bool,
     pub(super) split_mode: bool,
@@ -75,6 +91,10 @@ impl DiffTabView {
             resource,
             scope: initial_scope,
             diff: None,
+            focus: cx.focus_handle(),
+            question_focus: cx.focus_handle(),
+            changes_can_be_used_alone: false,
+            confirm_undo: None,
             surface,
             busy: false,
             split_mode: false,
@@ -92,6 +112,8 @@ impl DiffTabView {
     pub(super) fn set_scope(&mut self, scope: Option<GitDiffScope>, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.scope = scope;
+            self.confirm_undo = None;
+            self.surface.open_folds = BTreeSet::new();
             self.surface.reset_interaction();
             self.reload(cx);
         }
@@ -112,7 +134,14 @@ impl DiffTabView {
             .as_ref()
             .and_then(|r| r.as_ref().ok())
             .filter(|d| !d.binary && !d.hunks.is_empty())
-            .map(|d| PreparedDiff::build(d, self.split_mode, MAX_DIFF_LINES));
+            .map(|d| {
+                PreparedDiff::build_folded(
+                    d,
+                    self.split_mode,
+                    MAX_DIFF_LINES,
+                    &self.surface.open_folds,
+                )
+            });
         self.surface.set_prepared(prepared);
     }
 
@@ -138,21 +167,54 @@ impl DiffTabView {
                 .background_executor()
                 .spawn(async move {
                     runtime
-                        .git_scoped_file_diff(&pid, &resource, scope)
+                        .git_whole_file_diff(&pid, &resource, scope)
                         .map_err(|err| err.to_string())
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.diff_task = None;
-                view.diff = Some(result);
-                view.rebuild_prepared();
+                view.show_diff(result, cx);
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
+    fn show_diff(&mut self, diff: Result<FileDiff, String>, cx: &App) {
+        self.diff_task = None;
+        self.diff = Some(diff);
+        self.changes_can_be_used_alone = self
+            .state
+            .read(cx)
+            .repositories
+            .roots
+            .iter()
+            .flat_map(|root| &root.changes)
+            .find(|change| change.resource == self.resource)
+            .is_some_and(|change| match self.scope {
+                Some(GitDiffScope::Staged) => change.index_status == "modified",
+                Some(GitDiffScope::Unstaged) | None => change.worktree_status == "modified",
+            });
+        self.rebuild_prepared();
+    }
+
     pub(super) fn mutate_git(&mut self, stage: bool, cx: &mut Context<Self>) {
+        let (pid, resource) = (self.project_id.clone(), self.resource.clone());
+        let done = if stage { "Staged" } else { "Unstaged" };
+        self.run_git(done, cx, move |runtime| {
+            if stage {
+                runtime.git_stage(&pid, &resource)
+            } else {
+                runtime.git_unstage(&pid, &resource)
+            }
+        });
+    }
+
+    pub(super) fn run_git(
+        &mut self,
+        done: &'static str,
+        cx: &mut Context<Self>,
+        operation: impl FnOnce(&BackendRuntime) -> AppResult<()> + Send + 'static,
+    ) {
         if self.busy {
             return;
         }
@@ -165,15 +227,10 @@ impl DiffTabView {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let op = if stage {
-                        runtime.git_stage(&pid, &resource)
-                    } else {
-                        runtime.git_unstage(&pid, &resource)
-                    };
-                    op.map_err(|e| e.to_string())?;
+                    operation(&runtime).map_err(|e| e.to_string())?;
                     Ok::<_, String>(
                         runtime
-                            .git_scoped_file_diff(&pid, &resource, scope)
+                            .git_whole_file_diff(&pid, &resource, scope)
                             .map_err(|e| e.to_string()),
                     )
                 })
@@ -183,14 +240,12 @@ impl DiffTabView {
                 view.git_task = None;
                 match outcome {
                     Ok(diff_res) => {
-                        let action = if stage { "Staged" } else { "Unstaged" };
                         let rel = view.resource.relative_path.clone();
                         view.state.update(cx, |st, cx| {
-                            st.push_toast(format!("{action} {rel}"), false);
+                            st.push_toast(format!("{done} {rel}"), false);
                             cx.notify();
                         });
-                        view.diff = Some(diff_res);
-                        view.rebuild_prepared();
+                        view.show_diff(diff_res, cx);
                     }
                     Err(err) => toast(&view.state, format!("Git action failed: {err}"), true, cx),
                 }
@@ -226,6 +281,23 @@ impl DiffHost for DiffTabView {
 
     fn comment_destination(&self) -> CommentDestination {
         CommentDestination::ReviewChat
+    }
+
+    fn open_fold(&mut self, first_line: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        self.surface.open_folds.insert(first_line);
+        self.surface.selected_row = None;
+        self.rebuild_prepared();
+        cx.notify();
+    }
+
+    fn change_buttons(
+        &self,
+        change: usize,
+        ent: &Entity<Self>,
+        palette: SagePalette,
+    ) -> Option<AnyElement> {
+        self.render_change_buttons(change, ent, palette)
     }
 
     fn comment_path(&self, cx: &App) -> String {
@@ -270,6 +342,13 @@ impl Render for DiffTabView {
         v_flex()
             .size_full()
             .overflow_hidden()
+            .track_focus(&self.focus)
+            .key_context(DIFF_EDITOR_KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &NextChange, _, cx| this.step_change(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousChange, _, cx| this.step_change(false, cx)))
+            .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
+                this.close_question(window, cx);
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let copy_mod = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
                 if copy_mod && ev.keystroke.key.eq_ignore_ascii_case("c") {
@@ -277,6 +356,7 @@ impl Render for DiffTabView {
                 }
             }))
             .child(render_diff_toolbar(self, palette, cx))
+            .children(self.render_undo_question(palette, cx))
             .child(content)
     }
 }

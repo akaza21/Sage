@@ -9,11 +9,13 @@ mod code_tab_bar;
 mod code_tab_find;
 mod code_tab_io;
 mod code_tab_sync;
+mod diff_blocks;
 pub(crate) mod diff_inline;
 pub mod diff_model;
 pub(crate) mod diff_render;
+mod diff_runs;
 pub mod diff_surface;
-mod diff_tab;
+pub(crate) mod diff_tab;
 pub mod dir_tree;
 pub mod git_rules;
 pub mod image_tab;
@@ -97,6 +99,7 @@ pub struct EditorView {
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     active_line_col: (usize, usize),
+    focused_diff_tab: Option<String>,
     drag_rail_width: Option<f32>,
     terminal_height: f32,
     _subs: Vec<Subscription>,
@@ -158,6 +161,7 @@ impl EditorView {
             pending_jump: None,
             pending_diff_scope: None,
             active_line_col: (1, 1),
+            focused_diff_tab: None,
             drag_rail_width: None,
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
             _subs: vec![state_sub, rail_sub, bounds_sub],
