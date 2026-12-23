@@ -27,10 +27,11 @@ impl SettingsStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let transaction = connection.transaction().db()?;
+        transaction.execute("DELETE FROM unsent_text", []).db()?;
         for (chat_id, text) in texts {
             transaction
                 .execute(
-                    "INSERT OR REPLACE INTO unsent_text(chat_id, text) VALUES (?1, ?2)",
+                    "INSERT INTO unsent_text(chat_id, text) VALUES (?1, ?2)",
                     params![chat_id, text],
                 )
                 .db()?;
@@ -38,13 +39,13 @@ impl SettingsStore {
         transaction.commit().db()
     }
 
-    pub fn take_unsent_text(&self) -> AppResult<HashMap<String, String>> {
+    pub fn unsent_text(&self) -> AppResult<HashMap<String, String>> {
         let connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut statement = connection
-            .prepare("DELETE FROM unsent_text RETURNING chat_id, text")
+            .prepare("SELECT chat_id, text FROM unsent_text")
             .db()?;
         let rows = statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))

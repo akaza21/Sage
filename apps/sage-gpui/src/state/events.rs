@@ -169,7 +169,7 @@ impl WorkbenchState {
                     }
                 }
             }
-            self.ensure_nav_history_seeded();
+            self.seed_nav_history();
         } else {
             self.active_chat_id = None;
             self.split_chats = None;

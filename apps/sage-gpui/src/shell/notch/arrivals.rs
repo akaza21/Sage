@@ -81,7 +81,8 @@ impl Notch {
         });
         let first = self.waiting.first().map(|(request, _)| request.clone());
         match self.layer.mode {
-            Mode::Search if self.seen.searching => {}
+            Mode::Search if self.seen.searching => self.prepare_rows(cx),
+            Mode::Search if self.can_undo() => self.show(Mode::Answered, None, window, cx),
             Mode::Search => self.show(Mode::Rest, None, window, cx),
             _ if self.seen.searching => self.start_search(window, cx),
             Mode::Open if self.seen.covered => self.close(window, cx),
@@ -202,7 +203,10 @@ impl Notch {
             match mode {
                 Mode::Rest | Mode::Open | Mode::Search => None,
                 Mode::Arrived => Some(ARRIVAL_STAYS),
-                Mode::Answered => Some(ANSWER_HOLD),
+                Mode::Answered => self
+                    .sent
+                    .as_ref()
+                    .map(|sent| ANSWER_HOLD.saturating_sub(self.shown_at - sent.at)),
             },
             window,
             cx,

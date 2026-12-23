@@ -177,6 +177,7 @@ impl Notch {
             request_id: request.request_id.as_str().to_owned(),
             answer,
             title: card.title.clone(),
+            at: cx.background_executor().now(),
         });
         self.seen = Seen::capture(self.state.read(cx));
         self.refresh(cx);

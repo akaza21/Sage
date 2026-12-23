@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, MouseButton, Render, ScrollHandle, SpringAnimation, SpringConfig, SpringPlayback,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, MouseButton, Render, ScrollHandle, SpringAnimation,
+    SpringConfig, SpringPlayback, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sage_acp_store::OpenRequest;
@@ -26,7 +26,7 @@ pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
 use crate::popover::BoundsCell;
 use crate::requests::RequestCard;
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH};
 
@@ -58,6 +58,7 @@ struct Sent {
     request_id: String,
     answer: String,
     title: String,
+    at: Instant,
 }
 
 pub(crate) struct Notch {
@@ -88,7 +89,7 @@ pub(crate) struct Notch {
     room: Option<NotchRoom>,
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Notch {
@@ -100,6 +101,7 @@ impl Notch {
     ) -> Self {
         let reply = cx.new(|cx| InputState::new(window, cx));
         let search = Search::new(window, cx);
+        let search_focus = search.input.focus_handle(cx);
         let subscriptions =
             [
                 cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
@@ -114,11 +116,18 @@ impl Notch {
                     &search.input,
                     window,
                     |this, _, event: &InputEvent, _, cx| match event {
-                        InputEvent::PressEnter { .. } => this.jump(this.search.picked, cx),
+                        InputEvent::PressEnter { .. } => this.jump_to_picked(cx),
                         InputEvent::Change => this.find(cx),
                         _ => {}
                     },
                 ),
+                cx.on_focus_out(&search_focus, window, |this, _, window, cx| {
+                    if this.state.read(cx).overlay == Some(ActiveOverlay::ChatSearch) {
+                        this.search
+                            .input
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                }),
             ];
         let mut notch = Self {
             seen: Seen::default(),

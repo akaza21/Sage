@@ -30,8 +30,15 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn seed_nav_history(&mut self) {
+        if self.nav_history.is_empty() {
+            self.record_current_nav_entry();
+        }
+    }
+
     pub(super) fn ensure_nav_history_seeded(&mut self) {
-        if self.nav_history.is_empty() || self.window_mode == WorkbenchWindowMode::Editor {
+        self.seed_nav_history();
+        if self.window_mode == WorkbenchWindowMode::Editor {
             self.record_current_nav_entry();
         }
     }

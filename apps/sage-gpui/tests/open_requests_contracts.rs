@@ -282,8 +282,13 @@ fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
         assert!(hold(s, cx));
         s.send_held_answers_before_quit();
         assert!(s.open_requests.held().is_empty());
-        let reopened = WorkbenchState::new(s.runtime.clone());
-        assert_eq!(reopened.restored_drafts, s.restored_drafts);
+        for _ in 0..2 {
+            let reopened = WorkbenchState::new(s.runtime.clone());
+            assert_eq!(
+                reopened.restored_drafts, s.restored_drafts,
+                "a start that ends in a crash keeps the text"
+            );
+        }
         assert_eq!(s.restored_drafts[&approval], "Use pnpm\n\nUse pnpm");
         assert!(s.undo_answer(id, cx).is_none());
         assert!(hold(s, cx));
@@ -802,6 +807,43 @@ fn back_from_a_thread_opens_the_file_the_search_started_from(cx: &mut TestAppCon
         assert_eq!(s.active_editor_tab_id, Some(tab));
         assert_eq!(s.editor_tabs.len(), 2);
     });
+
+    bench.state.update(bench.vcx, |s, _| {
+        s.active_editor_tab_id = Some(s.editor_tabs[1].id.clone());
+        s.reload_bootstrap();
+    });
+    bench.press(label("cmd-]", "alt-right"));
+    bench.play(SETTLED);
+    let level = bench.state.read_with(bench.vcx, |s, _| s.window_mode);
+    assert_eq!(level, WorkbenchWindowMode::Agent, "a reload keeps Forward");
+}
+
+#[gpui::test]
+fn an_answer_can_still_be_undone_after_a_search(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    bench.click("notch-answer-1");
+    bench.play(Duration::from_millis(300));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(Duration::from_millis(500));
+    bench.press("escape");
+    bench.play(Duration::from_millis(500));
+    bench.click("notch-undo");
+    assert_eq!(bench.held(), 0);
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-choice-1").is_some());
+
+    bench.press("1");
+    bench.play(Duration::from_millis(300));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(SETTLED);
+    bench.press("escape");
+    bench.play(Duration::from_secs(1));
+    assert_eq!(bench.size(), (430, 50));
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.size(), (280, 28), "it leaves when the answer is sent");
 }
 
 #[gpui::test]
@@ -811,7 +853,16 @@ fn closing_the_search_gives_the_keyboard_back(cx: &mut TestAppContext) {
     let focus = bench.vcx.update(|w, cx| w.focused(cx));
     bench.press(label("cmd-i", "ctrl-i"));
     bench.play(SETTLED);
-    bench.search("r e d escape");
+    bench.vcx.update(|w, _| w.activate_window());
+    bench.search("r e d");
+    let search = bench.vcx.update(|w, cx| w.focused(cx));
+    for _ in 0..3 {
+        bench.vcx.update(|w, cx| w.focus_next(cx));
+        bench.play(Duration::from_millis(100));
+        assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), search);
+    }
+    bench.press("escape");
+    bench.play(SETTLED);
     assert_eq!(bench.size(), (280, 28));
     assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
 

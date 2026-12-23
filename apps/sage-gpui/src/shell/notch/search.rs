@@ -124,7 +124,7 @@ impl Notch {
         }));
     }
 
-    fn prepare_rows(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn prepare_rows(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let search = &mut self.search;
         let picked = search.rows.get(search.picked).filter(|_| search.picked > 0);
@@ -161,9 +161,12 @@ impl Notch {
                 hit: hit.clone(),
             })
             .collect();
-        search.picked = picked
+        let place = picked
             .and_then(|id| search.rows.iter().position(|row| row.hit.chat_id == id))
             .unwrap_or(0);
+        if std::mem::replace(&mut search.picked, place) != place {
+            self.layer.text_scroll.scroll_to_item(place);
+        }
         cx.notify();
     }
 
@@ -182,14 +185,17 @@ impl Notch {
         }
     }
 
-    pub(super) fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.search.rows.get(index) else {
-            return;
-        };
-        let (project, chat) = (row.hit.project_id.clone(), row.hit.chat_id.clone());
+    pub(super) fn jump_to_picked(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.search.rows.get(self.search.picked) {
+            let (project, chat) = (row.hit.project_id.clone(), row.hit.chat_id.clone());
+            self.jump(&project, chat, cx);
+        }
+    }
+
+    fn jump(&self, project: &str, chat: String, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             state.overlay = None;
-            state.open_chat_in_agent(&project, chat, cx);
+            state.open_chat_in_agent(project, chat, cx);
             cx.notify();
         });
     }
@@ -297,6 +303,7 @@ impl Notch {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let hit = &row.hit;
+        let (project, chat) = (hit.project_id.clone(), hit.chat_id.clone());
         let picked = index == self.search.picked;
         let (selected, hover) = (palette.row_selected, palette.fill_soft);
         let status = row.status.map(|status| status.icon(palette));
@@ -318,7 +325,9 @@ impl Notch {
             .when(picked, |row| row.bg(selected))
             .role(Role::Button)
             .aria_label(format!("{}, {}", hit.title, hit.project_name))
-            .on_click(cx.listener(move |this, _, _, cx| this.jump(index, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.jump(&project, chat.clone(), cx);
+            }))
             .child(div().flex_shrink_0().size(px(14.0)).children(status))
             .child(
                 v_flex()
