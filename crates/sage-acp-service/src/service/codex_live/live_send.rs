@@ -39,6 +39,16 @@ impl Lane<'_> {
                     CodexSessionError::SignInRequired,
                 ))
             }
+            Err(failure)
+                if matches!(
+                    failure.error,
+                    sage_acp_runtime::HostError::Intent
+                        | sage_acp_runtime::HostError::RecoveryRequired
+                ) && self.host_failed_closed(&host) =>
+            {
+                self.settle_refused_prompt(owner, host);
+                Err(failure.map(|_| CodexSessionError::Recovery))
+            }
             Err(failure) => {
                 sage_acp_runtime::log_prompt_failed(
                     "service.host_send",

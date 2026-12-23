@@ -59,6 +59,7 @@ where
     pub(crate) fn config_pending(&self) -> bool {
         match self {
             Self::Idle(idle) => idle.parts.config_pending(),
+            Self::Prepared { turn, .. } => turn.parts.parts.config_pending(),
             Self::Reusable(parts) => parts.completed.config_pending(),
             Self::Active(active) => active.turn.driver.config_pending(),
             _ => false,
@@ -68,6 +69,7 @@ where
     pub(crate) fn native_rpc_pending(&self) -> bool {
         match self {
             Self::Idle(idle) => idle.parts.native_rpc_pending(),
+            Self::Prepared { turn, .. } => turn.parts.parts.native_rpc_pending(),
             Self::Reusable(parts) => parts.completed.native_rpc_pending(),
             Self::Active(active) => active.turn.driver.native_rpc_pending(),
             _ => false,
@@ -77,6 +79,7 @@ where
     pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
         match self {
             Self::Idle(idle) => idle.parts.take_native_rpc_reply(),
+            Self::Prepared { turn, .. } => turn.parts.parts.take_native_rpc_reply(),
             Self::Reusable(parts) => parts.completed.take_native_rpc_reply(),
             Self::Active(active) => active.turn.driver.take_native_rpc_reply(),
             _ => None,
@@ -86,6 +89,7 @@ where
     pub(crate) fn abandon_passive_read(&mut self) {
         match self {
             Self::Idle(idle) => idle.parts.abandon_passive_read(),
+            Self::Prepared { turn, .. } => turn.parts.parts.abandon_passive_read(),
             Self::Reusable(parts) => parts.completed.abandon_passive_read(),
             Self::Active(active) => active.turn.driver.abandon_passive_read(),
             _ => {}

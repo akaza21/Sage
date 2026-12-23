@@ -145,7 +145,9 @@ where
         started_by_harness: bool,
     ) -> FirstTurnDriverResult<A, R, T, C> {
         if started_by_harness != self.parts.parts.turn_started()
-            || (!self.parts.idle_decoder.is_frame_aligned() && !started_by_harness)
+            || !(self.parts.idle_decoder.is_frame_aligned()
+                || started_by_harness
+                || self.parts.parts.native_rpc_pending())
             || (self.parts.parts.config_pending()
                 && !(started_by_harness
                     && self.parts.parts.harness_turn_authority()

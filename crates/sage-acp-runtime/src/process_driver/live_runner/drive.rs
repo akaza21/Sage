@@ -340,3 +340,7 @@ pub(super) fn wait_deadline(
         .flatten()
         .min()
 }
+
+#[cfg(test)]
+#[path = "drive_tests.rs"]
+mod tests;

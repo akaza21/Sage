@@ -11,7 +11,7 @@ impl Lane<'_> {
         tracing::warn!(
             recovery_checkpoint = "codex_live.send.refused",
             runtime_epoch = owner.runtime_epoch.get(),
-            "Harness refused the prompt; settling the turn and releasing the runtime"
+            "The prompt was not accepted; settling the turn and releasing the runtime"
         );
         self.retain_live_failure_recovery(owner, host, LiveHostRecoveryPhase::SendEffect);
         let recover = || {
