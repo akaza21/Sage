@@ -11,6 +11,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ThreadsPage;
+use super::super::board::Grouping;
 use super::super::filter::ProjectFilter;
 use super::super::menus::OpenMenu;
 use crate::popover::{popover_surface, render_anchored_popover};
@@ -214,6 +215,11 @@ impl ThreadsPage {
         let rows = saved.views.iter().map(|view| {
             let project = ProjectFilter::from_saved(view.project.as_deref());
             let filters = self.describe_filters(&view.status, &project, &view.query);
+            let icon = if Grouping::from_label(&view.layout).is_some() {
+                AssetIcon::Columns2
+            } else {
+                AssetIcon::ListTree
+            };
             let selector = format!("saved-view-{}", view.name);
             let (show, delete) = (view.name.clone(), view.name.clone());
             h_flex()
@@ -236,7 +242,7 @@ impl ThreadsPage {
                     this.show_saved_view(&show, window, cx);
                 }))
                 .child(
-                    Icon::new(AssetIcon::ListTree)
+                    Icon::new(icon)
                         .size(px(15.0))
                         .flex_shrink_0()
                         .text_color(palette.text_muted),

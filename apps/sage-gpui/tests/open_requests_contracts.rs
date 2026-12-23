@@ -954,6 +954,17 @@ fn a_reply_to_a_finished_thread_keeps_its_access_mode(cx: &mut TestAppContext) {
         assert_eq!(selection.harness_id.as_deref(), Some("antigravity"));
         assert_eq!(selection.access_mode, Some(SessionAccessMode::ReadOnly));
     });
+    state.update(cx, |s, cx| {
+        let mut rows = s.projects[0].rail_chats.iter_mut();
+        rows.find(|row| row.id == chat).unwrap().title = "Fix the login".into();
+        let failed = BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: "Go on".into(),
+            error: "offline".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        assert_eq!(s.toasts.last().unwrap().message, "Fix the login: offline");
+    });
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }

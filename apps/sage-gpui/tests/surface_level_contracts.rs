@@ -1,6 +1,6 @@
 use gpui::{
-    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
@@ -752,8 +752,21 @@ fn projects_open_their_threads_and_can_be_removed(cx: &mut TestAppContext) {
     assert!(bench.shows(&menu));
     bench.press("escape");
     assert!(!bench.shows(&menu));
+    bench.press("shift-f10");
+    assert!(bench.shows(&menu));
+    bench.press("up");
+    bench.press("enter");
+    let keystroke = Keystroke::parse("enter").unwrap();
+    bench.vcx.simulate_event(KeyUpEvent { keystroke });
+    bench.settle();
+    assert!(bench.shows("proj-rm-ok"), "Up starts at the last command");
+    bench.press("escape");
     bench.press("enter");
     assert_eq!(bench.place().1, SurfacePage::Threads, "the row kept focus");
+    bench.press("down");
+    bench.press("shift-f10");
+    assert!(bench.shows("threads-menu-open"));
+    bench.press("escape");
     bench.press(label("cmd-[", "alt-left"));
     bench.click(format!("surface-more-{empty}").leak());
     bench.click("pa-rm");

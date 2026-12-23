@@ -34,7 +34,7 @@ impl Grouping {
         }
     }
 
-    fn from_label(label: &str) -> Option<Self> {
+    pub(super) fn from_label(label: &str) -> Option<Self> {
         Self::EACH.into_iter().find(|each| each.label() == label)
     }
 }

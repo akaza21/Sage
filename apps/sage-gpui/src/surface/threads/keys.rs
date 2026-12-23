@@ -1,7 +1,9 @@
-use gpui::{Context, KeyDownEvent, ScrollStrategy, Window};
+use gpui::{Context, KeyDownEvent, ScrollStrategy, Window, px};
 
 use super::ThreadsPage;
+use super::menus::OpenMenu;
 use super::table::Item;
+use crate::surface::thread_menu::{anchor_under_row, asks_for_menu};
 
 impl ThreadsPage {
     pub(super) fn on_key_down(
@@ -10,6 +12,10 @@ impl ThreadsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if asks_for_menu(event) && self.open_selected_menu(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let modifiers = &event.keystroke.modifiers;
         if self.menu.is_some()
             || modifiers.control
@@ -97,6 +103,24 @@ impl ThreadsPage {
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         }
         cx.notify();
+    }
+
+    fn open_selected_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.menu.is_some() || self.board.shown || !self.list_focus.is_focused(window) {
+            return false;
+        }
+        let Some(index) = self.selected_index() else {
+            return false;
+        };
+        if !matches!(self.table.items[index], Item::Thread(_)) {
+            return false;
+        }
+        let menu = OpenMenu::Thread {
+            thread_id: self.table.key(index).to_owned(),
+            anchor: anchor_under_row(&self.scroll, px(self.table.top_of(index + 1))),
+        };
+        self.toggle_menu(menu, window, cx);
+        true
     }
 
     fn fold_selected(&mut self, expand: bool, cx: &mut Context<Self>) {
