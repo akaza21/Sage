@@ -26,6 +26,7 @@ pub(crate) use self::telemetry::VoiceLiveSnapshot;
 use super::BackendEvent;
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
+const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
 const REAP_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const REAP_POLLS_FLUSH: usize = 72; // 1.8 s budget for lossless Stop final decode
 const REAP_POLLS_CANCEL: usize = 12; // 300 ms fast exit on Cancel
@@ -399,6 +400,20 @@ impl super::BackendRuntime {
         self.cancel_voice_download();
         self.inner.voice.stop_dictation(false);
         let _ = self.inner.acp.shutdown_blocking();
+        let database = self.inner.database.clone();
+        let closing = self
+            .inner
+            .tokio
+            .spawn_blocking(move || database.checkpoint_and_close());
+        let closed = self
+            .inner
+            .tokio
+            .block_on(async { tokio::time::timeout(DATABASE_CLOSE_LIMIT, closing).await });
+        match closed {
+            Ok(Ok(Err(error))) => tracing::warn!(%error, "could not close the database cleanly"),
+            Err(_) => tracing::warn!("the database was still busy, the next start cleans it up"),
+            _ => {}
+        }
     }
 }
 
