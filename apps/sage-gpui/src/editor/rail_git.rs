@@ -5,9 +5,8 @@
 //! and merge/rebase/cherry-pick/revert sequence Continue/Abort.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
-use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
+use gpui::{Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -23,8 +22,6 @@ use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
 use crate::popover::BoundsCell;
-
-const SECOND_CLICK: Duration = Duration::from_secs(1);
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -60,7 +57,9 @@ pub(super) struct GitRailState {
     pub(super) question: Option<(String, Question)>,
     pub(super) busy: bool,
     pub(super) committing: bool,
-    pub(super) just_changed: Option<Task<()>>,
+    pub(super) question_opens: bool,
+    pub(super) question_focus: FocusHandle,
+    pub(super) focus_before_question: Option<FocusHandle>,
     refill_messages: Vec<String>,
     git_task: Option<Task<()>>,
 }
@@ -104,7 +103,9 @@ impl GitRailState {
             question: None,
             busy: false,
             committing: false,
-            just_changed: None,
+            question_opens: false,
+            question_focus: cx.focus_handle(),
+            focus_before_question: None,
             refill_messages: Vec::new(),
             git_task: None,
         }
@@ -175,6 +176,7 @@ impl GitRailState {
         }
         self.commit_boxes
             .retain(|id, _| roots.iter().any(|(root_id, _)| root_id == id));
+        self.focus_new_question(window, cx);
         for root_id in self.refill_messages.drain(..) {
             if let Some(commit_box) = self.commit_boxes.get(&root_id) {
                 let text = state.read(cx).commit_message(&root_id);
@@ -227,16 +229,6 @@ impl GitRailState {
             });
         }));
         cx.notify();
-    }
-
-    pub(super) fn pause_second_clicks(&mut self, cx: &mut Context<EditorRail>) {
-        self.just_changed = Some(cx.spawn(async move |rail, cx| {
-            cx.background_executor().timer(SECOND_CLICK).await;
-            let _ = rail.update(cx, |rail, cx| {
-                rail.git.just_changed = None;
-                cx.notify();
-            });
-        }));
     }
 
     pub(super) fn refresh_status(
@@ -306,8 +298,7 @@ impl GitRailState {
         };
         if !has_staged && !merge_active && !stage_all_first {
             if !stageable_resources.is_empty() {
-                self.question = Some((root_id, Question::StageAll(then)));
-                cx.notify();
+                self.ask(root_id, Question::StageAll(then), cx);
             }
             return;
         }
@@ -346,7 +337,6 @@ impl GitRailState {
                     rail.set_commit_message(&done_root, String::new(), cx);
                 }
                 let git = &mut rail.git;
-                git.pause_second_clicks(cx);
                 if let Some((transport, remote)) = next {
                     git.remote_transport(&rail.state, done_root, remote, transport, cx);
                 }

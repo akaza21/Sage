@@ -332,7 +332,14 @@ impl BackendRuntime {
         self.git_mutation(project_id, root_id, |ws| async move {
             sage_git::branch_create::create_unlisted_local_branch(&ws, &branch, from.as_deref())
                 .await?;
-            sage_git::checkout::checkout_listed_local_branch(&ws, &branch).await
+            sage_git::checkout::checkout_listed_local_branch(&ws, &branch)
+                .await
+                .map_err(|error| match error {
+                    AppError::Git(_) => AppError::InvalidRequest(format!(
+                        "The branch “{branch}” is there, but your changes don't fit on it. Commit or stash them, then switch."
+                    )),
+                    error => error,
+                })
         })
     }
 

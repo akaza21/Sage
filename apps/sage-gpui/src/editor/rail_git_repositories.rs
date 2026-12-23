@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div,
-    prelude::*, px, transparent_black, uniform_list,
+    AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
+    transparent_black, uniform_list,
 };
 use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -12,7 +12,7 @@ use sage_domain::repository::RootRepositoryStatus;
 use sage_git::stash::Stash;
 
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{Labeled as _, first_click, ghost_icon_button};
 
 use super::git_rules::{current_local_branch, has_conflicts};
 use super::rail::EditorRail;
@@ -207,10 +207,10 @@ impl GitRailState {
         row_shell(id.into(), 40.0, p)
             .labeled(branch.to_owned())
             .when(!is_current && !self.busy, |row| {
-                row.on_click(cx.listener(move |rail, _, _, cx| {
+                row.on_click(first_click(cx.listener(move |rail, _, _, cx| {
                     let (root_id, name) = (root_id.clone(), name.clone());
                     rail.git.switch_branch(&rail.state, root_id, name, cx);
-                }))
+                })))
             })
             .child(row_icon(icon, p))
             .child(div().flex_1().min_w_0().truncate().child(branch.to_owned()))
@@ -226,12 +226,10 @@ impl GitRailState {
         let id = SharedString::from(format!("scm-stash-{}:{}", root.root_id, stash.oid));
         let on_click = |action: fn(&mut EditorRail, String, Stash, &mut Cx)| {
             let (root_id, stash) = (root.root_id.clone(), stash.clone());
-            cx.listener(move |rail, event: &ClickEvent, _, cx| {
+            first_click(cx.listener(move |rail, _, _, cx| {
                 cx.stop_propagation();
-                if event.click_count() <= 1 && rail.git.just_changed.is_none() {
-                    action(rail, root_id.clone(), stash.clone(), cx);
-                }
-            })
+                action(rail, root_id.clone(), stash.clone(), cx);
+            }))
         };
         let button = |name: &'static str, icon: Icon, label| {
             let button = ghost_icon_button(format!("{id}-{name}"), icon, label)
@@ -261,8 +259,7 @@ impl GitRailState {
                     .restore_stash(&rail.state, root_id, stash.oid, true, cx);
             })))
             .child(drop.on_click(on_click(|rail, root_id, stash, cx| {
-                rail.git.question = Some((root_id, Question::DropStash(stash)));
-                cx.notify();
+                rail.git.ask(root_id, Question::DropStash(stash), cx);
             })))
     }
 

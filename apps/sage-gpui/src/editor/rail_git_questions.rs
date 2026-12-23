@@ -1,6 +1,6 @@
 //! Questions about a repository, asked under its Commit button or its row.
 
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
@@ -10,6 +10,8 @@ use sage_git::stash::Stash;
 
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
+
+use crate::ui::first_click;
 
 use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
 use super::rail::EditorRail;
@@ -79,6 +81,44 @@ impl Question {
     }
 }
 
+impl GitRailState {
+    pub(super) fn ask(
+        &mut self,
+        root_id: String,
+        question: Question,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.question = Some((root_id, question));
+        self.question_opens = true;
+        cx.notify();
+    }
+
+    pub(super) fn focus_new_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        if !std::mem::take(&mut self.question_opens) {
+            return;
+        }
+        self.focus_before_question = window.focused(cx);
+        if matches!(self.question, Some((_, Question::Stash))) {
+            self.stash_message
+                .update(cx, |message, cx| message.focus(window, cx));
+        } else {
+            window.focus(&self.question_focus, cx);
+        }
+    }
+
+    fn return_focus(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        if let Some(focus) = self.focus_before_question.take() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        self.question = None;
+        self.return_focus(window, cx);
+        cx.notify();
+    }
+}
+
 pub(super) fn render_question(
     git: &GitRailState,
     root: &RootRepositoryStatus,
@@ -104,6 +144,7 @@ pub(super) fn render_question(
         has_staged_changes(root),
         !git.message(&root_id, cx).is_empty(),
     );
+    let safe_button = |button: Button| button.track_focus(&git.question_focus);
     let ok = Button::new("scm-question-ok")
         .debug_selector(|| "scm-question-ok".to_owned())
         .xsmall()
@@ -111,12 +152,13 @@ pub(super) fn render_question(
             if loses_work {
                 ok.danger()
             } else {
-                ok.primary()
+                safe_button(ok.primary())
             }
         })
         .disabled(git.busy)
         .label(question.label())
-        .on_click(cx.listener(move |rail, _, _, cx| {
+        .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+            rail.git.return_focus(window, cx);
             let (git, state, root_id) = (&mut rail.git, &rail.state, root_id.clone());
             match &question {
                 Question::StageAll(then) => git.commit_root(state, root_id, *then, true, cx),
@@ -129,20 +171,19 @@ pub(super) fn render_question(
                 Question::Stash => git.save_stash(state, root_id, cx),
                 Question::DropStash(stash) => git.drop_stash(state, root_id, stash.oid.clone(), cx),
             }
-        }));
+        })));
     let cancel = Button::new("scm-question-cancel")
         .xsmall()
         .ghost()
+        .when(loses_work, safe_button)
         .label("Cancel")
-        .on_click(cx.listener(|rail, _, _, cx| {
-            rail.git.question = None;
-            cx.notify();
-        }));
+        .on_click(first_click(cx.listener(|rail, _, window, cx| {
+            rail.git.cancel_question(window, cx)
+        })));
     Some(
         v_flex()
-            .on_action(cx.listener(|rail, _: &DismissOverlay, _, cx| {
-                rail.git.question = None;
-                cx.notify();
+            .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
+                rail.git.cancel_question(window, cx);
             }))
             .p_1p5()
             .gap_1()

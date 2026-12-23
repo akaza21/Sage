@@ -221,11 +221,10 @@ impl GitRailState {
             return self.checkout_branch(state, root_id, branch, cx);
         }
         self.repositories_open = true;
-        self.question = Some((root_id, Question::Switch(branch)));
+        self.ask(root_id, Question::Switch(branch), cx);
         state.update(cx, |state, cx| {
             state.show_editor_side_bar(EditorRailTab::Git, cx);
         });
-        cx.notify();
     }
 
     pub(super) fn pull_root(

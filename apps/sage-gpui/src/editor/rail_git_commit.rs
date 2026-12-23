@@ -12,7 +12,7 @@ use sage_domain::repository::RootRepositoryStatus;
 
 use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _};
+use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click};
 
 use super::git_rules::{
     ExclusiveSequence, PrimaryTransport, Transport, can_change_last_commit, can_start_commit,
@@ -63,14 +63,14 @@ pub(super) fn render_commit(
                                     .primary()
                                     .disabled(git.busy || conflicted)
                                     .label(format!("Continue {}", active_seq.label()))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(first_click(cx.listener(move |this, _, _, cx| {
                                         this.git.continue_sequence(
                                             &this.state,
                                             rid_cont.clone(),
                                             active_seq,
                                             cx,
                                         );
-                                    })),
+                                    }))),
                             )
                         })
                         .child(
@@ -81,8 +81,7 @@ pub(super) fn render_commit(
                                 .label(format!("Abort {}", active_seq.label()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let question = Question::Abort(active_seq);
-                                    this.git.question = Some((rid_abort.clone(), question));
-                                    cx.notify();
+                                    this.git.ask(rid_abort.clone(), question, cx);
                                 })),
                         ),
                 ),
@@ -159,8 +158,7 @@ fn render_main_button(
             (IconName::Check.into(), label.into(), can_start_commit(root))
         }
     };
-    let is_second_click = transport.is_some() && git.just_changed.is_some();
-    let ready = possible && !git.busy && !is_second_click;
+    let ready = possible && !git.busy;
     let menu_open = git.commit_menu_root.as_ref() == Some(&rid);
     let (action_root, menu_root) = (rid.clone(), rid);
     let half = |id: &'static str| {
@@ -190,7 +188,7 @@ fn render_main_button(
                 .focus_visible(move |button| button.border_color(p.accent))
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.92))
-                .on_click(cx.listener(move |rail, _, window, cx| {
+                .on_click(first_click(cx.listener(move |rail, _, window, cx| {
                     let (git, state, root_id) = (&mut rail.git, &rail.state, action_root.clone());
                     match &transport {
                         Some(PrimaryTransport::Pull { .. }) => git.pull_root(state, root_id, cx),
@@ -204,7 +202,7 @@ fn render_main_button(
                         Some(PrimaryTransport::SyncDiverged { .. }) => {}
                         None => git.start_commit(state, &root_id, None, window, cx),
                     }
-                }))
+                })))
         })
         .child(icon.size(px(14.0)))
         .child(div().min_w_0().truncate().child(label));
@@ -265,9 +263,9 @@ fn render_commit_menu(
     let last = root.recent_commits.first().cloned();
     let amend = ContextMenuItem::new("scm-c-amend", "Commit (Amend)", move |_, cx| {
         rail.update(cx, |rail, cx| {
-            let question = last.clone().map(Question::Amend);
-            rail.git.question = question.map(|question| (amend_root.clone(), question));
-            cx.notify();
+            if let Some(last) = last.clone() {
+                rail.git.ask(amend_root.clone(), Question::Amend(last), cx);
+            }
         });
     });
     let groups = vec![

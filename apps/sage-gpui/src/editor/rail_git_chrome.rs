@@ -14,7 +14,7 @@ use super::rail_git::GitRailState;
 use super::rail_git_menus::render_more_drawer;
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
-use crate::ui::ghost_icon_button;
+use crate::ui::{first_click, ghost_icon_button};
 
 pub(super) fn render_changes_header(
     git: &GitRailState,
@@ -56,10 +56,10 @@ pub(super) fn render_changes_header(
             let root_id = root.root_id.clone();
             ghost_icon_button("scm-commit-header", IconName::Check, "Commit")
                 .disabled(git.busy || !can_start_commit(root))
-                .on_click(cx.listener(move |rail, _, window, cx| {
+                .on_click(first_click(cx.listener(move |rail, _, window, cx| {
                     rail.git
                         .start_commit(&rail.state, &root_id, None, window, cx);
-                }))
+                })))
         }))
         .child(
             button("scm-refresh", AssetIcon::RefreshCw, "Refresh")
