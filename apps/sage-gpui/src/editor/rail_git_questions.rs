@@ -4,7 +4,9 @@ use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
+use sage_domain::resource::ResourceRef;
 
 use sage_git::stash::Stash;
 
@@ -19,9 +21,17 @@ use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 
 #[derive(Clone)]
+pub(super) struct Resolution {
+    pub(super) file: ResourceRef,
+    pub(super) action: GitFileMutationAction,
+    pub(super) version: &'static str,
+}
+
+#[derive(Clone)]
 pub(super) enum Question {
     StageAll(Option<Transport>),
     DiscardAll,
+    Resolve(Resolution),
     Amend(GitRecentCommit),
     Abort(ExclusiveSequence),
     Switch(String),
@@ -52,6 +62,17 @@ impl Question {
             Self::DiscardAll => {
                 "Discard the changes in all tracked files? Staged changes and new files stay."
                     .into()
+            }
+            Self::Resolve(resolution) => {
+                let (file, version) = (&resolution.file.relative_path, resolution.version);
+                match resolution.action {
+                    GitFileMutationAction::MarkResolved => {
+                        format!("“{file}” still has conflict marks. Mark it as resolved?")
+                    }
+                    _ => format!(
+                        "“{file}” is not as Git left it. Replace it with {version}? The file as it is now goes to the Trash."
+                    ),
+                }
             }
             Self::Amend(last) => {
                 let last = &last.subject;
@@ -114,6 +135,7 @@ impl Question {
         match self {
             Self::StageAll(then) => git.commit_root(state, root_id, then, true, cx),
             Self::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
+            Self::Resolve(resolution) => git.resolve_conflict(state, resolution, true, cx),
             Self::Amend(last) => git.amend(state, root_id, last.sha, cx),
             Self::Abort(sequence) => git.abort_sequence(state, root_id, sequence, cx),
             Self::Switch(branch) => git.checkout_branch(state, root_id, branch, cx),
@@ -132,6 +154,10 @@ impl Question {
         match self {
             Self::StageAll(_) => "Stage & Commit".into(),
             Self::DiscardAll => "Discard All".into(),
+            Self::Resolve(resolution) => match resolution.action {
+                GitFileMutationAction::MarkResolved => "Mark as Resolved".into(),
+                _ => "Replace".into(),
+            },
             Self::Amend(_) => "Amend".into(),
             Self::Abort(sequence) => format!("Abort {}", sequence.label()).into(),
             Self::Switch(_) => "Switch".into(),

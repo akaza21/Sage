@@ -7,6 +7,9 @@ use std::{
 };
 
 use sage_core::error::{AppError, AppResult};
+use sage_domain::file_operations::GitFileMutationAction::{KeepOurs, KeepTheirs, MarkResolved};
+use sage_git::conflict::needs_question;
+use sage_git::mutation::mutate_file;
 use sage_git::stash::{
     Stash, StashApplied, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
 };
@@ -164,6 +167,51 @@ fn a_pop_that_cannot_finish_keeps_the_stash() {
     refusal(repository.pop(&oid));
     refusal(repository.save(None, false));
     assert_eq!(repository.list().len(), 1);
+}
+
+#[test]
+fn a_conflict_from_a_stash_is_solved_by_hand_or_with_one_side() {
+    let repository = Repository::new();
+    let names = ["a.txt", "b.txt", "kept.txt", "gone.txt"];
+    for name in names {
+        repository.write(name, "one\n");
+    }
+    git(repository.root(), &["add", "."]);
+    git(repository.root(), &["commit", "-qm", "more"]);
+    for name in names {
+        repository.write(name, "stashed\n");
+    }
+    repository.save(None, false).unwrap();
+    for name in names {
+        repository.write(name, "mine\n");
+    }
+    git(repository.root(), &["rm", "-qf", "gone.txt"]);
+    git(repository.root(), &["commit", "-qam", "mine"]);
+    let oid = repository.list().remove(0).oid;
+    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Conflicts);
+
+    let asks = |name: &str, action| {
+        let file = repository.workspace.resource(name).unwrap();
+        let asks = needs_question(&repository.workspace, &file, action);
+        repository.runtime.block_on(asks).unwrap()
+    };
+    let resolve = |name: &str, action| {
+        let file = repository.workspace.resource(name).unwrap();
+        let done = mutate_file(&repository.workspace, &file, action);
+        repository.runtime.block_on(done).unwrap();
+    };
+    assert!(asks("a.txt", MarkResolved), "the marks are still there");
+    assert!(!asks("a.txt", KeepTheirs), "nobody changed it");
+    repository.write("a.txt", "both\n");
+    assert!(!asks("a.txt", MarkResolved));
+    assert!(asks("a.txt", KeepOurs), "this text is only in the file");
+    resolve("a.txt", MarkResolved);
+    resolve("b.txt", KeepTheirs);
+    resolve("kept.txt", KeepOurs);
+    resolve("gone.txt", KeepOurs);
+    assert_eq!(repository.read("a.txt"), "both\n");
+    assert_eq!(repository.read("b.txt"), "stashed\n");
+    assert_eq!(repository.status(), "M  a.txt\nM  b.txt\n");
 }
 
 #[test]

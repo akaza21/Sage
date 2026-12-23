@@ -10,6 +10,7 @@ pub enum GitFileMutationAction {
     Discard,
     KeepOurs,
     KeepTheirs,
+    MarkResolved,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

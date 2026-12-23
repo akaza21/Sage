@@ -167,8 +167,8 @@ impl GitRailState {
         }
 
         let parts = partition_root_changes(&root.changes);
-        let conflicts =
-            exclusive_sequence(root).map_or("Conflicts", ExclusiveSequence::conflict_group_title);
+        let sequence = exclusive_sequence(root);
+        let conflicts = sequence.map_or("Conflicts", ExclusiveSequence::conflict_group_title);
         let groups = [
             (ChangeGroup::Conflicts, conflicts, &parts.conflicts),
             (ChangeGroup::Staged, "Staged Changes", &parts.staged),
@@ -189,6 +189,7 @@ impl GitRailState {
                 git: self,
                 root_id: &root.root_id,
                 group,
+                sequence,
                 view_mode: look.view_mode,
                 filter_active,
                 active_res: look.active_res,
