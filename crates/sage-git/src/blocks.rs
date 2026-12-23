@@ -2,20 +2,15 @@
 //! of changed lines. Every action names the version it was shown at, and is
 //! refused once the file, the index or HEAD no longer match it.
 
-use std::io::Read;
-
 use sage_core::error::{AppError, AppResult};
 use sage_domain::{editor::FileDiff, resource::ResourceRef};
-use sage_workspace::{
-    MAX_EDITABLE_BYTES, Workspace,
-    checked_write::{Existing, write_checked},
-    open_workspace_text_file,
-};
+use sage_workspace::{MAX_EDITABLE_BYTES, Workspace};
 use sha2::{Digest, Sha256};
 
 use crate::{
     GitProcessPolicy, RepositoryBoundary,
-    block_patch::{Block, parse, splice},
+    block_patch::parse,
+    block_undo::undo_on_disk,
     budget,
     diff::{GitDiffScope, MAX_DIFF_BYTES},
     diff_parse::parse_unified_diff,
@@ -25,7 +20,7 @@ use crate::{
     workspace::{repository_boundary, run_git, run_git_with_policy},
 };
 
-const MAX_BLOB_BYTES: usize = MAX_EDITABLE_BYTES as usize;
+pub(crate) const MAX_BLOB_BYTES: usize = MAX_EDITABLE_BYTES as usize;
 const MAX_ATTRIBUTE_BYTES: usize = 64 * 1024;
 const MAX_RENAME_LIST_BYTES: usize = 4 * 1024 * 1024;
 
@@ -112,7 +107,7 @@ pub async fn change_block(
         return Err(converted());
     }
     if action == BlockAction::Undo {
-        return undo_on_disk(workspace, resource, &compared, selected);
+        return undo_on_disk(workspace, resource, &compared, selected, &patch.old_oid).await;
     }
     let next = selected.old.replaced(&staged, &selected.new.text);
     let entry = (patch.old_mode.as_str(), patch.old_oid.as_str());
@@ -141,7 +136,7 @@ async fn has_filter(workspace: &Workspace, resource: &ResourceRef) -> AppResult<
     Ok(!matches!(value, Some(b"unspecified" | b"unset")))
 }
 
-fn changed() -> AppError {
+pub(crate) fn changed() -> AppError {
     AppError::InvalidRequest("The file changed since this block was shown. Look again first".into())
 }
 
@@ -243,7 +238,7 @@ async fn read_blob(workspace: &Workspace, oid: &str) -> AppResult<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn too_large() -> AppError {
+pub(crate) fn too_large() -> AppError {
     AppError::ResourceLimit("This file is too large to use one block of it".into())
 }
 
@@ -301,100 +296,4 @@ fn quoted(path: &str) -> String {
             char => char.to_string(),
         })
         .collect()
-}
-
-fn undo_on_disk(
-    workspace: &Workspace,
-    resource: &ResourceRef,
-    compared: &[u8],
-    block: &Block,
-) -> AppResult<()> {
-    let on_disk = read_file(workspace, resource)?;
-    let next = without_block(&on_disk, compared, block).ok_or_else(|| {
-        AppError::InvalidRequest(
-            "The file changed, or Git stores it in another form than on disk. Undo the whole \
-             file instead"
-                .into(),
-        )
-    })?;
-    let written = write_checked(
-        workspace,
-        &resource.relative_path,
-        &next,
-        Existing::Replace,
-        || read_file(workspace, resource).is_ok_and(|now| now == on_disk),
-    );
-    let Err(error) = written else {
-        return Ok(());
-    };
-    match read_file(workspace, resource) {
-        Ok(now) if now == next => Ok(()),
-        Ok(now) if now == on_disk => Err(AppError::InvalidRequest(format!(
-            "This file could not be written, so nothing changed: {error}"
-        ))),
-        _ => Err(changed()),
-    }
-}
-
-fn read_file(workspace: &Workspace, resource: &ResourceRef) -> AppResult<Vec<u8>> {
-    let file = open_workspace_text_file(
-        workspace.root(),
-        workspace.root_identity(),
-        &resource.relative_path,
-        None,
-    )?;
-    let mut bytes = Vec::new();
-    file.take(MAX_EDITABLE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BLOB_BYTES {
-        return Err(too_large());
-    }
-    Ok(bytes)
-}
-
-/// `compared` is the file as Git read it for the diff: the bytes on disk, or
-/// the same lines with CRLF turned into LF.
-fn without_block(on_disk: &[u8], compared: &[u8], block: &Block) -> Option<Vec<u8>> {
-    let undone = block.new.replaced(compared, &block.old.text)?;
-    if on_disk == compared {
-        return Some(undone);
-    }
-    if with_lf(on_disk) != compared {
-        return None;
-    }
-    let lines = compared.iter().filter(|byte| **byte == b'\n').count();
-    let restored = if (on_disk.len() - compared.len()) * 2 >= lines {
-        with_crlf(&block.old.text)
-    } else {
-        block.old.text.clone()
-    };
-    let next = splice(on_disk, block.new.range(on_disk)?, &restored);
-    (with_lf(&next) == undone).then_some(next)
-}
-
-fn with_lf(content: &[u8]) -> Vec<u8> {
-    let mut lines = Vec::with_capacity(content.len());
-    for line in content.split_inclusive(|byte| *byte == b'\n') {
-        match line.strip_suffix(b"\r\n") {
-            Some(text) => {
-                lines.extend_from_slice(text);
-                lines.push(b'\n');
-            }
-            None => lines.extend_from_slice(line),
-        }
-    }
-    lines
-}
-
-fn with_crlf(content: &[u8]) -> Vec<u8> {
-    let mut lines = Vec::with_capacity(content.len());
-    for line in content.split_inclusive(|byte| *byte == b'\n') {
-        match line.strip_suffix(b"\n") {
-            Some(text) => {
-                lines.extend_from_slice(text);
-                lines.extend_from_slice(b"\r\n");
-            }
-            None => lines.extend_from_slice(line),
-        }
-    }
-    lines
 }

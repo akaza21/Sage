@@ -77,7 +77,8 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
-  - One changed block can be staged, unstaged or undone. Each action names the version of the file it was shown at and is refused once the file, the index, or HEAD differs.
+  - One changed block can be staged, unstaged or undone. Each action names the version of the file it was shown at and is refused once the file, the index, or HEAD differs. Undo keeps the line endings the file has on disk.
+  - Sage's Git reads no global or system config, except `core.autocrlf` and `core.eol`, which apply where the repository does not set them.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).

@@ -223,13 +223,72 @@ fn windows_line_endings_survive_with_and_without_conversion() {
     repository
         .change_now("converted.txt", 0, BlockAction::Unstage)
         .unwrap();
-    repository
-        .change_now("converted.txt", 1, BlockAction::Undo)
-        .unwrap();
-    assert_eq!(
-        repository.on_disk("converted.txt"),
-        mixed.replace("FIVE", "five").as_bytes()
-    );
+    let message = refusal(repository.change_now("converted.txt", 1, BlockAction::Undo));
+    assert!(message.contains("mixes"), "{message}");
+    assert_eq!(repository.on_disk("converted.txt"), mixed.as_bytes());
+}
+
+#[test]
+fn undoing_every_block_gives_the_file_git_would_check_out() {
+    let settings = [
+        (Some("true"), None, "", "\r\n"),
+        (Some("input"), None, "", "\n"),
+        (Some("true"), None, "* text=auto\n", "\r\n"),
+        (Some("false"), None, "* text=auto eol=crlf\n", "\r\n"),
+        (Some("false"), None, "*.txt eol=crlf\n", "\r\n"),
+        (Some("true"), None, "*.txt eol=lf\n", "\n"),
+        (Some("false"), Some("crlf"), "*.txt text\n", "\r\n"),
+    ];
+    let edits = [
+        "ONE\ntwo\nthree\nfour\nFIVE",
+        "ONE\ntwo\nthree\nfour\nFIVE\n",
+        "zero\none\ntwo\nthree\nfour\nfive\nsix\n",
+        "two\nTHREE\nfour",
+        "one",
+        "",
+    ];
+    for (autocrlf, eol, attributes, ending) in settings {
+        for staged in [
+            "one\ntwo\nthree\nfour\nfive\n",
+            "one\ntwo\nthree\nfour\nfive",
+        ] {
+            let repository = Repository::with(&[
+                (".gitattributes", attributes.as_bytes()),
+                ("a.txt", staged.as_bytes()),
+            ]);
+            let root = repository.root();
+            for (key, value) in [("core.autocrlf", autocrlf), ("core.eol", eol)] {
+                if let Some(value) = value {
+                    git(root, &["config", key, value]);
+                }
+            }
+            for edited in edits {
+                for last_first in [false, true] {
+                    fs::remove_file(root.join("a.txt")).unwrap();
+                    git(root, &["checkout", "-q", "--", "a.txt"]);
+                    let checked_out = repository.on_disk("a.txt");
+                    assert_eq!(checked_out, staged.replace('\n', ending).as_bytes());
+                    repository.write("a.txt", edited.replace('\n', ending));
+                    loop {
+                        let shown = repository.blocks("a.txt", GitDiffScope::Unstaged);
+                        let count = shown.diff.hunks.len();
+                        if count == 0 {
+                            break;
+                        }
+                        let block = if last_first { count - 1 } else { 0 };
+                        repository
+                            .change("a.txt", &shown, block, BlockAction::Undo)
+                            .unwrap();
+                    }
+                    assert_eq!(
+                        repository.on_disk("a.txt"),
+                        checked_out,
+                        "{autocrlf:?} {eol:?} {attributes:?} {edited:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

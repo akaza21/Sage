@@ -56,9 +56,15 @@ tokio::task_local! {
 }
 
 pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, Fail> {
+    let (system, global) = host_config().await?;
+    parse_host_helpers(&system, &global)
+}
+
+/// The system and the global Git config of the person, without includes.
+pub(super) async fn host_config() -> Result<(Vec<u8>, Vec<u8>), Fail> {
     #[cfg(test)]
-    if let Ok(r) = HOST_CONFIG_OVERRIDE.try_with(|(s, g)| parse_host_helpers(s, g)) {
-        return r;
+    if let Ok(config) = HOST_CONFIG_OVERRIDE.try_with(Clone::clone) {
+        return Ok(config);
     }
     let v = std::env::var("GIT_CONFIG_NOSYSTEM").unwrap_or_default();
     let nosys = ["1", "true", "yes", "on"]
@@ -69,7 +75,7 @@ pub(crate) async fn discover_host_helpers() -> Result<Vec<&'static str>, Fail> {
     } else {
         super::read_host_config_scope("--system").await?
     };
-    parse_host_helpers(&sys, &super::read_host_config_scope("--global").await?)
+    Ok((sys, super::read_host_config_scope("--global").await?))
 }
 
 pub(crate) fn is_http_url(url: &str) -> bool {
