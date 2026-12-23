@@ -275,10 +275,9 @@ impl SdkBridge {
 
     pub(super) fn outlives_turn(&self, permission: &Permission) -> bool {
         self.asking_subagent(permission.agent.as_deref(), &permission.tool)
-            .map_or(
-                permission.agent.is_some() && !self.interrupted,
-                |(_, subagent)| subagent.background,
-            )
+            .map_or(permission.agent.is_some(), |(_, subagent)| {
+                subagent.background
+            })
     }
 
     pub(super) fn asking_subagent(

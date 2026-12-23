@@ -106,6 +106,8 @@ pub enum AdapterPumpError {
     Intent,
     #[error("there is no exact active Turn for cancellation")]
     NoActiveTurn,
+    #[error("the harness withdrew the permission request before its answer was sent")]
+    PermissionWithdrawn,
     #[error("adapter runtime is tearing down fail closed ({0:?})")]
     TeardownRequired(TeardownReason),
     #[error("adapter batch exceeds a frozen count or actual-byte limit")]

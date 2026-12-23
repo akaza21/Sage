@@ -15,6 +15,9 @@ use sage_acp_protocol::{intent::PermissionOptionKind, permissions::PermissionDec
 
 const REASON_MAX_BYTES: usize = 2048;
 const TOO_MANY: &str = "Too many approvals are already waiting for the user.";
+const STOPPED: &str = "The user stopped the turn before answering this request.";
+const UNANSWERED: &str = "Sage closed this request before the user could answer it. \
+The user has not declined it.";
 const NO_TURN: &str = "No turn has started yet, so no one can approve this now.";
 const QUESTIONS_UNSUPPORTED: &str = "Sage cannot show these questions. \
 Ask the user the question in your reply instead.";
@@ -35,7 +38,7 @@ impl SdkBridge {
             return Ok(());
         }
         if self.declining {
-            inbound.replies.push(decision(request_id, deny(DECLINED)));
+            inbound.replies.push(decision(request_id, deny(UNANSWERED)));
             return Ok(());
         }
         if self.permissions.len() + self.answering.len() >= OPEN_APPROVALS {
@@ -213,20 +216,29 @@ impl SdkBridge {
         let mut wires = Vec::with_capacity(self.permissions.len());
         for (wire_id, permission) in std::mem::take(&mut self.permissions) {
             wires.push(wire_id);
-            let response = match permission.form {
-                Some(_) => refused(false),
-                None => deny(DECLINED),
-            };
-            inbound
-                .replies
-                .push(decision(&permission.request_id, response));
+            inbound.replies.push(self.unanswered(&permission));
         }
         wires
     }
 
+    fn unanswered(&self, permission: &Permission) -> Value {
+        let response = match permission.form {
+            Some(_) => refused(false),
+            None if self.interrupted => deny(STOPPED),
+            None => deny(UNANSWERED),
+        };
+        decision(&permission.request_id, response)
+    }
+
     pub(super) fn withdraw_open(&mut self, inbound: &mut Inbound) {
-        for (wire_id, permission) in std::mem::take(&mut self.permissions) {
-            if self.outlives_turn(&permission) {
+        let mut in_asked_order: Vec<_> =
+            std::mem::take(&mut self.permissions).into_iter().collect();
+        in_asked_order.sort_by_key(|(wire_id, _)| wire_id.len());
+        for (wire_id, permission) in in_asked_order {
+            let outlives_turn = self.outlives_turn(&permission);
+            if permission.form.is_some() || (outlives_turn && self.interrupted) {
+                inbound.replies.push(self.unanswered(&permission));
+            } else if outlives_turn {
                 self.outlived
                     .push((permission.request_id, permission.request));
             }

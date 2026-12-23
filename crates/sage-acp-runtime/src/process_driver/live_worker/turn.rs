@@ -7,9 +7,9 @@ use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts,
-    CoordinatorZeroToken, IdleCloseBeginState, PreparedActivationTurn, PreparedProcessWrite,
-    ProcessTreeControl, ReusableCloseBeginState, StdinTransport, WorkerCommand, WorkerEnvelope,
-    WorkerReply,
+    CoordinatorZeroToken, DriverError, IdleCloseBeginState, PreparedActivationTurn,
+    PreparedProcessWrite, ProcessTreeControl, ReusableCloseBeginState, StdinTransport,
+    WorkerCommand, WorkerEnvelope, WorkerReply,
 };
 use super::write_recovery::{
     classify_begin_send_failure, classify_observe_failure, durable_commit_unknown, map_write,
@@ -224,8 +224,11 @@ where
                     envelope.respond(Ok(WorkerReply::Unit));
                     FirstTurnWorkerState::Active(active)
                 }
-                Err(_) => {
-                    envelope.respond(Err(HostError::RecoveryRequired));
+                Err(error) => {
+                    envelope.respond(Err(match error {
+                        DriverError::PermissionWithdrawn => HostError::PermissionWithdrawn,
+                        _ => HostError::RecoveryRequired,
+                    }));
                     FirstTurnWorkerState::Active(active)
                 }
             }

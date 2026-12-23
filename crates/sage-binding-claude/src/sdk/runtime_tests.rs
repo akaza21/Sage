@@ -109,7 +109,7 @@ fn ended_bare() -> Value {
 }
 
 fn turn_started(events: &[AdapterEvent]) -> bool {
-    matches!(events, [AdapterEvent::TurnStarted { .. }])
+    matches!(events.last(), Some(AdapterEvent::TurnStarted { .. }))
 }
 
 fn absorbed(events: &[AdapterEvent]) -> bool {
@@ -548,6 +548,67 @@ fn a_background_subagent_still_asking_when_the_turn_ends_is_asked_about_again() 
     );
     let settled = runtime.answers_delivered(&Mapper).unwrap().unwrap();
     assert!(completed(settled.events()), "{:?}", settled.events());
+}
+
+#[test]
+fn requests_asked_about_again_keep_their_order_past_the_ninth() {
+    let mut runtime = prompted();
+    let commands: Vec<_> = (1..=11).map(|number| format!("echo {number}")).collect();
+    for (index, command) in commands.iter().enumerate() {
+        subagent_asks(
+            &mut runtime,
+            &format!("agent-{index}"),
+            "Bash",
+            json!({"command": command}),
+        );
+    }
+    feed(&mut runtime, finished());
+    let asked: Vec<_> = adopt(&mut runtime)
+        .into_iter()
+        .filter_map(|event| match event {
+            AdapterEvent::PermissionRequest {
+                payload: NormalizedPayload::PermissionRequest { summary, .. },
+                ..
+            } => Some(summary.as_str().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, commands);
+}
+
+fn refusal(replies: &[AdapterEgress]) -> String {
+    let [reply] = replies else {
+        panic!("exactly one request is refused");
+    };
+    let response = &body(reply)["response"]["response"];
+    assert_eq!(response["behavior"], "deny");
+    response["message"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_subagent_still_asking_after_stop_is_refused_and_opens_no_turn() {
+    let mut runtime = prompted();
+    let stop = runtime.command(AdapterCommand::Cancel).unwrap();
+    deliver(&mut runtime, stop);
+    subagent_asks(&mut runtime, "one", "Bash", json!({"command":"ls"}));
+    let (events, replies) = ingest(&mut runtime, finished());
+    assert!(matches!(
+        events.last(),
+        Some(AdapterEvent::Turn {
+            state: TurnState::Cancelled,
+            ..
+        })
+    ));
+    assert!(refusal(&replies).contains("The user stopped the turn"));
+}
+
+#[test]
+fn a_request_no_turn_can_hold_is_not_reported_as_declined_by_the_user() {
+    let mut runtime = prompted();
+    subagent_asks(&mut runtime, "one", "Bash", json!({"command":"ls"}));
+    assert!(turn_started(&feed(&mut runtime, finished())));
+    let refused = refusal(&runtime.decline_turn().unwrap());
+    assert!(refused.contains("has not declined"), "{refused}");
 }
 
 #[test]

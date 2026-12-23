@@ -2,17 +2,20 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use gpui_component::input::InputState;
+use gpui_component::{Root, WindowExt as _};
 use sage_acp_protocol::contract::{BoundedVec, RequiredText};
 use sage_acp_protocol::intent::user_input::{
     USER_INPUT_MAX_OPTIONS, USER_INPUT_TEXT_BYTES, UserInputAnswer, UserInputAnswers,
     UserInputQuestion, UserInputRequest,
 };
 use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind};
+use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::{DenyReason, PermissionDecision};
 use sage_acp_store::{ItemContent, ItemProjection};
 
+use super::ChatPane;
 use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +253,102 @@ pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&Ite
             .rev()
             .find(|item| PermissionTarget::from_item(item).is_some())
     })
+}
+
+impl ChatPane {
+    pub(super) fn sync_pending_approval_state(
+        &mut self,
+        chat_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending_info = {
+            let s = self.state.read(cx);
+            chat_id
+                .and_then(|id| s.chat_pages.get(id))
+                .and_then(latest_pending_permission_item)
+                .map(|item| {
+                    (
+                        item.id.as_str().to_owned(),
+                        default_selection_for_item(item),
+                    )
+                })
+        };
+        let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
+        if self.last_approval_request_id != pending_approval_id {
+            let has_new = pending_approval_id.is_some();
+            let still_unanswered = chat_id
+                .and_then(|id| self.state.read(cx).chat_pages.get(id))
+                .zip(self.last_approval_request_id.as_deref())
+                .is_some_and(|(loaded, last)| request_still_unanswered(loaded, last));
+            if still_unanswered {
+                self.last_approval_request_id =
+                    pending_approval_id.or(self.last_approval_request_id.take());
+                return;
+            }
+            let typing = is_typing(window, cx);
+            self.last_approval_request_id = pending_approval_id;
+            self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
+            self.question_choices.clear();
+            self.approval_input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+            self.sync_question_inputs(chat_id, window, cx);
+            if has_new
+                && !typing
+                && self.state.read(cx).overlay.is_none()
+                && self.question_inputs.is_empty()
+            {
+                window.focus(&self.approval_focus, cx);
+            }
+        }
+    }
+}
+
+fn request_still_unanswered(loaded: &LoadedChat, item_id: &str) -> bool {
+    let turns = loaded.page.turns.as_slice().iter();
+    let Some(last) = turns
+        .flat_map(|turn| turn.items.as_slice())
+        .find(|item| item.id.as_str() == item_id)
+    else {
+        return false;
+    };
+    let ItemContent::PermissionRequest { state, .. } = &last.content else {
+        return false;
+    };
+    !matches!(
+        state,
+        ServerRequestState::ResolvedAllowed | ServerRequestState::ResolvedDeclined
+    ) && latest_pending_permission_item(loaded).is_none_or(|open| asked(last) == asked(open))
+}
+
+fn asked(item: &ItemProjection) -> Option<impl PartialEq + '_> {
+    let ItemContent::PermissionRequest {
+        label,
+        summary,
+        offered_option_kinds,
+        always_allow_scopes,
+        category,
+        user_input,
+        ..
+    } = &item.content
+    else {
+        return None;
+    };
+    Some((
+        label,
+        summary,
+        offered_option_kinds,
+        always_allow_scopes,
+        category,
+        user_input,
+    ))
+}
+
+fn is_typing(window: &mut Window, cx: &mut App) -> bool {
+    window.root::<Root>().flatten().is_some()
+        && window
+            .focused_input(cx)
+            .is_some_and(|input| !input.value(cx).is_empty())
 }
 
 pub(super) fn latest_pending_permission(loaded: &LoadedChat) -> Option<PermissionTarget> {
