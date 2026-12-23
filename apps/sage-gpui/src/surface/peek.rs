@@ -191,13 +191,12 @@ impl Peek {
     }
 
     pub(super) fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some((request, card)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
+        let Some((_, card)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
             return;
         };
         if index >= card.choices.len() || self.ignores_answers(cx) {
             return;
         }
-        let request_id = request.request_id.clone();
         self.picked = Some(index);
         let tick = if cx.reduce_motion() {
             Duration::ZERO
@@ -207,17 +206,23 @@ impl Peek {
         self.pick_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(tick).await;
             let _ = this.update(cx, |this, cx| {
-                let request = this.shown.as_ref().and_then(|s| s.request.as_ref());
-                let choice = request
-                    .filter(|(request, _)| request.request_id == request_id)
-                    .and_then(|(_, card)| card.choices.get(index).cloned());
-                if let Some(choice) = choice {
-                    this.hold(choice.decision, None, cx);
-                }
+                this.hold_picked(cx);
             });
         }));
         cx.emit(PeekEvent::Used);
         cx.notify();
+    }
+
+    fn hold_picked(&mut self, cx: &mut Context<Self>) {
+        let request = self.shown.as_ref().and_then(|s| s.request.as_ref());
+        let choice = self
+            .picked
+            .take()
+            .zip(request)
+            .and_then(|(index, (_, card))| card.choices.get(index).cloned());
+        if let Some(choice) = choice {
+            self.hold(choice.decision, None, cx);
+        }
     }
 
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -262,7 +267,8 @@ impl Peek {
             .state
             .update(cx, |state, cx| state.undo_answer(&request_id, cx));
         if let Some(text) = held.as_ref().and_then(HeldAnswer::typed_text) {
-            self.set_reply(text, window, cx);
+            let text = join_texts(text, &self.reply.read(cx).value());
+            self.set_reply(&text, window, cx);
         }
         cx.emit(PeekEvent::Used);
     }
@@ -293,8 +299,7 @@ impl Peek {
         let draft = state.composer_drafts.get(&thread.thread_id);
         let draft = draft.map_or("", String::as_str);
         let text = match state.restored_drafts.get(&thread.thread_id) {
-            Some(unsent) if draft.trim().is_empty() => unsent.clone(),
-            Some(unsent) => format!("{unsent}\n\n{draft}"),
+            Some(unsent) => join_texts(unsent, draft),
             None if draft != self.draft => draft.to_owned(),
             None => return,
         };
@@ -323,6 +328,7 @@ impl Peek {
     }
 
     fn send_held_answers(&mut self, cx: &mut Context<Self>) {
+        self.hold_picked(cx);
         if let (Some(_), Some(shown)) = (&self.thread, &self.shown) {
             self.state.update(cx, |state, cx| {
                 state.send_held_answers_of(&shown.chat_ids, cx);
@@ -386,5 +392,13 @@ impl Peek {
         self.state
             .update(cx, |state, cx| state.set_peeked_chats(chats, cx));
         cx.notify();
+    }
+}
+
+fn join_texts(unsent: &str, typed: &str) -> String {
+    if typed.trim().is_empty() {
+        unsent.to_owned()
+    } else {
+        format!("{unsent}\n\n{typed}")
     }
 }

@@ -331,28 +331,40 @@ impl WorkbenchState {
         {
             return self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
         }
-        let sel = self.selection_for_chat(chat_id);
-        let access_mode = self.effective_access_mode_for(chat_id, plan_mode);
+        let queued = self.queued_prompt(chat_id, text, plan_mode, images);
+        let id = queued.id;
+        let steers = !queued.text.trim_start().starts_with('/');
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
+        let is_first = entry.is_empty();
+        entry.push(queued);
+        if is_first && steers {
+            self.try_steer_queued_entry(chat_id, id);
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn queued_prompt(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        plan_mode: bool,
+        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    ) -> QueuedPrompt {
+        let sel = self.selection_for_chat(chat_id);
         let id = self.next_queue_id;
         self.next_queue_id += 1;
-        let is_first = entry.is_empty();
-        entry.push(QueuedPrompt {
+        QueuedPrompt {
             id,
-            text: text.clone(),
+            text,
             plan_mode,
-            access_mode,
+            access_mode: self.effective_access_mode_for(chat_id, plan_mode),
             harness_id: sel.harness_id,
             model_id: sel.model_id,
             effort: sel.effort,
             images,
             steering: false,
-        });
-        if is_first && !text.trim_start().starts_with('/') {
-            self.try_steer_queued_entry(chat_id, id);
         }
-        cx.notify();
-        true
     }
 
     pub fn remove_queued_prompt(&mut self, chat_id: &str, queue_id: u64, cx: &mut Context<Self>) {

@@ -7,10 +7,10 @@ use gpui::Context;
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
-use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
+use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_service::PermissionDecisionIntent;
-use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
+use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, OpenRequest};
 use sage_ui_model::RailAttention;
 
 pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
@@ -219,46 +219,43 @@ impl WorkbenchState {
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
         let idle = self
             .chat_pages
             .get(chat_id)
             .map(|loaded| loaded.view.cancellable_turn_id.is_none());
         let sent = match idle {
-            Some(true) => self
-                .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), false, cx)
-                .is_ok(),
-            Some(false) => self.queue_prompt(chat_id, prompt.clone(), cx),
+            Some(true) => {
+                let draft = self.composer_drafts.get(chat_id).cloned();
+                let sent = self
+                    .dispatch_prompt_to_chat(
+                        Some(chat_id.to_owned()),
+                        prompt.clone(),
+                        plan_mode,
+                        cx,
+                    )
+                    .is_ok();
+                self.set_composer_draft(chat_id, draft.unwrap_or_default());
+                sent
+            }
+            Some(false) => self.queue_prompt_with_plan(chat_id, prompt.clone(), plan_mode, cx),
             None => {
                 self.with_unloaded_page(
                     project_id,
                     chat_id,
                     cx,
-                    |state, project, chat, page, cx| {
-                        let latest = page.as_ref().and_then(|p| p.turns.as_slice().first());
-                        let idle = latest.is_some_and(|turn| turn.state.is_terminal());
-                        if !state.chat_selections.contains_key(&chat)
-                            && let Some(selection) = page
-                                .and_then(|page| state.selection_from_page(&page, true))
-                                .filter(|selection| selection.harness_id.is_some())
-                        {
-                            state.insert_chat_selection(chat.clone(), selection);
-                        }
-                        let selection = state.chat_selections.get(&chat);
-                        let harness = selection.map(|selection| selection.harness_id.clone());
-                        if harness.is_some_and(|harness| {
-                            !idle
-                                || state
-                                    .resolve_dispatch_binding(harness.as_deref(), cx)
-                                    .is_ok()
-                        }) && state.queue_prompt(&chat, prompt.clone(), cx)
-                        {
-                            state.drain_background_queued_chat(
-                                &project,
+                    move |state, project, chat, page, cx| {
+                        let sent = page.is_some_and(|page| {
+                            state.send_to_unloaded_chat(
+                                project,
                                 &chat,
-                                TurnState::is_terminal,
+                                &page,
+                                prompt.clone(),
+                                plan_mode,
                                 cx,
-                            );
-                        } else {
+                            )
+                        });
+                        if !sent {
                             state.keep_unsent_text(chat, prompt, cx);
                         }
                     },
@@ -269,6 +266,34 @@ impl WorkbenchState {
         if !sent {
             self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
         }
+    }
+
+    fn send_to_unloaded_chat(
+        &mut self,
+        project_id: String,
+        chat_id: &str,
+        page: &AcpChatPage,
+        prompt: String,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.chat_selections.contains_key(chat_id) {
+            let selection = self.selection_from_page(page, true);
+            let Some(selection) = selection.filter(|s| s.harness_id.is_some()) else {
+                return false;
+            };
+            self.insert_chat_selection(chat_id.to_owned(), selection);
+        }
+        let latest = page.turns.as_slice().first();
+        if latest.is_none_or(|turn| turn.state.is_terminal()) && !self.is_chat_busy(chat_id) {
+            let queued = self.queued_prompt(chat_id, prompt, plan_mode, Vec::new());
+            return self
+                .dispatch_queued_entry(Some(project_id), chat_id.to_owned(), &queued, cx)
+                .is_ok();
+        }
+        let queued = self.queue_prompt_with_plan(chat_id, prompt, plan_mode, cx);
+        self.drain_background_queued_chat(&project_id, chat_id, cx);
+        queued
     }
 
     pub(crate) fn keep_unsent_text(

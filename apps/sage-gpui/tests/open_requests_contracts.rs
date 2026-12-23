@@ -342,6 +342,7 @@ fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestA
         s.harnesses = s.runtime.harness_definitions();
         s.selected_harness_id = Some("codex".into());
         for chat in [&chat, &never_started] {
+            s.composer_plan_modes.insert(chat.clone(), true);
             s.send_after_answer(&project, chat, "Use pnpm".into(), cx);
         }
     });
@@ -350,6 +351,7 @@ fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestA
         let queued = s.queued_prompts_for(&chat);
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].harness_id.as_deref(), Some("antigravity"));
+        assert!(queued[0].plan_mode);
         assert!(s.queued_prompts_for(&never_started).is_empty());
         assert_eq!(s.restored_drafts[&never_started], "Use pnpm");
     });
@@ -927,4 +929,73 @@ fn a_reply_that_cannot_be_sent_returns_to_the_reply_box(cx: &mut TestAppContext)
         assert_eq!(s.composer_drafts[&chat], "hi");
         assert!(s.restored_drafts.is_empty(), "the reply box shows it");
     });
+}
+
+#[gpui::test]
+fn an_answer_picked_just_before_moving_on_is_sent(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.ask(1, QUESTION);
+    bench.play(Duration::from_secs(10));
+    for leave in ["down", "escape"] {
+        bench.press("home space");
+        bench.play(SETTLED);
+        bench.state.update(bench.vcx, |s, _| s.toasts.clear());
+        bench.press("1");
+        bench.play(Duration::from_millis(50));
+        bench.press(leave);
+        assert_eq!(bench.held(), 0);
+        let refused = |s: &WorkbenchState, _: &gpui::App| s.toasts.len();
+        let refused = bench.state.read_with(bench.vcx, refused);
+        assert_eq!(
+            refused, 1,
+            "{leave} sends the answer, which has no agent here"
+        );
+        bench.play(SETTLED);
+        bench.press("escape");
+        bench.play(SETTLED);
+    }
+}
+
+#[gpui::test]
+fn undo_keeps_what_was_typed_since(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.click("peek-reply");
+    bench.press("o n e enter t w o");
+    bench.play(Duration::from_millis(100));
+    bench.click("peek-undo");
+    bench.play(Duration::from_millis(100));
+    let draft = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.composer_drafts[&bench.chats[0]].clone());
+    assert_eq!(draft, "one\n\ntwo");
+}
+
+#[gpui::test]
+fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
+    for ended in ["failed", "interrupted", "cancelled", "deliveryUnknown"] {
+        let bench = open_notch(cx, SurfacePage::Threads);
+        let (project, chat) = (bench.project.clone(), bench.chats[0].clone());
+        seed_turn(&bench.rt, &project, &chat, ended, 1);
+        bench.state.update(bench.vcx, |s, cx| {
+            s.harnesses = s.runtime.harness_definitions();
+            for harness in &mut s.harnesses {
+                harness.install_state = "available".into();
+            }
+            s.chat_pages.remove(&chat);
+            s.queue_prompt(&chat, "old".into(), cx);
+            s.send_after_answer(&project, &chat, "new".into(), cx);
+        });
+        bench.vcx.run_until_parked();
+        bench.state.read_with(bench.vcx, |s, _| {
+            let queued = s.queued_prompts_for(&chat).iter();
+            let queued: Vec<_> = queued.map(|q| q.text.as_str()).collect();
+            assert_eq!(queued, ["old"], "{ended}");
+            assert_eq!(s.pending_sends[&chat].raw_draft, "new", "{ended}");
+        });
+    }
 }
