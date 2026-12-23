@@ -124,6 +124,29 @@ fn overview_is_persistent_non_modal_and_default_round_trips(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn overview_gives_its_space_to_the_right_pane(cx: &mut TestAppContext) {
+    let (_rt, state, _chat, vcx) = open_workbench(cx);
+    let shown = |vcx: &mut VisualTestContext| vcx.debug_bounds("overview-panel").is_some();
+    assert!(shown(vcx));
+    state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Changes, cx)
+    });
+    settle(vcx);
+    assert!(!shown(vcx));
+    vcx.simulate_keystrokes("ctrl-alt-o");
+    settle(vcx);
+    assert!(shown(vcx));
+    state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Files, cx)
+    });
+    settle(vcx);
+    assert!(!shown(vcx));
+    state.update(vcx, |s, cx| s.set_right_pane(false, false, cx));
+    settle(vcx);
+    assert!(shown(vcx));
+}
+
+#[gpui::test]
 fn subagent_target_routes_right_pane_tab_or_center_stack(cx: &mut TestAppContext) {
     let (_rt, state, chat, vcx) = open_workbench(cx);
     let req = |child: &str| SubagentTranscriptRequest {
