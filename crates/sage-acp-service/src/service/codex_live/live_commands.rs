@@ -61,17 +61,16 @@ impl Lane<'_> {
         #[cfg(all(test, windows))]
         self.record_cancel_stage("durable-wait");
         while !self.cancel_is_durable(&owner, &turn_id) {
-            if self.turn_is_terminal(&owner, &turn_id) {
-                return if self.host_failed_closed(&host) {
-                    self.settle_cancel_on_failed_host(owner, turn_id, host)
-                } else {
-                    Ok(outcome)
-                };
+            let turn_is_over = self.turn_is_terminal(&owner, &turn_id);
+            if turn_is_over && self.host_failed_closed(&host) {
+                return self.settle_cancel_on_failed_host(owner, turn_id, host);
             }
             if Instant::now() >= obeys_until {
                 #[cfg(all(test, windows))]
                 self.record_cancel_stage("durable-timeout");
-                if let Err(error) = self.warn_in_chat(&owner, STOP_IGNORED.to_owned()) {
+                if !turn_is_over
+                    && let Err(error) = self.warn_in_chat(&owner, STOP_IGNORED.to_owned())
+                {
                     tracing::warn!(?error, "the chat was not told that its agent was ended");
                 }
                 return self.settle_cancel_on_failed_host(owner, turn_id, host);

@@ -3125,7 +3125,8 @@ rl.on('line', (line) => {{
     const turnId = `turn-${{n}}`;
     send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
     send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
-    if (mode === 'busy') {{
+    if (mode.startsWith('busy')) {{
+      if (mode === 'busy_command') spawn(process.execPath, ['-e', `setInterval(() => fs.writeFileSync(process.argv[1], ''), 20)`, path.join(root, 'command_runs')], {{ stdio: 'ignore' }});
       send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
       return;
     }}
@@ -3626,6 +3627,45 @@ fn a_message_sent_the_moment_an_answer_stops_or_ends_goes_once_and_alone() {
     let turns = codex.sent_turns();
     let sent: Vec<_> = turns[2..].iter().map(|t| &t["input"][0]["text"]).collect();
     assert_eq!(sent, ["second", "third"]);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn stopping_twice_at_once_ends_the_command_and_keeps_the_next_message() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    std::fs::write(codex.mode_file(), "busy_command").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
+    let runs = codex.base.join("command_runs");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !runs.exists()
+        || current_session(&rt, &project, &chat).state
+            != sage_acp_protocol::lifecycle::SessionState::Active
+    {
+        assert!(Instant::now() < deadline, "the command runs");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let session = current_session(&rt, &project, &chat);
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    for _ in 0..2 {
+        rt.cancel_turn_async(
+            project.clone(),
+            chat.clone(),
+            session.id.as_str().into(),
+            page.turns.as_slice()[0].id.as_str().into(),
+            "codex-app-server".into(),
+        );
+    }
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "next"));
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert!(page.session_notices.is_empty());
+    while std::fs::remove_file(&runs).is_ok() {
+        assert!(Instant::now() < deadline, "the command ended");
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
