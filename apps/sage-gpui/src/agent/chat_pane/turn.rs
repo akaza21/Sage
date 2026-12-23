@@ -30,6 +30,7 @@ use super::plan_card::{
 };
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_working_turn_indicator;
+use super::subagent_group::{is_grouped_subagent_item, render_turn_subagents};
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::theme::SagePalette;
@@ -136,6 +137,7 @@ pub(super) fn render_turn(
         turn_items: turn.items.as_slice(),
         artifact_ctx: &ctx.artifact_ctx,
         exclude_hoisted_artifacts: hoist_artifacts,
+        exclude_subagents: !ctx.read_only,
     };
     let has_plan_card = turn
         .items
@@ -158,6 +160,7 @@ pub(super) fn render_turn(
         is_persistent_plan_card_item(item)
             || (has_plan_card && is_redundant_plan_draft_item(item))
             || (hoist_artifacts && is_hoisted_artifact_card_item(item))
+            || (!ctx.read_only && is_grouped_subagent_item(item))
     };
     let visible_working_items: Vec<&ItemProjection> = vm
         .working_item_ids
@@ -248,18 +251,6 @@ pub(super) fn render_turn(
             group = group.child(render_live_work_preview(turn.id.as_str(), preview, palette));
         }
         col = col.child(group);
-        if !turn_expanded {
-            for wid in &vm.working_item_ids {
-                if let Some(&(idx, item)) = by_id.get(wid.as_str())
-                    && pane_ref.subagent_ctx.is_pending_spawn_approval_item(item)
-                {
-                    let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-                    col = col.child(render_working_item(
-                        pane_ref, item, false, ctx, hl, palette, pane,
-                    ));
-                }
-            }
-        }
     } else {
         for node in working_nodes {
             col = col.child(node);
@@ -337,6 +328,16 @@ pub(super) fn render_turn(
                 hl,
                 annotation_marks: ctx.annotation_marks,
             },
+            palette,
+        ));
+    }
+
+    if !ctx.read_only {
+        col = col.children(render_turn_subagents(
+            pane_ref,
+            turn.id.as_str(),
+            ctx,
+            pane,
             palette,
         ));
     }
