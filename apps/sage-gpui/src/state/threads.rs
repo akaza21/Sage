@@ -214,7 +214,10 @@ impl WorkbenchState {
         rail: Option<ChatRailStatusViewModel>,
     ) -> Option<Status> {
         let Some(rail) = rail else {
-            return done.then_some(Status::Done);
+            let failed_to_send =
+                || (chat_ids.iter()).any(|chat| self.last_send_errors.contains_key(chat));
+            return (done.then_some(Status::Done))
+                .or_else(|| failed_to_send().then_some(Status::Failed));
         };
         let requests = self.open_requests.list();
         let attention = chat_ids

@@ -8,6 +8,8 @@ use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::EditorView;
+use super::menu_commands::EditorCommand;
+use crate::shell::CloneRepository;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 use crate::ui::check_mark;
@@ -63,7 +65,9 @@ pub(super) fn render_welcome(
                     "New File…",
                     palette,
                 )
-                .on_click(cx.listener(|editor, _, _, cx| editor.start_new_file(cx))),
+                .on_click(cx.listener(|editor, _, window, cx| {
+                    editor.run_command(EditorCommand::NewFile, window, cx);
+                })),
             )
         })
         .child(
@@ -74,6 +78,15 @@ pub(super) fn render_welcome(
                 palette,
             )
             .on_click(move |_, _, cx| prompt_open_project_folder(folder.clone(), cx)),
+        )
+        .child(
+            start_link(
+                "welcome-clone",
+                AssetIcon::GitBranch,
+                "Clone Git Repository…",
+                palette,
+            )
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(CloneRepository), cx)),
         );
     let columns = h_flex()
         .items_start()

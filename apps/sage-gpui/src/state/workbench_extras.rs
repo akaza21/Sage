@@ -128,7 +128,7 @@ impl WorkbenchState {
             match error {
                 Some(msg) => self.finish_progress_toast(id, msg, true, cx),
                 None => self.finish_progress_toast(id, ok_msg, false, cx),
-            }
+            };
         }
     }
 

@@ -10,15 +10,17 @@ use gpui::{
     div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_ui_model::{HarnessMark, SubagentOrigin};
+use sage_ui_model::HarnessMark;
 
 use super::ChatPane;
 use super::earlier_turns::compute_scroll_offset_after_top_change;
-use super::subagent_center::{read_only_footer, subagent_actions, subagent_heading};
+use super::subagent_center::{
+    read_only_footer, subagent_actions, subagent_heading, subagent_tab_header,
+};
 use super::subagent_project::{
     CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key,
 };
-use super::subagent_row::render_sagerun_header_bar;
+use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
@@ -330,6 +332,8 @@ pub(super) fn render_subagent_transcript_view(
 
     if in_center {
         body = body.child(subagent_actions(view, &pane_ref.state, palette));
+    } else if let Some(button) = open_as_chat_button(view, &pane_ref.state, palette) {
+        body = body.child(h_flex().child(button));
     }
 
     let sh_scroll = scroll_handle.clone();
@@ -358,10 +362,9 @@ pub(super) fn render_subagent_transcript_view(
 
     v_flex()
         .size_full()
-        .when(
-            !in_center && view.identity.origin == SubagentOrigin::SageRun,
-            |wrap| wrap.child(render_sagerun_header_bar(view, &pane_ref.state, palette)),
-        )
+        .when(!in_center, |wrap| {
+            wrap.child(subagent_tab_header(view, &pane_ref.state, palette, cx))
+        })
         .child(scroll)
         .when(in_center, |wrap| {
             wrap.child(read_only_footer(view, palette))

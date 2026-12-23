@@ -34,6 +34,7 @@ use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoTo
 use super::code_tab_place::PlaceMemory;
 use super::diff_tab::{NextChange, PreviousChange};
 use super::file_options::PickFileOption;
+use super::original_request::render_original_request;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
 
@@ -292,6 +293,7 @@ impl Render for CodeTabView {
         let (line, column) = self.last_cursor;
         let marks = self.render_change_marks(cx);
         let peek = self.render_change_peek(palette, cx);
+        let original_request = render_original_request(&self.state, self.side, cx);
 
         div()
             .size_full()
@@ -353,7 +355,8 @@ impl Render for CodeTabView {
                             .left(px(12.0))
                             .items_end()
                             .gap_1()
-                            .child(self.find.clone()),
+                            .child(self.find.clone())
+                            .children(original_request),
                     ),
             )
     }

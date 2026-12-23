@@ -11,6 +11,10 @@ pub enum ChatForkError {
     Unavailable,
     #[error("The harness declined to fork this chat.")]
     Rejected,
+    #[error(
+        "The agent can't fork from this earlier answer. You can still fork from the latest answer."
+    )]
+    EarlierAnswer,
     #[error("This chat is too long to fork.")]
     TooLarge,
     #[error("The harness did not confirm the fork; try again.")]
@@ -53,7 +57,12 @@ impl AcpService {
         ) {
             self.retain_config_effect_recovery(owner, host);
         }
-        fork_reply(result)
+        match fork_reply(result) {
+            Err(ChatForkError::Rejected) if source.target.is_some() => {
+                Err(ChatForkError::EarlierAnswer)
+            }
+            reply => reply,
+        }
     }
 
     pub fn release_native_fork(

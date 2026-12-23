@@ -1,9 +1,10 @@
-//! What a person can choose for the open file: indentation, line ending and language.
+//! What a person can choose for the open file: indentation, line ending, encoding and language.
 
 use gpui::{Action, App, Context};
+use sage_domain::editor::TextEncoding;
 
 use super::EditorView;
-use super::code_document::CodeDocument;
+use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::CodeOptions;
 use super::code_tab::format_line_ending_label;
 use super::code_tab_bar::{LANGUAGES, infer_language};
@@ -17,6 +18,7 @@ pub struct PickFileOption(pub FileOption);
 pub(crate) enum FileChange {
     Indent { size: usize, spaces: bool },
     LineEnding(&'static str),
+    Encoding(TextEncoding),
     Language(&'static str),
 }
 
@@ -60,6 +62,11 @@ impl CodeDocument {
                 ending.clone_into(&mut self.doc_line_ending);
                 self.note_change(cx);
             }
+            FileChange::Encoding(encoding) if encoding == self.encoding && !self.saving => return,
+            FileChange::Encoding(encoding) => {
+                self.next_encoding = Some(encoding);
+                self.save(SaveReason::Asked, cx);
+            }
         }
         self.chosen.revision += 1;
         cx.notify();
@@ -102,6 +109,14 @@ impl EditorView {
                         is_current: label == format_line_ending_label(&document.doc_line_ending),
                         change: FileChange::LineEnding(ending),
                     }
+                })
+                .into(),
+            FileOption::Encoding => TextEncoding::ALL
+                .map(|encoding| FileChoice {
+                    label: encoding.name().to_owned(),
+                    detail: "",
+                    is_current: encoding == document.encoding,
+                    change: FileChange::Encoding(encoding),
                 })
                 .into(),
             FileOption::Language => LANGUAGES

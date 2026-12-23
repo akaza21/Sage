@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
@@ -11,9 +11,10 @@ use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
 use super::super::overview_tasks::count_pill;
 use super::OverviewSubagent;
-use crate::agent::chat_pane::render_subagent_status_chip;
+use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::SagePalette;
+use crate::ui::{Status, status_mark, subagent_status_text};
 
 fn ov_sub_action_btn(
     id: String,
@@ -49,6 +50,7 @@ pub(in super::super) fn render_subagents_section(
     state: &Entity<WorkbenchState>,
     parent_chat_id: Option<&str>,
     subagents: &[OverviewSubagent],
+    computer: &str,
     palette: SagePalette,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
@@ -92,9 +94,12 @@ pub(in super::super) fn render_subagents_section(
         let ui_state = sub.ui_state;
         let state_reason = sub.state_reason.clone();
         let stalled = sub.stalled;
-        let tip = sub.identity.tooltip_for_state(sub.ui_state);
-        let model_badge = sub.identity.model_display_name.clone();
-        let is_active_row = !needs_approval && sub.ui_state.is_active();
+        let tip = subagent_tooltip(
+            &sub.identity,
+            sub.ui_state,
+            sub.state_reason.as_deref(),
+            sub.duration_tag.as_deref(),
+        );
 
         let (ap_st, ap_pid, ap_cid) = (
             state.clone(),
@@ -115,12 +120,26 @@ pub(in super::super) fn render_subagents_section(
         let cancel_pid = parent_chat_id.map(str::to_owned);
         let cancel_cid = sub.child_thread_id.clone();
         let is_shared_write = sub.is_shared_write;
-        let header_line = h_flex()
-            .w_full()
-            .min_w_0()
-            .gap(px(5.0))
-            .items_center()
-            .child(harness_mark(&sub.identity.mark, 12.5, &palette))
+        let (status, stalled_now) = (
+            subagent_status_text(sub.ui_state),
+            stalled && ui_state.is_active(),
+        );
+        let mark_id = SharedString::from(format!("ov-sub-mark-{}", sub.item_id));
+        let row_id = format!("ov-sub-{}-{:?}", sub.item_id, sub.ui_state);
+        let row = h_flex()
+            .id(SharedString::from(row_id.clone()))
+            .debug_selector(move || row_id.clone())
+            .h(px(28.0))
+            .px(px(6.0))
+            .gap(px(8.0))
+            .rounded(px(7.0))
+            .aria_label(format!("{}, {status}", sub.role_label))
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .child(status_mark(
+                mark_id,
+                Status::of_subagent(sub.ui_state),
+                &palette,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -130,37 +149,25 @@ pub(in super::super) fn render_subagents_section(
                     .text_color(palette.text_body)
                     .child(sub.role_label.clone()),
             )
-            .when(!is_active_row, |r| {
-                r.child(render_subagent_status_chip(
-                    format!("ov-sub-chip-{idx}"),
-                    sub.ui_state,
-                    sub.state_reason.as_deref(),
-                    sub.stalled,
-                    sub.duration_tag.as_deref(),
-                    &palette,
-                ))
-            })
-            .when(clickable, |r| {
-                r.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(11.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_dim),
-                )
-            });
-
-        let row = v_flex()
-            .id(SharedString::from(format!(
-                "ov-sub-{}-{:?}",
-                sub.item_id, sub.ui_state
-            )))
-            .px(px(6.0))
-            .py(px(if is_active_row { 5.0 } else { 4.5 }))
-            .gap(px(4.0))
-            .rounded(px(7.0))
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .child(
+                div()
+                    .max_w(px(110.0))
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(if stalled_now {
+                        palette.warning
+                    } else {
+                        palette.text_muted
+                    })
+                    .child(if stalled_now {
+                        "No output for 2m".to_owned()
+                    } else {
+                        computer.to_owned()
+                    }),
+            )
             .when(clickable, |r| {
                 r.cursor_pointer()
+                    .role(Role::Button)
                     .hover(move |s| s.bg(hover))
                     .on_click(move |_, _, cx| {
                         if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
@@ -182,58 +189,26 @@ pub(in super::super) fn render_subagents_section(
                         }
                     })
             })
-            .child(header_line)
-            .when(is_active_row, |card| {
-                card.child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .pl(px(17.5))
-                        .gap(px(5.0))
-                        .items_center()
-                        .child(render_subagent_status_chip(
-                            format!("ov-sub-chip-{idx}"),
-                            sub.ui_state,
-                            sub.state_reason.as_deref(),
-                            sub.stalled,
-                            sub.duration_tag.as_deref(),
-                            &palette,
-                        ))
-                        .when_some(model_badge, |r, model| {
-                            r.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .h(px(16.0))
-                                    .px(px(4.0))
-                                    .rounded(px(4.0))
-                                    .bg(palette.fill_soft)
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(9.5))
-                                    .text_color(palette.text_muted)
-                                    .child(model),
-                            )
-                        })
-                        .when(can_cancel, |r| {
-                            r.child(ov_sub_action_btn(
-                                format!("ov-sub-stop-{idx}"),
-                                "Stop",
-                                palette.danger,
-                                palette.fill_soft,
-                                hover,
-                                move |cx| {
-                                    if let (Some(p), Some(c)) =
-                                        (cancel_pid.clone(), cancel_cid.clone())
-                                    {
-                                        cancel_st.update(cx, |s, cx| {
-                                            s.cancel_delegated_subthread(&p, &c, cx)
-                                        });
-                                    }
-                                },
-                            ))
-                        }),
+            .when(can_cancel, |r| {
+                r.child(ov_sub_action_btn(
+                    format!("ov-sub-stop-{idx}"),
+                    "Stop",
+                    palette.danger,
+                    palette.fill_soft,
+                    hover,
+                    move |cx| {
+                        if let (Some(p), Some(c)) = (cancel_pid.clone(), cancel_cid.clone()) {
+                            cancel_st.update(cx, |s, cx| s.cancel_delegated_subthread(&p, &c, cx));
+                        }
+                    },
+                ))
+            })
+            .when(clickable, |r| {
+                r.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(11.0))
+                        .flex_shrink_0()
+                        .text_color(palette.text_dim),
                 )
             });
 

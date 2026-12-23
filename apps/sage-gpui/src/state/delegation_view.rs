@@ -362,12 +362,10 @@ impl WorkbenchState {
         child_chat_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let parent_title = self
-            .chat_pages
-            .get(parent_chat_id)
-            .map(|c| c.page.title.as_str().to_owned())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "Parent chat".to_owned());
+        let parent_title = self.chat_pages.get(parent_chat_id).map_or_else(
+            || "parent chat".to_owned(),
+            |chat| crate::shell::display_chat_title(chat.page.title.as_str()),
+        );
         self.return_thread = Some(ReferencedThreadReturn {
             project_id: project_id.to_owned(),
             chat_id: parent_chat_id.to_owned(),

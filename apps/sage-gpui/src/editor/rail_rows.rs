@@ -149,7 +149,10 @@ impl ExplorerState {
         let resource = &row.entry.resource;
         let is_active = !is_dir && is_active;
         let is_selected = self.selected_resource.as_ref() == Some(resource);
-        let is_cut = self.cut_file.as_ref() == Some(resource);
+        let is_cut = self
+            .held_file
+            .as_ref()
+            .is_some_and(|held| !held.is_copy && held.file == *resource);
         let folder = if is_dir {
             resource.clone()
         } else {
@@ -242,8 +245,9 @@ impl ExplorerState {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    window.focus(&this.explorer.focus, cx);
                     this.explorer.selected_resource = Some(for_menu.clone());
                     cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
                         target: MenuTarget::TreeEntry {

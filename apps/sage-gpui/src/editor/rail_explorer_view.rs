@@ -12,6 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use sage_domain::resource::ResourceRef;
 
+use crate::popover::PopoverDismissRegistry;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::shell::DismissOverlay;
 use crate::state::WorkbenchState;
@@ -20,8 +21,8 @@ use crate::theme::SagePalette;
 use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource, project_and_runtime};
 use super::rail_explorer::{
-    CopyFilePath, CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile, RenameFile,
-    RevealFile,
+    CopyFile, CopyFilePath, CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile,
+    RenameFile, RevealFile,
 };
 use super::rail_git_graph::ROW_HEIGHT;
 use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
@@ -226,18 +227,24 @@ impl ExplorerState {
                 this.explorer.open_selected_beside(&this.state, cx);
             }))
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
-                let was_cut = this.explorer.cut_file.take().is_some();
+                if PopoverDismissRegistry::dismiss_all(cx) {
+                    return;
+                }
+                let was_held = this.explorer.held_file.take().is_some();
                 if this.explorer.crud_mode.is_some() {
                     this.explorer.cancel_crud(cx);
                     window.focus(&this.explorer.focus, cx);
-                } else if was_cut {
+                } else if was_held {
                     cx.notify();
                 } else {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &CutFile, _, cx| {
-                this.explorer.cut_selected(cx);
+                this.explorer.hold_selected(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyFile, _, cx| {
+                this.explorer.hold_selected(true, cx);
             }))
             .on_action(cx.listener(|this, _: &PasteFile, _, cx| {
                 this.explorer.paste(&this.state, cx);
@@ -283,7 +290,8 @@ impl ExplorerState {
                     .when_some(first_root, |pane, resource| {
                         pane.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                window.focus(&this.explorer.focus, cx);
                                 this.explorer.selected_resource = None;
                                 cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
                                     target: MenuTarget::TreeEntry {

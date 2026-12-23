@@ -23,7 +23,7 @@ use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
 use crate::shell::commands::CommandPlaces;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, WorkbenchState, prompt_clone_folder};
 
 const MAX_RECENT_COMMANDS: usize = 6;
 const KINDS: [(&str, ActiveOverlay); 5] = [
@@ -161,7 +161,7 @@ impl QuickOpen {
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
         let overlay = match self.state.read(cx).overlay {
-            Some(list @ (ActiveOverlay::Branches | ActiveOverlay::FileOption(_))) => list,
+            Some(list) if list.keeps_its_list() => list,
             _ => overlay_of(&text),
         };
         self.state.update(cx, |state, _| {
@@ -179,6 +179,7 @@ impl QuickOpen {
         let hint = match overlay {
             ActiveOverlay::Branches => self.branches.hint(),
             ActiveOverlay::FileOption(option) => file_options::hint(option),
+            ActiveOverlay::CloneRepository => "Type the address of a Git repository",
             _ => SEARCH_HINT,
         };
         self.input
@@ -204,6 +205,7 @@ impl QuickOpen {
             ActiveOverlay::FileOption(option) => {
                 first = self.find_file_options(option, text.trim(), cx);
             }
+            ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
@@ -375,6 +377,9 @@ impl QuickOpen {
             Run::ChangeFile(change) => self
                 .editor
                 .update(cx, |editor, cx| editor.change_active_file(change, cx)),
+            Run::Clone { address, name } => {
+                prompt_clone_folder(self.state.clone(), address, name, cx);
+            }
             Run::GoToLine(line) => self
                 .editor
                 .update(cx, |editor, cx| editor.jump_to_line(line, cx)),

@@ -11,6 +11,50 @@ use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{outlined_button, subagent_status_label};
 
+fn subagent_facts<'a>(
+    view: &'a SubagentTranscriptView,
+    state: &'a WorkbenchState,
+) -> impl Iterator<Item = &'a str> {
+    let detail = if view.stalled && view.ui_state.is_active() {
+        Some("No output for 2m")
+    } else {
+        view.state_reason.as_deref()
+    };
+    [state.local_device_name(), "Read only"]
+        .into_iter()
+        .chain(view.identity.model_display_name.as_deref())
+        .chain(detail.filter(|detail| !detail.trim().is_empty()))
+}
+
+pub(super) fn subagent_tab_header(
+    view: &SubagentTranscriptView,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+    cx: &App,
+) -> AnyElement {
+    let facts: Vec<_> = subagent_facts(view, state.read(cx)).collect();
+    let status_id = SharedString::from(format!("subagent-tab-status-{}", view.child_thread_id));
+    h_flex()
+        .debug_selector(|| "subagent-tab-header".into())
+        .flex_shrink_0()
+        .h(px(36.0))
+        .px(px(12.0))
+        .gap(px(12.0))
+        .justify_between()
+        .border_b_1()
+        .border_color(palette.hairline)
+        .child(subagent_status_label(status_id, view.ui_state, palette))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child(facts.join(" · ")),
+        )
+        .into_any_element()
+}
+
 pub(super) fn subagent_heading(
     view: &SubagentTranscriptView,
     state: &Entity<WorkbenchState>,
@@ -20,17 +64,10 @@ pub(super) fn subagent_heading(
     let s = state.read(cx);
     let project = s.active_project.as_ref();
     let project = project.filter(|_| !s.is_active_project_private());
-    let detail = if view.stalled && view.ui_state.is_active() {
-        Some("No output for 2m")
-    } else {
-        view.state_reason.as_deref()
-    };
     let facts: Vec<_> = project
         .map(|project| project.name.as_str())
         .into_iter()
-        .chain([s.local_device_name(), "Read only"])
-        .chain(view.identity.model_display_name.as_deref())
-        .chain(detail.filter(|detail| !detail.trim().is_empty()))
+        .chain(subagent_facts(view, s))
         .collect();
     let status_id = SharedString::from(format!("subagent-status-{}", view.child_thread_id));
     v_flex()

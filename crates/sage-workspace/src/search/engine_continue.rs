@@ -1,6 +1,6 @@
 use std::{io::Read, time::Instant};
 
-use crate::Workspace;
+use crate::{Workspace, without_bom};
 
 use super::{
     contained_file::open_contained_file,
@@ -142,7 +142,7 @@ impl SearchEngine {
         counters.bytes_scanned += bytes.len() as u64;
         let first_new = matches.len();
         let skipped = cursor.line_number.saturating_sub(1) as usize;
-        for (line_index, raw_line) in content.split('\n').enumerate().skip(skipped) {
+        for (line_index, raw_line) in without_bom(content).split('\n').enumerate().skip(skipped) {
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             let line_number = one_based(line_index);
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);

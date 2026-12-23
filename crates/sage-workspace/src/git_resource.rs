@@ -94,9 +94,7 @@ impl Workspace {
         }
         let canonical_parent = existing_parent.canonicalize()?;
         if !canonical_parent.starts_with(&self.root) {
-            return Err(AppError::InvalidRequest(
-                "This file is behind a link to a folder outside the project.".into(),
-            ));
+            return Err(AppError::InvalidRequest(super::OUTSIDE_THE_PROJECT.into()));
         }
         let requested_existing_parent = canonical_contract_relative(&self.root, existing_parent)?;
         let canonical_existing_parent = canonical_contract_relative(&self.root, &canonical_parent)?;

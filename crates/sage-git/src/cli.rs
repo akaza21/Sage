@@ -131,7 +131,15 @@ pub(crate) fn ensure_success(output: &GitOutput) -> AppResult<()> {
 
 pub(crate) fn failure(output: &GitOutput) -> AppError {
     let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut reason = stderr
+        .lines()
+        .filter(|line| !line.starts_with("warning: "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if reason.trim().is_empty() {
+        reason = stderr.into_owned();
+    }
     AppError::Git(process::credential_helpers::scrub_credentials(
-        stderr.trim(),
+        reason.trim(),
     ))
 }
