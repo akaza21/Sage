@@ -314,7 +314,7 @@ fn summarize_thread(
     }))
 }
 
-fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
+pub(super) fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
     let item: &ItemProjection = chats
         .iter()
         .filter(|chat| !chat.member.subagent)

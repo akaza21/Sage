@@ -97,7 +97,7 @@ pub(super) fn render_popover_anchor(
     let is_right = pop_kind == Some(ComposerPopover::Access);
     let is_full = matches!(
         pop_kind,
-        Some(ComposerPopover::Slash | ComposerPopover::Mention)
+        Some(ComposerPopover::Slash | ComposerPopover::Mention | ComposerPopover::Carried)
     );
     let left_offset = if narrow {
         0.0

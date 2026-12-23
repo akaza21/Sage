@@ -157,7 +157,14 @@ impl NowPage {
             cx.notify();
         }
         if uncovered {
-            cx.defer_in(window, Self::take_idle_focus);
+            cx.defer_in(window, |page, window, cx| {
+                if page.state.update(cx, |s, _| s.take_new_thread_focus()) {
+                    let composer = page.composer.read(cx).textarea_focus_handle(cx);
+                    window.focus(&composer, cx);
+                } else {
+                    page.take_idle_focus(window, cx);
+                }
+            });
         }
     }
 

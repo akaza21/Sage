@@ -119,6 +119,8 @@ pub fn compose_prompt(
         if let Some(meta) = &c.citation {
             let formatted = format_citation_payload(meta);
             (!formatted.is_empty()).then_some(formatted)
+        } else if c.payload.trim().is_empty() {
+            None
         } else {
             Some(format!("[Context: {}]\n{}", c.label, c.payload))
         }

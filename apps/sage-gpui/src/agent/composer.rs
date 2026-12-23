@@ -7,6 +7,7 @@ pub(in crate::agent) mod attachment_names;
 mod attachments;
 mod branch_menu;
 mod branch_ops;
+mod carried_summary;
 mod citation_chips;
 mod citation_popover;
 mod context_popover;
@@ -41,6 +42,7 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
 use sage_git::LocalBranchList;
 
+use self::carried_summary::CarriedEditor;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
 use self::target::{slot_project, slot_repositories};
@@ -80,6 +82,7 @@ pub(in crate::agent) enum ComposerPopover {
     Slash,
     Mention,
     Citations,
+    Carried,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +128,7 @@ pub(crate) struct ComposerView {
     pub(super) mention_loading: bool,
     pub(super) mention_task: Option<Task<()>>,
     pub(super) voice_meter_task: Option<Task<()>>,
+    carried_editor: Option<Entity<CarriedEditor>>,
     on_edit_citation: Option<EditCitationCallback>,
     _subscriptions: Vec<Subscription>,
 }
@@ -298,6 +302,7 @@ impl ComposerView {
             mention_loading: false,
             mention_task: None,
             voice_meter_task: None,
+            carried_editor: None,
             on_edit_citation: None,
             _subscriptions: vec![
                 state_sub,
