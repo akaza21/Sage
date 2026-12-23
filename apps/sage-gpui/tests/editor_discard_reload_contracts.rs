@@ -1394,6 +1394,10 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
         ["code-tab-cursor-2-1", "code-tab-cursor-3-1"],
     );
 
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("two");
+
     fs::write(repo.join("notes.txt"), format!("zero\n{text}")).unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
     both_at(
@@ -1402,9 +1406,6 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
         ["code-tab-cursor-3-1", "code-tab-cursor-4-1"],
     );
 
-    vcx.simulate_keystrokes(SEARCH);
-    settle(&mut vcx);
-    vcx.simulate_input("two");
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("zero");
