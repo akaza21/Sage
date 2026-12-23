@@ -77,7 +77,7 @@ impl BackendRuntime {
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
         let active = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current_layout = self.current_layout_for(&active);
+        let current_layout = self.current_layout_for(&active)?;
         self.inner.database.switch_project(&ProjectSwitchRequest {
             target_project_id: target_project_id.to_owned(),
             current_layout,
@@ -88,7 +88,7 @@ impl BackendRuntime {
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
-        let layout = self.current_layout_for(project_id);
+        let layout = self.current_layout_for(project_id)?;
         let id = self
             .inner
             .database
@@ -98,7 +98,7 @@ impl BackendRuntime {
     }
 
     pub fn create_side_thread(&self, project_id: &str, main_chat_id: &str) -> AppResult<String> {
-        let layout = self.current_layout_for(project_id);
+        let layout = self.current_layout_for(project_id)?;
         let id = self
             .inner
             .database
@@ -121,7 +121,8 @@ impl BackendRuntime {
             .inner
             .database
             .active_project_id()?
-            .map(|pid| self.current_layout_for(&pid));
+            .map(|pid| self.current_layout_for(&pid))
+            .transpose()?;
         sage_workbench_store::create_private_chat(
             &self.inner.database,
             current.as_ref(),
@@ -139,7 +140,7 @@ impl BackendRuntime {
         target_project_id: Option<&str>,
     ) -> AppResult<()> {
         let active_pid = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current = self.current_layout_for(&active_pid);
+        let current = self.current_layout_for(&active_pid)?;
         sage_workbench_store::set_private_chat_project(
             &self.inner.database,
             &current,
@@ -152,7 +153,7 @@ impl BackendRuntime {
     }
 
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
-        let layout = self.current_layout_for(project_id);
+        let layout = self.current_layout_for(project_id)?;
         self.inner.database.rename_chat(&RenameChatRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
@@ -186,7 +187,7 @@ impl BackendRuntime {
             let settings = &self.inner.settings;
             settings.remember_archived_side_thread(chat_id, &main_chat_id)?;
         }
-        let layout = self.current_layout_for(project_id);
+        let layout = self.current_layout_for(project_id)?;
         self.inner.database.archive_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
@@ -197,7 +198,7 @@ impl BackendRuntime {
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let layout = self.current_layout_for(project_id);
+        let layout = self.current_layout_for(project_id)?;
         self.inner.database.restore_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
@@ -217,7 +218,7 @@ impl BackendRuntime {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
-        let layout = self.current_layout_for(source_project_id);
+        let layout = self.current_layout_for(source_project_id)?;
         self.inner.database.move_chat(&MoveChatRequest {
             project_id: source_project_id.to_owned(),
             target_project_id: target_project_id.to_owned(),
@@ -311,7 +312,7 @@ impl BackendRuntime {
         });
     }
 
-    pub(super) fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
+    pub(super) fn current_layout_for(&self, project_id: &str) -> AppResult<ProjectLayoutRequest> {
         if let Some(cached) = self
             .inner
             .last_layout
@@ -321,18 +322,8 @@ impl BackendRuntime {
             .filter(|layout| layout.project_id == project_id)
             .cloned()
         {
-            return cached;
+            return Ok(cached);
         }
-        let matched = self
-            .bootstrap()
-            .ok()
-            .filter(|s| s.project.as_ref().is_some_and(|p| p.id == project_id));
-        ProjectLayoutRequest {
-            project_id: project_id.to_owned(),
-            tabs: matched.as_ref().map(|s| s.tabs.clone()).unwrap_or_default(),
-            active_tab_id: matched.as_ref().and_then(|s| s.active_tab_id.clone()),
-            selected_root_id: matched.as_ref().and_then(|s| s.selected_root_id.clone()),
-            selected_resource: matched.and_then(|s| s.selected_resource),
-        }
+        self.inner.database.project_layout(project_id)
     }
 }

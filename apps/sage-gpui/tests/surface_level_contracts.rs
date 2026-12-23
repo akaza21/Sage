@@ -16,7 +16,7 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use sage_gpui::ui::Status;
-use sage_workbench_store::{SavedThreadView, SideChatStore as _};
+use sage_workbench_store::{SavedThreadView, SideChatStore as _, WorkbenchStore as _};
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -985,7 +985,7 @@ fn a_new_side_thread_gets_no_more_access_than_its_main_chat(cx: &mut TestAppCont
 
 #[gpui::test]
 fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
-    let mut bench = open_bench(cx);
+    let bench = open_bench(cx);
     let main_chat = bench.rt.create_private_chat().unwrap();
     let projects = bench.rt.bootstrap().unwrap().unscoped_chats;
     let private = projects.iter().map(|p| p.id.clone()).next().unwrap();
@@ -1002,6 +1002,39 @@ fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
         s.active_chat_id.clone().unwrap()
     });
     assert!(new_chat != side_thread && new_chat != main_chat);
+}
+
+#[gpui::test]
+fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext) {
+    let bench = open_bench(cx);
+    let chats = || {
+        let layout = bench.rt.database().project_layout(&bench.project_id);
+        layout.unwrap().tabs.len()
+    };
+    let opened = chats();
+    let other = bench.base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = bench.rt.create_project(&other).unwrap().project.unwrap();
+    bench.rt.switch_project(&bench.project_id).unwrap();
+    let connection = bench.rt.database().write_connection().unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               capabilities_json,state,residency,created_at,updated_at)
+             SELECT 's-'||id,project_id,id,0,'agent',printf('%064d',0),'{}','ready','cold',1,1
+             FROM chats;
+             DELETE FROM acp_session_usage;",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(bench.rt.bootstrap().is_err());
+    bench
+        .rt
+        .rename_chat(&bench.project_id, &bench.chat_b, "Kept")
+        .unwrap();
+
+    bench.rt.switch_project(&other.id).unwrap();
+    assert_eq!(chats(), opened);
 }
 
 #[gpui::test]

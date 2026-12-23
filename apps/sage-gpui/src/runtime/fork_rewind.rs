@@ -219,7 +219,7 @@ impl BackendRuntime {
             .acp
             .fork_native_session(&source)
             .map_err(bad_req)?;
-        let layout = self.current_layout_for(project_id);
+        let layout = self.current_layout_for(project_id).map_err(bad_req)?;
         match self
             .inner
             .database

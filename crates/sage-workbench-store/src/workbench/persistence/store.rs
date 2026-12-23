@@ -58,6 +58,8 @@ pub trait WorkbenchStore {
         rail_limits: &crate::RailChatLimits,
     ) -> AppResult<BootstrapSnapshot>;
 
+    fn project_layout(&self, project_id: &str) -> AppResult<ProjectLayoutRequest>;
+
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()>;
 
     /// Targeted single-row update of `project_layouts.active_tab_id` (`CC4`/`P2-2`/`FF2`)
@@ -152,6 +154,18 @@ impl WorkbenchStore for Database {
             turn_changes: Vec::new(),
             recovered_buffers: Vec::new(),
             recovery_notice: None,
+        })
+    }
+
+    fn project_layout(&self, project_id: &str) -> AppResult<ProjectLayoutRequest> {
+        let roots = self.root_records(project_id)?;
+        let restored = restore_layout(&self.connection(), project_id, &roots)?;
+        Ok(ProjectLayoutRequest {
+            project_id: project_id.to_owned(),
+            tabs: restored.tabs,
+            active_tab_id: restored.active_tab_id,
+            selected_root_id: restored.selected_root_id,
+            selected_resource: restored.selected_resource,
         })
     }
 

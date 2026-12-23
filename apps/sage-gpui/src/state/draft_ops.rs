@@ -196,24 +196,16 @@ impl WorkbenchState {
             for chat in &proj.rail_chats {
                 if self.done_chat_ids.contains(&chat.id)
                     || !is_reusable_empty_rail_draft(chat)
-                    || self.belongs_to_a_thread(&proj.id, &chat.id)
-                {
-                    continue;
-                }
-                if self.pending_sends.contains_key(&chat.id)
+                    || self.pending_sends.contains_key(&chat.id)
                     || self.pending_send_turns.contains_key(&chat.id)
-                {
-                    continue;
-                }
-                if self.chat_pages.get(&chat.id).is_some_and(|l| {
-                    !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
-                }) {
-                    continue;
-                }
-                if self
-                    .composer_drafts
-                    .get(&chat.id)
-                    .is_some_and(|d| !d.trim().is_empty())
+                    || self.chat_pages.get(&chat.id).is_some_and(|l| {
+                        !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
+                    })
+                    || self
+                        .composer_drafts
+                        .get(&chat.id)
+                        .is_some_and(|d| !d.trim().is_empty())
+                    || self.belongs_to_a_thread(&proj.id, &chat.id)
                 {
                     continue;
                 }
