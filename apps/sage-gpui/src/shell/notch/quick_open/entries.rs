@@ -17,7 +17,7 @@ use crate::shell::notch::search::Row;
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
-const MAX_ROWS: usize = 200;
+pub(super) const MAX_ROWS: usize = 200;
 const MATCHES_PER_FILE: usize = 4;
 
 #[derive(Clone, Default)]

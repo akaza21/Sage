@@ -11,7 +11,7 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
-use self::entries::{Entry, Run};
+use self::entries::{Entry, MAX_ROWS, Run};
 use super::search::Rails;
 use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
@@ -177,6 +177,7 @@ impl QuickOpen {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.entries = found;
+                this.pick(0, cx);
                 this.finish_listing(window, cx);
             });
         }));
@@ -200,17 +201,22 @@ impl QuickOpen {
                 .background_spawn(async move {
                     let options = Default::default();
                     let found = runtime.search_workspace(&project, &query, &options, &control);
-                    found.map(|(hits, _)| Entry::text_matches(&hits, &query))
+                    found.map(|(hits, cut)| (Entry::text_matches(&hits, &query), cut))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 (this.entries, this.note) = match found {
-                    Ok(entries) => (entries, None),
+                    Ok((entries, cut)) => {
+                        let cut = cut || entries.len() >= MAX_ROWS;
+                        let note = "There are more results. Type more to narrow the search.";
+                        (entries, cut.then_some(note))
+                    }
                     Err(_) => (
                         Vec::new(),
                         Some("The files of this project could not be searched."),
                     ),
                 };
+                this.pick(0, cx);
                 this.finish_listing(window, cx);
             });
         }));
@@ -240,7 +246,8 @@ impl QuickOpen {
     }
 
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_listing && self.picked < self.files.len().max(1) {
+        let replaces_all = self.typed.starts_with(['@', '%']);
+        if self.is_listing && (replaces_all || self.picked < self.files.len().max(1)) {
             self.enter_when_found = true;
         } else {
             self.run(self.picked, window, cx);
