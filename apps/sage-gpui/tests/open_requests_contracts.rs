@@ -3510,5 +3510,7 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     now.click("now-card-open");
     now.settle(0);
     let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
-    assert_eq!(open, Some(chat));
+    assert_eq!(open.as_ref(), Some(&chat));
+    let status = now.state.read_with(now.cx, |s, _| s.thread_status(&chat));
+    assert_eq!(status, Some(Status::Failed), "Inbox on Threads lists it");
 }

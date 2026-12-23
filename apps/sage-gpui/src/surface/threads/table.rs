@@ -89,7 +89,7 @@ impl TableThread {
             let draft = || state.typed_text(&self.row.thread.thread_id);
             result()
                 .or_else(|| {
-                    let never_sent = self.status.is_none() && self.row.loaded;
+                    let never_sent = self.row.rail.is_none() && !self.done && self.row.loaded;
                     never_sent.then(|| match first_line(&draft()) {
                         text if text.is_empty() => "Not sent".into(),
                         text => format!("Not sent: {text}").into(),

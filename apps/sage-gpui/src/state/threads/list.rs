@@ -184,10 +184,6 @@ impl WorkbenchState {
         self.status_of_thread(&row.thread.thread_id, &row.chat_ids, row.rail)
     }
 
-    pub(crate) fn failed_to_send(&self, row: &ThreadRow) -> bool {
-        (row.chat_ids.iter()).any(|chat| self.last_send_errors.contains_key(chat))
-    }
-
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.async_refresh.threads.list;
         if self.window_mode == WorkbenchWindowMode::Editor

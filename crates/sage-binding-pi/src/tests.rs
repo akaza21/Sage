@@ -438,4 +438,5 @@ fn an_earlier_answer_is_forked_when_pi_kept_fewer_messages_than_sage() {
     };
     assert_eq!(forked(&["first", "second", "third"]), Some(json!("e1")));
     assert_eq!(forked(&["second", "second", "third"]), None);
+    assert_eq!(forked(&["second", "a", "b", "c", "d"]), None);
 }
