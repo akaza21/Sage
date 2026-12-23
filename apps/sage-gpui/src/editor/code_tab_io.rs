@@ -230,7 +230,7 @@ impl CodeDocument {
         }
     }
 
-    pub(super) fn reload_from_disk(&mut self, close_after: bool, cx: &mut Context<Self>) {
+    pub(super) fn reload_from_disk(&mut self, cx: &mut Context<Self>) {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.confirm_revert = false;
@@ -255,19 +255,35 @@ impl CodeDocument {
                         view.conflict_message = None;
                         view.dirty = false;
                         view.sync_tab_dirty(false, cx);
-                        if !close_after {
-                            view.replace_text(doc.buffer.content);
-                            view.refresh_git_gutter(cx);
-                        }
+                        view.replace_text(doc.buffer.content);
+                        view.refresh_git_gutter(cx);
                     }
                     Err(err) => toast(&view.state, format!("Discard failed: {err}"), true, cx),
                 }
-                if close_after {
-                    let tab_id = view.tab_id.clone();
-                    view.state
-                        .update(cx, |st, cx| st.close_editor_tab(&tab_id, cx));
-                }
                 cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
+        let (pid, runtime) = self.project_and_runtime(cx);
+        let resource = self.resource.clone();
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let discarded = cx
+                .background_executor()
+                .spawn(async move { runtime.discard_unsaved_text(&pid, &resource) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.load_task = None;
+                if let Err(err) = discarded {
+                    toast(&view.state, format!("Discard failed: {err}"), true, cx);
+                    return;
+                }
+                view.dirty = false;
+                view.sync_tab_dirty(false, cx);
+                let tab_id = view.tab_id.clone();
+                view.state
+                    .update(cx, |st, cx| st.close_editor_tab(&tab_id, cx));
             });
         }));
     }

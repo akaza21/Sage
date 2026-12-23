@@ -97,7 +97,7 @@ pub(super) fn render_conflict_banner(
                 .label("Reload from disk")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.document
-                        .update(cx, |document, cx| document.reload_from_disk(false, cx));
+                        .update(cx, |document, cx| document.reload_from_disk(cx));
                 })),
         )
         .into_any_element();
@@ -125,7 +125,7 @@ pub(super) fn render_revert_confirm_banner(
                 .label("Discard & Revert")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.document
-                        .update(cx, |document, cx| document.reload_from_disk(false, cx));
+                        .update(cx, |document, cx| document.reload_from_disk(cx));
                 })),
         )
         .child(

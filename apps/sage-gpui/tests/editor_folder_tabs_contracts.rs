@@ -400,6 +400,24 @@ fn a_save_that_ends_during_the_quit_question_goes_on_with_quitting(cx: &mut Test
     assert!(saved.contains('x'));
 }
 
+fn click(target: &'static str, vcx: &mut VisualTestContext) {
+    let bounds = vcx.debug_bounds(target).expect(target);
+    vcx.simulate_click(bounds.center(), Modifiers::default());
+    settle(vcx);
+}
+
+fn remove_project(state: &Entity<WorkbenchState>, folder: &Folder, vcx: &mut VisualTestContext) {
+    state.update(vcx, |s, cx| {
+        s.set_window_mode(Surface, cx);
+        s.open_surface_page(SurfacePage::Projects, cx);
+    });
+    settle(vcx);
+    let more = format!("surface-more-{}", folder.project_id).leak();
+    for target in [&*more, "pa-rm", "proj-rm-ok"] {
+        click(target, vcx);
+    }
+}
+
 #[gpui::test]
 fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &mut TestAppContext) {
     let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
@@ -429,21 +447,13 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     state.update(&mut vcx, |s, _| s.flush_editor_tabs());
 
     let (state, mut vcx) = open_window(&rt, cx);
-    state.update(&mut vcx, |s, cx| {
-        s.set_window_mode(Surface, cx);
-        s.open_surface_page(SurfacePage::Projects, cx);
-    });
-    settle(&mut vcx);
-    let more = format!("surface-more-{}", api.project_id).leak();
-    for target in [&*more, "pa-rm", "proj-rm-ok"] {
-        let bounds = vcx.debug_bounds(target).expect(target);
-        vcx.simulate_click(bounds.center(), Modifiers::default());
-        settle(&mut vcx);
-    }
-    let kept = state.read_with(&vcx, |s, _| {
-        s.projects.iter().any(|p| p.id == api.project_id)
-    });
-    assert!(kept);
+    remove_project(&state, &api, &mut vcx);
+    let is_listed = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            s.projects.iter().any(|p| p.id == api.project_id)
+        })
+    };
+    assert!(is_listed(&vcx));
     assert_eq!(stored(), [api.file("one.txt")]);
 
     switch(&state, &api, &mut vcx);
@@ -452,6 +462,20 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
         tabs(&["one.txt", "two.txt"], "two.txt")
     );
     assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
+
+    fs::remove_dir_all(&api.path).unwrap();
+    let tab = vcx.debug_bounds("editor-tab-left-0").unwrap();
+    vcx.simulate_mouse_move(tab.center(), None, Modifiers::default());
+    settle(&mut vcx);
+    let close = point(tab.right() - px(16.0), tab.center().y);
+    vcx.simulate_click(close, Modifiers::default());
+    settle(&mut vcx);
+    click("editor-close-discard", &mut vcx);
+    wait_until(&mut vcx, "the text to be discarded", |_| {
+        stored().is_empty()
+    });
+    remove_project(&state, &api, &mut vcx);
+    assert!(!is_listed(&vcx));
 }
 
 #[gpui::test]
