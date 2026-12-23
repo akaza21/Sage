@@ -334,10 +334,9 @@ fn is_untouched_draft(thread: &ListedThread) -> bool {
     thread.binding_id.is_none() && display_chat_title(&thread.title) == "New chat"
 }
 
-fn load_page(
-    runtime: &BackendRuntime,
-    threads: &[(String, String)],
-) -> Result<(Vec<ThreadMember>, Vec<String>, HashSet<String>), String> {
+type LoadedPage = (Vec<ThreadMember>, Vec<String>, HashSet<String>);
+
+fn load_page(runtime: &BackendRuntime, threads: &[(String, String)]) -> Result<LoadedPage, String> {
     let mut by_project: HashMap<&str, Vec<&str>> = HashMap::new();
     for (project_id, thread_id) in threads {
         by_project.entry(project_id).or_default().push(thread_id);
