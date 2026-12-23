@@ -259,7 +259,9 @@ impl BackendRuntime {
                 prev_model.as_deref(),
             )
             .await?;
-            apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await?;
+            if !apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await? {
+                self.warn_effort_not_applied(req, &owner);
+            }
         }
 
         let fresh = self

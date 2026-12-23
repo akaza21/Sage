@@ -3375,6 +3375,47 @@ fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_
 }
 
 #[test]
+fn a_level_a_resumed_chat_does_not_report_is_skipped_and_the_chat_says_so() {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let project = rt
+            .create_project(&codex.base.join("repo"))
+            .unwrap()
+            .project
+            .unwrap()
+            .id;
+        let chat = rt.create_chat(&project).unwrap();
+        rt.send_prompt_async(codex_prompt(&project, &chat, None, "first"));
+        codex.wait_turn_complete(&rt, &project, &chat, 1);
+        (project, chat)
+    };
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let mut page = None;
+    for (text, turns) in [("second", 2), ("third", 3)] {
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
+        page = Some(codex.wait_turn_complete(&rt, &project, &chat, turns));
+    }
+    assert_eq!(codex.count_rpc("thread/resume"), 1);
+    assert!(!codex.rpc_log().contains(r#""effort":"high""#));
+    let page = page.unwrap();
+    let notices: Vec<_> = page
+        .session_notices
+        .iter()
+        .map(|notice| notice.text.as_str())
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            "Codex reported no thinking levels for this chat, so \"high\" did not apply and it used its own default."
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
 fn a_chat_whose_agent_failed_before_an_update_continues_the_same_conversation() {
     for gone in [false, true] {
         let codex = FakeCodex::install();
