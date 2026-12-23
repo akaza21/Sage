@@ -822,10 +822,19 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         "one\n"
     );
 
-    let heading = vcx.debug_bounds("scm-group-changes").unwrap().center();
-    vcx.simulate_mouse_move(heading, None, Modifiers::default());
-    settle(&mut vcx);
-    click(&mut vcx, "scm-changes-all");
+    let remote = base.join("remote.git");
+    git(&base, &["init", "--bare", "remote.git"]);
+    git(&repo, &["remote", "add", "origin", "../remote.git"]);
+    click(&mut vcx, "scm-group-changes");
+    click(&mut vcx, "scm-group-changes");
+    for _ in ["Discard All Changes", "Stage All Changes"] {
+        vcx.update(|window, cx| window.focus_next(cx));
+        settle(&mut vcx);
+    }
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     wait_until(&mut vcx, "the change is staged", |vcx| {
         vcx.debug_bounds("scm-group-staged").is_some()
     });
@@ -844,6 +853,11 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
 
+    click(&mut vcx, "scm-commit");
+    let pushed = || remote.join("refs/heads/main").exists();
+    assert!(!pushed());
+
+    click(&mut vcx, "scm-message");
     vcx.simulate_input("Reworded");
     click(&mut vcx, "scm-commit-menu-button");
     vcx.simulate_keystrokes("down enter");
@@ -859,9 +873,10 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         vcx.debug_bounds("scm-group-staged").is_some()
     });
     assert!(!last_is(&mut vcx, "Reworded"));
-    click(&mut vcx, "scm-commit");
-    wait_until(&mut vcx, "its message was back in the box", |vcx| {
-        last_is(vcx, "Reworded")
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("end up enter");
+    wait_until(&mut vcx, "its message was back and it is pushed", |vcx| {
+        last_is(vcx, "Reworded") && pushed()
     });
     let _ = fs::remove_dir_all(&base);
 }

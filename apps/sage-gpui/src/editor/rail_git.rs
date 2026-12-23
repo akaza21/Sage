@@ -5,6 +5,7 @@
 //! and merge/rebase/cherry-pick/revert sequence Continue/Abort.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
@@ -20,6 +21,8 @@ use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_questions::Question;
 use super::rail_git_tree::ScmViewMode;
 use crate::popover::BoundsCell;
+
+const SECOND_CLICK: Duration = Duration::from_secs(1);
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -54,6 +57,7 @@ pub(super) struct GitRailState {
     pub(super) question: Option<(String, Question)>,
     pub(super) busy: bool,
     pub(super) committing: bool,
+    pub(super) just_committed: Option<Task<()>>,
     pub(super) pending_messages: Vec<(String, String)>,
     pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
@@ -90,6 +94,7 @@ impl GitRailState {
             question: None,
             busy: false,
             committing: false,
+            just_committed: None,
             pending_messages: Vec::new(),
             clear_branch_input_pending: false,
             git_task: None,
@@ -313,6 +318,13 @@ impl GitRailState {
             },
             move |rail, (), cx| {
                 let git = &mut rail.git;
+                git.just_committed = Some(cx.spawn(async move |rail, cx| {
+                    cx.background_executor().timer(SECOND_CLICK).await;
+                    let _ = rail.update(cx, |rail, cx| {
+                        rail.git.just_committed = None;
+                        cx.notify();
+                    });
+                }));
                 git.pending_messages
                     .push((done_root.clone(), String::new()));
                 if let Some((transport, remote)) = next {

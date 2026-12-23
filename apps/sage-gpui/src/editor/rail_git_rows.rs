@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
     transparent_black,
 };
+use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
@@ -253,6 +254,8 @@ impl ChangeRows<'_> {
         cx: &mut Cx,
     ) -> AnyElement {
         let p = self.palette;
+        let group = SharedString::from(id.to_owned());
+        let buttons = self.actions(id, files, open, cx).into_iter();
         let actions = h_flex()
             .absolute()
             .top_0()
@@ -260,23 +263,26 @@ impl ChangeRows<'_> {
             .right(px(if open.is_some() { 22.0 } else { 4.0 }))
             .pl(px(4.0))
             .gap(px(2.0))
-            .bg(if selected {
-                p.row_selected
-            } else {
-                p.row_hover
-            })
-            .when(!selected, |actions| {
-                actions
-                    .invisible()
-                    .group_hover(SharedString::from(id.to_owned()), |actions| {
-                        actions.visible()
-                    })
-            })
-            .children(self.actions(id, files, open, cx));
+            .map(|actions| {
+                if selected {
+                    actions.bg(p.row_selected).children(buttons)
+                } else {
+                    actions
+                        .group_hover(group.clone(), |actions| actions.bg(p.row_hover))
+                        .children(buttons.map(|button| reveal(button, &group, p)))
+                }
+            });
         let row = row.child(actions);
         if self.git.confirm_discard.as_deref() != Some(id) {
             return row.into_any_element();
         }
         self.discard_question(row, id, files, cx)
     }
+}
+
+pub(super) fn reveal(button: Button, group: &SharedString, p: SagePalette) -> Button {
+    button
+        .opacity(0.0)
+        .group_hover(group.clone(), |button| button.opacity(1.0))
+        .focus_visible(move |button| button.opacity(1.0).bg(p.row_hover))
 }

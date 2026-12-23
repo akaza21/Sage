@@ -154,7 +154,8 @@ fn render_main_button(
             (IconName::Check.into(), label.into(), can_start_commit(root))
         }
     };
-    let ready = possible && !git.busy;
+    let is_second_click = transport.is_some() && git.just_committed.is_some();
+    let ready = possible && !git.busy && !is_second_click;
     let menu_open = git.commit_menu_root.as_ref() == Some(&rid);
     let (action_root, menu_root) = (rid.clone(), rid);
     let half = |id: &'static str| {

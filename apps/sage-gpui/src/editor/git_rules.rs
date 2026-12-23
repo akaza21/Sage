@@ -135,10 +135,7 @@ pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {
 }
 
 pub fn has_staged_changes(root: &RootRepositoryStatus) -> bool {
-    root.state == "repository"
-        && !root.truncated
-        && !has_conflicts(root)
-        && root.changes.iter().any(is_staged)
+    root.state == "repository" && !has_conflicts(root) && root.changes.iter().any(is_staged)
 }
 
 pub fn can_complete_merge(root: &RootRepositoryStatus) -> bool {
