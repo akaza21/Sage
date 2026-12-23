@@ -1199,12 +1199,19 @@ fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContex
     click(&mut vcx, "change-peek-undo");
     shown(&mut vcx, "change-peek-2", false);
     assert_eq!(fs::read_to_string(&file).unwrap(), text("top\n", &[10]));
-    wait_until(&mut vcx, "the undone line under the same cursor", |vcx| {
+    let mut copied = None;
+    wait_until(&mut vcx, "the undone line", |vcx| {
         vcx.simulate_keystrokes("shift-down");
         vcx.simulate_keystrokes(CHORDS.1);
         vcx.simulate_keystrokes("left");
-        vcx.read_from_clipboard().and_then(|item| item.text()) == Some("line 20\n".into())
+        copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        copied.as_deref() != Some("new 20\n")
     });
+    assert_eq!(
+        copied.as_deref(),
+        Some("line 20\n"),
+        "under the same cursor"
+    );
 
     click(&mut vcx, "change-mark-0");
     shown(&mut vcx, "change-peek-0", true);
@@ -1406,16 +1413,28 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
         ["code-tab-cursor-2-1", "code-tab-cursor-3-1"],
     );
 
-    vcx.simulate_keystrokes(SEARCH);
-    settle(&mut vcx);
-    vcx.simulate_input("two");
-
+    vcx.simulate_keystrokes("down shift-up");
     fs::write(repo.join("notes.txt"), format!("zero\n{text}")).unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
     both_at(
         &mut vcx,
         "both on their line",
         ["code-tab-cursor-3-1", "code-tab-cursor-4-1"],
+    );
+    vcx.simulate_keystrokes(CHORDS.1);
+    let selected = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(selected.as_deref(), Some("three\n"));
+
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("two");
+
+    fs::write(repo.join("notes.txt"), text).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    both_at(
+        &mut vcx,
+        "both back on their line",
+        ["code-tab-cursor-2-1", "code-tab-cursor-3-1"],
     );
 
     vcx.simulate_keystrokes(SEARCH);
