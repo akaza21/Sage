@@ -59,6 +59,8 @@ mod rail_git_rows;
 mod rail_git_sections;
 mod rail_git_stashes;
 pub mod rail_git_tree;
+mod rail_git_worktree_rows;
+mod rail_git_worktrees;
 mod rail_outline;
 mod rail_rows;
 mod rail_search;
@@ -162,7 +164,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let rail = cx.new(|cx| EditorRail::new(state.clone(), window, cx));
+        let rail = cx.new(|cx| EditorRail::new(state.clone(), terminal_dock.clone(), window, cx));
         let review_popover = cx.new(|cx| ReviewPopover::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.prune_closed_tabs(cx);
