@@ -396,7 +396,7 @@ impl Render for DiffTabView {
             Some(GitDiffScope::Unstaged) => "No unstaged diff hunks for this file.",
             Some(GitDiffScope::Commit(_)) => "The text of this file did not change in this commit.",
             Some(GitDiffScope::SinceBase { .. }) => {
-                "The text of this file did not change in this pull request."
+                "The text of this file did not change, or the base branch already has the change."
             }
             None => "No working-tree diff hunks for this file.",
         };

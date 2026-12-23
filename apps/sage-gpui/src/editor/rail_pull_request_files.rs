@@ -211,10 +211,10 @@ impl Render for PullRequestFiles {
                 let text = format!("Could not compare with {base}. Fetch it, then try again.");
                 (None, note(text.into()))
             }
-            Some(Some((files, _))) if files.is_empty() => (
-                Some("0".to_owned()),
-                note("This branch changed no files.".into()),
-            ),
+            Some(Some((files, _))) if files.is_empty() => (Some("0".to_owned()), {
+                let base = ref_name(&compared.base);
+                note(format!("{base} already has the changes of this branch.").into())
+            }),
             Some(Some((files, is_cut))) => (
                 Some(format!("{}{}", files.len(), if *is_cut { "+" } else { "" })),
                 self.render_list(files, *is_cut, palette, cx),
