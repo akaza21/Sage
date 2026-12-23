@@ -55,7 +55,7 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
-use sage_ui_model::{EditorChatPopoverMode, EditorReviewState};
+use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
     AgentPanelPreferences, DevicePreferences, EditorSettings, PullRequestRecord, SidebarEnrichment,
     TranscriptDisplayPrefs, UiTheme,
@@ -155,7 +155,7 @@ pub struct WorkbenchState {
     editor_folders: editor_folders::EditorFolders,
     pub editor_rail_tab: EditorRailTab,
     pub editor_review: EditorReviewState,
-    editor_chat_mode: EditorChatPopoverMode,
+    editor_chat_place: editor_chat::EditorChatPlace,
     pub sidebar_collapsed: bool,
     pub agent_sidebar_width: f32,
     pub agent_right_pane_width: Option<f32>,
@@ -325,7 +325,7 @@ impl WorkbenchState {
             editor_folders: Default::default(),
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
-            editor_chat_mode: EditorChatPopoverMode::Closed,
+            editor_chat_place: editor_chat::EditorChatPlace::HIDDEN,
             sidebar_collapsed: false,
             agent_sidebar_width: layout.agent_sidebar_width,
             agent_right_pane_width: None,

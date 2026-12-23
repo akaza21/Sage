@@ -95,7 +95,7 @@ pub(crate) use self::code_tab_keys::{
 };
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
-use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX, SteppedAside};
+use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_explorer::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
@@ -138,7 +138,7 @@ pub struct EditorView {
     focused_diff_tab: Option<SideTab>,
     drawn_focus: Option<FocusHandle>,
     open_sides: OpenSides,
-    stepped_aside: SteppedAside,
+    side_bar_steps_aside: bool,
     drag_rail_width: Option<f32>,
     panel_height: f32,
     _subs: Vec<Subscription>,
@@ -217,7 +217,7 @@ impl EditorView {
             focused_diff_tab: None,
             drawn_focus: None,
             open_sides: OpenSides::default(),
-            stepped_aside: SteppedAside::default(),
+            side_bar_steps_aside: false,
             drag_rail_width: None,
             panel_height: PANEL_DEFAULT_HEIGHT_PX,
             _subs: vec![state_sub, rail_sub, bounds_sub],

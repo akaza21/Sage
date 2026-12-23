@@ -10,6 +10,18 @@ pub(crate) enum EditorPart {
     Panel,
 }
 
+pub(super) struct EditorChatPlace {
+    mode: EditorChatPopoverMode,
+    steps_aside: bool,
+}
+
+impl EditorChatPlace {
+    pub(super) const HIDDEN: Self = Self {
+        mode: EditorChatPopoverMode::Closed,
+        steps_aside: false,
+    };
+}
+
 impl WorkbenchState {
     pub fn editor_chat(&self) -> Option<(&str, EditorChatPopoverMode)> {
         let (project_id, chat_id, mode) = match (&self.editor_review.session, &self.editor_origin) {
@@ -22,14 +34,18 @@ impl WorkbenchState {
             }
             (_, origin) => {
                 let origin = origin.as_ref()?;
-                (&origin.project_id, &origin.chat_id, self.editor_chat_mode)
+                (
+                    &origin.project_id,
+                    &origin.chat_id,
+                    self.editor_chat_place.mode,
+                )
             }
         };
         if &self.active_project.as_ref()?.id != project_id {
             return None;
         }
-        let is_loaded = self.visible_chat_ids().contains(chat_id);
-        let mode = if is_loaded {
+        let is_aside = self.editor_chat_place.steps_aside && mode == EditorChatPopoverMode::Docked;
+        let mode = if self.visible_chat_ids().contains(chat_id) && !is_aside {
             mode
         } else {
             EditorChatPopoverMode::Closed
@@ -63,26 +79,43 @@ impl WorkbenchState {
         self.place_editor_chat(mode, cx);
         if self.shows_editor_chat() {
             self.request_composer_focus();
-        } else if self.focused_composer_handle.is_some() {
+        } else {
+            self.take_keyboard_from_chat();
+        }
+    }
+
+    const fn take_keyboard_from_chat(&mut self) {
+        if self.focused_composer_handle.is_some() {
             self.ask_editor_focus();
         }
     }
 
-    pub(crate) fn place_editor_chat(
-        &mut self,
-        mode: EditorChatPopoverMode,
-        cx: &mut Context<Self>,
-    ) {
-        self.editor_chat_mode = mode;
+    fn place_editor_chat(&mut self, mode: EditorChatPopoverMode, cx: &mut Context<Self>) {
+        self.editor_chat_place = EditorChatPlace {
+            mode,
+            steps_aside: false,
+        };
         self.dispatch_review_intent(
             EditorReviewIntent::SetPopoverMode { popover_mode: mode },
             cx,
         );
     }
 
-    pub(crate) fn dock_editor_chat_again(&mut self, cx: &mut Context<Self>) {
-        if self.editor_chat_mode() == EditorChatPopoverMode::Closed {
-            self.place_editor_chat(EditorChatPopoverMode::Docked, cx);
+    pub(crate) fn put_editor_chat_aside(
+        &mut self,
+        code_takes_keyboard: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_chat_place.steps_aside = true;
+        if code_takes_keyboard {
+            self.take_keyboard_from_chat();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn bring_editor_chat_back(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.editor_chat_place.steps_aside) {
+            cx.notify();
         }
     }
 

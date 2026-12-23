@@ -33,7 +33,7 @@ use sage_gpui::file_actions::is_safe_external_open_path;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
+    EditorTab, EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
 };
 use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode};
 use uuid::Uuid;
@@ -774,12 +774,14 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
 #[gpui::test]
 fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAppContext) {
     let ws = setup_workspace(cx);
+    let roots = |s: &WorkbenchState, _: &_| s.active_project.as_ref().unwrap().roots.clone();
+    let file = sage_domain::resource::ResourceRef {
+        root_id: ws.state.read_with(cx, roots)[0].id.clone(),
+        relative_path: "src/sample.rs".into(),
+    };
     ws.state.update(cx, |s, cx| {
-        let file = sage_domain::resource::ResourceRef {
-            root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
-            relative_path: "src/sample.rs".into(),
-        };
-        s.enter_editor_review_for_file_in_chat(Some(ws.chat_a.clone()), None, file, cx);
+        let chat = Some(ws.chat_a.clone());
+        s.enter_editor_review_for_file_in_chat(chat, None, file.clone(), cx);
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.select_chat(ws.chat_b.clone(), cx);
     });
@@ -868,6 +870,19 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
     draw_settle(vcx);
     assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
     assert!(!ws.state.read_with(vcx, |s, _| s.sidebar_collapsed));
+
+    vcx.simulate_resize(size(px(800.0), px(720.0)));
+    ws.state.update(vcx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(ws.chat_b.clone()), None, file.clone(), cx);
+        s.set_editor_chat_mode(EditorChatPopoverMode::Docked, cx);
+        s.close_editor_tab(EditorTab::REVIEW_ID, cx);
+    });
+    draw_settle(vcx);
+    vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs", &ws.state, cx));
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+    let is_in_review = |s: &WorkbenchState, _: &_| s.editor_review.session.is_some();
+    assert!(ws.state.read_with(vcx, is_in_review), "only stepped aside");
     let _ = std::fs::remove_dir_all(&ws.base);
 }
 

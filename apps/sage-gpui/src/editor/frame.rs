@@ -11,6 +11,7 @@ use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_horizontal_splitter,
     render_vertical_splitter_with_click,
 };
+use crate::state::EditorRailTab;
 use crate::state::editor_chat::EditorPart;
 use crate::theme::SagePalette;
 
@@ -48,12 +49,6 @@ fn clamp_panel_height(height: f32, window: &Window) -> f32 {
         .clamp(PANEL_MIN_HEIGHT_PX, max.max(PANEL_MIN_HEIGHT_PX))
 }
 
-#[derive(Default)]
-pub(super) struct SteppedAside {
-    chat: bool,
-    side_bar: bool,
-}
-
 #[derive(Clone, Copy, Default)]
 pub(super) struct OpenSides {
     chat: bool,
@@ -72,6 +67,7 @@ impl EditorView {
             side_bar: !state.sidebar_collapsed,
             panel: state.terminal_open,
         };
+        let search_is_shown = state.editor_rail_tab == EditorRailTab::Search;
         let before = std::mem::replace(&mut self.open_sides, open);
         let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + ACTIVITY_BAR_WIDTH_PX;
         let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
@@ -80,17 +76,14 @@ impl EditorView {
         let asked = self
             .state
             .update(cx, |state, _| std::mem::take(&mut state.editor_part_asked));
-        self.stepped_aside.side_bar &= !open.side_bar;
-        self.stepped_aside.chat &= !open.chat;
+        self.side_bar_steps_aside &= !open.side_bar;
         if !fits_one {
-            let returning = std::mem::take(&mut self.stepped_aside);
+            let side_bar_returns = std::mem::take(&mut self.side_bar_steps_aside);
             self.state.update(cx, |state, cx| {
-                if returning.side_bar {
+                if side_bar_returns {
                     state.toggle_sidebar(cx);
                 }
-                if returning.chat {
-                    state.dock_editor_chat_again(cx);
-                }
+                state.bring_editor_chat_back(cx);
             });
             return;
         }
@@ -102,18 +95,13 @@ impl EditorView {
         let side_bar_is_new = open.side_bar && !before.side_bar;
         let chat_is_wanted = !side_bar_is_new && (!before.chat || chat_has_keyboard);
         if chat_is_wanted && !code_is_wanted {
-            self.stepped_aside.side_bar = true;
+            self.side_bar_steps_aside = true;
             self.state.update(cx, |state, cx| state.toggle_sidebar(cx));
             return;
         }
-        self.stepped_aside.chat = true;
-        let closed = EditorChatPopoverMode::Closed;
+        let code_takes_keyboard = !panel_is_new && !(side_bar_is_new && search_is_shown);
         self.state.update(cx, |state, cx| {
-            if panel_is_new {
-                state.place_editor_chat(closed, cx);
-            } else {
-                state.set_editor_chat_mode(closed, cx);
-            }
+            state.put_editor_chat_aside(code_takes_keyboard, cx);
         });
     }
 
