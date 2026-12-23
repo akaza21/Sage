@@ -18,7 +18,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
 - **Editor Mode**
   - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
-  - Center: one side, or two side by side, each with its own File / Diff / Settings tab strip. Only the user splits; Sage never does (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
+  - Center: one side, or two side by side, each with its own File / Diff / Settings tab strip. Only the user splits; Sage never does. Tabs are reordered, moved or copied between sides by dragging or by shortcut (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
   - The same file on both sides is one document: one text, one unsaved state, and undo follows the side that was edited last. In a narrow window only the active side shows, with a button to the other. Tabs move and change order by keyboard, menu, and Command Palette.
   - A path bar above each file opens the folders along its path.
   - Bottom dock: integrated PTY terminal.
