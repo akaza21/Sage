@@ -475,6 +475,20 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn numbers_answer_nothing_while_the_threads_cannot_be_shown(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    now.state.update(now.cx, |s, cx| {
+        s.bootstrap_error = Some("offline".into());
+        cx.notify();
+    });
+    now.settle(400);
+    assert!(!now.shows("now-card"));
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty());
+}
+
+#[gpui::test]
 fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[PERMISSION]);
     now.settle(350);
@@ -486,11 +500,11 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
             cx.notify();
         });
         now.settle(400);
-        now.press("1");
-        now.settle(150);
-        assert!(now.held().is_empty(), "the key was meant for the reply");
     }
     assert!(now.shows("now-card"));
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty(), "the key was meant for the reply");
 
     now.press("tab");
     now.press("1");
