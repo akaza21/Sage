@@ -8,6 +8,7 @@ use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
 
+mod closed_tabs;
 mod moved_files;
 mod side_commands;
 mod sides;
@@ -40,6 +41,7 @@ pub(super) struct EditorFolders {
     pub other_side: Option<EditorSide>,
     pub right_is_active: bool,
     pub left_share: f32,
+    closed: Vec<EditorTab>,
     both_fit: bool,
     focus_requests: u64,
     shown: Option<String>,
@@ -54,6 +56,7 @@ impl Default for EditorFolders {
             other_side: None,
             right_is_active: false,
             left_share: EVEN_SHARE,
+            closed: Vec::new(),
             both_fit: true,
             focus_requests: 0,
             shown: None,

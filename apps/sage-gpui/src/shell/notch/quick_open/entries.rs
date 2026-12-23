@@ -120,7 +120,9 @@ impl Entry {
             })
             .collect();
         found.sort_by_key(|(command, _)| {
-            (place(command.label).unwrap_or(usize::MAX), command.label)
+            let place = place(command.label).unwrap_or(usize::MAX);
+            let has_phrase = command.label.to_lowercase().contains(&words);
+            (place, !has_phrase, command.label)
         });
         let known = found.iter().filter(|(it, _)| place(it.label).is_some());
         let known = known.count();

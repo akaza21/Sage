@@ -29,6 +29,7 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::default_editor_settings;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -743,6 +744,27 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     settle(vcx);
     assert_eq!(read_active_editor_text(vcx), "one\n", "Edit, Undo");
 
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save All");
+    wait_until(vcx, "all files are saved", |_| on_disk() == "one\n");
+    let open_tabs = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let ids = s.editor_tabs.iter().map(|tab| tab.id.clone());
+            ids.collect::<Vec<_>>()
+        })
+    };
+    let before = open_tabs(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Close All Tabs");
+    assert!(open_tabs(vcx).is_empty());
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert_eq!(read_active_editor_text(vcx), "one\n");
+    vcx.simulate_keystrokes("alt-z");
+    let wraps = state.read_with(vcx, |s, _| s.editor_settings["editor.wordWrap"].clone());
+    assert_ne!(wraps, default_editor_settings()["editor.wordWrap"]);
+
     for (width, first) in [(1280.0, "editor-menu-view"), (720.0, "editor-menu-all")] {
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
         settle(vcx);
@@ -1282,7 +1304,7 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
         settle(vcx);
     };
     let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
-    run(&mut vcx, "file: save");
+    run(&mut vcx, "revert file");
     assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::CommandPalette));
     vcx.simulate_keystrokes("escape");
 

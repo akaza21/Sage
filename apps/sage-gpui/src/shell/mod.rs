@@ -377,6 +377,7 @@ impl Render for WorkbenchView {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
             .on_action(cx.listener(Self::on_close_editor_tab))
+            .on_action(cx.listener(Self::on_editor_command))
             .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
                 this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))

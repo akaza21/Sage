@@ -6,7 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode::Editor;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
-use crate::editor::RunSideCommand;
+use crate::editor::{EditorCommand, RunSideCommand};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
 pub(super) struct CommandPlaces {
@@ -38,12 +38,18 @@ pub(super) fn commands_for(state: &WorkbenchState) -> impl Iterator<Item = &'sta
             && (has_right_side || !ToggleRightPane.partial_eq(command.action))
             && (state.shows_composer() || !ToggleDictation.partial_eq(command.action))
             && side_of(command).is_none_or(|side| state.can_run_side_command(side))
+            && editor_command(command).is_none_or(|command| command.can_run(state))
     })
 }
 
 fn side_of(command: &Command) -> Option<SideCommand> {
     let action: &dyn Any = command.action;
     Some(action.downcast_ref::<RunSideCommand>()?.0)
+}
+
+fn editor_command(command: &Command) -> Option<EditorCommand> {
+    let action: &dyn Any = command.action;
+    action.downcast_ref().copied()
 }
 
 pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str)> {
@@ -71,6 +77,19 @@ impl WorkbenchView {
         if self.state.read(cx).window_mode == Editor {
             self.editor_view
                 .update(cx, |editor, cx| editor.search_in_files(window, cx));
+        }
+    }
+
+    pub(super) fn on_editor_command(
+        &mut self,
+        command: &EditorCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if state.window_mode == Editor && command.can_run(state) {
+            self.editor_view
+                .update(cx, |editor, cx| editor.run_command(*command, window, cx));
         }
     }
 

@@ -65,6 +65,8 @@ const fn option(
     }
 }
 
+pub(crate) const CODE_SIZES: &[(i64, &str)] = &[(12, "12"), (13, "13"), (14, "14"), (16, "16")];
+
 const TOGGLE: OptionControl = OptionControl::Toggle;
 
 const TEXT_EDITOR: &[EditorOption] = &[
@@ -72,7 +74,7 @@ const TEXT_EDITOR: &[EditorOption] = &[
         "editor.fontSize",
         "Font Size",
         "The size of code in pixels, in files and diffs.",
-        OptionControl::Number(&[(12, "12"), (13, "13"), (14, "14"), (16, "16")]),
+        OptionControl::Number(CODE_SIZES),
     ),
     option(
         "editor.fontFamily",
