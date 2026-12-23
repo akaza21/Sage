@@ -238,7 +238,7 @@ pub enum EditorRailTab {
     Git,
 }
 
-/// Strict Editor tab kinds (`File | Diff | Settings` — zero `review` tab kind per `AGENTS.md`).
+/// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorTabKind {
     File {
@@ -247,6 +247,10 @@ pub enum EditorTabKind {
         dirty: bool,
     },
     Diff {
+        project_id: String,
+        resource: ResourceRef,
+    },
+    Review {
         project_id: String,
         resource: ResourceRef,
     },
@@ -264,6 +268,20 @@ pub struct EditorTab {
 impl EditorTab {
     pub const fn is_unsaved(&self) -> bool {
         matches!(self.kind, EditorTabKind::File { dirty: true, .. })
+    }
+
+    pub const REVIEW_ID: &str = "review";
+
+    pub fn review(project_id: String, resource: ResourceRef) -> Self {
+        Self {
+            id: Self::REVIEW_ID.into(),
+            title: "Review".into(),
+            kind: EditorTabKind::Review {
+                project_id,
+                resource,
+            },
+            place: EditorPlace::default(),
+        }
     }
 
     pub fn settings() -> Self {

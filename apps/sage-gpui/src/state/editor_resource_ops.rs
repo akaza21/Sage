@@ -2,12 +2,18 @@
 
 use gpui::Context;
 use sage_domain::resource::ResourceRef;
-use sage_ui_model::{EditorReviewFile, EditorReviewIntent, reduce_editor_review};
+use sage_ui_model::{
+    EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
+};
 
-use super::{ChatTurnFilter, EditorTabKind, RightPaneLens, WorkbenchState};
+use super::{ChatTurnFilter, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState};
 
 impl EditorTabKind {
-    /// `(project_id, resource)` of a File or Diff tab; `None` for Settings.
+    pub(crate) const fn exists_once(&self) -> bool {
+        matches!(self, Self::Settings | Self::Review { .. })
+    }
+
+    /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings.
     pub fn project_resource(&self) -> Option<(&str, &ResourceRef)> {
         match self {
             Self::File {
@@ -18,7 +24,10 @@ impl EditorTabKind {
             | Self::Diff {
                 project_id,
                 resource,
-                ..
+            }
+            | Self::Review {
+                project_id,
+                resource,
             } => Some((project_id, resource)),
             Self::Settings => None,
         }
@@ -107,30 +116,10 @@ impl WorkbenchState {
         }
     }
 
-    /// Selects an Editor tab and syncs any active review session to that Diff tab's `ResourceRef`.
     pub fn select_editor_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
-        let diff_resource = self
-            .editor_tabs
-            .iter()
-            .find(|t| t.id == tab_id)
-            .and_then(|t| match &t.kind {
-                EditorTabKind::Diff { resource, .. } => Some(resource.clone()),
-                EditorTabKind::File { .. } | EditorTabKind::Settings => None,
-            });
         self.active_editor_tab_id = Some(tab_id);
         self.save_editor_tabs_soon(cx);
-        if let Some(resource) = diff_resource
-            && self.editor_review.session.is_some()
-        {
-            self.dispatch_review_intent(
-                EditorReviewIntent::SetActiveResource {
-                    active_resource: Some(resource),
-                },
-                cx,
-            );
-        } else {
-            cx.notify();
-        }
+        cx.notify();
     }
 
     /// Active pinned older turn id for the right-pane `ThisTurn` lens (`R12`, `R13`).
@@ -246,9 +235,21 @@ impl WorkbenchState {
     /// Closes the File and Diff tabs of a resource that was renamed or moved to the Trash.
     pub fn close_resource_tabs(&mut self, pid: &str, gone: &ResourceRef, cx: &mut Context<Self>) {
         let tabs = self.every_editor_tab();
-        let gone_tabs =
-            tabs.filter(|t| !t.is_unsaved() && t.kind.project_resource() == Some((pid, gone)));
+        let gone_tabs = tabs.filter(|t| {
+            t.id != EditorTab::REVIEW_ID
+                && !t.is_unsaved()
+                && t.kind.project_resource() == Some((pid, gone))
+        });
         let ids: Vec<String> = gone_tabs.map(|t| t.id.clone()).collect();
         ids.iter().for_each(|id| self.close_editor_tab(id, cx));
+    }
+
+    pub(super) fn end_review_out_of_sight(&mut self) {
+        let has_tab = self
+            .every_editor_tab()
+            .any(|tab| tab.id == EditorTab::REVIEW_ID);
+        self.editor_review
+            .session
+            .take_if(|review| !has_tab && review.popover_mode == EditorChatPopoverMode::Closed);
     }
 }

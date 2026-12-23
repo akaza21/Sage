@@ -4,9 +4,12 @@
 //! storm on cursor movement). The text and its saved state live in the `CodeDocument` that both
 //! sides share; cursor, scroll place and find box belong to this view.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable as _, Global, KeyBinding, Subscription, Window,
-    actions, div, prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection, TabSize,
@@ -15,83 +18,29 @@ use gpui_component::v_flex;
 
 use sage_domain::resource::ResourceRef;
 
+use crate::popover::bounds_tracker;
 use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
 
+use super::change_marks::MarkedChange;
+use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_tab_bar::{
     infer_language, read_editor_prefs, render_code_body, render_conflict_banner,
     render_revert_confirm_banner, sync_editor_settings_and_line,
 };
 use super::code_tab_find::FindWidget;
+use super::code_tab_keys::{
+    CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile,
+    ensure_code_editor_keybindings,
+};
 use super::code_tab_place::PlaceMemory;
+use super::diff_tab::{NextChange, PreviousChange};
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
-
-const CODE_EDITOR_KEY_CONTEXT: &str = "CodeEditor";
-
-actions!(
-    sage_code_editor,
-    [
-        FindInFile,
-        ReplaceInFile,
-        FindNext,
-        FindPrevious,
-        ReplaceAllInFile,
-        GoToLine,
-        GoToSymbol,
-        SaveFile,
-        CloseFindBar
-    ]
-);
 
 pub(super) enum CodeTabEvent {
     CursorChanged,
     Focused,
-}
-
-struct CodeEditorKeybindingsRegistered;
-
-impl Global for CodeEditorKeybindingsRegistered {}
-
-fn ensure_code_editor_keybindings(cx: &mut App) {
-    if cx.has_global::<CodeEditorKeybindingsRegistered>() {
-        return;
-    }
-    cx.set_global(CodeEditorKeybindingsRegistered);
-    let ctx = Some(CODE_EDITOR_KEY_CONTEXT);
-    let find = crate::shell::platform_chord("cmd-f", "ctrl-f");
-    cx.bind_keys([
-        KeyBinding::new(find, FindInFile, ctx),
-        KeyBinding::new(find, FindInFile, Some("CodeEditor > Input")),
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-alt-f", "ctrl-h"),
-            ReplaceInFile,
-            ctx,
-        ),
-        KeyBinding::new("f3", FindNext, ctx),
-        KeyBinding::new("shift-f3", FindPrevious, ctx),
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-alt-enter", "ctrl-alt-enter"),
-            ReplaceAllInFile,
-            ctx,
-        ),
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-g", "ctrl-g"),
-            GoToLine,
-            ctx,
-        ),
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-shift-o", "ctrl-shift-o"),
-            GoToSymbol,
-            ctx,
-        ),
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-s", "ctrl-s"),
-            SaveFile,
-            ctx,
-        ),
-        KeyBinding::new("escape", CloseFindBar, ctx),
-    ]);
 }
 
 pub fn format_line_ending_label(raw: &str) -> &'static str {
@@ -113,6 +62,12 @@ pub(super) struct CodeTabView {
     pub(super) find: Entity<FindWidget>,
     pub(super) language: &'static str,
     pub(super) last_cursor: (usize, usize),
+    pub(super) changes: Vec<MarkedChange>,
+    pub(super) peek: Option<ChangePeek>,
+    pub(super) peek_focus: FocusHandle,
+    pub(super) peek_task: Option<Task<()>>,
+    pub(super) change_action: Option<Task<()>>,
+    pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) applied_settings_rev: u64,
     pub(super) editor_font_size: f32,
     pub(super) shown_load: u64,
@@ -212,6 +167,12 @@ impl CodeTabView {
             find,
             language,
             last_cursor: (1, 1),
+            changes: Vec::new(),
+            peek: None,
+            peek_focus: cx.focus_handle(),
+            peek_task: None,
+            change_action: None,
+            body_bounds: Rc::default(),
             applied_settings_rev: settings_rev,
             editor_font_size: font_size,
             shown_load: 0,
@@ -282,6 +243,9 @@ impl CodeTabView {
     }
 
     fn on_close_find_bar(&mut self, _: &CloseFindBar, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel_undo(window, cx) || self.close_peek(window, cx) {
+            return;
+        }
         let asks_to_revert = self.document.read(cx).confirm_revert;
         if self.find.read(cx).is_open() || asks_to_revert {
             self.document
@@ -326,6 +290,8 @@ impl Render for CodeTabView {
         let revert_confirm = asks_to_revert.then(|| render_revert_confirm_banner(palette, cx));
         let body = render_code_body(self, palette, cx);
         let (line, column) = self.last_cursor;
+        let marks = self.render_change_marks(cx);
+        let peek = self.render_change_peek(palette, cx);
 
         div()
             .size_full()
@@ -345,6 +311,12 @@ impl Render for CodeTabView {
             .on_action(cx.listener(Self::on_go_to_symbol))
             .on_action(cx.listener(Self::on_save_file))
             .on_action(cx.listener(Self::on_close_find_bar))
+            .on_action(cx.listener(|this, _: &NextChange, window, cx| {
+                this.step_change(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousChange, window, cx| {
+                this.step_change(false, window, cx);
+            }))
             .capture_action(cx.listener(Self::undo_in_last_edited_view))
             .capture_action(cx.listener(Self::redo_in_last_edited_view))
             .debug_selector(move || {
@@ -366,7 +338,10 @@ impl Render for CodeTabView {
                     .relative()
                     .flex()
                     .flex_col()
+                    .child(bounds_tracker(self.body_bounds.clone()))
                     .child(body)
+                    .children(marks)
+                    .children(peek)
                     .child(
                         v_flex()
                             .absolute()

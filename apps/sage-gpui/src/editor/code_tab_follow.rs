@@ -4,7 +4,6 @@ use gpui::{Action, Context, Focusable as _, Window};
 use gpui_component::input::{Redo, Undo};
 
 use super::code_tab::CodeTabView;
-use super::code_tab_bar::compute_gutter_decorations;
 
 impl CodeTabView {
     pub(super) fn has_old_text(&self, cx: &Context<Self>) -> bool {
@@ -20,9 +19,18 @@ impl CodeTabView {
         if loads == self.shown_load {
             return;
         }
-        self.shown_load = loads;
-        self.editor
-            .update(cx, |editor, cx| editor.set_value(text, window, cx));
+        let read_again = std::mem::replace(&mut self.shown_load, loads) > 0;
+        self.match_decorations.set(Vec::new(), cx);
+        self.editor.update(cx, |editor, cx| {
+            let (old, new) = changed_ranges(&editor.value(), &text);
+            let (cursor, scroll_top) = (editor.selected_range().end, editor.scroll_y_f64());
+            editor.set_value(text, window, cx);
+            if read_again {
+                let cursor = moved(cursor, &old, &new);
+                editor.set_selected_range(cursor..cursor, cx);
+                editor.set_scroll_y_f64(scroll_top, cx);
+            }
+        });
         self.apply_gutter_decorations(cx);
         self.restore_place(cx);
         self.find.update(cx, |find, cx| find.text_changed(cx));
@@ -41,31 +49,15 @@ impl CodeTabView {
             let (old, new) = changed_ranges(&shown, &text);
             let selected = editor.selected_range();
             let scroll_top = editor.scroll_y_f64();
-            let moved = |offset: usize| {
-                if offset >= old.end {
-                    offset - old.end + new.end
-                } else {
-                    offset.min(new.end)
-                }
-            };
             editor.set_selected_range(old.clone(), cx);
             editor.replace(text[new.clone()].to_owned(), window, cx);
             if editor.value() != text {
                 editor.set_value(text.clone(), window, cx);
             }
-            editor.set_selected_range(moved(selected.start)..moved(selected.end), cx);
+            let selected = moved(selected.start, &old, &new)..moved(selected.end, &old, &new);
+            editor.set_selected_range(selected, cx);
             editor.set_scroll_y_f64(scroll_top, cx);
         });
-    }
-
-    pub(super) fn apply_gutter_decorations(&self, cx: &mut Context<Self>) {
-        let palette = self.state.read(cx).palette();
-        let content = self.editor.read(cx).value();
-        let diff = self.document.read(cx).last_diff.as_ref();
-        let decorations = diff.map(|diff| compute_gutter_decorations(&content, diff, palette));
-        self.gutter_decorations
-            .set(decorations.unwrap_or_default(), cx);
-        cx.notify();
     }
 
     pub(super) fn undo_in_last_edited_view(
@@ -112,7 +104,15 @@ impl CodeTabView {
     }
 }
 
-fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
+pub(super) fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> usize {
+    if offset >= old.end {
+        offset - old.end + new.end
+    } else {
+        offset.min(new.end)
+    }
+}
+
+pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
     let pairs = old.char_indices().zip(new.chars());
     let start = pairs
         .clone()

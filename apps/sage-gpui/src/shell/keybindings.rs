@@ -45,6 +45,7 @@ actions!(
         RediscoverHarnesses,
         ShowMessages,
         SearchAllText,
+        SearchInFiles,
         ShowQuickAccess,
     ]
 );
@@ -54,6 +55,7 @@ use crate::editor::{
 };
 use crate::platform::{TargetPlatform, choose};
 use crate::state::SideCommand;
+use crate::terminal::OutputCommand;
 
 /// Picks the macOS (`cmd-`) or Windows/Linux (`ctrl-`) static keystroke literal
 /// (`gpui::KeyBinding::new` parses without an OS argument, so `"secondary-"` is rejected).
@@ -82,6 +84,7 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new(c("cmd-n", "ctrl-n"), NewChat, np),
         KeyBinding::new(c("cmd-f", "ctrl-f"), FindInChat, np),
         KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
+        KeyBinding::new(c("cmd-shift-f", "ctrl-shift-f"), SearchInFiles, ctx),
         KeyBinding::new("f1", OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
@@ -99,6 +102,7 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new(c("cmd-alt-o", "ctrl-alt-o"), ToggleOverview, ctx),
         KeyBinding::new(c("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
         KeyBinding::new(c("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
+        KeyBinding::new(c("cmd-shift-u", "ctrl-shift-u"), OutputCommand::Toggle, ctx),
         KeyBinding::new(c("cmd-,", "ctrl-,"), OpenSettings, ctx),
         KeyBinding::new(c("cmd-shift-l", "ctrl-shift-l"), ToggleTheme, ctx),
         KeyBinding::new(c("cmd-[", "alt-left"), NavigateBack, ctx),

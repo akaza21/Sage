@@ -120,6 +120,16 @@ impl EditorView {
                         .update(cx, |state, cx| state.open_diff_tab(file.clone(), cx));
                 })
                 .only_if(is_changed),
+                in_rail(
+                    "file-ctx-open-timeline",
+                    "Open Timeline",
+                    |rail, file, cx| {
+                        rail.state
+                            .update(cx, |state, cx| state.open_file_tab(file.clone(), cx));
+                        rail.timeline
+                            .update(cx, |timeline, cx| timeline.set_open(true, cx));
+                    },
+                ),
             ]
         };
         let is_root = resource.relative_path.is_empty();
@@ -232,7 +242,8 @@ impl EditorView {
             vec![
                 in_view("tab-ctx-split", "Split Right", |view, at, id, cx| {
                     view.run_on_tab(SideCommand::SplitRight, at, id, cx);
-                }),
+                })
+                .only_if(side.tabs.len() > 1 || !side.tabs[index].kind.exists_once()),
                 in_view(
                     "tab-ctx-move",
                     "Split and Move Right",

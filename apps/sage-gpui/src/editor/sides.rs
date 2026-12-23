@@ -4,10 +4,11 @@ use gpui::{Action, AnyElement, Context, DragMoveEvent, Window, div, prelude::*, 
 use gpui_component::{h_flex, v_flex};
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind, render_vertical_splitter_with_click};
-use crate::state::{EditorSideAt, EditorTab, ShownEditorSide, SideCommand};
+use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 
 use super::EditorView;
+use super::review_bar::render_review_bar;
 use super::status_bar::ActiveTabMeta;
 use super::tab_strip::StripPlace;
 
@@ -123,6 +124,13 @@ impl EditorView {
             self.keep_active_tab_in_view(side, left_share, window);
             let strip = self.render_tab_strip(side, place, palette, window, cx);
             let at = side.at;
+            let active_tab = side
+                .tabs
+                .iter()
+                .find(|tab| Some(&tab.id) == side.active_tab_id.as_ref());
+            let review_bar = active_tab
+                .filter(|tab| matches!(tab.kind, EditorTabKind::Review { .. }))
+                .and_then(|_| render_review_bar(&self.state, palette, cx));
             drawn.push(
                 v_flex()
                     .id(side_name(at))
@@ -143,6 +151,7 @@ impl EditorView {
                         this.use_side(at, cx);
                     }))
                     .child(strip)
+                    .children(review_bar)
                     .child(div().flex_1().min_h_0().w_full().child(body))
                     .map(|element| self.droppable_side(element, at, side.tabs.len(), palette, cx)),
             );

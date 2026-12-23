@@ -49,7 +49,7 @@ use crate::agent::AgentView;
 use crate::editor::EditorView;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::surface::SurfaceView;
-use crate::terminal::TerminalDock;
+use crate::terminal::{OutputCommand, TerminalDock};
 use crate::theme::UI_FONT_FAMILY;
 
 pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
@@ -63,9 +63,9 @@ pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, ShowMessages,
-    ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
-    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
+    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
+    ShowMessages, ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
+    ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
     register_keybindings, workbench_bindings_for,
 };
 use self::notch::Notch;
@@ -338,6 +338,12 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)
             }))
+            .on_action(cx.listener(|this, _: &SearchInFiles, window, cx| {
+                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+                    this.editor_view
+                        .update(cx, |editor, cx| editor.search_in_files(window, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, _, cx| {
                 this.open_overlay(ActiveOverlay::CommandPalette, cx)
             }))
@@ -357,6 +363,10 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
+            }))
+            .on_action(cx.listener(|this, command: &OutputCommand, window, cx| {
+                this.terminal_dock
+                    .update(cx, |dock, cx| dock.run_output_command(*command, window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.state.update(cx, |s, cx| s.open_settings(cx))

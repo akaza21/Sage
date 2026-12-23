@@ -12,9 +12,8 @@ use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::state::WorkbenchState;
 
-use super::code_tab::{
-    CodeTabView, FindInFile, FindNext, FindPrevious, ReplaceAllInFile, ReplaceInFile,
-};
+use super::code_tab::CodeTabView;
+use super::code_tab_keys::{FindInFile, FindNext, FindPrevious, ReplaceAllInFile, ReplaceInFile};
 
 pub(super) const MAX_FIND_MATCHES: usize = 5_000;
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
@@ -187,7 +186,6 @@ impl FindWidget {
                     Replacer::keeping_spaces(&spec)?.replace(
                         &before.to_string(),
                         None,
-                        0,
                         MAX_EDITABLE_BYTES as usize,
                     )
                 })
@@ -384,7 +382,7 @@ impl CodeTabView {
     }
 }
 
-fn plain_error(error: AppError) -> String {
+pub(super) fn plain_error(error: AppError) -> String {
     match error {
         AppError::InvalidRequest(reason) | AppError::ResourceLimit(reason) => reason,
         error => error.to_string(),

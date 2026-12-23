@@ -96,6 +96,7 @@ impl TerminalDock {
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
+use super::output::{render_output_actions, render_panel_tabs};
 use super::registry::TerminalCapacityError;
 use crate::ui::ghost_icon_button;
 
@@ -108,7 +109,8 @@ pub(super) fn render_header(
 ) -> impl IntoElement {
     let state = dock.state.clone();
     let size_state = dock.state.clone();
-    let focus = dock.focus_handle.clone();
+    let focus = dock.panel_focus_handle(cx);
+    let output = dock.output_on_top();
     let fills_center = dock.state.read(cx).editor_panel_fills_center;
     let active_project = dock.active_project_key();
     let spawn_capacity = dock.registry.can_spawn_for(&active_project);
@@ -120,13 +122,12 @@ pub(super) fn render_header(
         .justify_between()
         .gap_2()
         .px(px(8.0))
-        .child(render_tab_strip(
-            dock,
-            &active_project,
-            palette,
-            spawn_capacity,
-            cx,
-        ))
+        .child(render_panel_tabs(output, palette, cx))
+        .child(if output {
+            render_output_actions(palette).into_any_element()
+        } else {
+            render_tab_strip(dock, &active_project, palette, spawn_capacity, cx).into_any_element()
+        })
         .child(
             ghost_icon_button(
                 "term-fill-center",
@@ -154,7 +155,7 @@ pub(super) fn render_header(
             ghost_icon_button(
                 "term-close-dock",
                 IconName::Close,
-                crate::platform::label("Close Terminal (Cmd+`)", "Close Terminal (Ctrl+`)"),
+                crate::platform::label("Hide Panel (Cmd+J)", "Hide Panel (Ctrl+J)"),
             )
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {

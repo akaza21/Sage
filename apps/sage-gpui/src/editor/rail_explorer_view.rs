@@ -187,7 +187,6 @@ impl ExplorerState {
         let lands_on_top = first_root
             .as_ref()
             .is_some_and(|root| cx.has_active_drag() && self.is_landing_on(root));
-        let outline = has_user_project.then(|| rail.outline.render(palette, cx));
         v_flex()
             .track_focus(&self.focus)
             .key_context("FileTree")
@@ -276,7 +275,10 @@ impl ExplorerState {
                         )
                     }),
             )
-            .children(outline)
+            .when(has_user_project, |view| {
+                view.child(rail.outline.clone())
+                    .child(rail.timeline.clone())
+            })
             .into_any_element()
     }
 }

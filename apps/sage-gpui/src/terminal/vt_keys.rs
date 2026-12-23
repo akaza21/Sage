@@ -35,11 +35,15 @@ pub fn encode_keystroke_with_mode(keystroke: &Keystroke, app_cursor: bool) -> Op
 }
 
 /// Returns `true` when the keystroke should toggle the terminal dock
-/// (`Ctrl+\`` / `Cmd+\`` or `Ctrl+J` / `Cmd+J`).
+/// (`Ctrl+\`` / `Cmd+\`` or `Ctrl+J` / `Cmd+J`) or its Output tab (`Ctrl+Shift+U` / `Cmd+Shift+U`).
 pub fn is_toggle_dock_shortcut(keystroke: &Keystroke) -> bool {
     let mods = keystroke.modifiers;
-    let is_key = keystroke.key == "`" || keystroke.key.eq_ignore_ascii_case("j");
-    is_key && !mods.alt && !mods.shift && (mods.control || mods.platform)
+    let is_key = if mods.shift {
+        keystroke.key.eq_ignore_ascii_case("u")
+    } else {
+        keystroke.key == "`" || keystroke.key.eq_ignore_ascii_case("j")
+    };
+    is_key && !mods.alt && (mods.control || mods.platform)
 }
 
 /// Returns `true` when the keystroke triggers terminal copy (`Ctrl+Shift+C` or `Cmd+C`).

@@ -240,7 +240,7 @@ impl QuickOpen {
                 .background_spawn(async move {
                     let options = Default::default();
                     let found = runtime.search_workspace(&project, &query, &options, &control);
-                    found.map(|(hits, cut)| (Entry::text_matches(&hits, &query), cut))
+                    found.map(|(hits, cut)| (Entry::text_matches(hits, &query), cut))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {

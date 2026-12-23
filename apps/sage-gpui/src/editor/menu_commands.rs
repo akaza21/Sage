@@ -1,4 +1,4 @@
-use gpui::{App, Context, FocusHandle, Focusable as _};
+use gpui::{App, Context, FocusHandle, Focusable as _, Window};
 
 use super::EditorView;
 use crate::state::EditorRailTab;
@@ -20,6 +20,14 @@ impl EditorView {
             let document = code.read(cx).document.clone();
             document.update(cx, |document, cx| document.ask_to_revert(true, cx));
         }
+    }
+
+    pub(crate) fn search_in_files(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.show_editor_side_bar(EditorRailTab::Search, cx);
+        });
+        self.rail
+            .update(cx, |rail, cx| rail.search.focus_input(window, cx));
     }
 
     pub(crate) fn start_new_file(&self, cx: &mut Context<Self>) {
