@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, MoveDown, MoveUp};
@@ -97,7 +97,9 @@ impl QuickOpen {
             .when(index == self.picked, |row| row.bg(palette.row_selected))
             .role(Role::Button)
             .aria_label(format!("{} {}", entry.label, entry.detail))
-            .on_click(cx.listener(move |this, _, window, cx| this.run(index, window, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.run(index, event.modifiers().secondary(cx), window, cx);
+            }))
             .children(icon)
             .child(div().min_w_0().truncate().child(highlighted_text(
                 &entry.label,
@@ -127,7 +129,7 @@ impl QuickOpen {
                             .bg(palette.surface_elevated)
                             .text_size(px(11.0))
                             .text_color(palette.text_secondary)
-                            .child(key)
+                            .child(key.to_owned())
                     })),
             )
     }

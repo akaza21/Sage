@@ -57,12 +57,10 @@ fn ensure_code_editor_keybindings(cx: &mut App) {
     }
     cx.set_global(CodeEditorKeybindingsRegistered);
     let ctx = Some(CODE_EDITOR_KEY_CONTEXT);
+    let find = crate::shell::platform_chord("cmd-f", "ctrl-f");
     cx.bind_keys([
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-f", "ctrl-f"),
-            FindInFile,
-            ctx,
-        ),
+        KeyBinding::new(find, FindInFile, ctx),
+        KeyBinding::new(find, FindInFile, Some("CodeEditor > Input")),
         KeyBinding::new(
             crate::shell::platform_chord("cmd-alt-f", "ctrl-h"),
             ReplaceInFile,
@@ -324,7 +322,9 @@ impl Render for CodeTabView {
             .on_action(cx.listener(Self::on_replace_in_file))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
-            .on_action(cx.listener(Self::on_replace_all))
+            .when(self.find.read(cx).can_replace_all(cx), |tab| {
+                tab.on_action(cx.listener(Self::on_replace_all))
+            })
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_go_to_symbol))
             .on_action(cx.listener(Self::on_save_file))

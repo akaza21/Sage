@@ -7,6 +7,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
+use crate::file_actions::FileContextMenuTarget;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
@@ -21,6 +22,7 @@ use super::rail_search_model::SearchJumpTarget;
 use super::rail_timeline::Timeline;
 
 pub(super) enum EditorRailEvent {
+    OpenFileMenu(FileContextMenuTarget),
     JumpToLine(usize),
     JumpToMatch(SearchJumpTarget),
     OpenScopedDiff(ResourceRef, Option<GitDiffScope>),

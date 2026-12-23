@@ -10,7 +10,7 @@ use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, active_tab_resource};
-use super::rail_explorer::ExplorerState;
+use super::rail_explorer::{ExplorerState, OpenToTheSide};
 use super::rail_rows::{
     notice_text, pane_header, render_no_folder_empty_state, render_tree_row, side_bar_title,
 };
@@ -162,6 +162,11 @@ impl ExplorerState {
 
         let files_open = self.files_open;
         v_flex()
+            .track_focus(&self.focus)
+            .key_context("FileTree")
+            .on_action(cx.listener(|this, _: &OpenToTheSide, _, cx| {
+                this.explorer.open_selected_beside(&this.state, cx);
+            }))
             .flex_1()
             .min_h_0()
             .child(side_bar_title("Explorer"))
