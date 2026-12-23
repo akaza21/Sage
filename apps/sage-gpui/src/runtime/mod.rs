@@ -377,9 +377,13 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        self.inner
+        let harnesses = &self.inner.harnesses;
+        let mut snapshot = self
+            .inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)
+            .bootstrap_snapshot_with_catalog(harnesses)?;
+        self.list_archived_threads(&mut snapshot)?;
+        Ok(snapshot)
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

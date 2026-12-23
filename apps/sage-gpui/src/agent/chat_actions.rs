@@ -71,25 +71,35 @@ pub(crate) fn archive_chat_with_undo(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
-        if let Err(err) = s.runtime.archive_chat(pid, cid) {
-            s.push_toast(format!("Archive failed: {err}"), true);
-        } else {
-            if s.active_chat_id.as_deref() == Some(cid) {
-                s.active_chat_id = None;
+        match s.runtime.archive_chat(pid, cid) {
+            Err(err) => s.push_toast(format!("Archive failed: {err}"), true),
+            Ok(archived) => {
+                for chat_id in &archived {
+                    if s.active_chat_id.as_ref() == Some(chat_id) {
+                        s.active_chat_id = None;
+                    }
+                    s.clear_project_split_if_contains(pid, chat_id);
+                    s.prune_chat_from_history(chat_id);
+                    s.clear_review_if_chat(chat_id);
+                    s.purge_chat_ephemeral_state(chat_id, cx);
+                }
+                s.undo_archive = Some(ArchivedUndo {
+                    project_id: pid.to_owned(),
+                    chat_id: cid.to_owned(),
+                    title: title.to_owned(),
+                });
+                s.reload_bootstrap();
             }
-            s.clear_project_split_if_contains(pid, cid);
-            s.prune_chat_from_history(cid);
-            s.clear_review_if_chat(cid);
-            s.purge_chat_ephemeral_state(cid, cx);
-            s.undo_archive = Some(ArchivedUndo {
-                project_id: pid.to_owned(),
-                chat_id: cid.to_owned(),
-                title: title.to_owned(),
-            });
-            s.reload_bootstrap();
         }
         cx.notify();
     });
+}
+
+pub(crate) fn archived_place(project: &str, other_chats: usize) -> String {
+    match other_chats {
+        0 => project.to_owned(),
+        others => format!("{project} · {} chats", others + 1),
+    }
 }
 
 pub(crate) fn restore_archived_chat(

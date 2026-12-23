@@ -41,8 +41,8 @@ pub use browser_pinned_apps::types::{
     default_access_for_url, is_sensitive_origin, sanitize_title as sanitize_pinned_app_title,
     validate_icon as validate_pinned_app_icon,
 };
-pub use chat::archive::ChatArchiveStore;
 pub use chat::archive::delete::{ArchivedChatDeleteStore, is_archived_chat};
+pub use chat::archive::{ArchivedThreadChat, ChatArchiveStore};
 pub use chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
 pub use chat::lifecycle::ChatRenameStore;
 pub use chat::lifecycle::create::{ChatCreateStore, insert_new_chat};

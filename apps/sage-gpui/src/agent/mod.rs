@@ -27,7 +27,7 @@ use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
 pub(crate) use self::chat_actions::{
-    archive_chat_with_undo, create_chat_in_project, delete_archived_chat_confirmed,
+    archive_chat_with_undo, archived_place, create_chat_in_project, delete_archived_chat_confirmed,
     format_relative_age, mark_chat_unread_action, open_chat_to_side_in_project,
     remove_project_with_cleanup, restore_archived_chat, toggle_pin_chat,
 };

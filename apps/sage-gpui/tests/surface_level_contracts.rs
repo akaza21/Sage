@@ -1798,29 +1798,74 @@ fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn a_restored_side_thread_returns_to_its_thread(cx: &mut TestAppContext) {
+fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
-    bench.seed_chats(&project_id, "t", 1);
-    let side_thread = bench.rt.create_side_thread(&project_id, "t-1").unwrap();
-    let is_in_thread = |bench: &mut Bench<'_>| {
-        bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.seed_chats(&project_id, "t", 3);
+    let create = || bench.rt.create_side_thread(&project_id, "t-1").unwrap();
+    let [kept, archived_before] = [create(), create()];
+    let connection = bench.rt.database().write_connection().unwrap();
+    let fork = format!(
+        "INSERT INTO chat_lineage VALUES('{project_id}','t-2','{project_id}','t-1','s','t',
+           'nativeFork',NULL,1);"
+    );
+    connection
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys=OFF;{fork}PRAGMA foreign_keys=ON;"
+        ))
+        .unwrap();
+    drop(connection);
+    let archive = bench.rt.archive_chat(&project_id, &archived_before);
+    assert_eq!(archive.unwrap(), std::slice::from_ref(&archived_before));
+    let in_thread = |bench: &mut Bench<'_>| {
         bench.chat_changed(&project_id, "t-1");
-        let listed = bench.read(|s| Some(s.thread_of_chat(&side_thread)?.thread.thread_id.clone()));
-        listed.as_deref() == Some("t-1")
+        let chats = |s: &WorkbenchState| Some(s.thread_of_chat("t-1")?.chat_ids.len());
+        bench.read(chats)
     };
-    assert!(is_in_thread(&mut bench));
+    bench.open_threads();
+    assert_eq!(in_thread(&mut bench), Some(3));
+    let archive_thread = |bench: &mut Bench<'_>| {
+        bench.click_on_thread("t-1", "more");
+        bench.click("threads-menu-archive");
+        assert_eq!(in_thread(bench), None);
+        let archived = bench.read(|s| {
+            let shown = s.projects.iter().flat_map(|project| &project.rail_archived);
+            let shown = shown.map(|chat| (chat.id.clone(), chat.other_chats));
+            shown.collect::<Vec<_>>()
+        });
+        assert_eq!(archived.len(), 2, "{archived:?}");
+        assert!(archived.contains(&("t-1".into(), 2)));
+        assert!(archived.contains(&(archived_before.clone(), 0)));
+    };
 
-    for archived in [vec![side_thread.as_str()], vec!["t-1", &side_thread]] {
-        for chat_id in &archived {
-            bench.rt.archive_chat(&project_id, chat_id).unwrap();
-        }
-        assert!(!is_in_thread(&mut bench));
-        for chat_id in archived.iter().rev() {
-            bench.rt.restore_chat(&project_id, chat_id).unwrap();
-        }
-        assert!(is_in_thread(&mut bench));
-    }
+    archive_thread(&mut bench);
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.restore_last_archived(cx));
+    assert_eq!(in_thread(&mut bench), Some(3), "only what was archived");
+    bench
+        .rt
+        .restore_chat(&project_id, &archived_before)
+        .unwrap();
+    assert_eq!(in_thread(&mut bench), Some(4), "it is back in its thread");
+    bench
+        .rt
+        .archive_chat(&project_id, &archived_before)
+        .unwrap();
+
+    archive_thread(&mut bench);
+    bench.click("surface-rail-recents");
+    bench.press("end");
+    bench.press("enter");
+    bench.click("surface-restore-t-1");
+    bench.open_threads();
+    assert_eq!(in_thread(&mut bench), Some(3));
+
+    bench.rt.archive_chat(&project_id, "t-1").unwrap();
+    bench.rt.delete_archived_chat(&project_id, "t-1").unwrap();
+    let is_left = |id: &str| sage_acp_store::chat_exists(bench.rt.database(), id).unwrap();
+    assert_eq!(["t-1", "t-2", &kept].map(is_left), [false; 3]);
+    assert!(is_left(&archived_before) && is_left("t-3"));
 }
 
 #[gpui::test]

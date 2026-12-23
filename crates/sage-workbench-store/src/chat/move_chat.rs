@@ -288,8 +288,9 @@ fn move_one_chat_in(
         .db()?;
     transaction
         .execute(
-            "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
-            params![request.project_id, source_next, now],
+            "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3
+             WHERE project_id=?1 AND active_tab_id=?4",
+            params![request.project_id, source_next, now, request.chat_id],
         )
         .db()?;
     transaction

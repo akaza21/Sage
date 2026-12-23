@@ -117,8 +117,6 @@ pub trait SideChatStore {
     fn list_side_chat_rows(&self) -> AppResult<Vec<SideChatRow>>;
 
     fn main_chat_of(&self, project: &str, chat: &str) -> AppResult<Option<String>>;
-
-    fn link_side_thread(&self, project: &str, chat: &str, main_chat: &str) -> AppResult<()>;
 }
 
 impl SideChatStore for Database {
@@ -134,11 +132,6 @@ impl SideChatStore for Database {
             .optional()
             .db()?;
         Ok(main_chat.flatten())
-    }
-
-    fn link_side_thread(&self, project: &str, chat: &str, main_chat: &str) -> AppResult<()> {
-        link_side_thread_in(&*self.write_connection()?, project, chat, main_chat)?;
-        Ok(())
     }
 
     fn chat_has_live_runtime_epoch(&self, project: &str, chat: &str) -> AppResult<bool> {

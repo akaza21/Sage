@@ -13,6 +13,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Threads page in Surface: every thread across projects with its subagents, latest update, and status, plus search, filters, Done and Reopen, and a row menu.
 - Peek on the Threads page: `Space` opens a thread beside the list to answer its question, read its latest result and changed files, and reply without opening the chat.
 - Unread mark, Rename, and Move to project on the Threads and Recents pages. A thread that has run in a project stays there, and a move takes the side threads along.
+- Archive, Undo, Restore, and Delete take the whole thread with its side threads and forks. The Archive shows one row per thread.
 - Threads page: sort by date created and show only threads with a pull request. Peek shows the branch, the agent, the age, and the linked pull requests.
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
 - Saved views on the Threads page: name the current filters and bring them back later.
