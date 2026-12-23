@@ -5,6 +5,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_workbench_store::{EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab};
 
+mod closed_tabs;
 mod moved_files;
 mod saving;
 mod side_commands;
@@ -37,6 +38,7 @@ pub(super) struct EditorFolders {
     pub other_side: Option<EditorSide>,
     pub right_is_active: bool,
     pub left_share: f32,
+    closed: Vec<EditorTab>,
     both_fit: bool,
     focus_requests: u64,
     shown: Option<String>,
@@ -52,6 +54,7 @@ impl Default for EditorFolders {
             other_side: None,
             right_is_active: false,
             left_share: EVEN_SHARE,
+            closed: Vec::new(),
             both_fit: true,
             focus_requests: 0,
             shown: None,
