@@ -5,6 +5,7 @@ use crate::{ensure_success, history::admit_subject, workspace::run_git};
 
 const MAX_FILE_COMMITS: usize = 200;
 const MAX_FILE_HISTORY_BYTES: usize = 512 * 1024;
+const MAX_TIME_BYTES: usize = 64;
 const FIELDS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,19 @@ pub struct FileCommit {
     pub author: String,
     pub authored_at: i64,
     pub subject: String,
+}
+
+pub async fn last_committed_at(
+    workspace: &Workspace,
+    relative_path: Option<&str>,
+) -> AppResult<Option<i64>> {
+    let mut args = vec!["log", "--max-count=1", "--format=%ct", "--"];
+    args.extend(relative_path);
+    let output = run_git(workspace, &args, MAX_TIME_BYTES).await?;
+    if !output.succeeded() {
+        return Ok(None);
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().parse().ok())
 }
 
 pub async fn file_history(

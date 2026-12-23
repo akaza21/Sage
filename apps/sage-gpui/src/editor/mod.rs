@@ -42,6 +42,7 @@ mod rail_explorer_keys;
 mod rail_explorer_move;
 mod rail_explorer_view;
 mod rail_git;
+mod rail_git_agent_marks;
 mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;

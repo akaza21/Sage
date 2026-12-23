@@ -6,7 +6,6 @@ use gpui::{AsyncApp, Context, Task, WeakEntity};
 use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ListedThread, ThreadMember, list_threads, load_thread_members};
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{ChatWork, SideChat, ThreadRow};
 use crate::runtime::BackendRuntime;
@@ -177,10 +176,7 @@ impl WorkbenchState {
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.async_refresh.threads.list;
-        if self.window_mode == WorkbenchWindowMode::Editor
-            || list.load.is_some()
-            || !list.is_stale()
-        {
+        if list.load.is_some() || !list.is_stale() {
             return;
         }
         let now = cx.background_executor().now();

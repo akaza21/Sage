@@ -18,6 +18,7 @@ use crate::ui::toast;
 
 use super::git_rules::{Transport, current_local_branch, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
@@ -42,6 +43,7 @@ pub(super) struct GitRailState {
     pub(super) changes_open: bool,
     pub(super) open_parts: HashSet<(String, RepositoryPart)>,
     pub(super) stash_lists: HashMap<String, StashList>,
+    pub(super) agent_marks: AgentMarks,
     pub(super) stash_read: Option<Task<()>>,
     pub(super) worktrees: WorktreesState,
     pub(super) stash_message: Entity<InputState>,
@@ -89,6 +91,7 @@ impl GitRailState {
             changes_open: true,
             open_parts: HashSet::new(),
             stash_lists: HashMap::new(),
+            agent_marks: AgentMarks::default(),
             stash_read: None,
             worktrees: WorktreesState::new(window, cx),
             stash_message,
@@ -122,6 +125,7 @@ impl GitRailState {
         self.commit_menu_root = None;
         self.recent_commits_root = None;
         self.stash_lists.clear();
+        self.agent_marks = AgentMarks::default();
         self.stash_read = None;
     }
 

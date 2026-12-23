@@ -10,9 +10,7 @@ use gpui_component::{Disableable as _, Icon, IconName};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::AgentRailChat;
 use sage_domain::repository::RootRepositoryStatus;
-use sage_ui_model::HarnessMark;
 
-use crate::agent::{agent_name, binding_brand};
 use crate::file_actions::{FileMenu, MenuTarget};
 use crate::runtime::ProjectWorktree;
 use crate::state::WorkbenchState;
@@ -21,6 +19,7 @@ use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, first_click, ghos
 
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::GitRailState;
+use super::rail_git_agent_marks::agent_look;
 use super::rail_git_repositories::{row_icon, row_shell};
 use super::rail_git_rows::reveal;
 
@@ -178,9 +177,7 @@ fn mark_of(
     p: SagePalette,
 ) -> Option<(AnyElement, String)> {
     let binding = chat.last_binding_id.as_deref()?;
-    let agent = agent_name(state, binding).unwrap_or_else(|| binding.to_owned().into());
-    let brand = binding_brand(binding, &state.harnesses);
-    let mark = HarnessMark::from_harness(brand, &agent, Some(binding));
+    let (mark, agent) = agent_look(binding, state);
     let works = format!("{agent}: “{}” works here", state.shown_chat_title(&chat.id));
     Some((harness_mark(&mark, 12.0, &p), works))
 }

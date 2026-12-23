@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -975,6 +976,45 @@ fn finished_chat(now: &mut NowBench, answer: &str) -> (String, [String; 2]) {
         now.settle(1_000);
     }
     (chat, ids)
+}
+
+#[gpui::test]
+fn the_status_bar_opens_the_chat_that_works_in_the_folder(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let [_, turn] = seed_turn(&rt, &project, &chat, "running", 10);
+    let show_editor = |now: &mut NowBench| {
+        now.state.update(now.cx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+            let changed = BackendEvent::ProjectionChanged {
+                project_id: project.clone(),
+                chat_id: chat.clone(),
+            };
+            s.handle_backend_event(changed, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+    };
+    show_editor(&mut now);
+    now.click("editor-status-agent");
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_deref(), Some(&*chat));
+    });
+
+    let finish = "UPDATE turns SET state='completed',terminal_at=11,updated_at=11 WHERE id=?1";
+    let changed = rt
+        .database()
+        .write_connection()
+        .unwrap()
+        .execute(finish, [turn]);
+    assert_eq!(changed.unwrap(), 1);
+    show_editor(&mut now);
+    assert!(!now.shows("editor-status-agent"));
 }
 
 #[gpui::test]
@@ -3087,7 +3127,7 @@ fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAp
 }
 
 #[test]
-fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
+fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit() {
     let (profile, repo) = (temp_dir("edits"), temp_dir("edits-repo"));
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
@@ -3119,4 +3159,32 @@ fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
         .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
         .collect();
     assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.args(["-c", "user.name=Sage", "-c", "user.email=test@sage.local"]);
+        assert!(
+            command
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/a.rs"), "fn a() {}\n").unwrap();
+    git(&["init", "-q"]);
+    let changed = HashSet::from([file.relative_path.clone()]);
+    let marked = || {
+        let edits = rt.uncommitted_agent_edits(&project.id, &file.root_id, &changed);
+        let edits = edits.unwrap().into_iter();
+        edits
+            .map(|(path, edit)| (path, edit.chat_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(), [(file.relative_path.clone(), first)]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Commit the edit"]);
+    assert!(marked().is_empty());
 }
