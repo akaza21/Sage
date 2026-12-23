@@ -1,10 +1,16 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{AppContext as _, TestAppContext};
-use sage_acp_protocol::permissions::PermissionDecision;
-use sage_acp_store::hex_digest;
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px};
+use sage_acp_protocol::{
+    contract::{BoundedVec, SafeText, SageItemId, SageTurnId},
+    lifecycle::ServerRequestState,
+    permissions::PermissionDecision,
+};
+use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{PermissionTarget, WorkbenchState, open_request_attention};
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
@@ -12,6 +18,8 @@ use uuid::Uuid;
 
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
 const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
+
+const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"acp-1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":true,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sage-open-requests-{tag}-{}", Uuid::new_v4()));
@@ -27,8 +35,8 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
         "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
            external_session_id,capabilities_json,state,residency,legacy,revision,
            projection_revision,created_at,updated_at)
-         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,'{}','active','hot',0,1,0,1,1)",
-        [project, chat, &session, &digest],
+         VALUES(?3,?1,?2,1,'antigravity-acp',?4,?3,?5,'active','hot',0,1,0,1,1)",
+        [project, chat, &session, &digest, CAPABILITIES],
     )
     .unwrap();
     tx.execute(
@@ -337,4 +345,198 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+}
+
+fn change_turns(
+    state: &Entity<WorkbenchState>,
+    chat: &str,
+    vcx: &mut VisualTestContext,
+    change: impl FnOnce(&mut Vec<TurnProjection>),
+) {
+    state.update(vcx, |s, cx| {
+        let loaded = s.chat_pages.get_mut(chat).expect("loaded chat");
+        let mut turns = loaded.page.turns.as_slice().to_vec();
+        change(&mut turns);
+        loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+        loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(vcx);
+}
+
+fn set_request(turn: &mut TurnProjection, change: impl FnOnce(&mut ItemProjection)) {
+    let mut item = turn.items.as_slice()[0].clone();
+    change(&mut item);
+    turn.items = BoundedVec::new("items", vec![item]).unwrap();
+}
+
+fn close_request(turns: &mut [TurnProjection], closed: ServerRequestState) {
+    set_request(&mut turns[0], |item| {
+        let ItemContent::PermissionRequest { state, .. } = &mut item.content else {
+            panic!("the seeded item is a request");
+        };
+        *state = closed;
+    });
+}
+
+fn ask_in_a_new_turn(turns: &mut Vec<TurnProjection>, command: &str) {
+    let mut next = turns[0].clone();
+    next.id = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+    let turn_id = next.id.clone();
+    set_request(&mut next, |item| {
+        item.id = SageItemId::parse(Uuid::new_v4().to_string()).unwrap();
+        item.turn_id = turn_id;
+        let ItemContent::PermissionRequest { state, summary, .. } = &mut item.content else {
+            panic!("the seeded item is a request");
+        };
+        *state = ServerRequestState::Received;
+        *summary = SafeText::new("summary", command).unwrap();
+    });
+    turns.insert(0, next);
+}
+
+fn open_chat_with_a_request(
+    cx: &mut TestAppContext,
+) -> (Entity<WorkbenchState>, String, &mut VisualTestContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let (profile, repo) = (temp_dir("profile"), temp_dir("asked-again"));
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat = rt.create_chat(&project.id).unwrap();
+    seed_request(&rt, &project.id, &chat, PERMISSION, 10);
+    let state = cx.new(|cx| {
+        let mut s = WorkbenchState::new(rt);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.active_project = Some(project);
+        s.sidebar_collapsed = true;
+        s.select_chat(chat.clone(), cx);
+        s
+    });
+    let shown = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| {
+        let view = cx.new(|cx| WorkbenchView::new(shown, w, cx));
+        gpui_component::Root::new(view, w, cx)
+    });
+    let window = vcx.update(|w, _| w.window_handle());
+    vcx.simulate_window_resize(window, gpui::size(px(1280.0), px(960.0)));
+    settle(vcx);
+    (state, chat, vcx)
+}
+
+#[gpui::test]
+fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_composer_alone(
+    cx: &mut TestAppContext,
+) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx);
+
+    let refusal = vcx
+        .debug_bounds("perm-writein-idle")
+        .expect("refusal field");
+    vcx.simulate_click(refusal.center(), Modifiers::none());
+    vcx.simulate_input("use pnpm");
+    settle(vcx);
+    assert!(vcx.debug_bounds("perm-writein-selected").is_some());
+
+    change_turns(&state, &chat, vcx, |turns| {
+        close_request(turns, ServerRequestState::Cancelled)
+    });
+    assert!(vcx.debug_bounds("perm-card-generic").is_none());
+    change_turns(&state, &chat, vcx, |turns| {
+        ask_in_a_new_turn(turns, "npm test");
+    });
+    vcx.simulate_input("1");
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("perm-writein-selected").is_some(),
+        "the refusal and its focus are kept"
+    );
+    assert!(vcx.debug_bounds("perm-opt-allow-selected").is_none());
+
+    let model = vcx.debug_bounds("comp-model-primary").expect("composer");
+    let composer = gpui::point(model.origin.x, model.origin.y - px(24.0));
+    vcx.simulate_click(composer, Modifiers::none());
+    vcx.simulate_input("next");
+    settle(vcx);
+    change_turns(&state, &chat, vcx, |turns| {
+        close_request(turns, ServerRequestState::Cancelled);
+        ask_in_a_new_turn(turns, "npm publish");
+    });
+    vcx.simulate_input(" step 2");
+    settle(vcx);
+    assert!(vcx.debug_bounds("perm-opt-allow-selected").is_some());
+    let draft = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+    assert_eq!(draft.as_deref(), Some("next step 2"));
+}
+
+#[gpui::test]
+fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let next_card = |vcx: &mut VisualTestContext, closed, command: &str| {
+        change_turns(&state, &chat, vcx, |turns| {
+            close_request(turns, closed);
+            ask_in_a_new_turn(turns, command);
+        });
+    };
+    let nothing_answered = |vcx: &mut VisualTestContext| {
+        settle(vcx);
+        assert!(state.read_with(vcx, |s, _| s.toasts.is_empty()));
+    };
+    let shown = |vcx: &mut VisualTestContext, selector: &'static str| {
+        settle(vcx);
+        assert!(vcx.debug_bounds(selector).is_some(), "{selector}");
+    };
+    let wait = Duration::from_millis(350);
+    let pause = Duration::from_millis(200);
+    let (cancelled, answered) = (
+        ServerRequestState::Cancelled,
+        ServerRequestState::AllowPending,
+    );
+
+    vcx.executor().advance_clock(wait);
+    vcx.simulate_keystrokes("2");
+    shown(vcx, "perm-opt-deny-selected");
+    next_card(vcx, answered, "npm test");
+    shown(vcx, "perm-opt-allow-selected");
+    vcx.simulate_keystrokes("enter");
+    nothing_answered(vcx);
+
+    let model = vcx.debug_bounds("comp-model-primary").expect("composer");
+    let composer = gpui::point(model.origin.x, model.origin.y - px(24.0));
+    vcx.simulate_click(composer, Modifiers::none());
+    next_card(vcx, cancelled, "npm publish");
+    for key in ["2", "enter", "enter"] {
+        vcx.simulate_keystrokes(key);
+        vcx.executor().advance_clock(pause);
+    }
+    shown(vcx, "perm-opt-allow-selected");
+    nothing_answered(vcx);
+    vcx.simulate_keystrokes("n");
+    shown(vcx, "perm-writein-selected");
+
+    vcx.simulate_click(composer, Modifiers::none());
+    next_card(vcx, cancelled, "npm install");
+    shown(vcx, "perm-writein-idle");
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("use pnpm".into()));
+    vcx.simulate_keystrokes("ctrl-v");
+    shown(vcx, "perm-writein-selected");
+
+    state.update(vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    settle(vcx);
+    next_card(vcx, cancelled, "npm test");
+    vcx.executor().advance_clock(wait);
+    vcx.simulate_input("2x");
+    shown(vcx, "perm-opt-allow-selected");
+    shown(vcx, "perm-writein-idle");
 }

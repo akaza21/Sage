@@ -57,6 +57,7 @@ use self::types::OverviewArtifactsState;
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
+pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,

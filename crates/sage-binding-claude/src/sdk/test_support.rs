@@ -1,7 +1,7 @@
 use std::{ffi::OsString, path::Path};
 
 use sage_acp_core::{AdapterRuntimeError, LaunchableRuntime, NativeRpcReply, Prompt};
-use sage_acp_protocol::session_control::SessionControl;
+use sage_acp_protocol::{contract::SageAgentSessionId, session_control::SessionControl};
 use serde_json::Value;
 
 pub use super::bridge::fixture::{SESSION, success};
@@ -25,6 +25,10 @@ pub fn ready() -> (impl LaunchableRuntime, String) {
     let runtime = fixture::ready();
     let session = runtime.launch_session().to_owned();
     (runtime, session)
+}
+
+pub fn ready_for(session_id: SageAgentSessionId, external_session: &str) -> impl LaunchableRuntime {
+    fixture::ready_for(session_id, external_session)
 }
 
 pub fn session_args(

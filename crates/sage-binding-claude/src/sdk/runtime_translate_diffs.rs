@@ -80,6 +80,7 @@ impl DiffStore {
     pub(super) fn open_tool_diffs(
         &mut self,
         tool_id: &str,
+        row: &ExternalId,
         diffs: &[ToolDiff],
         resources: &dyn ResourceMapper,
         make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
@@ -93,7 +94,7 @@ impl DiffStore {
                 break;
             }
             let key: ExternalId =
-                RequiredText::new("externalItemId", format!("{tool_id}:diff:{index}"))
+                RequiredText::new("externalItemId", format!("{}:diff:{index}", row.as_str()))
                     .map_err(|_| AdapterRuntimeError::Frame)?;
             let mapped = resources.map_existing(&diff.path);
             let existing_before = diff.old_text.is_none().then(|| {
@@ -277,7 +278,11 @@ impl DiffStore {
             } else {
                 out.push(AdapterEvent::Item {
                     id: make_id(&diff.external_key)?,
-                    lifecycle: ItemLifecycle::Completed,
+                    lifecycle: if succeeded {
+                        ItemLifecycle::Completed
+                    } else {
+                        ItemLifecycle::Failed
+                    },
                     tool_state: None,
                     payload: NormalizedPayload::file_summary_only(
                         facts,

@@ -1142,6 +1142,44 @@ fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
 }
 
 #[test]
+fn an_answer_to_a_request_the_agent_already_closed_is_reported_as_not_sent() {
+    runtime().block_on(async {
+        let closed = AdapterEvent::PermissionResolved {
+            turn_id: identity_one("turn-envelope"),
+            external_request_id: ExternalId::new("permissionRequest", "request-allow")
+                .expect("request"),
+            state: ServerRequestState::Cancelled,
+        };
+        let (mut driver, shared, _, _) = build_driver(
+            vec![owned(vec![permission_request_event()]), owned(vec![closed])],
+            VecDeque::new(),
+        );
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox
+            .try_push_chunk(b"{}\n{}\n".to_vec())
+            .expect("permission ingress");
+        driver.run_next(&mailbox).await.expect("ingress journaled");
+
+        let request_id = first_permission_request_id(&shared);
+        assert_eq!(
+            driver
+                .resolve_permission(&request_id, PermissionDecision::AllowOnce)
+                .await,
+            Err(DriverError::PermissionWithdrawn)
+        );
+        assert_eq!(driver.teardown_cause(), None, "the session goes on");
+        assert!(
+            !shared
+                .0
+                .lock()
+                .expect("shared")
+                .commands
+                .contains(&"permission")
+        );
+    });
+}
+
+#[test]
 fn raw_external_permission_id_tears_down_without_writing_a_decision() {
     runtime().block_on(async {
         let (mut driver, shared, _, _) = build_driver(
