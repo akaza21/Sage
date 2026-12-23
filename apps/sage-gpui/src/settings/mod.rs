@@ -47,6 +47,7 @@ pub use self::actions::should_poll_resources;
 pub use self::curated_themes::{
     CURATED_THEMES, CuratedTheme, active_curated_theme_id, curated_theme_by_id,
 };
+pub(crate) use self::editor_choices::CODE_SIZES;
 pub(crate) use self::editor_choices::TERMINAL_SHELLS;
 pub use self::editor_options::EditorOptions;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};

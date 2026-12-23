@@ -13,12 +13,12 @@ use crate::shell::{
     OpenCommandPalette, OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles,
     SwitchToAgentMode, ToggleTerminal, keys_of,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorRailTab, FileOption, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{Labeled as _, first_click, key_caps};
 
 use super::EditorView;
-use super::code_options::CodeOptions;
+use super::file_options::indent_label;
 use super::git_rules::{can_sync, is_conflicted, is_staged, is_unstaged, is_untracked};
 use super::rail::EditorRail;
 use super::rail_git_agent_marks::{agent_look, thread_working_here};
@@ -40,6 +40,8 @@ gpui::actions!(editor, [SwitchBranch]);
 pub(super) struct ActiveTabMeta {
     pub(super) language: Option<SharedString>,
     pub(super) line_ending: Option<&'static str>,
+    pub(super) encoding: &'static str,
+    pub(super) indent: Option<(usize, bool)>,
     pub(super) line_col: Option<(usize, usize)>,
 }
 
@@ -50,7 +52,7 @@ pub(super) fn render_status_bar(
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
-    let (has_folder, branch, dirty_count, overflowed, fallback_line_col, indent_label) = {
+    let (has_folder, branch, dirty_count, overflowed, fallback_line_col) = {
         let st = state.read(cx);
         let branch = st
             .repository_in_front()
@@ -63,23 +65,12 @@ pub(super) fn render_status_bar(
                 .roots
                 .iter()
                 .any(|r| r.truncated || r.changes_overflowed);
-        let CodeOptions {
-            tab_size,
-            insert_spaces,
-            ..
-        } = CodeOptions::read(&st.editor_settings, cx);
-        let indent = if insert_spaces {
-            format!("Spaces: {tab_size}")
-        } else {
-            format!("Tab Size: {tab_size}")
-        };
         (
             !st.repositories.roots.is_empty(),
             branch,
             dirty,
             overflowed,
             st.active_file_line_col,
-            indent,
         )
     };
     let working = {
@@ -139,6 +130,24 @@ pub(super) fn render_status_bar(
             .focus_visible(move |s| s.border_color(palette.accent))
             .cursor_pointer()
             .hover(move |s| s.bg(palette.row_selected).text_color(palette.text_primary))
+    };
+
+    let is_code = meta.line_ending.is_some();
+    let pick = |id, option, cx: &mut Context<EditorView>| {
+        item(id)
+            .mx(px(-6.0))
+            .labeled(match option {
+                FileOption::Indentation => "Select Indentation",
+                FileOption::LineEnding => "Select End of Line Sequence",
+                FileOption::Encoding => "Select Encoding",
+                FileOption::Language => "Select Language Mode",
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.state.update(cx, |st, cx| {
+                    st.overlay = Some(ActiveOverlay::FileOption(option));
+                    cx.notify();
+                });
+            }))
     };
 
     h_flex()
@@ -226,19 +235,25 @@ pub(super) fn render_status_bar(
                             }))
                             .child(format!("Ln {}, Col {}", line_col.0, line_col.1)),
                     )
+                    .children(meta.indent.map(|(size, spaces)| {
+                        pick("editor-status-indent", FileOption::Indentation, cx)
+                            .child(indent_label(size, spaces))
+                    }))
                     .child(
-                        item("editor-status-indent")
-                            .mx(px(-6.0))
-                            .labeled("Change indentation in Settings")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.update(cx, |st, cx| st.open_settings(cx));
-                            }))
-                            .child(indent_label),
+                        pick("editor-status-encoding", FileOption::Encoding, cx)
+                            .child(meta.encoding),
                     )
-                    .child("UTF-8")
-                    .child(eol)
+                    .child(pick("editor-status-eol", FileOption::LineEnding, cx).child(eol))
                 })
-                .children(meta.language)
+                .children(meta.language.map(|language| {
+                    if is_code {
+                        pick("editor-status-language", FileOption::Language, cx)
+                            .child(language)
+                            .into_any_element()
+                    } else {
+                        language.into_any_element()
+                    }
+                }))
                 .child(
                     item("editor-status-messages")
                         .labeled("Messages")

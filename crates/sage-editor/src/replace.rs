@@ -1,8 +1,8 @@
 use sage_core::error::{AppError, AppResult};
 
 use crate::content::{
-    detect_line_ending, fingerprint, materialize_content, reject_oversized_materialized,
-    reject_unsupported_content,
+    detect_line_ending, encode_materialized, fingerprint, materialize_content,
+    reject_oversized_materialized, reject_unsupported_content,
 };
 use crate::{
     filesystem::{
@@ -50,7 +50,7 @@ pub fn replaced_file_text(original: &str, replaced: &str, line_ending: &str) -> 
             "the replaced text would change the File's line endings".into(),
         ));
     }
-    reject_oversized_materialized(&materialized)?;
+    reject_oversized_materialized(materialized.as_bytes())?;
     Ok(materialized)
 }
 
@@ -90,7 +90,9 @@ pub fn replace_on_disk(
         return Ok(DiskReplace::NoMatches);
     }
     let materialized = replaced_file_text(&disk.canonical_content, &content, &disk.line_ending)?;
+    let encoded = encode_materialized(&materialized, disk.encoding)?;
     let replaced_fingerprint = fingerprint(materialized.as_bytes());
+    let written_fingerprint = fingerprint(&encoded);
 
     let (parent_path, file_name) = split_contract_path(&path);
     let parent = HeldParent::open(workspace, parent_path)?;
@@ -134,7 +136,7 @@ pub fn replace_on_disk(
                 project_id,
                 &record,
                 &disk.canonical_content,
-                &disk.version.fingerprint,
+                &disk.text_fingerprint,
             ),
         };
         if let Err(error) = settled {
@@ -147,14 +149,13 @@ pub fn replace_on_disk(
         }
         Ok(DiskReplace::KeptUnsaved { count })
     };
-    let installed =
-        match parent.write_temporary_file(temp_name, permissions, materialized.as_bytes()) {
-            Ok(identity) => identity,
-            Err(error) => {
-                abandon();
-                return Err(error);
-            }
-        };
+    let installed = match parent.write_temporary_file(temp_name, permissions, &encoded) {
+        Ok(identity) => identity,
+        Err(error) => {
+            abandon();
+            return Err(error);
+        }
+    };
     // Read again just before the replace: a write since the first read
     // makes the matches stale.
     let latest = parent.read_document_with_identity(file_name);
@@ -193,7 +194,7 @@ pub fn replace_on_disk(
         parent
             .read_document_with_identity(file_name)
             .and_then(|(written, identity, handle)| {
-                if identity != installed || written.version.fingerprint != replaced_fingerprint {
+                if identity != installed || written.version.fingerprint != written_fingerprint {
                     return Err(AppError::InvalidRequest(
                         "the replaced File was changed again".into(),
                     ));
@@ -210,7 +211,7 @@ pub fn replace_on_disk(
         tracing::warn!(%error, "replace recovery record could not be cleared");
     }
     Ok(DiskReplace::Written {
-        fingerprint: replaced_fingerprint,
+        fingerprint: written_fingerprint,
         count,
     })
 }

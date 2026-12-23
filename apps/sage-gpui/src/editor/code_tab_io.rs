@@ -2,7 +2,9 @@
 //! background Git gutter diff lookup for `CodeDocument`.
 
 use gpui::Context;
-use sage_domain::editor::{BufferSnapshotRequest, EditorDocument, EditorSaveResult};
+use sage_domain::editor::{
+    BufferRebaseRequest, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
+};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::EditorTabKind;
@@ -31,36 +33,39 @@ impl CodeDocument {
         let resource = self.resource.clone();
         self.loading = true;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result: Result<(EditorDocument, String), String> = cx
+            let result: Result<(EditorDocument, String, bool), String> = cx
                 .background_executor()
                 .spawn(async move {
                     let doc = runtime
                         .open_editor_document(&pid, &resource)
                         .map_err(|e| e.to_string())?;
-                    let baseline = if doc.dirty {
+                    let (baseline, line_ending) = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)
-                            .map(|f| f.content)
+                            .map(|f| (f.content.replace("\r\n", "\n"), f.line_ending))
                             .unwrap_or_default()
                     } else {
-                        doc.buffer.content.clone()
+                        (doc.buffer.content.clone(), doc.line_ending.clone())
                     };
-                    Ok((doc, baseline))
+                    Ok((doc, baseline, line_ending == "crlf"))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 view.load_task = None;
                 match result {
-                    Ok((doc, baseline)) => {
+                    Ok((doc, baseline, has_crlf)) => {
                         (view.conflict_disk, view.conflict_message) = (None, None);
                         if doc.conflict.is_some() {
                             view.show_conflict(&doc);
                         }
                         view.saved_content = baseline;
                         view.doc_base = Some(doc.base);
+                        view.is_saved_with_crlf = has_crlf;
                         view.doc_line_ending = doc.line_ending;
+                        view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;
+                        view.copy.loaded(doc.buffer.revision, doc.dirty);
                         view.dirty = doc.dirty;
                         view.load_error = None;
                         view.replace_text(doc.buffer.content, cx);
@@ -142,7 +147,8 @@ impl CodeDocument {
         let content = self.text.to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
-        let next_revision = self.doc_revision + 1;
+        let encoding = self.next_encoding.take().unwrap_or(self.encoding);
+        let revision = self.copy.next_revision();
         let resource = self.resource.clone();
         let saved_to = resource.clone();
         self.saving = true;
@@ -151,36 +157,32 @@ impl CodeDocument {
                 .background_executor()
                 .spawn(async move {
                     if rebase_overwrite {
-                        runtime.rebase_and_save_editor_document(
-                            &pid,
-                            &resource,
-                            version,
-                            line_ending,
-                            next_revision,
-                            content,
-                        )
-                    } else if reason == SaveReason::Auto {
-                        let request = BufferSnapshotRequest {
+                        let request = BufferRebaseRequest {
                             resource,
-                            base: version,
+                            expected_disk: version,
                             line_ending,
+                            encoding,
                             content,
-                            revision: next_revision,
+                            revision,
                         };
+                        return runtime.rebase_and_save_editor_document(&pid, request);
+                    }
+                    let request = BufferSnapshotRequest {
+                        resource,
+                        base: version,
+                        line_ending,
+                        encoding,
+                        content,
+                        revision,
+                    };
+                    if reason == SaveReason::Auto {
                         runtime.save_editor_text_as_typed(&pid, request)
                     } else {
-                        runtime.save_editor_document(
-                            &pid,
-                            &resource,
-                            version,
-                            line_ending,
-                            next_revision,
-                            content,
-                        )
+                        runtime.save_editor_document(&pid, request)
                     }
-                    .map_err(|e| e.to_string())
                 })
-                .await;
+                .await
+                .map_err(|e| e.to_string());
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
@@ -188,12 +190,20 @@ impl CodeDocument {
                 let is_saved = matches!(&outcome, Ok(saved) if saved.outcome != "conflict");
                 if view.resource != saved_to && !is_saved {
                     view.forget_stored_text(saved_to, cx);
+                    view.next_encoding.get_or_insert(encoding);
                     view.save(next_save.map_or(reason, |next| next.max(reason)), cx);
                     return;
                 }
+                if is_saved {
+                    view.encoding = encoding;
+                } else {
+                    view.next_encoding = None;
+                }
+                view.copy.exists = !is_saved;
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
+                view.keep_copy_soon(cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
-                    && (view.dirty || next > reason)
+                    && (view.dirty || next > reason || view.next_encoding.is_some())
                 {
                     view.save(next, cx);
                 }
@@ -203,7 +213,8 @@ impl CodeDocument {
         cx.notify();
     }
 
-    pub(super) fn forget_stored_text(&self, resource: ResourceRef, cx: &mut Context<Self>) {
+    pub(super) fn forget_stored_text(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.copy.next_revision();
         let (pid, runtime) = self.project_and_runtime(cx);
         cx.background_executor()
             .spawn(async move {
@@ -241,7 +252,12 @@ impl CodeDocument {
                     resolve_post_save_dirty(&saved_text, &self.text, saved_edit_seq, self.edit_seq);
                 self.saved_content = saved_text;
                 self.doc_base = Some(saved.document.base);
-                self.doc_line_ending = saved.document.line_ending;
+                let line_ending = saved.document.line_ending;
+                self.is_saved_with_crlf = line_ending == "crlf";
+                if saved_edit_seq == self.edit_seq && line_ending != "none" {
+                    self.doc_line_ending = line_ending;
+                }
+                let still_dirty = still_dirty || self.has_other_line_ending();
                 self.doc_revision = saved.document.buffer.revision;
                 self.conflict_disk = None;
                 self.conflict_message = None;
@@ -258,6 +274,7 @@ impl CodeDocument {
                         st.push_toast(format!("Saved {name}"), false);
                     }
                     if should_close {
+                        st.remember_closed_tab(&tab_id);
                         st.close_editor_tab(&tab_id, cx);
                     } else {
                         cx.notify();
@@ -293,6 +310,7 @@ impl CodeDocument {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.confirm_revert = false;
+        self.copy.next_revision();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -317,11 +335,14 @@ impl CodeDocument {
                     Ok(doc) => {
                         view.saved_content = doc.buffer.content.clone();
                         view.doc_base = Some(doc.base);
+                        view.is_saved_with_crlf = doc.line_ending == "crlf";
                         view.doc_line_ending = doc.line_ending;
+                        view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;
                         view.conflict_disk = None;
                         view.conflict_message = None;
                         view.dirty = false;
+                        view.copy.exists = false;
                         view.sync_tab_dirty(false, cx);
                         view.replace_text(doc.buffer.content, cx);
                         view.refresh_git_gutter(cx);
@@ -335,6 +356,7 @@ impl CodeDocument {
 
     pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.auto_save_task = None;
+        self.copy.next_revision();
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -351,13 +373,18 @@ impl CodeDocument {
                 view.dirty = false;
                 view.sync_tab_dirty(false, cx);
                 let tab_id = view.tab_id.clone();
-                view.state
-                    .update(cx, |st, cx| st.close_editor_tab(&tab_id, cx));
+                view.state.update(cx, |st, cx| {
+                    st.remember_closed_tab(&tab_id);
+                    st.close_editor_tab(&tab_id, cx);
+                });
             });
         }));
     }
 
-    fn project_and_runtime(&self, cx: &Context<Self>) -> (String, crate::runtime::BackendRuntime) {
+    pub(super) fn project_and_runtime(
+        &self,
+        cx: &Context<Self>,
+    ) -> (String, crate::runtime::BackendRuntime) {
         (self.project_id.clone(), self.state.read(cx).runtime.clone())
     }
 }

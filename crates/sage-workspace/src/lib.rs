@@ -39,7 +39,9 @@ pub mod path_index;
 pub mod resource_trash;
 mod root_open;
 pub mod search;
+mod text_encoding;
 mod text_read;
+pub use text_encoding::{decode_text, encode_text, without_bom};
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
 pub use text_read::{
     content_fingerprint, decode_text_bytes, open_workspace_text_file, select_text_lines,
@@ -229,7 +231,7 @@ impl Workspace {
         // Metadata is only early rejection; the same handle gets the bounded
         // +1 probe, so a growing source cannot evade admission.
         let bytes = read_text_bytes_bounded(&mut file)?;
-        let content = decode_text_bytes(bytes)?;
+        let (content, _) = decode_text(bytes)?;
         let line_ending = detect_line_ending(&content).into();
         let modified_at = metadata
             .modified()

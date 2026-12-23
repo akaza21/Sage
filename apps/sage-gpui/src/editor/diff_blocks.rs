@@ -106,11 +106,18 @@ pub(super) fn render_change_mark<V: DiffHost>(
 }
 
 impl DiffTabView {
+    pub(super) const fn shows_git_changes(&self) -> bool {
+        !matches!(
+            self.scope,
+            Some(GitDiffScope::Commit(_) | GitDiffScope::File(_))
+        )
+    }
+
     fn change_actions(&self) -> &'static [BlockAction] {
         match self.scope {
             _ if !self.changes_can_be_used_alone => &[],
             Some(GitDiffScope::Staged) => &[BlockAction::Unstage],
-            Some(GitDiffScope::Commit(_)) => &[],
+            Some(GitDiffScope::Commit(_) | GitDiffScope::File(_)) => &[],
             Some(GitDiffScope::Unstaged) | None => &[BlockAction::Undo, BlockAction::Stage],
         }
     }

@@ -3,13 +3,15 @@ use std::time::Duration;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
 };
-use sage_domain::editor::{DocumentVersion, FileDiff};
+use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
+use super::file_options::ChosenForFile;
 use super::symbols::{DocumentSymbol, document_symbols};
+use super::unsaved_copy::UnsavedCopy;
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
@@ -32,6 +34,10 @@ pub(super) struct CodeDocument {
     pub(super) doc_base: Option<DocumentVersion>,
     pub(super) conflict_disk: Option<DocumentVersion>,
     pub(super) doc_line_ending: String,
+    pub(super) encoding: TextEncoding,
+    pub(super) next_encoding: Option<TextEncoding>,
+    pub(super) is_saved_with_crlf: bool,
+    pub(super) chosen: ChosenForFile,
     pub(super) doc_revision: u64,
     pub(super) edit_seq: u64,
     pub(super) conflict_message: Option<String>,
@@ -52,6 +58,7 @@ pub(super) struct CodeDocument {
     pub(super) disk_sync_task: Option<Task<()>>,
     pub(super) auto_save_task: Option<Task<()>>,
     pub(super) auto_save_failed: bool,
+    pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
     _state_sub: Subscription,
@@ -107,6 +114,10 @@ impl CodeDocument {
             doc_base: None,
             conflict_disk: None,
             doc_line_ending: "none".into(),
+            encoding: TextEncoding::default(),
+            next_encoding: None,
+            is_saved_with_crlf: false,
+            chosen: ChosenForFile::default(),
             doc_revision: 0,
             edit_seq: 0,
             conflict_message: None,
@@ -127,6 +138,7 @@ impl CodeDocument {
             disk_sync_task: None,
             auto_save_task: None,
             auto_save_failed: false,
+            copy: UnsavedCopy::default(),
             asked_to_close: false,
             auto_save_rules: seen_rules,
             _state_sub: state_sub,
@@ -170,8 +182,17 @@ impl CodeDocument {
         }
         self.text = text;
         self.last_edited_in = edited_in;
+        self.note_change(cx);
+        self.read_symbols(cx);
+        cx.emit(DocumentEvent::Edited);
+        cx.notify();
+    }
+
+    pub(super) fn note_change(&mut self, cx: &mut Context<Self>) {
         self.confirm_revert = false;
-        let dirty = self.conflict_message.is_some() || self.text != self.saved_content;
+        let dirty = self.conflict_message.is_some()
+            || self.text != self.saved_content
+            || self.has_other_line_ending();
         if dirty || self.dirty {
             self.edit_seq = self.edit_seq.wrapping_add(1);
             self.disk_sync_task = None;
@@ -181,9 +202,7 @@ impl CodeDocument {
             self.sync_tab_dirty(dirty, cx);
         }
         self.auto_save_soon(cx);
-        self.read_symbols(cx);
-        cx.emit(DocumentEvent::Edited);
-        cx.notify();
+        self.keep_copy_soon(cx);
     }
 
     pub(super) fn follow_moved_file(
@@ -205,6 +224,7 @@ impl CodeDocument {
             return;
         }
         self.forget_stored_text(old, cx);
+        self.keep_copy_soon(cx);
         if self.conflict_message.take().is_some() {
             self.conflict_disk = None;
             self.save(SaveReason::Asked, cx);

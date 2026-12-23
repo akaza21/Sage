@@ -12,11 +12,12 @@ use crate::{
     persistence::EditorPersistence,
 };
 use sage_domain::{
-    editor::{DocumentVersion, PersistedEditorBuffer},
+    editor::{DocumentVersion, PersistedEditorBuffer, TextEncoding},
     resource::ResourceRef,
 };
 use sage_workspace::{
-    MAX_EDITABLE_BYTES, RootIdentity, Workspace, leaf_identity, open_workspace_text_file,
+    MAX_EDITABLE_BYTES, RootIdentity, Workspace, decode_text, leaf_identity,
+    open_workspace_text_file,
 };
 
 pub(super) use self::platform::HeldParent;
@@ -24,13 +25,20 @@ pub(super) use self::platform::HeldParent;
 /// One byte past the editor cap, so a read that fills it proves the file is
 /// too large whatever earlier metadata reported.
 const EDITABLE_READ_PROBE_BYTES: u64 = MAX_EDITABLE_BYTES + 1;
-const BINARY_SNIFF_BYTES: usize = 8_192;
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 
 pub(super) struct DiskDocument {
     pub(super) version: DocumentVersion,
     pub(super) canonical_content: String,
     pub(super) line_ending: String,
+    pub(super) encoding: TextEncoding,
+    pub(super) text_fingerprint: String,
+}
+
+impl DiskDocument {
+    pub(super) fn holds(&self, text_fingerprint: &str, encoding: TextEncoding) -> bool {
+        self.text_fingerprint == text_fingerprint && self.encoding == encoding
+    }
 }
 
 pub(super) fn read_disk_document(workspace: &Workspace, path: &str) -> AppResult<DiskDocument> {
@@ -66,15 +74,14 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     }
 
     let bytes = read_editable_bytes(file)?;
-    if bytes.iter().take(BINARY_SNIFF_BYTES).any(|byte| *byte == 0) {
-        return Err(AppError::InvalidRequest(
-            "binary files cannot be opened in the editor".into(),
-        ));
-    }
     let byte_len = bytes.len() as u64;
     let disk_fingerprint = fingerprint(&bytes);
-    let raw_content = String::from_utf8(bytes)
-        .map_err(|_| AppError::InvalidRequest("file is not valid UTF-8".into()))?;
+    let (raw_content, encoding) = decode_text(bytes)?;
+    let text_fingerprint = if encoding == TextEncoding::Utf8 {
+        disk_fingerprint.clone()
+    } else {
+        fingerprint(raw_content.as_bytes())
+    };
     let line_ending = detect_line_ending(&raw_content)?;
     let canonical_content = if line_ending == "crlf" {
         raw_content.replace("\r\n", "\n")
@@ -90,6 +97,8 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
         },
         canonical_content,
         line_ending: line_ending.into(),
+        encoding,
+        text_fingerprint,
     })
 }
 

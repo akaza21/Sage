@@ -1345,6 +1345,20 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
         now.state.read_with(now.cx, mode),
         WorkbenchWindowMode::Editor
     );
+    now.state.update(now.cx, |s, cx| {
+        let file = ResourceRef {
+            root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+            relative_path: "src/login.rs".into(),
+        };
+        s.open_file_tab(file, cx);
+    });
+    now.settle(0);
+    now.click("editor-original-request");
+    now.settle(0);
+    assert!(now.shows("original-request"));
+    now.click("original-request-close");
+    now.settle(0);
+    assert!(!now.shows("original-request"));
 
     now.state.update(now.cx, |s, cx| {
         s.set_done(&chat, true, cx);
