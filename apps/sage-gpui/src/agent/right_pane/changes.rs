@@ -57,6 +57,11 @@ pub(super) fn apply_pending_diff_focus(
     pane: &mut AgentRightPane,
     cx: &mut Context<AgentRightPane>,
 ) {
+    let state = pane.state.read(cx);
+    let active = state.active_chat_id.as_ref();
+    if active.is_some_and(|chat_id| !state.chat_pages.contains_key(chat_id)) {
+        return;
+    }
     let (target, prioritize_turn) = pane.state.update(cx, |s, _| {
         let target = s.pending_right_pane_diff.take();
         let prio = std::mem::take(&mut s.pending_right_pane_prefer_turn)

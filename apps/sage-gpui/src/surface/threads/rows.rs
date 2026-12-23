@@ -218,7 +218,7 @@ impl ThreadsPage {
         } else {
             (AssetIcon::CircleCheck, "Done")
         };
-        let (done_id, menu_id) = (id.clone(), id.clone());
+        let (peek_id, done_id, menu_id) = (id.clone(), id.clone(), id.clone());
         h_flex()
             .flex_shrink_0()
             .justify_end()
@@ -228,6 +228,14 @@ impl ThreadsPage {
                     .invisible()
                     .group_hover(row_group(id), |style| style.visible())
             })
+            .child(
+                action(format!("thread-peek-{id}"), AssetIcon::Eye, "Peek", look).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_peek(&peek_id, window, cx);
+                    }),
+                ),
+            )
             .child(
                 action(format!("thread-done-{id}"), icon, label, look).on_click(cx.listener(
                     move |this, event: &ClickEvent, _, cx| {
@@ -308,7 +316,10 @@ pub(super) fn row_shell(
                     .border_color(palette.accent),
             )
         })
-        .on_click(cx.listener(move |this, _, _, cx| this.open_item(&key, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.click_item(&key, window, cx);
+        }))
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

@@ -4,6 +4,7 @@ mod graph;
 mod keys;
 mod layout;
 mod menus;
+mod peeked;
 mod rows;
 mod subagent_row;
 mod table;
@@ -24,9 +25,12 @@ use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use self::details::{SubagentLine, ThreadDetails};
+pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 use self::menus::OpenMenu;
+pub(super) use self::table::thread_mark;
 use self::table::{Item, ThreadTable};
+use super::peek::Peek;
 use crate::loading::DelayedLoadTracker;
 use crate::popover::BoundsCell;
 use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
@@ -43,6 +47,8 @@ pub(super) struct ThreadsPage {
     project: ProjectFilter,
     expanded: HashSet<String>,
     selected: Option<String>,
+    last_index: usize,
+    peek: Entity<Peek>,
     menu: Option<OpenMenu>,
     table: ThreadTable,
     details: HashMap<String, Rc<ThreadDetails>>,
@@ -54,7 +60,7 @@ pub(super) struct ThreadsPage {
     loading: DelayedLoadTracker,
     showing: bool,
     focus_list: bool,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 struct Inputs {
@@ -92,7 +98,9 @@ impl ThreadsPage {
     ) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search threads and projects…"));
+        let peek = cx.new(|cx| Peek::new(state.clone(), window, cx));
         let _subscriptions = [
+            cx.subscribe_in(&peek, window, Self::on_peek_event),
             cx.observe(&state, |this, _, cx| this.sync(cx)),
             cx.subscribe_in(
                 &search,
@@ -101,7 +109,7 @@ impl ThreadsPage {
                     InputEvent::Change => this.show_from_top(cx),
                     InputEvent::PressEnter { .. } => {
                         window.focus(&this.list_focus, cx);
-                        this.select(0, cx);
+                        this.select(0, window, cx);
                     }
                     _ => {}
                 },
@@ -116,6 +124,8 @@ impl ThreadsPage {
             project: ProjectFilter::default(),
             expanded: HashSet::new(),
             selected: None,
+            last_index: 0,
+            peek,
             menu: None,
             table: ThreadTable::default(),
             details: HashMap::new(),
@@ -195,7 +205,7 @@ impl ThreadsPage {
 
         let top = -f32::from(self.scroll.offset().y);
         let anchor = self.table.anchor(top);
-        let selected = self.selected_index();
+        self.last_index = self.selected_index().unwrap_or(self.last_index);
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.table = ThreadTable::build(
             state,
@@ -211,11 +221,9 @@ impl ThreadsPage {
             let top = self.table.top_of(index) + offset;
             self.scroll.set_offset(point(px(0.0), px(-top)));
         }
-        if let Some(index) = selected
-            && self.selected_index().is_none()
-        {
-            let last = self.table.items.len().checked_sub(1);
-            self.selected = last.map(|last| self.table.key(index.min(last)).to_owned());
+        self.sync_peek_steps(cx);
+        if self.selected.is_some() && self.peeked(cx).is_none() {
+            self.select_neighbor();
         }
         if let Some(OpenMenu::Thread { thread_id, .. }) = &self.menu
             && self.table.index_of(thread_id).is_none()
@@ -226,7 +234,8 @@ impl ThreadsPage {
     }
 
     fn show_from_top(&mut self, cx: &mut Context<Self>) {
-        self.selected = None;
+        self.selected = self.peeked(cx).map(|thread| thread.thread_id.clone());
+        self.last_index = 0;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.visible = 0..0;
         self.rebuild(cx);

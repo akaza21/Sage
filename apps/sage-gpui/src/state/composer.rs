@@ -275,6 +275,28 @@ impl WorkbenchState {
         }
     }
 
+    pub fn set_composer_draft(&mut self, chat_key: &str, text: String) {
+        if text.is_empty() {
+            self.composer_drafts.remove(chat_key);
+            return;
+        }
+        if self.composer_drafts.len() >= MAX_DRAFT_CHATS
+            && !self.composer_drafts.contains_key(chat_key)
+        {
+            let visible = self.visible_chat_ids();
+            let evict = self
+                .composer_drafts
+                .keys()
+                .find(|key| !visible.contains(key))
+                .or_else(|| self.composer_drafts.keys().next())
+                .cloned();
+            if let Some(evict) = evict {
+                self.composer_drafts.remove(&evict);
+            }
+        }
+        self.composer_drafts.insert(chat_key.to_owned(), text);
+    }
+
     pub fn queue_prompt(&mut self, chat_id: &str, text: String, cx: &mut Context<Self>) -> bool {
         self.queue_prompt_with_plan(chat_id, text, false, cx)
     }

@@ -199,11 +199,12 @@ impl WorkbenchState {
         }
     }
 
-    /// Drains queued prompts for a non-visible chat whose background turn just completed.
+    /// Drains queued prompts for a non-visible chat whose latest turn `allows` the next one.
     pub(super) fn drain_background_queued_chat(
         &mut self,
         project_id: &str,
         chat_id: &str,
+        allows: fn(TurnState) -> bool,
         cx: &mut Context<Self>,
     ) {
         let Some(front) = self.next_queued(chat_id).map(|queued| queued.id) else {
@@ -214,11 +215,11 @@ impl WorkbenchState {
             chat_id,
             cx,
             move |state, project, chat, page, cx| {
-                let completed = page.is_some_and(|page| {
+                let allowed = page.is_some_and(|page| {
                     let latest = page.turns.as_slice().first();
-                    latest.is_some_and(|turn| turn.state == TurnState::Completed)
+                    latest.is_some_and(|turn| allows(turn.state))
                 });
-                if !completed
+                if !allowed
                     || state.pending_sends.contains_key(&chat)
                     || state.pending_send_turns.contains_key(&chat)
                 {

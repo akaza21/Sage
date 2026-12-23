@@ -1,18 +1,16 @@
 use gpui::{
-    Context, Div, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
+    Context, Div, InteractiveElement as _, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     relative,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
-use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::arrived::choice_surface;
-use super::content::{quiet_button, tick};
 use super::{Layer, MAX_UP_NEXT, Notch};
-use crate::requests::{RequestCard, RequestChoice};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::Status;
+use crate::requests::{RequestCard, choice_row, request_text};
+use crate::theme::SagePalette;
+use crate::ui::{Status, quiet_button};
 
 impl Notch {
     pub(super) fn render_open(
@@ -36,27 +34,7 @@ impl Notch {
                     .overflow_y_scroll()
                     .track_scroll(&layer.text_scroll)
                     .pr(px(10.0))
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .line_height(px(24.0))
-                            .font_medium()
-                            .text_color(palette.text_primary)
-                            .child(card.question.clone()),
-                    )
-                    .when(!card.context.is_empty(), |text| {
-                        text.child(
-                            div()
-                                .text_size(px(12.5))
-                                .line_height(px(19.0))
-                                .text_color(palette.text_secondary)
-                                .when(card.context_is_code, |context| {
-                                    context.font_family(MONO_FONT_FAMILY).text_size(px(12.0))
-                                })
-                                .child(card.context.clone()),
-                        )
-                    }),
+                    .child(request_text(card, 17.0, palette)),
             )
             .child(
                 div().absolute().inset_0().child(
@@ -65,11 +43,12 @@ impl Notch {
                         .mode(ScrollbarMode::Always),
                 ),
             );
-        let choices = card
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(index, choice)| self.render_choice(seq, index, choice, card, palette, cx));
+        let choices = (0..card.choices.len()).map(|index| {
+            let picked = seq == self.layer.seq && self.picked == Some(index);
+            choice_row("notch-choice", index, card, picked, palette).on_click(
+                cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)),
+            )
+        });
         let choices = row().mt(px(12.0)).child(
             v_flex()
                 .id(("notch-choices", seq))
@@ -89,67 +68,6 @@ impl Notch {
                 .child(self.render_up_next(seq, palette, cx)),
         );
         rows
-    }
-
-    pub(super) fn render_choice(
-        &self,
-        seq: u64,
-        index: usize,
-        choice: &RequestChoice,
-        card: &RequestCard,
-        palette: &SagePalette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let picked = seq == self.layer.seq && self.picked == Some(index);
-        let primary = index == 0 && card.suggests_first;
-        let key_border = if primary {
-            palette.text_inverse.opacity(0.25)
-        } else {
-            palette.hairline_strong
-        };
-        choice_surface(
-            h_flex().id(("notch-choice", index)),
-            choice,
-            primary,
-            palette,
-        )
-        .debug_selector(move || format!("notch-choice-{index}"))
-        .w_full()
-        .min_h(px(34.0))
-        .py(px(6.0))
-        .flex_shrink_0()
-        .pl(px(12.0))
-        .pr(px(10.0))
-        .gap(px(8.0))
-        .rounded(px(8.0))
-        .text_size(px(13.0))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(choice.label.clone())
-                .when(!choice.detail.is_empty(), |text| {
-                    let detail = div().text_size(px(12.0)).opacity(0.7);
-                    text.child(detail.child(choice.detail.clone()))
-                }),
-        )
-        .map(|button| match index {
-            _ if picked => button.child(tick(primary, palette)),
-            0..=8 => button.child(
-                h_flex()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .min_w(px(20.0))
-                    .h(px(20.0))
-                    .rounded(px(5.0))
-                    .border_1()
-                    .border_color(key_border)
-                    .text_size(px(11.0))
-                    .child((index + 1).to_string()),
-            ),
-            _ => button,
-        })
-        .on_click(cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)))
     }
 
     pub(super) fn render_reply(

@@ -68,6 +68,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. A request ignores answers for its first 350 ms.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 - **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
+- **Peek (Surface):** `470px` wide over the right side of the Threads page, or the full page when the window is narrower than `860px`. `Space` or the eye button opens it, the arrows move to the next thread, `1` to `9` answer, `Enter` opens the full chat, and `Escape` closes it. It lists at most six changed files.
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**

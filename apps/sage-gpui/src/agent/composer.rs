@@ -53,8 +53,6 @@ pub(in crate::agent) use self::project_menu::render_hero_project_popover;
 pub(in crate::agent) use self::voice_bar::render_scrolling_waveform;
 pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color};
 
-pub(super) const MAX_PER_CHAT_DRAFTS: usize = 16;
-
 pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 type SlashCacheKey = (

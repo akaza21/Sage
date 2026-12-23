@@ -225,7 +225,7 @@ impl ThreadsPage {
         let hint = match error {
             Some(error) => format!("Couldn't refresh threads: {error}"),
             None => format!(
-                "Enter to open · {} to switch threads",
+                "Space to peek · Enter to open · {} to switch threads",
                 crate::platform::label("⌘K", "Ctrl+K")
             ),
         };

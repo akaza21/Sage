@@ -9,12 +9,11 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::permissions::PermissionDecision;
 
-use super::content::{quiet_button, text_button, tick};
 use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
-use crate::requests::{RequestCard, RequestChoice};
+use crate::requests::{RequestCard, RequestChoice, choice_surface, tick};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
-use crate::ui::Status;
+use crate::ui::{Status, quiet_button, text_button};
 
 const MAX_LINE_BYTES: usize = 400;
 
@@ -222,40 +221,6 @@ fn render_status(seq: u64, palette: &SagePalette) -> Div {
                 ),
         )
         .child(Status::NeedsInput.icon(palette).size(px(15.0)))
-}
-
-pub(super) fn choice_surface(
-    button: Stateful<Div>,
-    choice: &RequestChoice,
-    primary: bool,
-    palette: &SagePalette,
-) -> Stateful<Div> {
-    let (fill, text, border) = if primary {
-        (
-            palette.text_primary,
-            palette.text_inverse,
-            palette.text_primary,
-        )
-    } else {
-        (
-            palette.row_selected,
-            palette.text_primary,
-            palette.hairline_strong,
-        )
-    };
-    let focus = palette.accent;
-    button
-        .border_1()
-        .border_color(border)
-        .bg(fill)
-        .text_color(text)
-        .font_medium()
-        .cursor_pointer()
-        .hover(move |button| button.bg(fill.opacity(0.88)))
-        .tab_index(0)
-        .focus_visible(move |button| button.border_color(focus))
-        .role(Role::Button)
-        .aria_label(choice.label.clone())
 }
 
 fn allows(choice: &RequestChoice) -> bool {

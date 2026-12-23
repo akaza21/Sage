@@ -7,7 +7,7 @@ use gpui::Context;
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
-use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
@@ -21,6 +21,7 @@ pub struct OpenRequests {
     pub(super) list: Arc<[OpenRequest]>,
     answering: HashSet<String>,
     pub(super) held: Vec<HeldAnswer>,
+    peeked_chats: Vec<String>,
     refresh_gen: u64,
 }
 
@@ -42,6 +43,10 @@ impl OpenRequests {
 
     pub fn held(&self) -> &[HeldAnswer] {
         &self.held
+    }
+
+    pub fn peeked_chats(&self) -> &[String] {
+        &self.peeked_chats
     }
 
     pub(super) fn take_held(&mut self, request_id: &str) -> Option<HeldAnswer> {
@@ -112,6 +117,13 @@ impl PermissionTarget {
 }
 
 impl WorkbenchState {
+    pub fn set_peeked_chats(&mut self, chat_ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.open_requests.peeked_chats != chat_ids {
+            self.open_requests.peeked_chats = chat_ids;
+            cx.notify();
+        }
+    }
+
     pub fn settled_chat_ids(&self) -> HashSet<String> {
         let mut settled = self.done_chat_ids.clone();
         for request in self.open_requests.list.iter() {
@@ -222,6 +234,8 @@ impl WorkbenchState {
                     chat_id,
                     cx,
                     |state, project, chat, page, cx| {
+                        let latest = page.as_ref().and_then(|p| p.turns.as_slice().first());
+                        let idle = latest.is_some_and(|turn| turn.state.is_terminal());
                         if !state.chat_selections.contains_key(&chat)
                             && let Some(selection) = page
                                 .and_then(|page| state.selection_from_page(&page, true))
@@ -229,10 +243,21 @@ impl WorkbenchState {
                         {
                             state.insert_chat_selection(chat.clone(), selection);
                         }
-                        if state.chat_selections.contains_key(&chat)
-                            && state.queue_prompt(&chat, prompt.clone(), cx)
+                        let selection = state.chat_selections.get(&chat);
+                        let harness = selection.map(|selection| selection.harness_id.clone());
+                        if harness.is_some_and(|harness| {
+                            !idle
+                                || state
+                                    .resolve_dispatch_binding(harness.as_deref(), cx)
+                                    .is_ok()
+                        }) && state.queue_prompt(&chat, prompt.clone(), cx)
                         {
-                            state.drain_background_queued_chat(&project, &chat, cx);
+                            state.drain_background_queued_chat(
+                                &project,
+                                &chat,
+                                TurnState::is_terminal,
+                                cx,
+                            );
                         } else {
                             state.keep_unsent_text(chat, prompt, cx);
                         }

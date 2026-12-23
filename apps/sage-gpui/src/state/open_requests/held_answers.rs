@@ -71,6 +71,23 @@ impl WorkbenchState {
         Some(held)
     }
 
+    pub fn send_held_answers_of(&mut self, chat_ids: &[String], cx: &mut Context<Self>) {
+        let held: Vec<_> = self
+            .open_requests
+            .held()
+            .iter()
+            .filter(|held| {
+                chat_ids
+                    .iter()
+                    .any(|id| id == held.request.item.chat_id.as_str())
+            })
+            .map(|held| held.request_id().to_owned())
+            .collect();
+        for request_id in held {
+            self.send_held_answer(&request_id, cx);
+        }
+    }
+
     fn send_held_answer(&mut self, request_id: &str, cx: &mut Context<Self>) {
         let Some(held) = self.open_requests.take_held(request_id) else {
             return;

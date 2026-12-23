@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use gpui::Context;
+use sage_acp_protocol::lifecycle::TurnState;
 use sage_domain::project::BootstrapSnapshot;
 use sage_workbench_store::chat_tab_exists;
 
@@ -232,7 +233,8 @@ impl WorkbenchState {
                 } else {
                     self.pending_send_turns.remove(&chat_id);
                     self.pending_sends.remove(&chat_id);
-                    self.drain_background_queued_chat(&project_id, &chat_id, cx);
+                    let completed = |turn| turn == TurnState::Completed;
+                    self.drain_background_queued_chat(&project_id, &chat_id, completed, cx);
                 }
                 self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
                 self.schedule_rail_refresh(cx);
