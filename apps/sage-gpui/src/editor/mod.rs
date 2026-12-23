@@ -112,7 +112,7 @@ pub struct EditorView {
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
-    unfinished_reviews: Vec<Entity<DiffTabView>>,
+    unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
     review_chat: Option<String>,
     settings_tab: Option<Entity<EditorSettingsTab>>,
     closing_tabs: Option<ClosingTabs>,
@@ -227,11 +227,20 @@ impl EditorView {
         let review = state.editor_review.session.as_ref();
         let review_chat = review.map(|review| &review.chat_id);
         if self.review_chat.as_ref() != review_chat {
-            self.review_chat = review_chat.cloned();
-            self.unfinished_reviews.clear();
+            let next_chat = review_chat.cloned();
             let is_review = |tab: &SideTab| tab.1 == EditorTab::REVIEW_ID;
-            self.diff_tabs.retain(|tab, _| !is_review(tab));
+            let left: Vec<_> = self.diff_tabs.extract_if(|tab, _| is_review(tab)).collect();
             self.focused_diff_tab.take_if(|tab| is_review(tab));
+            if next_chat.is_some() {
+                for (_, view) in left {
+                    self.keep_unfinished_review(view, cx);
+                }
+            } else {
+                let ended = self.review_chat.as_ref();
+                self.unfinished_reviews
+                    .retain(|(chat, _)| Some(chat) != ended);
+            }
+            self.review_chat = next_chat;
         }
         let open = state.editor_tabs_with_live_views();
         let at = state.active_editor_side();

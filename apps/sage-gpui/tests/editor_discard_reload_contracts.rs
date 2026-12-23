@@ -1298,6 +1298,15 @@ fn a_review_keeps_unsent_comments_and_ends_when_nothing_of_it_is_shown(cx: &mut 
         vcx.debug_bounds("diff-cmt-0").is_some()
     });
     comment_box(&mut vcx, false);
+    state.update(&mut vcx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(chat.clone()), None, first.clone(), cx);
+    });
+    comment_box(&mut vcx, true);
+    click(&mut vcx, "diff-comment-submit");
+    state.read_with(&vcx, |s, _| {
+        let sent = &s.context_chips_for(&chat)[1].payload;
+        assert!(sent.ends_with("for the first chat"), "{sent}");
+    });
 
     let is_reviewing =
         |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.editor_review.session.is_some());
