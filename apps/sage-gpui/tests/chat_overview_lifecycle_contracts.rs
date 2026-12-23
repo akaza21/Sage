@@ -135,7 +135,7 @@ fn open_bench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
 #[gpui::test]
 fn pr05_pre_1_toast_interaction_and_dismiss_never_close_modal_overlay(cx: &mut TestAppContext) {
     let bench = open_bench(cx, 1280.0);
-    for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::CommandPalette] {
+    for overlay in [ActiveOverlay::QuickOpen, ActiveOverlay::CommandPalette] {
         let toast_id = bench.state.update(bench.vcx, |s, cx| {
             s.overlay = Some(overlay);
             s.push_toast("Saved harness settings", false);
