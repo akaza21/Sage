@@ -364,3 +364,88 @@ fn every_settings_page_opens_in_surface_and_search_finds_it(cx: &mut TestAppCont
     bench.settle();
     assert!(bench.read(|s| s.settings_page_open()));
 }
+
+#[gpui::test]
+fn escape_after_deleting_old_chats_never_opens_a_deleted_chat(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench
+        .rt
+        .database()
+        .connection()
+        .execute("UPDATE chats SET updated_at = 1", [])
+        .unwrap();
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-data");
+    bench.click("stale-preview-btn");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(bench.vcx.debug_bounds("stale-confirm-delete").is_none());
+
+    bench.click("stale-preview-btn");
+    bench.click("stale-confirm-delete");
+    let deleted = [bench.chat_a.clone(), bench.chat_b.clone()];
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    bench.read(|s| {
+        assert!(s.chat_load_errors.is_empty());
+        assert!(
+            !deleted
+                .iter()
+                .any(|id| s.active_chat_id.as_ref() == Some(id))
+        );
+    });
+}
+
+#[gpui::test]
+fn escape_closes_open_settings_parts_first_and_keeps_typed_text(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.vcx.simulate_resize(size(px(1440.0), px(4000.0)));
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-browser");
+    bench.click("browser-open-clear-data");
+    assert!(bench.vcx.debug_bounds("browser-clear-data-modal").is_some());
+
+    bench.click("settings-nav-harnesses");
+    bench.click("custom-acp-open-form");
+    bench.click("Display Name");
+    bench.vcx.simulate_input("Half typed");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(bench.vcx.debug_bounds("custom-acp-save").is_none());
+    bench.click("custom-acp-open-form");
+    bench.click("Display Name");
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.press(label("cmd-c", "ctrl-c"));
+    let copied = bench.vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("Half typed"));
+    bench.press("escape");
+
+    bench.click("settings-nav-browser");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(bench.vcx.debug_bounds("browser-clear-data-modal").is_none());
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+}
+
+#[gpui::test]
+fn links_into_settings_clear_the_search_but_the_shortcut_keeps_it(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-search");
+    bench.vcx.simulate_input("passwords");
+    bench.settle();
+    assert!(bench.vcx.debug_bounds("settings-nav-voice").is_none());
+    bench.press("escape");
+    bench.press(label("cmd-,", "ctrl-,"));
+    assert!(bench.vcx.debug_bounds("settings-nav-voice").is_none());
+    bench.press("escape");
+
+    let state = bench.state.clone();
+    state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Browser, cx);
+    });
+    bench.settle();
+    assert!(bench.vcx.debug_bounds("settings-nav-voice").is_some());
+    assert!(bench.vcx.debug_bounds("browser-open-clear-data").is_some());
+}

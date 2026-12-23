@@ -2,8 +2,9 @@ mod empty_page;
 mod rail;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use sage_acp_service::ProviderUsageSummaryDto;
@@ -78,6 +79,13 @@ impl SurfaceView {
             open_usage: None,
             _state_sub,
         }
+    }
+}
+
+impl SurfaceView {
+    pub(crate) fn close_open_settings_part(&self, cx: &mut App) -> bool {
+        self.settings
+            .update(cx, |settings, cx| settings.close_innermost_open_part(cx))
     }
 }
 

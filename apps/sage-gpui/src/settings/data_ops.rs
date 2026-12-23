@@ -311,6 +311,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.run_archived_op(
+            None,
             move |rt| {
                 rt.restore_chat(&project_id, &chat_id)
                     .map_err(|e| e.to_string())
@@ -328,6 +329,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.run_archived_op(
+            Some(chat_id.clone()),
             move |rt| {
                 rt.delete_archived_chat(&project_id, &chat_id)
                     .map_err(|e| e.to_string())
@@ -340,6 +342,7 @@ impl SettingsView {
 
     fn run_archived_op(
         &mut self,
+        deleted_chat_id: Option<String>,
         work: impl FnOnce(crate::runtime::BackendRuntime) -> Result<(), String> + Send + 'static,
         ok_msg: &'static str,
         err_prefix: &'static str,
@@ -363,6 +366,9 @@ impl SettingsView {
                 match res {
                     Ok(()) => {
                         this.state.update(cx, |s, cx| {
+                            if let Some(chat_id) = &deleted_chat_id {
+                                s.purge_chat_ephemeral_state(chat_id, cx);
+                            }
                             s.reload_bootstrap();
                             cx.notify();
                         });

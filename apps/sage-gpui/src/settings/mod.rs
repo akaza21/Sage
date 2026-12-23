@@ -15,6 +15,7 @@ mod curated_themes;
 mod custom_acp;
 mod data_ops;
 mod data_page;
+mod dismiss;
 mod editor_choices;
 mod editor_options;
 mod editor_tab;
@@ -85,7 +86,7 @@ use sage_workbench_store::{
 use self::actions::HarnessSignatureKey;
 use self::editor_options::EditorOptions;
 use self::init::{InitialSettingsSnapshot, SettingsInputs, render_section_body};
-use self::nav::{ALL_SECTIONS, SettingsSection, render_settings_nav_rail, section_matches_query};
+use self::nav::{SettingsSection, render_settings_nav_rail};
 use self::voice::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
 use crate::state::WorkbenchState;
@@ -114,6 +115,7 @@ pub struct SettingsView {
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
     pub(super) expanded_harness_id: Option<String>,
+    pub(super) harness_draft_for: Option<String>,
     pub(super) harness_bin_input: Entity<InputState>,
     pub(super) harness_cfg_input: Entity<InputState>,
     pub(super) harness_verifying: bool,
@@ -123,6 +125,7 @@ pub struct SettingsView {
     pub(super) verify_task: Option<Task<()>>,
     pub(super) custom_acp_agents: Vec<CustomAcpAgent>,
     pub(super) custom_acp_form_open: bool,
+    pub(super) custom_acp_draft_kept: bool,
     pub(super) editing_custom_acp_id: Option<String>,
     pub(super) custom_acp_busy: bool,
     pub(super) custom_acp_task: Option<Task<()>>,
@@ -247,6 +250,7 @@ impl SettingsView {
             models_seq: 0,
             harness_overrides: snap.harness_overrides,
             expanded_harness_id: None,
+            harness_draft_for: None,
             harness_bin_input,
             harness_cfg_input,
             harness_verifying: false,
@@ -256,6 +260,7 @@ impl SettingsView {
             verify_task: None,
             custom_acp_agents: snap.custom_acp_agents,
             custom_acp_form_open: false,
+            custom_acp_draft_kept: false,
             editing_custom_acp_id: None,
             custom_acp_busy: false,
             custom_acp_task: None,
@@ -342,15 +347,8 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
-        let query = self.search_input.read(cx).value().to_string();
-        let visible: Vec<SettingsSection> = ALL_SECTIONS
-            .into_iter()
-            .filter(|s| section_matches_query(*s, &query))
-            .collect();
-        let section = visible
-            .contains(&self.active_section)
-            .then_some(self.active_section)
-            .or_else(|| visible.first().copied());
+        let visible = self.listed_sections(cx);
+        let section = self.shown_section(&visible);
         if section == Some(SettingsSection::Browser)
             && std::mem::take(&mut self.browser_data.pending_focus_history_search)
         {

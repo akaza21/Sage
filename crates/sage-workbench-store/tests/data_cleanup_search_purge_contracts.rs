@@ -110,7 +110,7 @@ fn data_cleanup_purges_deleted_chats_from_chat_search_index() {
     );
 
     let outcome = db.clean_up(&project.id, CleanupScope::Archived).unwrap();
-    assert_eq!(outcome.deleted, 1);
+    assert_eq!(outcome.deleted.len(), 1);
     assert!(outcome.refusal.is_none());
 
     let remaining = db

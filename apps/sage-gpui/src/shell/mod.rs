@@ -81,7 +81,7 @@ pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
-    surface_view: Entity<SurfaceView>,
+    pub(super) surface_view: Entity<SurfaceView>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
     pub(super) focus_handle: FocusHandle,

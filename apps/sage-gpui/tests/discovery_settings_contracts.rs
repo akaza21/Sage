@@ -255,7 +255,7 @@ fn settings_data_browser_and_title_model_persistence_contracts() {
         .database()
         .clean_up(&project.id, scope)
         .expect("clean up");
-    assert_eq!(outcome.deleted, 0);
+    assert!(outcome.deleted.is_empty());
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);

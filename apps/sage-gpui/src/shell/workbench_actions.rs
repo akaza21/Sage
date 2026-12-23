@@ -69,6 +69,16 @@ impl WorkbenchView {
             self.restore_focus_after_popover(window, cx);
             return;
         }
+        let s = self.state.read(cx);
+        if s.settings_page_open()
+            && s.overlay.is_none()
+            && s.lightbox.is_none()
+            && self
+                .surface_view
+                .update(cx, |surface, cx| surface.close_open_settings_part(cx))
+        {
+            return;
+        }
         let closed = self.state.update(cx, |s, cx| {
             if s.close_lightbox(cx) {
                 return true;
@@ -84,8 +94,12 @@ impl WorkbenchView {
             if s.window_mode == WorkbenchWindowMode::Agent && s.pop_subagent_transcript(cx) {
                 return true;
             }
-            if s.settings_page_open() && s.can_navigate_back() {
-                s.navigate_back(cx);
+            if s.settings_page_open() {
+                if s.can_navigate_back() {
+                    s.navigate_back(cx);
+                } else {
+                    s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                }
                 return true;
             }
             if s.chat_find_open {

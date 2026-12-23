@@ -170,7 +170,9 @@ pub(super) fn build_settings_subscriptions(
                 gpui_base::apply_system_reduce_motion(cx);
             }
         }),
-        cx.observe(state, |this, _, cx| this.sync_for_state_change(cx)),
+        cx.observe_in(state, window, |this, _, window, cx| {
+            this.sync_for_state_change(window, cx)
+        }),
         cx.on_app_quit(|this, cx| {
             this.state
                 .read(cx)

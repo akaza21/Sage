@@ -2,8 +2,8 @@
 //! with unified Linear multi-row card layout, Edit support, and multiline arg editing.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
+    div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, StyledExt as _, h_flex,
@@ -317,6 +317,7 @@ fn field_box(
         )
         .child(
             h_flex()
+                .debug_selector(|| label.to_owned())
                 .h(px(30.0))
                 .px(px(9.0))
                 .items_center()

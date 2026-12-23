@@ -142,8 +142,11 @@ pub fn action_button(
     } else {
         palette.text_primary
     };
+    let id = id.into();
+    let selector = id.clone();
     h_flex()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(28.0))

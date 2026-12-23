@@ -1,6 +1,6 @@
 //! Section selection, visibility-gated state synchronization, and persisted mutations for `SettingsView`.
 
-use gpui::Context;
+use gpui::{Context, Window};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::NewChatDefaults;
 
@@ -162,7 +162,7 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn sync_for_state_change(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_for_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.state.read(cx).settings_page_open();
         if !visible {
             self.was_visible = false;
@@ -187,6 +187,8 @@ impl SettingsView {
         if sec_rev != self.last_settings_section_rev {
             self.last_settings_section_rev = sec_rev;
             if let Some(target) = req_sec {
+                self.search_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
                 if target == SettingsSection::Browser {
                     self.apply_browser_settings_target(req_browser_target);
                 }
