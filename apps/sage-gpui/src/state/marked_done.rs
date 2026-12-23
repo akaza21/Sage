@@ -16,22 +16,26 @@ impl WorkbenchState {
             return;
         }
         let threads: Arc<[String]> = threads.into();
-        self.marked_done.can_undo = Some(threads.clone());
+        self.async_refresh.marked_done.can_undo = Some(threads.clone());
         self.show_done(&threads, true, cx);
         self.save_done(threads, true, cx);
     }
 
     pub fn marked_done_count(&self) -> Option<usize> {
-        self.marked_done.can_undo.as_ref().map(|it| it.len())
+        self.async_refresh
+            .marked_done
+            .can_undo
+            .as_ref()
+            .map(|it| it.len())
     }
 
     pub fn keep_marked_done(&mut self, cx: &mut Context<Self>) {
-        self.marked_done.can_undo = None;
+        self.async_refresh.marked_done.can_undo = None;
         cx.notify();
     }
 
     pub fn undo_mark_all_done(&mut self, cx: &mut Context<Self>) {
-        if let Some(threads) = self.marked_done.can_undo.take() {
+        if let Some(threads) = self.async_refresh.marked_done.can_undo.take() {
             self.show_done(&threads, false, cx);
             self.save_done(threads, false, cx);
         }
@@ -49,9 +53,9 @@ impl WorkbenchState {
     }
 
     fn save_done(&mut self, threads: Arc<[String]>, done: bool, cx: &mut Context<Self>) {
-        let before = self.marked_done.saving.take();
+        let before = self.async_refresh.marked_done.saving.take();
         let runtime = self.runtime.clone();
-        self.marked_done.saving = Some(cx.spawn(async move |this, cx| {
+        self.async_refresh.marked_done.saving = Some(cx.spawn(async move |this, cx| {
             if let Some(before) = before {
                 before.await;
             }
@@ -62,7 +66,7 @@ impl WorkbenchState {
                 .await;
             if let Err(error) = saved {
                 let _ = this.update(cx, |state, cx| {
-                    state.marked_done.can_undo = None;
+                    state.async_refresh.marked_done.can_undo = None;
                     state.show_done(&threads, !done, cx);
                     state.push_toast(format!("Couldn't change these threads: {error}"), true);
                 });
