@@ -216,7 +216,7 @@ fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
 fn refs_moved_outside_reach_a_checkout_and_its_linked_worktree() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let main = repo("repo-state-watch");
-    let linked = main.with_extension("wt");
+    let linked = sage_core::win32_path::simplified(&main.with_extension("wt"));
     let linked_path = linked.to_str().unwrap();
     git(&main, &["worktree", "add", "-q", "-b", "wt", linked_path]);
     for (index, root) in [&main, &linked].into_iter().enumerate() {
