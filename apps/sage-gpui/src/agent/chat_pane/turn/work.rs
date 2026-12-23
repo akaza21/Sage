@@ -6,16 +6,16 @@ use sage_acp_protocol::contract::SageItemId;
 use sage_acp_store::{ItemProjection, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
-use super::ChatPane;
-use super::artifact_card::is_hoisted_artifact_card_item;
-use super::display_prefs::{
+use super::super::ChatPane;
+use super::super::artifact_card::is_hoisted_artifact_card_item;
+use super::super::display_prefs::{
     is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
     render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
 };
-use super::format::resolved_turn_work_bounds;
-use super::plan_card::{is_persistent_plan_card_item, is_redundant_plan_draft_item};
-use super::rollup::{RollupRenderCtx, render_rollup};
-use super::turn_items::{TurnRenderCtx, render_working_item};
+use super::super::format::resolved_turn_work_bounds;
+use super::super::plan_card::{is_persistent_plan_card_item, is_redundant_plan_draft_item};
+use super::super::rollup::{RollupRenderCtx, render_rollup};
+use super::super::turn_items::{TurnRenderCtx, render_working_item};
 use crate::theme::SagePalette;
 
 pub(super) struct TurnWork<'a> {

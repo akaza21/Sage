@@ -3987,7 +3987,7 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
         duration_ms: Some(3_000),
         estimated_tokens: None,
     };
-    let contents = vec![
+    let contents = [
         says(TextRole::User, "first request"),
         thought(),
         says(TextRole::Assistant, "first answer"),
