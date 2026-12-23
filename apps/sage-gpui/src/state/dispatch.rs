@@ -171,7 +171,8 @@ impl WorkbenchState {
 
     pub(super) fn move_unsent_content_to(&mut self, chat_id: &str) -> bool {
         let chat = || chat_id.to_owned();
-        if let Some(true) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY) {
+        if self.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+            self.set_plan_mode(DRAFT_CHAT_KEY, false);
             self.set_plan_mode(chat_id, true);
         }
         if let Some(text) = self.composer_drafts.remove(DRAFT_CHAT_KEY) {
@@ -307,6 +308,8 @@ impl WorkbenchState {
         plan_mode: bool,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
+        let key = target_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        let plan_mode = plan_mode || self.composer_plan_modes.get(key) == Some(&true);
         self.dispatch_prompt_with_snapshot(
             target_chat_id,
             prompt.clone(),

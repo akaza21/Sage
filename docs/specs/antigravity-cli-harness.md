@@ -173,10 +173,12 @@ Add `ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode]` (mirroring `CLAUDE_SDK_ACCES
 | `AcceptEdits` | Auto-accept edits | `"accept-edits"` | File edits apply automatically; commands and other tools still ask. | Yes |
 | `Plan` | Plan | `"plan"` | Plan without modifying workspace files. | Yes |
 | `Auto` | Auto | `"auto"` | Antigravity runs actions judged safe inside the OS sandbox and asks for the rest. | Yes (preferred default **only** when live session advertises `"auto"`) |
+| `FullAccess` | Full access | `"auto"` | Runs all tools, commands, and MCP calls without asking; the process starts with `--dangerously-skip-permissions`. | No (needs its confirmation) |
 
 **Honest Enforcement Rules**:
 - **Dynamic `auto` gating**: `agy acp` omits `"auto"` from `session/new` `modes`/`configOptions` on business accounts or OSes lacking terminal sandbox support (Windows < 11 24H2 Aug 2026). Because `AccessModeCapability.session_mode_id` (`crates/sage-acp-protocol/src/access_mode.rs:46-48`) is already designed so *"the composer offers the mode only while the live session advertises this id"*, Sage hides `Auto` automatically whenever the live session does not advertise `"auto"`, falling back to `Ask` (`"default"`).
 - **No `FullAccess` emulation**: Do **not** advertise `FullAccess` unless `--dangerously-skip-permissions` is explicitly launched and verified; never emulate missing modes by auto-answering `default`-mode permission prompts.
+- **"Allow similar actions"** appears only when Antigravity offers `allow_always` for that request. Antigravity keeps that answer itself and does not say how long, so Sage names no time. A security warning on the option (`_meta["agy.security.warning"]`, read through the profile's `always_allow_warning_key`) shows on the card.
 - **Permissiveness ordering**: `plan` < `default` < `accept-edits` < `auto`. Spontaneous `current_mode_update` narrowing (e.g., `default` -> `plan`) is admitted; unexpected upward escalation from the harness without user consent fails closed.
 
 ### 3.5 Generic ACP Authentication Flow

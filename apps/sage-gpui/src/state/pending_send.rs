@@ -315,7 +315,8 @@ impl WorkbenchState {
                             && state.active_project.as_ref().map(|project| &project.id)
                                 == left_project.as_ref();
                         if matches!(req.arrival, DraftArrival::ActiveDraft) {
-                            if state.composer_plan_modes.remove(DRAFT_CHAT_KEY) == Some(true) {
+                            if state.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+                                state.set_plan_mode(DRAFT_CHAT_KEY, false);
                                 state.set_plan_mode(&chat_id, true);
                             }
                             if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {

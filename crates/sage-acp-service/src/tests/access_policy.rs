@@ -375,8 +375,8 @@ fn the_harness_settings_start_mode_is_the_default_where_the_binding_lists_it() {
 }
 
 #[test]
-fn pi_offers_workspace_edits_only_with_its_bridge_and_says_why_not() {
-    use SessionAccessMode::{ReadOnly, WorkspaceWrite};
+fn pi_offers_more_than_read_only_only_with_its_bridge_and_says_why_not() {
+    use SessionAccessMode::{AcceptEdits, Ask, FullAccess, ReadOnly, WorkspaceWrite};
     let modes = |bridge| {
         admitted_modes("pi-rpc", true, bridge)
             .into_iter()
@@ -386,7 +386,7 @@ fn pi_offers_workspace_edits_only_with_its_bridge_and_says_why_not() {
     let available = modes(Ok(()));
     assert_eq!(
         available.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        vec![ReadOnly, WorkspaceWrite]
+        vec![ReadOnly, WorkspaceWrite, Ask, AcceptEdits, FullAccess]
     );
     for missing in [Unavailable::Missing, Unavailable::Modified] {
         assert_eq!(

@@ -1,7 +1,8 @@
 //! Per-chat `SessionAccessMode` persistence and SQLite restore (`CC3`).
 
 use gpui::Context;
-use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use sage_acp_service::access_rank;
 use sage_acp_store::{ChatSession, StoreError};
 use sage_domain::harness::HarnessDefinition;
 
@@ -56,11 +57,12 @@ impl WorkbenchState {
                 .harness_for_chat(chat_key)
                 .and_then(|h| h.binding_id.as_deref())
                 .is_some_and(sage_acp_core::plans_in_read_only);
-        if plans {
+        let current = if plans {
             SessionAccessMode::Plan
         } else {
             self.effective_access_mode_for(chat_key, plan_mode)
-        }
+        };
+        self.no_wider_than_repeated_turn(chat_key, current)
     }
 
     pub fn set_plan_mode(&mut self, chat_key: &str, on: bool) {
@@ -69,8 +71,7 @@ impl WorkbenchState {
         } else {
             self.composer_plan_modes.remove(chat_key)
         };
-        if !is_unsent_key(chat_key)
-            && was_on.unwrap_or(false) != on
+        if was_on.unwrap_or(false) != on
             && let Err(err) = self.runtime.settings().set_chat_planning(chat_key, on)
         {
             self.push_toast(
@@ -242,5 +243,60 @@ impl WorkbenchState {
             self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode, cx);
         }
         cx.notify();
+    }
+}
+
+pub fn repeated_access_mode(
+    binding: &str,
+    admitted: &[AccessModeCapability],
+    ran_as: SessionAccessMode,
+    current: SessionAccessMode,
+) -> SessionAccessMode {
+    use SessionAccessMode as M;
+    let fits = |mode: M, limit: M| {
+        let edits_unasked = sage_acp_core::asks_for_workspace_edits(binding)
+            && (mode, limit) == (M::AcceptEdits, M::WorkspaceWrite);
+        access_rank(mode) <= access_rank(limit) && !edits_unasked
+    };
+    if fits(current, ran_as) {
+        return current;
+    }
+    if ran_as == M::Plan && sage_acp_core::plans_in_read_only(binding) {
+        return M::Plan;
+    }
+    let modes = || admitted.iter().map(|mode| mode.id);
+    modes()
+        .filter(|mode| fits(*mode, ran_as) && fits(*mode, current))
+        .max_by_key(|mode| access_rank(*mode))
+        .or_else(|| modes().min_by_key(|mode| access_rank(*mode)))
+        .unwrap_or(M::ReadOnly)
+}
+
+impl WorkbenchState {
+    pub(super) fn repeat_with_access_of(
+        &mut self,
+        chat_id: &str,
+        ran_as: Option<SessionAccessMode>,
+        send: impl FnOnce(&mut Self),
+    ) {
+        if let Some(ran_as) = ran_as {
+            self.repeated_turn_access.insert(chat_id.to_owned(), ran_as);
+        }
+        send(self);
+        self.repeated_turn_access.remove(chat_id);
+    }
+
+    pub(super) fn no_wider_than_repeated_turn(
+        &self,
+        chat_key: &str,
+        current: SessionAccessMode,
+    ) -> SessionAccessMode {
+        let Some(ran_as) = self.repeated_turn_access.get(chat_key) else {
+            return current;
+        };
+        let harness = self.harness_for_chat(chat_key);
+        let binding = harness.and_then(|h| h.binding_id.as_deref()).unwrap_or("");
+        let admitted = harness.map_or(&[][..], |h| h.access_modes.as_slice());
+        repeated_access_mode(binding, admitted, *ran_as, current)
     }
 }

@@ -27,4 +27,17 @@ impl CodexAdapter {
             self.scoped_in_turn(ExternalKind::Request, &turn_id, request_id)?,
         )))
     }
+    pub(crate) fn open_permissions(&self, turn_id: &str) -> Vec<String> {
+        self.permission_requests
+            .iter()
+            .filter(|entry| {
+                entry.turn_id == turn_id
+                    && matches!(
+                        entry.state,
+                        ServerRequestState::Received | ServerRequestState::Asked
+                    )
+            })
+            .map(|entry| entry.id.clone())
+            .collect()
+    }
 }

@@ -16,6 +16,7 @@ use super::{
 mod approval_review;
 mod child_thread;
 pub(super) use child_thread::item_event as child_item_event;
+pub(super) use child_thread::note_files_to_approve as note_child_files_to_approve;
 pub(super) use child_thread::turn_completed as child_turn_completed;
 mod compaction;
 mod deltas;
@@ -352,9 +353,10 @@ fn server_request_resolved(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    adapter
-        .expect_thread(text(params, "threadId", 512)?)
-        .map_err(identity)?;
+    let thread = text(params, "threadId", 512)?;
+    if !adapter.ignore_unbound_thread_notification(thread) {
+        adapter.expect_thread(thread).map_err(identity)?;
+    }
     let request_id = request_id_text(params.get("requestId").ok_or(IngressError::Malformed)?)?;
     match adapter
         .resolve_external_permission(&request_id)

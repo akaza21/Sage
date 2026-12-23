@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, linear_color_stop, linear_gradient,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, linear_color_stop, linear_gradient,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
@@ -100,7 +100,7 @@ impl NowPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer =
-            cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, window, cx));
+            cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, WeakEntity::new_invalid(), window, cx));
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
             cx.on_focus_lost(window, Self::take_focus),

@@ -23,6 +23,7 @@ use crate::ui::copy_and_toast;
 pub(super) struct TurnErrorBannerProps<'a> {
     pub slot_tag: &'a str,
     pub turn_id: &'a str,
+    pub session_id: &'a str,
     pub formatted: &'a FormattedTurnError,
     pub details_expanded: bool,
     pub retry_prompt: Option<&'a str>,
@@ -294,6 +295,7 @@ fn build_retry_action(
     }
     let (prompt, cid) = props.retry_prompt.zip(props.chat_id)?;
     let (prompt_owned, cid_owned, st) = (prompt.to_owned(), cid.to_owned(), state.clone());
+    let (session_owned, turn_owned) = (props.session_id.to_owned(), props.turn_id.to_owned());
     Some(render_banner_action_button(
         format!("err-retry-{}-{}", props.slot_tag, props.turn_id),
         Icon::new(AssetIcon::RefreshCw)
@@ -305,7 +307,8 @@ fn build_retry_action(
         palette,
         move |_, _, cx| {
             let (text, target) = (prompt_owned.clone(), cid_owned.clone());
-            st.update(cx, |s, cx| s.retry_sent_prompt(target, text, cx));
+            let (session, turn) = (session_owned.clone(), turn_owned.clone());
+            st.update(cx, |s, cx| s.retry_turn(target, session, turn, text, cx));
         },
     ))
 }

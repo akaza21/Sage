@@ -4650,6 +4650,50 @@ fn a_chat_that_was_planning_still_plans_after_a_restart(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_plan_cut_off_by_a_restart_is_retried_as_a_plan(cx: &mut TestAppContext) {
+    use sage_gpui::state::DRAFT_CHAT_KEY;
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt.clone()));
+        state.update(cx, |s, _| s.set_plan_mode(DRAFT_CHAT_KEY, true));
+        std::fs::write(codex.mode_file(), "busy").unwrap();
+        let mut plan = codex_prompt(&project, &chat, Some("high"), "add a file");
+        plan.access_mode = M::Plan;
+        rt.send_prompt_async(plan);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while codex.sent_turns().len() < 2 {
+            assert!(Instant::now() < deadline, "sent: {}", codex.rpc_log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (project, chat)
+    };
+
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let cut_off = page.turns.as_slice()[0].clone();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    std::thread::sleep(Duration::from_millis(1100));
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.composer_plan_modes.get(DRAFT_CHAT_KEY), Some(&true));
+        assert_eq!(s.effective_access_mode_for(&chat, false), M::WorkspaceWrite);
+        let (session, turn) = (cut_off.session_id.as_str(), cut_off.id.as_str());
+        let prompt = "add a file".to_owned();
+        s.retry_turn(chat.clone(), session.into(), turn.into(), prompt, cx);
+    });
+    settle(vcx);
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let sent = codex.sent_turns();
+    assert_eq!(sent[2]["collaborationMode"]["mode"], "plan", "{sent:?}");
+    assert_eq!(sent[2]["sandboxPolicy"]["type"], "readOnly");
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
 fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agent(
     cx: &mut TestAppContext,
 ) {

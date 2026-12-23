@@ -293,7 +293,12 @@ impl<P: ScopePolicy> HostRouter<P> {
         let closed = self.policy.thread_closed(&frame) == Some(thread.as_str());
         self.deliver(routed, slot, frame);
         if let Some(child) = child {
-            self.bind_into(routed, slot, &child);
+            match self.bind_thread(slot, &child) {
+                Err(RouterError::ThreadsFull) => {
+                    tracing::warn!("A chat has too many helper agents; this one can't ask");
+                }
+                bound => routed.fault = bound.err().map(|error| (slot, error)),
+            }
         }
         if closed && let Ok(lease) = self.lease_mut(slot) {
             lease.threads.retain(|owned| *owned != thread);

@@ -219,9 +219,9 @@ fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
         assert_eq!(
             wire["params"]["approvalPolicy"],
             if mode == sage_acp_protocol::access_mode::SessionAccessMode::Ask {
-                crate::turn_policy::ASK_APPROVAL
+                crate::turn_policy::ASK_APPROVAL.wire()
             } else {
-                "never"
+                json!("never")
             }
         );
     }
@@ -501,17 +501,52 @@ fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_mode
     let card = approval_card(&mut adapter, "hidden-folder", COMMAND, elsewhere);
     assert_eq!(card["summary"], "command cannot be displayed safely");
 
-    let subagent = json!({"id":"subagent","method":COMMAND,"params":{
+    let stranger = json!({"id":"subagent","method":COMMAND,"params":{
         "threadId":"thread-2","turnId":"turn-9","itemId":"item-9","command":"ls"
     }});
-    let answered = events(adapter.feed_ok(&subagent));
+    let answered = events(adapter.feed_ok(&stranger));
     let [IncomingEvent::HostToolReply { bytes }] = &answered[..] else {
-        panic!("a subagent's question is declined at once")
+        panic!("an unknown thread's question is declined at once")
     };
     assert_eq!(
         serde_json::from_slice::<Value>(bytes).unwrap(),
         json!({"id":"subagent","result":{"decision":"decline"}})
     );
+    adapter.feed_ok(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+        "type":"subAgentActivity","id":"spawn-1","agentThreadId":"thread-2","agentPath":"/root/worker","kind":"started"
+    }}}));
+    let from_helper = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls"});
+    let card = approval_card(&mut adapter, "helper", COMMAND, from_helper.clone());
+    assert_eq!(
+        (&card["summary"], &card["reason"]),
+        (
+            &json!("ls (runs without a sandbox)"),
+            &json!("A helper agent asks.")
+        )
+    );
+    let (_, bytes, _) = adapter
+        .resolve_pending_permission("string:helper", &PermissionDecision::ALLOW_ALWAYS)
+        .unwrap()
+        .expect("allow reply");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"id":"helper","result":{"decision":"acceptForSession"}})
+    );
+    adapter.feed_ok(
+        &json!({"method":"item/started","params":{"threadId":"thread-2","turnId":"turn-9","item":{
+        "id":"item-1","type":"fileChange","status":"inProgress","changes":[
+            {"path":"C:\\elsewhere\\helper.txt","kind":{"type":"add"},"diff":"hello"}
+        ]}}}),
+    );
+    let files = json!({"threadId":"thread-2","turnId":"turn-9"});
+    let card = approval_card(&mut adapter, "helper-files", FILES, files);
+    assert_eq!(card["summary"], "Create C:\\elsewhere\\helper.txt");
+    approval_card(&mut adapter, "helper-stopped", COMMAND, from_helper);
+    let withdrawn = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper-stopped"}});
+    assert!(matches!(
+        &events(adapter.feed_ok(&withdrawn))[..],
+        [IncomingEvent::PermissionResolved { .. }]
+    ));
 
     let card = approval_card(&mut adapter, "unknown-files", FILES, json!({}));
     assert_eq!(card["summary"], "command cannot be displayed safely");
@@ -584,6 +619,46 @@ fn command_approval_receipt_never_projects_untrusted_command_text() {
             "{command}: {summary:?}"
         );
     }
+}
+
+#[test]
+fn a_turn_that_ends_while_a_helper_asks_completes_and_answers_the_helper() {
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    arm_turn(&mut adapter, 2, "client-helper");
+    adapter.feed_ok(&json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}));
+    adapter.feed_ok(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+        "type":"subAgentActivity","id":"spawn-1","agentThreadId":"thread-2","agentPath":"/root/worker","kind":"started"
+    }}}));
+    let asks = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls"});
+    approval_card(
+        &mut adapter,
+        "helper",
+        "item/commandExecution/requestApproval",
+        asks,
+    );
+    let ended = json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}});
+    let ended = events(adapter.feed_ok(&ended));
+    let [
+        IncomingEvent::PermissionResolved { .. },
+        IncomingEvent::HostToolReply { bytes },
+        IncomingEvent::Turn {
+            state: sage_acp_protocol::lifecycle::TurnState::Completed,
+            ..
+        },
+    ] = &ended[..]
+    else {
+        panic!("the question is withdrawn before the turn completes")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap(),
+        json!({"id":"helper","result":{"decision":"decline"}})
+    );
+    let late = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper"}});
+    assert!(matches!(
+        adapter.feed_ok(&late),
+        IngressDisposition::IgnoredLate
+    ));
 }
 
 #[test]

@@ -53,7 +53,7 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
         let files = (!requested.is_terminal())
             .then(|| files_to_approve(item, &mapper.lexical_roots()))
             .flatten();
-        adapter.note_files_awaiting_approval(external, files);
+        adapter.note_files_awaiting_approval(text(params, "threadId", 512)?, external, files);
         let entries = normalize_file_changes(item, mapper, requested.is_terminal())?;
         let first_lifecycle = entries
             .first()

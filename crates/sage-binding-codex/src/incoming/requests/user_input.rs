@@ -25,10 +25,9 @@ pub(super) fn request(
     let turn = text(params, "turnId", 512)?;
     let item = text(params, "itemId", 512)?;
     let bytes = reply(id, "result", json!({"answers": {}}))?;
-    if adapter.expect_thread(thread).is_err() {
+    let Some(turn) = adapter.turn_that_asks(thread, turn).map_err(identity)? else {
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
-    }
-    adapter.expect_turn(turn).map_err(identity)?;
+    };
     let payload = parse(params).map(|request| NormalizedPayload::PermissionRequest {
         category: ToolCategory::Other,
         summary: SafeText::new("permissionSummary", "Answer the agent's questions")
@@ -59,7 +58,7 @@ pub(super) fn request(
             object,
             method: USER_INPUT_METHOD,
             always: Vec::new(),
-            turn,
+            turn: &turn,
             item,
             bytes,
             payload,

@@ -32,7 +32,7 @@ mod pinned_request;
 mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
-mod selection_access;
+pub mod selection_access;
 mod split_ops;
 mod steer;
 mod subagent_ops;
@@ -120,6 +120,7 @@ pub struct WorkbenchState {
     pub hovered_rail_pinned_app: Option<HoveredRailPinnedApp>,
     pub composer_drafts: HashMap<String, String>,
     pub composer_plan_modes: HashMap<String, bool>,
+    repeated_turn_access: HashMap<String, SessionAccessMode>,
     pub projects: Vec<ProjectListItem>,
     pub bootstrap_loaded: bool,
     pub bootstrap_error: Option<String>,
@@ -292,6 +293,7 @@ impl WorkbenchState {
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
             composer_plan_modes,
+            repeated_turn_access: HashMap::new(),
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,
