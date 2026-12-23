@@ -336,6 +336,7 @@ impl SettingsView {
                     }
                     if s.selected_harness_id.as_deref() == Some(harness_id.as_str())
                         && s.selected_model_id.is_none()
+                        && s.active_chat_id.is_none()
                     {
                         s.selected_model_id = default_model.clone();
                     }
@@ -344,15 +345,13 @@ impl SettingsView {
                     }
                     cx.notify();
                 });
-                if let Some(model_id) = persist_model
-                    && let Err(err) = runtime.settings().set_new_chat_defaults(NewChatDefaults {
+                if let Some(model_id) = persist_model {
+                    let defaults = NewChatDefaults {
                         harness_id: Some(harness_id),
                         model_id: Some(model_id),
                         effort,
-                    })
-                {
-                    let msg = format!("Failed to save default model: {err}");
-                    toast(&this.state, msg, true, cx);
+                    };
+                    this.save_new_chat_defaults(defaults, "model", cx);
                 }
                 cx.notify();
             });
