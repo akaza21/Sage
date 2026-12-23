@@ -271,7 +271,11 @@ impl DiffStore {
             } else {
                 out.push(AdapterEvent::Item {
                     id: make_id(&diff.external_key)?,
-                    lifecycle: ItemLifecycle::Completed,
+                    lifecycle: if succeeded {
+                        ItemLifecycle::Completed
+                    } else {
+                        ItemLifecycle::Failed
+                    },
                     tool_state: None,
                     payload: NormalizedPayload::file_summary_only(
                         facts,

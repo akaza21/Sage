@@ -13,7 +13,7 @@ use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::RequiredText,
     intent::NormalizedPayload,
-    lifecycle::{ServerRequestState, TurnState},
+    lifecycle::{ItemLifecycle, ServerRequestState, TurnState},
     permissions::PermissionDecision,
 };
 
@@ -367,6 +367,39 @@ fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
     let (attribution, reply) = message.split_once('\n').expect("says who wrote it");
     assert!(attribution.ends_with("the user said:"), "{message}");
     assert_eq!(reply, "Run only the parser tests");
+}
+
+#[test]
+fn a_refused_edit_is_not_stored_as_a_finished_change() {
+    let mut runtime = ready();
+    send(&mut runtime, ask("Edit it"));
+    let input = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
+    let edit = tool_use("m", "t1", "Edit", input.clone());
+    let mut events = feed(&mut runtime, edit);
+    events.extend(feed(
+        &mut runtime,
+        can_use_tool("cli-1", "Edit", "t1", input),
+    ));
+    let request_id = card(&events, "edit card");
+    let refusal = resolve(&mut runtime, &request_id, PermissionDecision::DENY);
+    answered(&mut runtime, refusal);
+    let declined = json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+        {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"declined"}]}});
+    for frame in [declined, ended_bare()] {
+        events.extend(feed(&mut runtime, frame));
+    }
+    let edits: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AdapterEvent::Item {
+                lifecycle,
+                payload: NormalizedPayload::FileChangeDiff { .. },
+                ..
+            } => Some(*lifecycle),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits, [ItemLifecycle::Streaming, ItemLifecycle::Failed]);
 }
 
 #[test]
