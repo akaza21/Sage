@@ -462,6 +462,30 @@ fn numbers_answer_nothing_while_the_threads_cannot_be_shown(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    now.settle(350);
+    now.click("now-reply");
+    now.cx.simulate_input("use version ");
+    for error in [Some("offline".into()), None] {
+        now.state.update(now.cx, |s, cx| {
+            s.bootstrap_error = error;
+            cx.notify();
+        });
+        now.settle(400);
+    }
+    assert!(now.shows("now-card"));
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty(), "the key was meant for the reply");
+
+    now.press("tab");
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held().len(), 1);
+}
+
+#[gpui::test]
 fn one_press_or_double_click_answers_one_request(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[QUESTION; 4]);
     now.settle(350);
