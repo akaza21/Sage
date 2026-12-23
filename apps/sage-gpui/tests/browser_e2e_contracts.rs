@@ -741,6 +741,9 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                     let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
                     let req = String::from_utf8_lossy(&buf[..n]);
                     let path = req
                         .lines()
@@ -753,7 +756,12 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                     } else if path.starts_with("/login") {
                         (
                             "Set-Cookie: sid=bp7ok; Path=/; Max-Age=3600; HttpOnly\r\n",
-                            "<!doctype html><title>LoggedIn</title>ok".to_owned(),
+                            "<!doctype html><title>LoggedIn</title><script>localStorage.draft='1'</script>ok".to_owned(),
+                        )
+                    } else if path.starts_with("/draft") {
+                        (
+                            "",
+                            "<!doctype html><script>document.title=localStorage.draft?'draft-kept':'draft-gone'</script>".to_owned(),
                         )
                     } else if path.starts_with("/whoami") {
                         let signed_in = req.lines().any(|l| {
@@ -907,7 +915,7 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
     );
     assert_eq!(
         sage_gpui::browser::clear_site_data_for_origin(&origin),
-        Ok(true)
+        Ok(())
     );
     pane_ent.update_in(&mut vcx, |bp, w, cx| {
         bp.load_url(format!("{origin}/whoami"), w, cx)
@@ -917,6 +925,42 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
         Some("signed-out".to_owned()),
         "BP-7: clear_site_data_for_origin must clear HttpOnly cookies in real Chromium"
+    );
+
+    for (path, title) in [("login", "LoggedIn"), ("draft", "draft-kept")] {
+        pane_ent.update_in(&mut vcx, |bp, w, cx| {
+            bp.load_url(format!("{origin}/{path}"), w, cx)
+        });
+        wait_title(&mut vcx, title);
+    }
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
+        Some("draft-kept".to_owned())
+    );
+    let hist = state.read_with(&vcx, |s, _| s.runtime.browsing_history());
+    for n in 0..120 {
+        hist.record_visit("browser-9", &format!("https://later.example/{n}"), None);
+    }
+    let cleared = sage_gpui::browser::clear_browsing_data(
+        &sage_gpui::browser::ClearBrowsingDataRequest {
+            range: sage_gpui::browser::ClearTimeRange::AllTime,
+            clear_history: false,
+            clear_cookies: true,
+            clear_cache: true,
+        },
+        &hist,
+        &bprof,
+    )
+    .unwrap();
+    assert!(cleared.cookies_cleared && cleared.cache_cleared);
+    pane_ent.update_in(&mut vcx, |bp, w, cx| {
+        bp.load_url(format!("{origin}/draft"), w, cx)
+    });
+    wait_title(&mut vcx, "draft-gone");
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title()),
+        Some("draft-gone".to_owned()),
+        "clearing all site data must reach every site in the history"
     );
 
     // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.
@@ -1190,6 +1234,28 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
     assert!(all.cookies_cleared && all.cache_cleared);
     assert!(!default_dir.join("Cookies").exists());
     assert!(!default_dir.join("Cache").exists());
+
+    hist.record_visit("browser-1", "https://delta.example/", Some("Delta"));
+    let lock = std::fs::File::create(bprof.join(".sage-browser-profile.lock")).unwrap();
+    lock.lock().unwrap();
+    let failed = clear_browsing_data(
+        &ClearBrowsingDataRequest {
+            range: ClearTimeRange::AllTime,
+            clear_history: true,
+            clear_cookies: true,
+            clear_cache: false,
+        },
+        &hist,
+        &bprof,
+    );
+    assert!(failed.is_err());
+    assert_eq!(
+        hist.page(String::new(), None, 10).unwrap().visits.len(),
+        1,
+        "the history must stay when the rest could not be cleared"
+    );
+    drop(lock);
+    hist.clear().unwrap();
 
     // 2b. P3-9 + P3-11: offline per-site clear returns Err (never fake success); history search & delete work.
     assert!(

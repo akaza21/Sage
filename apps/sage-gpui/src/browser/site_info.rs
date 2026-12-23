@@ -277,7 +277,7 @@ impl BrowserPane {
             let _ = this.update_in(cx, |pane, window, cx| {
                 super::favicons::flush_dropped_favicons(cx);
                 match res {
-                    Ok(_) => {
+                    Ok(()) => {
                         if reload_after {
                             pane.reload_page(window, cx);
                         }
