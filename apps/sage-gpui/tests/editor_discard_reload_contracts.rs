@@ -896,6 +896,59 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppContext) {
+    let files = [("app.txt", "one\n")];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "stash", &files);
+    fs::write(repo.join("app.txt"), "two\n").unwrap();
+    fs::write(repo.join("new.txt"), "new\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let app = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "app.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(app, cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("home x");
+    settle(&mut vcx);
+    let stash = |vcx: &mut VisualTestContext| {
+        click(vcx, "scm-stash");
+        vcx.simulate_input("Half done");
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    stash(&mut vcx);
+    assert!(repo.join("new.txt").exists());
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("backspace");
+    settle(&mut vcx);
+    assert!(!tab_is_dirty(&state, &mut vcx, "app.txt"));
+    stash(&mut vcx);
+    let app_is = |text: &str| fs::read_to_string(repo.join("app.txt")).unwrap() == text;
+    wait_until(&mut vcx, "the folder is clean", |_| {
+        app_is("one\n") && !repo.join("new.txt").exists()
+    });
+    click(&mut vcx, "scm-part-Stashes");
+    wait_until(&mut vcx, "the stash is listed", |vcx| {
+        vcx.debug_bounds("scm-stash-row").is_some()
+    });
+    click(&mut vcx, "scm-stash-apply");
+    wait_until(&mut vcx, "both files are back", |_| {
+        app_is("two\n") && repo.join("new.txt").exists()
+    });
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    settle(&mut vcx);
+    click(&mut vcx, "scm-stash-drop");
+    assert!(vcx.debug_bounds("scm-stash-row").is_some());
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the stash is gone", |vcx| {
+        vcx.debug_bounds("scm-stash-row").is_none()
+    });
+    assert!(app_is("two\n"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
     let long_line = format!("foo foo {}\n", "wide ".repeat(40));
     let files = [("a.txt", long_line.as_str())];

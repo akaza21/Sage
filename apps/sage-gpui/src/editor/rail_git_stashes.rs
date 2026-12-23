@@ -37,9 +37,6 @@ impl GitRailState {
         let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
-        if !self.repositories_open {
-            return;
-        }
         let roots = &state.read(cx).repositories.roots;
         let roots = roots.iter().filter(|root| root.state == "repository");
         let roots: Vec<String> = roots.map(|root| root.root_id.clone()).collect();
@@ -65,6 +62,7 @@ impl GitRailState {
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
+        self.repositories_open = true;
         self.question = Some((root_id, Question::Stash));
         self.stash_message.update(cx, |message, cx| {
             message.set_value("", window, cx);
