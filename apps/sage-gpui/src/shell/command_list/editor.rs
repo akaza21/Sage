@@ -8,7 +8,7 @@ use crate::editor::diff_tab::{DIFF_EDITOR_KEY_CONTEXT as DIFF, NextChange, Previ
 use crate::editor::{
     CutFile, DeleteEntry, FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, OpenToTheSide,
     PasteFile, RenameFile, ReplaceAllInFile, ReplaceInFile, RunSideCommand,
-    SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile,
+    SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile, SwitchBranch,
 };
 use crate::shell::keybindings::*;
 use crate::state::SideCommand;
@@ -51,6 +51,13 @@ pub(super) const COMMANDS: &[Command] = &[
         "git-show-git-output",
         "Git: Show Git Output",
         &OutputCommand::Show,
+        &[Editor],
+        &[],
+    ),
+    command(
+        "git-switch-branch",
+        "Git: Switch Branch…",
+        &SwitchBranch,
         &[Editor],
         &[],
     ),

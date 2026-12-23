@@ -4,7 +4,7 @@
 
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::{RefreshReason, parse_pr_url};
-use sage_workbench_store::{EditorValue, PullRequestRecord};
+use sage_workbench_store::PullRequestRecord;
 
 use super::WorkbenchState;
 
@@ -45,7 +45,7 @@ pub fn extract_github_pr_urls(page: &sage_acp_store::AcpChatPage) -> Vec<String>
 }
 
 impl WorkbenchState {
-    fn active_repo_project(&self) -> Option<String> {
+    pub(crate) fn active_repo_project(&self) -> Option<String> {
         if self.is_active_project_private() {
             return None;
         }
@@ -66,7 +66,7 @@ impl WorkbenchState {
     }
 
     pub(crate) fn refreshes_git_itself(&self) -> bool {
-        self.editor_settings.get("git.autoRefresh") != Some(&EditorValue::Bool(false))
+        self.is_editor_option_on("git.autoRefresh")
     }
 
     pub(crate) fn watch_repo_changes(&self) {
@@ -79,6 +79,7 @@ impl WorkbenchState {
     /// a fresh one, and move the single workspace watch onto it.
     pub(crate) fn activate_repo_state(&mut self) {
         let project = self.active_repo_project();
+        self.load_editor_settings();
         self.watch_repo_changes();
         let repo_state = self.runtime.repo_state();
         let cached = project.as_deref().and_then(|pid| repo_state.snapshot(pid));

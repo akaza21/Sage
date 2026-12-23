@@ -304,6 +304,7 @@ pub enum ActiveOverlay {
     GoToSymbol,
     QuickSearch,
     QuickAccess,
+    Branches,
     ChatSearch,
     Onboarding,
     ConfirmQuit,

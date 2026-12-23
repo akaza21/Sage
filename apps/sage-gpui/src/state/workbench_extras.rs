@@ -2,31 +2,16 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
-use sage_workbench_store::{
-    EditorSettings, EditorValue, SidebarEnrichment, SurfacePreferences, UiTheme,
-};
+use sage_domain::repository::RootRepositoryStatus;
+use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, UiTheme};
 
-use crate::theme::{
-    DarkThemePreset, SagePalette, apply_sage_theme_preset, sync_active_line_highlight,
-};
+use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
 use super::{
     ActiveOverlay, EditorRailTab, PendingTerminalCommand, SettingsSection, WorkbenchState,
 };
 
-pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
-    !matches!(
-        settings.get("editor.statusBar"),
-        Some(EditorValue::Bool(false))
-    )
-}
-
 impl WorkbenchState {
-    pub fn sync_active_line_highlight(&self) -> bool {
-        let choice = self.editor_settings.get("editor.highlightActiveLine");
-        sync_active_line_highlight(choice != Some(&EditorValue::Bool(false)))
-    }
-
     pub(crate) fn request_composer_focus(&mut self) {
         self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
     }
@@ -298,36 +283,35 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.save_editor_setting("editor.statusBar", show.into(), cx);
-    }
-
-    pub fn save_editor_setting(
-        &mut self,
-        key: &str,
-        value: serde_json::Value,
-        cx: &mut Context<Self>,
-    ) {
-        let patch = std::collections::BTreeMap::from([(key.to_owned(), value)]);
-        match self.runtime.settings().set_editor_settings(&patch) {
-            Ok(updated) => {
-                self.editor_settings = updated;
-                self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
-                self.show_editor_status_bar = status_bar_enabled(&self.editor_settings);
-                self.watch_repo_changes();
-                if self.sync_active_line_highlight() {
-                    apply_sage_theme_preset(self.theme, self.dark_preset, None, cx);
-                }
-            }
-            Err(err) => self.push_toast(format!("Editor setting failed: {err}"), true),
-        }
-        cx.notify();
-    }
-
     pub fn show_editor_side_bar(&mut self, tab: EditorRailTab, cx: &mut Context<Self>) {
         self.editor_rail_tab = tab;
         self.sidebar_collapsed = false;
         cx.notify();
+    }
+
+    pub(crate) fn repository_in_front(&self) -> Option<&RootRepositoryStatus> {
+        let roots = &self.repositories.roots;
+        let file = self.active_editor_file().map(|(_, file)| &file.root_id);
+        let of_file = roots.iter().find(|root| Some(&root.root_id) == file);
+        of_file.or(roots.first())
+    }
+
+    pub(crate) fn branch_repository(&self) -> Option<String> {
+        self.editor_folders.branch_repository.clone()
+    }
+
+    pub(crate) fn pick_branch(&mut self, root_id: String, cx: &mut Context<Self>) {
+        self.editor_folders.branch_repository = Some(root_id);
+        self.overlay = Some(ActiveOverlay::Branches);
+        cx.notify();
+    }
+
+    pub(crate) fn pick_branch_in_front(&mut self, cx: &mut Context<Self>) {
+        let root = self.repository_in_front();
+        match root.filter(|root| root.state == "repository") {
+            Some(root) => self.pick_branch(root.root_id.clone(), cx),
+            None => self.show_editor_side_bar(EditorRailTab::Git, cx),
+        }
     }
 
     pub fn is_project_private(&self, project_id: &str) -> bool {

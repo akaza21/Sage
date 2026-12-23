@@ -12,7 +12,7 @@ use crate::loading::render_list_skeleton;
 use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
 use crate::ui::{
-    ContextMenu, ContextMenuItem, Labeled as _, copy_and_toast, first_click, ghost_icon_button,
+    ContextMenu, ContextMenuItem, Labeled as _, copy_and_toast, first_click, panel_icon_button,
 };
 
 use super::git_rules::{Transport, has_conflicts, push_remote, root_display_labels, usual_remote};
@@ -100,7 +100,7 @@ impl CommitGraph {
              can_run: bool,
              run: fn(&mut EditorRail, String, String, &mut Context<EditorRail>)| {
                 let (root_id, remote) = (root_id.clone(), remote.clone());
-                ghost_icon_button(id, icon, label)
+                panel_icon_button(id, icon, label)
                     .debug_selector(move || id.into())
                     .disabled(!can_run)
                     .on_click(first_click(cx.listener(move |this, _, _, cx| {
@@ -141,7 +141,7 @@ impl CommitGraph {
                 },
             ),
         ];
-        let refresh = ghost_icon_button("graph-refresh", AssetIcon::RefreshCw, "Refresh")
+        let refresh = panel_icon_button("graph-refresh", AssetIcon::RefreshCw, "Refresh")
             .debug_selector(|| "graph-refresh".into())
             .on_click(cx.listener(|this, _, _, cx| this.look_for_news(true, cx)));
         let [fetch, pull, push] = buttons;

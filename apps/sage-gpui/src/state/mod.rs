@@ -16,6 +16,7 @@ mod dispatch;
 mod draft_ops;
 pub(crate) mod editor_chat;
 mod editor_folders;
+mod editor_options;
 mod editor_resource_ops;
 mod editor_tabs;
 mod events;
@@ -98,7 +99,6 @@ pub use subagent_ops::SubagentTranscriptRequest;
 pub use threads::*;
 pub use types::*;
 pub use voice_ops::*;
-use workbench_extras::status_bar_enabled;
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -205,7 +205,7 @@ pub struct WorkbenchState {
     pub editor_settings: EditorSettings,
     pub browser_prefs: sage_workbench_store::BrowserPreferences,
     pub editor_settings_revision: u64,
-    pub show_editor_status_bar: bool,
+    pub(crate) editor_setting_layers: editor_options::EditorSettingLayers,
     pub active_file_line_col: (usize, usize),
     pub nav_history: Vec<NavHistoryEntry>,
     pub nav_cursor: usize,
@@ -367,7 +367,7 @@ impl WorkbenchState {
             rail_revision: 0,
             git_revision: 0,
             editor_save_revision: 0,
-            show_editor_status_bar: status_bar_enabled(&editor_settings),
+            editor_setting_layers: Default::default(),
             editor_settings,
             browser_prefs,
             editor_settings_revision: 0,

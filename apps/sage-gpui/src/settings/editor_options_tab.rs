@@ -6,7 +6,7 @@ use gpui_component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_fle
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::editor_choices::GROUPS;
-use super::editor_options::{EditorOptions, OpenMenu, TabParts, option_box};
+use super::editor_options::{EditorOptions, Layer, OpenMenu, TabParts, option_box};
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, text_button};
@@ -21,6 +21,45 @@ impl EditorOptions {
     ) -> impl IntoElement + use<> {
         let is_searching = !tab.search.read(cx).value().is_empty();
         let state = self.state.clone();
+        let shown = self.layer(cx);
+        let has_project = state.read(cx).active_repo_project().is_some();
+        let layers = [
+            ("editor-options-user", "User", Layer::User),
+            ("editor-options-workspace", "Workspace", Layer::Workspace),
+        ];
+        let layers = layers
+            .into_iter()
+            .filter(|(.., layer)| *layer == Layer::User || has_project);
+        let layers = layers.map(|(id, label, layer)| {
+            let is_shown = layer == shown;
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .role(Role::Tab)
+                .aria_label(label)
+                .aria_selected(is_shown)
+                .tab_index(0)
+                .h_full()
+                .flex()
+                .items_center()
+                .px(px(10.0))
+                .border_b_2()
+                .border_color(gpui::transparent_black())
+                .text_size(px(13.0))
+                .text_color(palette.text_secondary)
+                .cursor_pointer()
+                .hover(move |tab| tab.text_color(palette.text_primary))
+                .focus_visible(move |tab| tab.bg(palette.row_selected))
+                .when(is_shown, |tab| {
+                    tab.border_color(palette.accent)
+                        .text_color(palette.text_primary)
+                })
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_layer(layer, window, cx);
+                }))
+        });
+        let layers: Vec<_> = layers.collect();
         let count = match count {
             1 => "1 Setting Found".to_owned(),
             count => format!("{count} Settings Found"),
@@ -78,9 +117,10 @@ impl EditorOptions {
                 h_flex()
                     .h(px(36.0))
                     .mt(px(6.0))
-                    .justify_end()
+                    .justify_between()
                     .border_b_1()
                     .border_color(palette.hairline)
+                    .child(h_flex().h_full().gap(px(4.0)).children(layers))
                     .child(
                         text_button("editor-sage-settings", "Sage Settings", &palette)
                             .debug_selector(|| "editor-sage-settings".to_owned())

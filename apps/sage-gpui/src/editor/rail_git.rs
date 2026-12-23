@@ -55,10 +55,6 @@ pub(super) struct GitRailState {
     pub(super) default_view_mode: Option<EditorValue>,
     pub(super) view_mode_override: Option<ScmViewMode>,
     pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
-    pub(super) branch_input: Entity<InputState>,
-    pub(super) branch_picker_root: Option<String>,
-    pub(super) branch_create_mode: bool,
-    pub(super) branch_confirm_switch: Option<(String, String)>,
     pub(super) more_menu_root: Option<String>,
     pub(super) commit_menu_root: Option<String>,
     pub(super) recent_commits_root: Option<String>,
@@ -71,7 +67,6 @@ pub(super) struct GitRailState {
     pub(super) question_focus: FocusHandle,
     pub(super) focus_before_question: Option<FocusHandle>,
     refill_messages: Vec<String>,
-    pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
 }
 
@@ -88,8 +83,6 @@ impl GitRailState {
                 cx.notify();
             }
         });
-        let branch_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter or create branch…"));
         let stash_message = cx
             .new(|cx| InputState::new(window, cx).placeholder("Message for the stash (optional)"));
         let _stash_enter = cx.subscribe(&stash_message, |rail, _, event: &InputEvent, cx| {
@@ -116,10 +109,6 @@ impl GitRailState {
             default_view_mode: None,
             view_mode_override: None,
             folder_collapse_overrides: HashMap::new(),
-            branch_input,
-            branch_picker_root: None,
-            branch_create_mode: false,
-            branch_confirm_switch: None,
             more_menu_root: None,
             commit_menu_root: None,
             recent_commits_root: None,
@@ -132,7 +121,6 @@ impl GitRailState {
             question_focus: cx.focus_handle(),
             focus_before_question: None,
             refill_messages: Vec::new(),
-            clear_branch_input_pending: false,
             git_task: None,
         }
     }
@@ -141,9 +129,6 @@ impl GitRailState {
         self.confirm_discard = None;
         self.question = None;
         self.folder_collapse_overrides.clear();
-        self.branch_picker_root = None;
-        self.branch_create_mode = false;
-        self.branch_confirm_switch = None;
         self.more_menu_root = None;
         self.commit_menu_root = None;
         self.recent_commits_root = None;
@@ -213,11 +198,6 @@ impl GitRailState {
                     .message
                     .update(cx, |message, cx| message.set_value(text, window, cx));
             }
-        }
-        if self.clear_branch_input_pending {
-            self.clear_branch_input_pending = false;
-            self.branch_input
-                .update(cx, |i, cx| i.set_value("", window, cx));
         }
     }
 
@@ -315,8 +295,9 @@ impl GitRailState {
         if message.is_empty() {
             return;
         }
-        let (has_staged, merge_active, stageable_resources, remote) = {
+        let (has_staged, merge_active, stageable_resources, remote, is_smart) = {
             let st = state.read(cx);
+            let is_smart = st.is_editor_option_on("git.enableSmartCommit");
             let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
                 return;
             };
@@ -328,9 +309,12 @@ impl GitRailState {
                 .filter(|change| super::git_rules::is_unstaged(change))
                 .map(|c| c.resource.clone())
                 .collect();
-            (staged, merge, stageable, push_remote(root))
+            (staged, merge, stageable, push_remote(root), is_smart)
         };
-        if !has_staged && !merge_active && !stage_all_first {
+        let nothing_picked = !has_staged && !merge_active;
+        let stage_all_first =
+            stage_all_first || (nothing_picked && is_smart && !stageable_resources.is_empty());
+        if nothing_picked && !stage_all_first {
             if !stageable_resources.is_empty() {
                 self.ask(root_id, Question::StageAll(then), cx);
             }

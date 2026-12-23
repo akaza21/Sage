@@ -3,7 +3,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Params, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 use serde::Serialize;
@@ -99,7 +99,9 @@ fn admit(spec: &SettingSpec, value: &Value) -> Option<EditorValue> {
     match spec.kind {
         SettingKind::Bool => value.as_bool().map(EditorValue::Bool),
         SettingKind::Choice { choices } => value
-            .as_str()
+            .as_bool()
+            .map(|on| if on { "on" } else { "off" })
+            .or_else(|| value.as_str())
             .and_then(|name| choices.iter().find(|choice| **choice == name))
             .map(|choice| EditorValue::Text(choice)),
         SettingKind::Globs => admit_globs(value).map(EditorValue::Globs),
@@ -197,7 +199,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-fn json(value: &EditorValue) -> Value {
+pub(super) fn json(value: &EditorValue) -> Value {
     match value {
         EditorValue::Bool(value) => Value::from(*value),
         EditorValue::Int(value) => Value::from(*value),
@@ -219,11 +221,20 @@ fn upsert(connection: &Connection, key: &str, value: &Value) -> AppResult<()> {
 
 fn read(connection: &Connection) -> AppResult<EditorSettings> {
     let mut settings = default_editor_settings();
-    let mut statement = connection
-        .prepare("SELECT key, value FROM editor_settings")
-        .db()?;
+    let rows = "SELECT key, value FROM editor_settings";
+    read_rows(connection, rows, [], &mut settings)?;
+    Ok(settings)
+}
+
+pub(super) fn read_rows(
+    connection: &Connection,
+    query: &str,
+    params: impl Params,
+    settings: &mut EditorSettings,
+) -> AppResult<()> {
+    let mut statement = connection.prepare(query).db()?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(params, |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .db()?;
@@ -243,7 +254,26 @@ fn read(connection: &Connection) -> AppResult<EditorSettings> {
             None => note_once("stored value has the wrong type", &key),
         }
     }
-    Ok(settings)
+    Ok(())
+}
+
+pub(super) fn admit_change(
+    key: &str,
+    value: &Value,
+) -> AppResult<Option<(&'static str, EditorValue)>> {
+    let Some(spec) = spec(key) else {
+        note_once("unknown key", key);
+        return Ok(None);
+    };
+    let value = admit(spec, value).ok_or_else(|| {
+        let patterns = value.as_array().into_iter().flatten();
+        let mut patterns = patterns.filter_map(Value::as_str);
+        AppError::InvalidRequest(match patterns.find(|glob| !valid_path_glob(glob)) {
+            Some(glob) => format!("“{glob}” is not a pattern for files or folders"),
+            None => format!("editor setting {key} has the wrong type"),
+        })
+    })?;
+    Ok(Some((spec.key, value)))
 }
 
 impl SettingsStore {
@@ -262,19 +292,7 @@ impl SettingsStore {
     ) -> AppResult<EditorSettings> {
         let mut admitted = Vec::new();
         for (key, value) in changes {
-            let Some(spec) = spec(key) else {
-                note_once("unknown key", key);
-                continue;
-            };
-            let value = admit(spec, value).ok_or_else(|| {
-                let patterns = value.as_array().into_iter().flatten();
-                let mut patterns = patterns.filter_map(Value::as_str);
-                AppError::InvalidRequest(match patterns.find(|glob| !valid_path_glob(glob)) {
-                    Some(glob) => format!("“{glob}” is not a pattern for files or folders"),
-                    None => format!("editor setting {key} has the wrong type"),
-                })
-            })?;
-            admitted.push((spec.key, value));
+            admitted.extend(admit_change(key, value)?);
         }
         let mut connection = self
             .0

@@ -7,7 +7,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
-use crate::ui::{confirm_buttons, first_click, ghost_icon_button};
+use crate::ui::{confirm_buttons, first_click, panel_icon_button};
 
 use super::git_rules::{is_safe_discard, is_untracked};
 use super::rail::EditorRail;
@@ -29,7 +29,7 @@ impl ChangeRows<'_> {
         if let Some(resource) = open.cloned() {
             let name = format!("{id}-file");
             buttons.push(
-                ghost_icon_button(name, IconName::FileText, "Open File").on_click(cx.listener(
+                panel_icon_button(name, IconName::FileText, "Open File").on_click(cx.listener(
                     move |rail, _, _, cx| {
                         cx.stop_propagation();
                         let resource = resource.clone();
@@ -67,7 +67,7 @@ impl ChangeRows<'_> {
                 } else {
                     "Unstage Folder"
                 };
-                let button = ghost_icon_button(format!("{id}-unstage"), IconName::Minus, label);
+                let button = panel_icon_button(format!("{id}-unstage"), IconName::Minus, label);
                 buttons.push(change(button, Unstage));
             }
             ChangeGroup::Changes => {
@@ -76,7 +76,7 @@ impl ChangeRows<'_> {
                 } else {
                     "Stage Folder"
                 };
-                let button = ghost_icon_button(format!("{id}-stage"), IconName::Plus, label);
+                let button = panel_icon_button(format!("{id}-stage"), IconName::Plus, label);
                 let stage = change(button, Stage);
                 if files
                     .iter()
@@ -90,7 +90,7 @@ impl ChangeRows<'_> {
                         (false, _) => "Discard Folder Changes",
                     };
                     buttons.push(
-                        ghost_icon_button(name, IconName::Undo2, label)
+                        panel_icon_button(name, IconName::Undo2, label)
                             .debug_selector(move || selector)
                             .disabled(self.git.busy)
                             .on_click(cx.listener(move |rail, _, _, cx| {

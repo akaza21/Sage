@@ -27,8 +27,8 @@ impl CodeDocument {
     /// Nothing is saved behind the back of an open question, and a deleted file is not made again.
     fn can_auto_save(&self, cx: &Context<Self>) -> bool {
         let state = self.state.read(cx);
-        let option = state.editor_settings.get("files.autoSave");
-        option == Some(&EditorValue::Text("afterDelay"))
+        let option = state.editor_option_in(&self.project_id, "files.autoSave");
+        option == Some(EditorValue::Text("afterDelay"))
             && state.overlay != Some(ActiveOverlay::ConfirmQuit)
             && self.dirty
             && !self.confirm_revert

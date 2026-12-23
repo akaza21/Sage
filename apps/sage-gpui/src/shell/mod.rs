@@ -126,10 +126,9 @@ impl WorkbenchView {
         let was_terminal_open = focus_tracks_terminal_open(initial);
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
-        let last_overlay = initial.overlay;
+        let (last_overlay, last_mode) = (initial.overlay, initial.window_mode);
         let was_settings_open = initial.settings_page_open();
         let last_composer_focus_seq = initial.composer_focus_seq;
-        let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
         let initial_popover_sig = crate::popover::PopoverContextSig::capture(initial);
         let last_tray_turn_sig = (
@@ -379,6 +378,7 @@ impl Render for WorkbenchView {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
             .on_action(cx.listener(Self::on_close_editor_tab))
+            .on_action(cx.listener(Self::on_switch_branch))
             .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
                 this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));
             }))
