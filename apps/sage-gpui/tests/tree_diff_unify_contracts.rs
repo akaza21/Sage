@@ -643,6 +643,15 @@ fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext
             let sent = send(vcx);
             assert!(sent.contains("  +one\n> +two\n  +three\n"), "{sent}");
             assert!(sent.ends_with("\nno"), "{sent}");
+        } else {
+            assert!(vcx.debug_bounds("rp-unsent-comment-1").is_some());
+            click(vcx, "diff-cmt-0");
+            vcx.simulate_keystrokes("x");
+            assert_eq!(send(vcx), "a_new_file.rs:1\nx", "a new box starts empty");
+            change(format!("{saved}zero\none\ntwo\nthree\n"), vcx);
+            assert!(vcx.debug_bounds("rp-unsent-comment-1").is_none());
+            click(vcx, "rp-next-file");
+            assert_eq!(send(vcx), format!("src/lib.rs:{}\nno", first + 3));
         }
         let _ = fs::remove_dir_all(&fx.base);
     }

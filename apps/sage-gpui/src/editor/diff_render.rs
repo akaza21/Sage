@@ -401,7 +401,7 @@ fn comment_gutter_btn<V: DiffHost>(
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             ent.update(cx, |v, cx| {
-                v.diff_surface_mut().toggle_comment(row_idx);
+                v.diff_surface_mut().toggle_comment(row_idx, cx);
                 cx.notify();
             });
         })

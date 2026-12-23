@@ -187,9 +187,15 @@ impl DiffSurface {
         });
     }
 
-    pub(crate) fn toggle_comment(&mut self, row: usize) {
-        let open = self.comment.take().map(|comment| comment.row);
-        if open != Some(row) {
+    /// Opens the comment box on a row, or moves the open one there. A box with text stays open.
+    pub(crate) fn toggle_comment(&mut self, row: usize, cx: &App) {
+        let is_empty = self.comment_input.read(cx).value().is_empty();
+        let open = self
+            .comment
+            .take_if(|comment| is_empty || comment.row != row);
+        if self.comment.is_some() {
+            self.focus_comment_pending = true;
+        } else if open.is_none_or(|comment| comment.row != row) {
             let prepared = self.prepared.as_ref();
             self.comment = prepared.and_then(|prepared| LineComment::at_row(prepared, row));
             self.focus_comment_pending = true;
@@ -209,11 +215,10 @@ impl DiffSurface {
         }
     }
 
-    /// Drops the selected row and open comment (scope / layout / file switches).
+    /// Drops the selected row and change (scope / layout / file switches).
     pub(crate) fn reset_interaction(&mut self) {
         self.selected_row = None;
         self.current_change = None;
-        self.clear_comment();
         self.list_state.scroll_to(ListOffset::default());
     }
 
@@ -396,9 +401,13 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .flex_shrink_0()
                         .text_color(p.text_secondary)
                         .hover(move |s| s.bg(p.row_hover))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             e_cancel.update(cx, |v, cx| {
-                                v.diff_surface_mut().clear_comment();
+                                let surface = v.diff_surface_mut();
+                                surface
+                                    .comment_input
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                surface.clear_comment();
                                 cx.notify();
                             });
                         }),

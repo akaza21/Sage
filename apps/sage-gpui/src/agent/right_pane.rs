@@ -32,6 +32,7 @@ mod new_tab;
 mod new_tab_lists;
 mod popovers;
 mod tab_strip;
+mod unsent_comments;
 
 use std::collections::HashMap;
 
@@ -42,6 +43,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 use sage_domain::editor::FileDiff;
+use sage_domain::resource::ResourceRef;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
@@ -81,6 +83,7 @@ pub struct AgentRightPane {
     pub(super) last_change_count: usize,
     pub(super) diff_cache: Option<(CacheKey, Result<FileDiff, String>)>,
     pub(super) diff_surface: DiffSurface,
+    unsent: unsent_comments::UnsentComments,
     pub(super) diff_requested_key: Option<CacheKey>,
     pub(super) diff_loading: bool,
     pub(super) diff_task: Option<Task<()>>,
@@ -246,6 +249,7 @@ impl AgentRightPane {
             last_change_count: 0,
             diff_cache: None,
             diff_surface,
+            unsent: unsent_comments::UnsentComments::default(),
             diff_requested_key: None,
             diff_loading: false,
             diff_task: None,
@@ -276,10 +280,7 @@ impl AgentRightPane {
         pane
     }
 
-    pub fn selected_change_resource(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<sage_domain::resource::ResourceRef> {
+    pub fn selected_change_resource(&self, cx: &gpui::App) -> Option<ResourceRef> {
         changes::collect_changes(self.state.read(cx), self.scope)
             .get(self.selected_change_idx)
             .map(|c| c.resource.clone())
@@ -333,7 +334,7 @@ impl Render for AgentRightPane {
             RightPaneLens::Changes => {
                 changes::apply_pending_diff_focus(self, cx);
                 changes = changes::collect_changes(self.state.read(cx), self.scope);
-                self.sync_active_diff(&changes, cx);
+                self.sync_active_diff(&changes, window, cx);
                 self.sync_diff_prepared(self.effective_split(expanded));
             }
             RightPaneLens::Files => self

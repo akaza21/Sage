@@ -1,7 +1,8 @@
 //! Background async loaders for scoped diffs, pinned apps, and Git status.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
 };
 use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::repository::FileChange;
@@ -55,7 +56,8 @@ fn scope_to_git(scope: ChangeScope) -> (Option<GitDiffScope>, u8) {
 
 impl AgentRightPane {
     pub(super) fn clear_diff_cache(&mut self) {
-        self.diff_cache = None;
+        let shown = self.diff_cache.take().and_then(|(_, diff)| diff.ok());
+        self.diff_surface.follow_comment(shown, None);
         self.diff_surface.set_prepared(None);
         self.diff_requested_key = None;
         self.diff_loading = false;
@@ -114,10 +116,17 @@ impl AgentRightPane {
         }));
     }
 
-    pub(super) fn sync_active_diff(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
+    pub(super) fn sync_active_diff(
+        &mut self,
+        changes: &[FileChange],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_commented_file(changes, cx);
         if changes.is_empty() {
             self.selected_change_idx = 0;
             self.last_change_count = 0;
+            self.swap_unsent_comment(changes, window, cx);
             self.clear_diff_cache();
             return;
         }
@@ -131,19 +140,12 @@ impl AgentRightPane {
                 s.runtime.clone(),
             )
         };
-        let shown = self.diff_cache.as_ref().map(|(key, _)| (&key.1, &key.2));
-        let commented = shown.filter(|_| self.diff_surface.comment.is_some());
-        let commented = commented.and_then(|file| {
-            let mut files = changes.iter().map(|change| &change.resource);
-            files.position(|shown| (&shown.root_id, &shown.relative_path) == file)
-        });
-        if let Some(index) = commented {
-            self.selected_change_idx = index;
-        } else if follow_latest && changes.len() > self.last_change_count {
+        if follow_latest && changes.len() > self.last_change_count {
             self.selected_change_idx = changes.len() - 1;
         }
         self.last_change_count = changes.len();
         self.selected_change_idx = self.selected_change_idx.min(changes.len() - 1);
+        self.swap_unsent_comment(changes, window, cx);
 
         let Some(pid) = pid else {
             self.clear_diff_cache();
@@ -169,7 +171,6 @@ impl AgentRightPane {
             .is_some_and(|(k, _)| same_target_file(k, &key))
         {
             self.diff_cache = None;
-            self.diff_surface.clear_comment();
             self.diff_surface.set_prepared(None);
         }
 
@@ -222,7 +223,7 @@ impl AgentRightPane {
     pub(super) fn open_browser_url(
         &mut self,
         url: String,
-        window: &mut gpui::Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self
@@ -240,7 +241,7 @@ impl AgentRightPane {
         app_id: String,
         url: String,
         scope: sage_workbench_store::PinnedAppScope,
-        window: &mut gpui::Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self
