@@ -15,10 +15,8 @@ use super::status_bar::{ActiveTabMeta, render_empty_state};
 
 impl EditorView {
     pub(super) fn select_tab(&self, at: EditorSideAt, tab_id: String, cx: &mut Context<Self>) {
-        self.state.update(cx, |st, cx| {
-            st.use_editor_side(at, cx);
-            st.select_editor_tab(tab_id, cx);
-        });
+        self.state
+            .update(cx, |st, cx| st.pick_editor_tab(at, tab_id, cx));
     }
 
     pub(super) fn active_code_view(&self, cx: &App) -> Option<Entity<CodeTabView>> {
