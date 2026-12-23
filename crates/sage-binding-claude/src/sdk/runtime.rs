@@ -426,7 +426,7 @@ mod factory;
 pub(in crate::sdk) mod fixture;
 #[path = "runtime_inbound.rs"]
 mod inbound;
-use inbound::settling;
+use delivery::settling;
 #[path = "runtime_native.rs"]
 pub(crate) mod native;
 pub(super) use native::sdk_capabilities;

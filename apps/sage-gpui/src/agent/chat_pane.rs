@@ -58,11 +58,8 @@ mod turn_items;
 mod user_bubble;
 mod user_bubble_body;
 
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    sync::Arc,
-    time::Instant,
-};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
@@ -150,7 +147,7 @@ pub(super) struct ChatPane {
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
     pub(super) question_input_subs: Vec<Subscription>,
     last_approval_request_id: Option<String>,
-    approval_shown_at: Instant,
+    approval_shown_at: std::time::Instant,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
     pub(super) thought_overrides: HashMap<String, bool>,

@@ -2,26 +2,15 @@ use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, FailedPending, Inbound},
-    runtime_translate::auth_refusal_detail,
+    runtime_translate::{auth_refusal_detail, conversation_missing},
 };
 use super::{
-    ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
+    ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, settling,
 };
 use sage_acp_core::{
-    AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, ResourceMapper,
+    AdapterBatch, AdapterBatchBuilder, AdapterEvent, AdapterRuntimeError, ResourceMapper,
 };
 use sage_acp_protocol::{contract::RequiredText, intent::ExternalId};
-
-fn conversation_missing(sdk: &Value) -> bool {
-    sdk["type"] == "result"
-        && sdk["errors"].as_array().is_some_and(|errors| {
-            errors
-                .iter()
-                .filter_map(Value::as_str)
-                .any(|error| error.starts_with("No conversation found with session ID"))
-        })
-}
 
 impl ClaudeSdkRuntime {
     pub(super) fn ingest_sdk(
@@ -413,8 +402,4 @@ impl ClaudeSdkRuntime {
         }
         Ok(false)
     }
-}
-
-pub(super) fn settling(sdk: &Value) -> Result<AdapterEgress, AdapterRuntimeError> {
-    Ok(AdapterEgress::new(sdk_frame(sdk)?, EgressToken::settling()))
 }
