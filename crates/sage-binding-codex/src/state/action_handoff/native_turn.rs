@@ -13,6 +13,7 @@ pub(crate) struct NativeTurn {
     announced: Option<ExternalId>,
     thread_access: SessionAccessMode,
     pending_access: Option<(u64, SessionAccessMode)>,
+    thread_plans: bool,
 }
 
 impl Default for NativeTurn {
@@ -21,6 +22,7 @@ impl Default for NativeTurn {
             announced: None,
             thread_access: SessionAccessMode::ReadOnly,
             pending_access: None,
+            thread_plans: false,
         }
     }
 }
@@ -62,6 +64,14 @@ impl CodexAdapter {
             .announced
             .as_ref()
             .map(|_| self.native_turn.thread_access)
+    }
+
+    pub(in crate::state) fn thread_plans(&self) -> bool {
+        self.native_turn.thread_plans
+    }
+
+    pub(crate) fn adopt_thread_plans(&mut self, plans: bool) {
+        self.native_turn.thread_plans = plans;
     }
 
     pub(in crate::state) fn ask_thread_access(
@@ -112,7 +122,11 @@ impl CodexAdapter {
             && pending == request_id
         {
             if self.pending_kind(request_id) == Some(RequestKind::TurnStart) {
-                self.native_turn.thread_access = access;
+                self.native_turn.thread_plans = access == SessionAccessMode::Plan;
+                self.native_turn.thread_access = match access {
+                    SessionAccessMode::Plan => SessionAccessMode::ReadOnly,
+                    access => access,
+                };
             }
             self.native_turn.pending_access = None;
         }

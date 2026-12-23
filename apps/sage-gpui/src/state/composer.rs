@@ -224,6 +224,23 @@ impl WorkbenchState {
         resolve_harness_access_mode(admitted, sel.access_mode, plan_mode)
     }
 
+    pub(super) fn turn_access_mode_for(
+        &self,
+        chat_key: &str,
+        plan_mode: bool,
+    ) -> SessionAccessMode {
+        let plans = plan_mode
+            && self
+                .harness_for_chat(chat_key)
+                .and_then(|h| h.binding_id.as_deref())
+                .is_some_and(sage_acp_core::plans_in_read_only);
+        if plans {
+            SessionAccessMode::Plan
+        } else {
+            self.effective_access_mode_for(chat_key, plan_mode)
+        }
+    }
+
     pub fn codex_refuses_edits_in(&self, chat_key: &str) -> bool {
         let plan_mode = self.composer_plan_modes.get(chat_key) == Some(&true);
         let mode = self.effective_access_mode_for(chat_key, plan_mode);
@@ -339,7 +356,7 @@ impl WorkbenchState {
             return self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
         }
         let sel = self.selection_for_chat(chat_id);
-        let access_mode = self.effective_access_mode_for(chat_id, plan_mode);
+        let access_mode = self.turn_access_mode_for(chat_id, plan_mode);
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
         let id = self.next_queue_id;
         self.next_queue_id += 1;

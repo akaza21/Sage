@@ -284,7 +284,7 @@ impl BackendRuntime {
             );
         }
 
-        keep_chat_access_choice(self, &owner, req.access_mode);
+        keep_chat_access_choice(self, &owner, &req.binding_id, req.access_mode);
         apply_session_access_mode(&self.inner, &owner, &req.binding_id, req.access_mode).await?;
         if let Some(prev_model) = existing_model_id {
             apply_session_model(

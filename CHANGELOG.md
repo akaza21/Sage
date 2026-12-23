@@ -25,6 +25,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - Stop pressed while an agent is still starting now ends its answer too, and the next message starts its own answer. Notices such as "The agent did not stop, so Sage ended it" go away with the next message.
+- A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 
 ## [0.1.0] - Initial Architecture Milestone
 

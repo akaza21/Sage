@@ -151,9 +151,7 @@ impl ToolFamily {
     }
 }
 
-pub use super::super::composer::attachment_names::{
-    AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES,
-};
+pub use super::super::composer::attachment_names::AttachmentNameCache;
 pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };
@@ -307,14 +305,25 @@ pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>
     groups
 }
 
-fn change_key(loc: &SafeResourceLocation) -> (bool, &str, &str) {
-    match loc {
-        SafeResourceLocation::Resource { resource } => (
-            true,
-            resource.root_id.as_str(),
-            resource.relative_path.as_str(),
-        ),
-        SafeResourceLocation::Unavailable { label, .. } => (false, "", label.as_str()),
+fn change_key(location: &SafeResourceLocation) -> (Option<&str>, &str) {
+    (
+        location.named().map(|file| file.root_id.as_str()),
+        changed_file_name(location),
+    )
+}
+
+pub fn changed_file_name(location: &SafeResourceLocation) -> &str {
+    match location {
+        SafeResourceLocation::Unavailable {
+            label,
+            display_resource: None,
+            ..
+        } => label.as_str(),
+        SafeResourceLocation::Resource { resource }
+        | SafeResourceLocation::Unavailable {
+            display_resource: Some(resource),
+            ..
+        } => resource.relative_path.as_str(),
     }
 }
 
