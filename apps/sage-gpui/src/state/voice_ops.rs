@@ -281,10 +281,10 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let trailing = self.take_voice_text_for_send(chat_key, cx);
-        self.dispatch_voice_prompt(chat_key, &trailing, plan_mode, cx)
+        self.dispatch_box_with_voice(chat_key, &trailing, plan_mode, cx)
     }
 
-    fn dispatch_voice_prompt(
+    pub(super) fn dispatch_box_with_voice(
         &mut self,
         chat_key: &str,
         trailing: &str,

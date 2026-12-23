@@ -196,6 +196,8 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         s.select_chat(cid.clone(), cx);
         s.composer_drafts
             .insert(cid.clone(), "Explain the send pipeline".into());
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Another chat".into());
 
         let img_att = ComposerAttachment {
             id: "att-1".into(),
@@ -237,6 +239,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         assert_eq!(pending.baseline_turn_count, 0);
         assert!(s.is_chat_busy(&cid));
         assert!(!s.composer_drafts.contains_key(&cid));
+        assert_eq!(s.composer_drafts[DRAFT_CHAT_KEY], "Another chat");
 
         // Intermediate session-start ProjectionChanged (still 0 turns) must NOT clear PendingSendTurn.
         let empty_page = synthetic_page(&pid, &cid, &[]);
@@ -402,7 +405,7 @@ fn first_message_and_attachment_survive_leaving_the_chat_before_it_starts(cx: &m
 }
 
 #[gpui::test]
-fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut TestAppContext) {
+fn the_whole_draft_returns_after_a_late_failure_and_retry_sends_it_once(cx: &mut TestAppContext) {
     let profile = temp_dir("late-failure-profile");
     let repo = temp_dir("late-failure-repo");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
@@ -467,6 +470,18 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
         assert_eq!(s.attachments_for(&chat).len(), 1);
         assert_eq!(s.context_chips_for(&chat).len(), 1);
         assert!(!s.pending_sends.contains_key(&chat));
+
+        s.composer_drafts
+            .insert(chat.clone(), "First message".into());
+        let sent = sage_gpui::state::compose_prompt(
+            "First message",
+            s.attachments_for(&chat),
+            s.context_chips_for(&chat),
+        );
+        s.retry_sent_prompt(chat.clone(), sent, cx);
+        assert!(s.pending_send_turns.contains_key(&chat));
+        assert!(!s.composer_drafts.contains_key(&chat));
+        assert!(s.attachments_for(&chat).is_empty() && s.context_chips_for(&chat).is_empty());
     });
 
     drop(held_send);
@@ -475,7 +490,7 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_first_turn(
+fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_component::init);
@@ -494,7 +509,11 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
         s.select_chat(chat.clone(), cx);
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
-        s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        for _ in 0..2 {
+            s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        }
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert_eq!(
             s.pending_send_turns[&chat].display_text,
             "Fix this\n\nComment on main.rs"
@@ -508,6 +527,9 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
             cx,
         );
         assert!(!s.restored_drafts.contains_key(&chat));
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Fix this".into(), false, cx)
+            .unwrap();
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert!(s.queue_prompt(&chat, "Next".into(), cx));
         cx.notify();
     });

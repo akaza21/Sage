@@ -306,22 +306,6 @@ impl WorkbenchState {
         )
     }
 
-    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
-        let nothing_to_restore = PendingSendSnapshot {
-            raw_draft: String::new(),
-            attachments: Vec::new(),
-            chips: Vec::new(),
-        };
-        let _ = self.dispatch_prompt_with_snapshot(
-            Some(chat_id),
-            prompt,
-            false,
-            Vec::new(),
-            Some(nothing_to_restore),
-            cx,
-        );
-    }
-
     /// Dispatches a prompt using the target chat's own per-chat harness/model/effort/access
     /// selection and retains `snapshot` so async `SendFailed` restores raw draft & images intact.
     pub fn dispatch_prompt_with_snapshot(
@@ -350,6 +334,9 @@ impl WorkbenchState {
         self.seed_chat_selection_from_page(&lookup_key);
         let sel = self.selection_for_chat(&lookup_key);
         let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
+        let sends_the_box = snapshot
+            .as_ref()
+            .is_some_and(|snap| !snap.raw_draft.is_empty());
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
             raw_draft: prompt.clone(),
             attachments: Vec::new(),
@@ -362,7 +349,9 @@ impl WorkbenchState {
             let target_project_id = self.active_project.as_ref().map(|p| p.id.clone());
             let is_private = self.is_active_project_private() || target_project_id.is_none();
             let auto_pin = self.sidebar_auto_pin;
-            self.composer_drafts.remove(DRAFT_CHAT_KEY);
+            if sends_the_box {
+                self.composer_drafts.remove(DRAFT_CHAT_KEY);
+            }
             self.insert_pending_send(DRAFT_CHAT_KEY.to_owned(), snap, pending_turn);
             self.spawn_draft_chat_send(
                 DraftSendRequest {
@@ -390,8 +379,9 @@ impl WorkbenchState {
         let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
-        self.composer_drafts.remove(DRAFT_CHAT_KEY);
-        self.composer_drafts.remove(&chat_id);
+        if sends_the_box {
+            self.composer_drafts.remove(&chat_id);
+        }
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);
         self.runtime
             .send_prompt_async(crate::runtime::SendPromptRequest {
