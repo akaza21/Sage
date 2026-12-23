@@ -114,6 +114,18 @@ fn keep_in_tray_preference_persists_and_active_turns_starts_zero() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+fn the_main_thread_has_room_to_draw_every_view() {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_sage-gpui")).unwrap();
+    let at = |offset: usize| {
+        let bytes = program[offset..offset + 4].try_into().unwrap();
+        u32::from_le_bytes(bytes) as usize
+    };
+    let stack_reserve = at(at(0x3c) + 96);
+    assert_eq!(stack_reserve, 8 << 20);
+}
+
 #[test]
 fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
     use SingleInstanceStatus as S;
