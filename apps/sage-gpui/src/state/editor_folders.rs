@@ -8,9 +8,12 @@ use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
 use sage_workbench_store::{EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs};
 
+mod sides;
 mod unsaved;
 
+pub use self::sides::{EditorSideAt, ShownEditorSide, SideCommand, TabLanding};
 pub use self::unsaved::UnsavedFiles;
+use self::sides::EVEN_SHARE;
 use self::unsaved::is_unsaved;
 use super::editor_resource_ops::editor_tab_id;
 use super::{EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
@@ -31,15 +34,33 @@ struct FolderTabs {
     right_is_active: bool,
 }
 
-#[derive(Default)]
 pub(super) struct EditorFolders {
     pub other_side: Option<EditorSide>,
     pub right_is_active: bool,
+    pub left_share: f32,
+    both_fit: bool,
+    focus_requests: u64,
     shown: Option<String>,
     /// Folders not shown now, the least recently shown first.
     parked: Vec<(Option<String>, FolderTabs)>,
     changed: BTreeSet<String>,
     save_task: Option<Task<()>>,
+}
+
+impl Default for EditorFolders {
+    fn default() -> Self {
+        Self {
+            other_side: None,
+            right_is_active: false,
+            left_share: EVEN_SHARE,
+            both_fit: true,
+            focus_requests: 0,
+            shown: None,
+            parked: Vec::new(),
+            changed: BTreeSet::new(),
+            save_task: None,
+        }
+    }
 }
 
 pub(super) fn close_tab_in(
@@ -136,13 +157,16 @@ impl WorkbenchState {
             return FolderTabs::default();
         };
         match self.runtime.settings().editor_open_tabs(project_id) {
-            Ok(saved) => saved.map_or_else(FolderTabs::default, |saved| FolderTabs {
-                active_side: self.restored_side(project_id, saved.active_side),
-                other_side: saved
-                    .other_side
-                    .map(|side| self.restored_side(project_id, side))
-                    .filter(|side| !side.tabs.is_empty()),
-                right_is_active: saved.right_is_active,
+            Ok(saved) => saved.map_or_else(FolderTabs::default, |saved| {
+                let mut tabs = FolderTabs {
+                    active_side: self.restored_side(project_id, saved.active_side),
+                    other_side: saved
+                        .other_side
+                        .map(|side| self.restored_side(project_id, side)),
+                    right_is_active: saved.right_is_active,
+                };
+                tabs.drop_empty_side();
+                tabs
             }),
             Err(err) => {
                 tracing::warn!(%err, "failed to read the open editor tabs");
@@ -204,34 +228,8 @@ impl WorkbenchState {
             .is_some_and(|p| p.roots.iter().any(|r| r.id == resource.root_id))
     }
 
-    pub(super) fn every_editor_tab(&self) -> impl Iterator<Item = &EditorTab> {
-        let folders = &self.editor_folders;
-        self.editor_tabs
-            .iter()
-            .chain(folders.other_side.iter().flat_map(|side| &side.tabs))
-            .chain(folders.parked.iter().flat_map(|(_, tabs)| tabs.tabs()))
-    }
-
-    pub(crate) fn every_editor_tab_mut(&mut self) -> impl Iterator<Item = &mut EditorTab> {
-        let folders = &mut self.editor_folders;
-        self.editor_tabs
-            .iter_mut()
-            .chain(
-                folders
-                    .other_side
-                    .iter_mut()
-                    .flat_map(|side| &mut side.tabs),
-            )
-            .chain(
-                folders
-                    .parked
-                    .iter_mut()
-                    .flat_map(|(_, tabs)| tabs.sides_mut().flat_map(|side| &mut side.tabs)),
-            )
-    }
-
     /// Tabs whose view must stay alive: the shown folder, the last few others, and unsaved files.
-    pub(crate) fn editor_tabs_with_live_views(&self) -> HashSet<String> {
+    pub(crate) fn editor_tabs_with_live_views(&self) -> HashSet<(EditorSideAt, String)> {
         let parked = &self.editor_folders.parked;
         let first_recent = parked.len().saturating_sub(FOLDERS_WITH_LIVE_VIEWS);
         let asleep: HashSet<&str> = parked[..first_recent]
@@ -240,9 +238,9 @@ impl WorkbenchState {
             .filter(|tab| !is_unsaved(tab) && !matches!(tab.kind, EditorTabKind::Settings))
             .map(|tab| tab.id.as_str())
             .collect();
-        self.every_editor_tab()
-            .filter(|tab| !asleep.contains(tab.id.as_str()))
-            .map(|tab| tab.id.clone())
+        self.every_editor_tab_by_side()
+            .filter(|(_, tab)| !asleep.contains(tab.id.as_str()))
+            .map(|(at, tab)| (at, tab.id.clone()))
             .collect()
     }
 
@@ -263,29 +261,32 @@ impl WorkbenchState {
                     closed = true;
                 }
             }
+            tabs.drop_empty_side();
         }
         if closed {
+            self.drop_empty_editor_side();
             self.save_editor_tabs_soon(cx);
             cx.notify();
         }
     }
 
-    pub(crate) fn editor_place(&self, tab_id: &str) -> Option<EditorPlace> {
-        self.every_editor_tab()
-            .find(|tab| tab.id == tab_id)
-            .map(|tab| tab.place)
+    pub(crate) fn editor_place(&self, at: EditorSideAt, tab_id: &str) -> Option<EditorPlace> {
+        self.every_editor_tab_by_side()
+            .find(|(side, tab)| *side == at && tab.id == tab_id)
+            .map(|(_, tab)| tab.place)
     }
 
     pub(crate) fn record_editor_place(
         &mut self,
+        at: EditorSideAt,
         tab_id: &str,
         place: EditorPlace,
         cx: &mut Context<Self>,
     ) {
         let moved = self
-            .every_editor_tab_mut()
-            .find(|tab| tab.id == tab_id && tab.place != place)
-            .map(|tab| {
+            .every_editor_tab_by_side_mut()
+            .find(|(side, tab)| *side == at && tab.id == tab_id && tab.place != place)
+            .map(|(_, tab)| {
                 tab.place = place;
                 tab.kind.project_resource().map(|(id, _)| id.to_owned())
             });

@@ -74,7 +74,9 @@ pub use draft_ops::{
     eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
     resolve_default_agent_harness, resolve_default_model_for_harness,
 };
-pub use editor_folders::{EditorSide, UnsavedFiles};
+pub use editor_folders::{
+    EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
+};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,

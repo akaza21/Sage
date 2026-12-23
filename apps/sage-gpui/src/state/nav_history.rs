@@ -200,6 +200,9 @@ impl WorkbenchState {
                 {
                     let _ = self.ensure_project_active(&pid, cx);
                 }
+                if let Some(tid) = &tab_id {
+                    self.use_side_of_tab(tid);
+                }
                 if let Some(tid) = tab_id
                     && self.editor_tabs.iter().any(|t| t.id == tid)
                 {

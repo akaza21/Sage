@@ -23,11 +23,7 @@ pub(super) type HarnessSignatureKey = (
 pub fn is_settings_visible(state: &WorkbenchState) -> bool {
     match state.window_mode {
         WorkbenchWindowMode::Agent => matches!(state.overlay, Some(ActiveOverlay::SettingsModal)),
-        WorkbenchWindowMode::Editor => state
-            .active_editor_tab_id
-            .as_deref()
-            .and_then(|id| state.editor_tabs.iter().find(|t| t.id == id))
-            .is_some_and(|t| matches!(t.kind, EditorTabKind::Settings)),
+        WorkbenchWindowMode::Editor => state.is_editor_tab_visible("settings"),
     }
 }
 

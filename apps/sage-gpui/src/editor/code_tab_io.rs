@@ -1,15 +1,13 @@
 //! Async document persistence (`open`, `save`, `rebase_and_save`, `discard`) and
-//! background Git gutter diff lookup for `CodeTabView`.
+//! background Git gutter diff lookup for `CodeDocument`.
 
-use gpui::{Context, Entity, Window};
-use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
+use gpui::Context;
 use sage_domain::editor::{EditorDocument, EditorSaveResult};
 
 use crate::state::EditorTabKind;
 
-use super::code_tab::{CodeTabEvent, CodeTabView};
-use super::code_tab_bar::{compute_gutter_decorations, file_basename};
-use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
+use super::code_document::{CodeDocument, DocumentEvent};
+use super::code_tab_bar::file_basename;
 use crate::ui::toast;
 
 const CONFLICT_OPEN_MSG: &str =
@@ -31,7 +29,7 @@ pub fn resolve_post_save_dirty(
         || current_content != saved_content
 }
 
-impl CodeTabView {
+impl CodeDocument {
     pub(super) fn spawn_load_document(&mut self, cx: &mut Context<Self>) {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
@@ -67,12 +65,11 @@ impl CodeTabView {
                         view.doc_revision = doc.buffer.revision;
                         view.dirty = doc.dirty;
                         view.load_error = None;
-                        view.pending_editor_content = Some(doc.buffer.content);
+                        view.replace_text(doc.buffer.content);
                         view.sync_tab_dirty(doc.dirty, cx);
                     }
                     Err(err) => {
                         view.load_error = Some(err);
-                        view.pending_jump = None;
                     }
                 }
                 cx.notify();
@@ -91,21 +88,10 @@ impl CodeTabView {
             let _ = this.update(cx, |view, cx| {
                 view.gutter_task = None;
                 view.last_diff = diff;
-                view.apply_gutter_decorations(cx);
+                cx.emit(DocumentEvent::GutterChanged);
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn apply_gutter_decorations(&self, cx: &mut Context<Self>) {
-        let Some(diff) = &self.last_diff else {
-            self.gutter_decorations.set(Vec::new(), cx);
-            return;
-        };
-        let palette = self.state.read(cx).palette();
-        let content = self.editor.read(cx).value();
-        let decs = compute_gutter_decorations(&content, diff, palette);
-        self.gutter_decorations.set(decs, cx);
     }
 
     pub(super) fn sync_tab_dirty(&self, dirty: bool, cx: &mut Context<Self>) {
@@ -151,7 +137,7 @@ impl CodeTabView {
         cx: &mut Context<Self>,
     ) {
         let (pid, runtime) = self.project_and_runtime(cx);
-        let content = self.editor.read(cx).value().to_string();
+        let content = self.text.to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
         let next_revision = self.doc_revision + 1;
@@ -213,10 +199,9 @@ impl CodeTabView {
             }
             Ok(saved) => {
                 let saved_text = saved.document.buffer.content;
-                let current_text = self.editor.read(cx).value();
-                let still_dirty = resolve_post_save_dirty(
+                                let still_dirty = resolve_post_save_dirty(
                     &saved_text,
-                    current_text.as_ref(),
+                    &self.text,
                     saved_edit_seq,
                     self.edit_seq,
                 );
@@ -275,7 +260,7 @@ impl CodeTabView {
                         view.dirty = false;
                         view.sync_tab_dirty(false, cx);
                         if !close_after {
-                            view.pending_editor_content = Some(doc.buffer.content);
+                            view.replace_text(doc.buffer.content);
                             view.refresh_git_gutter(cx);
                         }
                     }
@@ -289,72 +274,6 @@ impl CodeTabView {
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_to_match(SearchJumpTarget { line, query: None }, window, cx);
-    }
-
-    pub(super) fn go_to_match(
-        &mut self,
-        target: SearchJumpTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.loading || self.pending_editor_content.is_some() {
-            self.pending_jump = Some(target);
-            cx.notify();
-            return;
-        }
-        self.apply_jump_to_match(target, window, cx);
-    }
-
-    pub(super) fn apply_jump_to_match(
-        &mut self,
-        target: SearchJumpTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let content = self.editor.read(cx).value().to_string();
-        let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
-        let pos = Position::new(line_idx as u32, col as u32);
-        self.editor.update(cx, |ed, cx| {
-            ed.set_cursor_position(pos, window, cx);
-        });
-        if !self.find_open {
-            let palette = self.state.read(cx).palette();
-            let decs = highlight_range
-                .map(|range| {
-                    vec![
-                        RangeDecoration::new(range.clone())
-                            .with_style(RangeDecorationStyle::Fill)
-                            .with_color(palette.accent_surface),
-                        RangeDecoration::new(range)
-                            .with_style(RangeDecorationStyle::Frame)
-                            .with_color(palette.accent),
-                    ]
-                })
-                .unwrap_or_default();
-            self.match_decorations.set(decs, cx);
-        }
-        let next = (line_idx + 1, col + 1);
-        self.last_cursor = next;
-        cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
-        cx.notify();
-    }
-
-    pub(super) fn sync_cursor_position(
-        &mut self,
-        editor: &Entity<EditorState>,
-        cx: &mut Context<Self>,
-    ) {
-        let pos = editor.read(cx).cursor_position();
-        let next = (pos.line as usize + 1, pos.character as usize + 1);
-        if next == self.last_cursor {
-            return;
-        }
-        self.last_cursor = next;
-        cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
     }
 
     fn project_and_runtime(&self, cx: &Context<Self>) -> (String, crate::runtime::BackendRuntime) {
