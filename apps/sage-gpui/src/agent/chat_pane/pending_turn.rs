@@ -131,8 +131,7 @@ pub(super) fn render_pending_send_turn(
         palette.accent
     };
 
-    let author =
-        harness.map(|h| render_reply_author(h.brand, &h.name, Some(h.id.as_str()), palette));
+    let author = harness.map(|h| render_reply_author(h, palette));
     v_flex()
         .gap(px(12.0))
         .w_full()

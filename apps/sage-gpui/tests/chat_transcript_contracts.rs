@@ -2995,7 +2995,6 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     // Fork controls (with plain-language reason tooltip; clicks are no-ops) and hides Rewind.
     caps.rewind = acp_cap;
     state.update(vcx, |s, cx| {
-        s.harnesses.push(claude);
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
             loaded.page.sessions = BoundedVec::new("sessions", vec![mk_sess(caps)]).unwrap();
             s.projection_revision = s.projection_revision.wrapping_add(1);
@@ -3009,6 +3008,15 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             && vcx.debug_bounds("rewind-u-primary-turn-h1-1").is_none(),
         "H1 / S-034: unsupported ACP session must show disabled Fork controls and hide Rewind"
     );
+    assert!(
+        vcx.debug_bounds("reply-author-Codex").is_none(),
+        "an agent that is no longer in Sage must not hand its replies to the chosen one"
+    );
+    state.update(vcx, |s, cx| {
+        s.harnesses.push(claude);
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     let author = vcx
         .debug_bounds("reply-author-Claude Code")
         .expect("the reply names the agent that wrote it, not the one chosen for the next message");

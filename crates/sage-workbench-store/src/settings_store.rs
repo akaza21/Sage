@@ -188,6 +188,7 @@ fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppRe
         "editor_appearance" => "PRAGMA table_info(editor_appearance)",
         "saved_thread_views" => "PRAGMA table_info(saved_thread_views)",
         "ui_appearance" => "PRAGMA table_info(ui_appearance)",
+        "workbench_layout" => "PRAGMA table_info(workbench_layout)",
         _ => {
             return Err(AppError::InvalidRequest(
                 "unsupported settings table for migration check".into(),

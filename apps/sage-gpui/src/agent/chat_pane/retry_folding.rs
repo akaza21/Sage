@@ -16,7 +16,7 @@ use super::header::FindMatch;
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
-use crate::state::{LoadedChat, WorkbenchState};
+use crate::state::{LoadedChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
 
 pub(super) struct LoadedChatBodyProps<'a> {
@@ -176,24 +176,22 @@ pub(super) fn render_chronological_turn_rows(
     let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
     let total_turns = chrono_turns.len();
     let retry_folding = compute_retry_folding(&chrono_turns);
-    let turn_harnesses: Vec<Option<&HarnessDefinition>> = chrono_turns
+    let harnesses = &args.state_snap.harnesses;
+    let turn_authors: Vec<Option<&HarnessDefinition>> = chrono_turns
         .iter()
         .map(|(_, proj, _)| {
-            args.chat
-                .page
-                .sessions
-                .as_slice()
-                .iter()
+            std::iter::once(&args.chat.page)
+                .chain(pane_ref.earlier_turns.pages.iter().map(|entry| &entry.page))
+                .flat_map(|page| page.sessions.as_slice())
                 .find(|s| s.id == proj.session_id)
-                .and_then(|s| {
-                    crate::state::resolve_harness_id_for_binding(
-                        &args.state_snap.harnesses,
-                        s.binding_id.as_str(),
-                    )
-                })
-                .and_then(|hid| args.state_snap.harnesses.iter().find(|h| h.id == hid))
-                .or_else(|| args.state_snap.harness_for_chat(args.chat_key))
+                .and_then(|s| resolve_harness_id_for_binding(harnesses, s.binding_id.as_str()))
+                .and_then(|hid| harnesses.iter().find(|h| h.id == hid))
         })
+        .collect();
+    let chosen_harness = args.state_snap.harness_for_chat(args.chat_key);
+    let turn_harnesses: Vec<Option<&HarnessDefinition>> = turn_authors
+        .iter()
+        .map(|author| author.or(chosen_harness))
         .collect();
     let mut base_offsets = Vec::with_capacity(total_turns);
     let mut offset = 0usize;
@@ -335,6 +333,7 @@ pub(super) fn render_chronological_turn_rows(
             harness_id: h.map(|x| x.id.as_str()),
             harness_brand: h.and_then(|x| x.brand).or(args.props.harness_brand),
             harness_display_name: h.map(|x| x.name.as_str()),
+            author: turn_authors[idx],
             chat_running: args.chat_running,
             is_latest_turn: is_latest,
             read_only: false,

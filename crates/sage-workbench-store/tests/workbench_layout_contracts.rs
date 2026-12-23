@@ -44,9 +44,11 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
         agent_sidebar_width: Some(320.0),
         agent_pane_open: true,
         agent_pane_maximized: true,
+        agent_pane_width: None,
     };
     let surface = WorkbenchLayout {
         window_mode: WorkbenchWindowMode::Surface,
+        agent_pane_width: Some(640.0),
         ..saved
     };
 
@@ -74,7 +76,13 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
         .execute(OLD_WRITE, [])
         .unwrap();
     let upgraded_again = SettingsStore::open(&path).unwrap();
-    assert_eq!(upgraded_again.workbench_layout().unwrap(), Some(saved));
+    assert_eq!(
+        upgraded_again.workbench_layout().unwrap(),
+        Some(WorkbenchLayout {
+            agent_pane_width: surface.agent_pane_width,
+            ..saved
+        })
+    );
 }
 
 #[test]

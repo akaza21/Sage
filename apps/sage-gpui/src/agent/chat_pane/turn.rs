@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
-use sage_domain::harness::HarnessBrand;
+use sage_domain::harness::HarnessDefinition;
 use sage_ui_model::{HarnessMark, TurnViewModel};
 
 use self::work::TurnWork;
@@ -37,13 +37,11 @@ use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::theme::{SagePalette, harness_mark};
 
 pub(super) fn render_reply_author(
-    brand: Option<HarnessBrand>,
-    name: &str,
-    harness_id: Option<&str>,
+    agent: &HarnessDefinition,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
-    let mark = HarnessMark::from_harness(brand, name, harness_id);
-    let selector = format!("reply-author-{name}");
+    let mark = HarnessMark::from_harness(agent.brand, &agent.name, Some(&agent.id));
+    let selector = format!("reply-author-{}", agent.name);
     h_flex()
         .debug_selector(move || selector)
         .h(px(22.0))
@@ -56,7 +54,7 @@ pub(super) fn render_reply_author(
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.text_secondary)
-                .child(name.to_owned()),
+                .child(agent.name.clone()),
         )
 }
 
@@ -141,15 +139,8 @@ pub(super) fn render_turn(
     if let Some(attempts_el) = failed_attempts {
         col = col.child(attempts_el);
     }
-    if !ctx.read_only
-        && let Some(name) = ctx.harness_display_name
-    {
-        col = col.child(render_reply_author(
-            ctx.harness_brand,
-            name,
-            ctx.harness_id,
-            palette,
-        ));
+    if let Some(agent) = ctx.author {
+        col = col.child(render_reply_author(agent, palette));
     }
 
     let hoist_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
