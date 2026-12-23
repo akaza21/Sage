@@ -21,6 +21,9 @@ const DIGEST_CACHE_BYTES_MAX: u64 = 16 * 1024;
 const DIGEST_CACHE_ENTRIES_MAX: usize = 32;
 
 pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
+    if !super::candidates::looks_for_installed_harnesses() {
+        return Vec::new();
+    }
     #[cfg(windows)]
     {
         let mut roots = super::candidates::known_install_roots(super::InstallLayout::NpmGlobal);
