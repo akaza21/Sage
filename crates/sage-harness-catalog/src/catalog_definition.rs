@@ -32,11 +32,16 @@ pub(crate) fn annotate_binding(
                 bound.characterisation.runs_tested_features(),
                 bound.start_mode,
             );
-            if record.refuses_edits()
-                && let Some(edits) = (definition.access_modes.iter_mut())
-                    .find(|mode| mode.id == SessionAccessMode::WorkspaceWrite)
-            {
-                edits.description = sage_acp_core::CODEX_REFUSES_EDITS.into();
+            if record.refuses_edits() {
+                for mode in &mut definition.access_modes {
+                    mode.description = match mode.id {
+                        SessionAccessMode::WorkspaceWrite => sage_acp_core::CODEX_REFUSES_EDITS,
+                        SessionAccessMode::AcceptEdits => sage_acp_core::CODEX_ASKS_FOR_EDITS,
+                        SessionAccessMode::Auto => sage_acp_core::CODEX_REVIEWS_EDITS,
+                        _ => continue,
+                    }
+                    .into();
+                }
             }
             // H3: surface below-floor builds loudly (e.g. Codex < 0.167.0) instead of silent degrade.
             apply_below_floor_notice(definition, &bound.reported_version);

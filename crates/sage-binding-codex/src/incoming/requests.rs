@@ -3,10 +3,7 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Map, Value, json};
 
 use sage_acp_core::admit_browse_url;
-use sage_acp_protocol::{
-    contract::SafeText,
-    intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest},
-};
+use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest};
 use sage_core::limits::LIMITS;
 
 use super::super::CODEX_BROWSE_TOOL_NAME;
@@ -15,7 +12,7 @@ use super::super::state::{
 };
 use super::{
     DenyResponse, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
-    support::{identity, is_browse_alias, permission, request_id_text, sanitize, text},
+    support::{identity, is_browse_alias, permission, request_id_text, text},
 };
 
 pub(super) fn server_request(
@@ -23,6 +20,7 @@ pub(super) fn server_request(
     object: &Map<String, Value>,
     method: &str,
     params: &Map<String, Value>,
+    workspace_roots: &[&std::path::Path],
 ) -> Result<IngressDisposition, IngressError> {
     if method == "item/tool/call" {
         return dynamic_tool_call(adapter, object, params);
@@ -52,9 +50,8 @@ pub(super) fn server_request(
     let requested_permissions = (method == "item/permissions/requestApproval")
         .then(|| params.get("permissions").cloned())
         .flatten();
-    let operation = approval_summary(method, params);
-    let always = super::super::state::always::choices(method, params);
-    let offered = with_always(offered, !always.is_empty());
+    let operation = approval_text::summary(adapter, method, params, workspace_roots);
+    let always = offered.contains(&sage_acp_protocol::intent::PermissionOptionKind::AllowAlways);
     let payload = NormalizedPayload::PermissionRequest {
         category,
         summary: operation,
@@ -62,9 +59,9 @@ pub(super) fn server_request(
             sage_acp_protocol::contract::BoundedVec::new("permissionOptionKinds", offered)
                 .expect("fixed permission choices"),
         ),
-        always_allow_scopes: super::super::state::always::scopes(method, &always),
+        always_allow_scopes: super::super::state::always::scopes(method, always),
         accepts_deny_reason: false,
-        reason: approval_reason(params),
+        reason: approval_text::reason(params),
         user_input: None,
         is_plan_approval: false,
     };
@@ -87,7 +84,7 @@ pub(super) fn server_request(
 struct PendingServerRequest<'a> {
     object: &'a Map<String, Value>,
     method: &'a str,
-    always: Vec<super::super::state::always::CodexAlways>,
+    always: bool,
     turn: &'a str,
     item: &'a str,
     bytes: Vec<u8>,
@@ -153,6 +150,7 @@ fn project_server_request(
     Ok(event.into())
 }
 
+pub(super) mod approval_text;
 mod elicitation;
 mod user_input;
 
@@ -161,115 +159,14 @@ fn offered_approval_kinds(
     params: &Map<String, Value>,
 ) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
     use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
-    if method == "item/permissions/requestApproval" {
-        return vec![AllowOnce, RejectOnce];
-    }
-    if method == "item/commandExecution/requestApproval" {
-        return match params.get("availableDecisions") {
-            None | Some(Value::Null) => vec![AllowOnce, AllowAlways, RejectOnce],
-            Some(Value::Array(decisions)) => {
-                let mut offered = Vec::with_capacity(3);
-                for decision in decisions.iter().take(8) {
-                    let kind = match decision.as_str() {
-                        Some("accept") => AllowOnce,
-                        Some("acceptForSession") => AllowAlways,
-                        Some("decline") => RejectOnce,
-                        None if decision.as_object().is_some_and(|decision| {
-                            decision.contains_key("acceptWithExecpolicyAmendment")
-                        }) =>
-                        {
-                            AllowAlways
-                        }
-                        _ => continue,
-                    };
-                    if !offered.contains(&kind) {
-                        offered.push(kind);
-                    }
-                }
-                if offered.is_empty() {
-                    vec![RejectOnce]
-                } else {
-                    offered
-                }
-            }
-            Some(_) => vec![RejectOnce],
-        };
-    }
-    if method == "item/fileChange/requestApproval" {
-        return vec![AllowOnce, AllowAlways, RejectOnce];
-    }
-    vec![AllowOnce, RejectOnce]
-}
-
-fn with_always(
-    mut offered: Vec<sage_acp_protocol::intent::PermissionOptionKind>,
-    always: bool,
-) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
-    use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce};
-    if !always {
-        offered.retain(|kind| *kind != AllowAlways);
-    } else if !offered.contains(&AllowAlways) {
-        let at = offered
-            .iter()
-            .position(|kind| *kind == AllowOnce)
-            .map_or(0, |index| index + 1);
-        offered.insert(at, AllowAlways);
-    }
-    offered
-}
-
-fn approval_summary(method: &str, params: &Map<String, Value>) -> SafeText<65536> {
-    let fallback = match method {
-        "item/commandExecution/requestApproval" => "Run a command",
-        "item/fileChange/requestApproval" => "Change files",
-        _ => "Request additional permissions",
-    };
-    let enriched: Option<String> = if method == "item/permissions/requestApproval" {
-        let mut parts = Vec::new();
-        let perms = params.get("permissions");
-        if perms
-            .and_then(|p| p.pointer("/network/enabled"))
-            .and_then(Value::as_bool)
-            == Some(true)
-        {
-            parts.push("network access");
-        }
-        if perms
-            .and_then(|p| p.pointer("/fileSystem/write"))
-            .and_then(Value::as_array)
-            .is_some_and(|w| !w.is_empty())
-        {
-            parts.push("filesystem write");
-        }
-        if perms
-            .and_then(|p| p.pointer("/fileSystem/read"))
-            .and_then(Value::as_array)
-            .is_some_and(|r| !r.is_empty())
-        {
-            parts.push("filesystem read");
-        }
-        (!parts.is_empty()).then(|| format!("Grant {}", parts.join(" & ")))
+    let decisions = params.get("availableDecisions").and_then(Value::as_array);
+    if decisions.is_some_and(|decisions| !decisions.iter().any(|decision| decision == "accept")) {
+        vec![RejectOnce]
+    } else if method == "item/permissions/requestApproval" {
+        vec![AllowOnce, RejectOnce]
     } else {
-        None
-    };
-    if let Some(raw) = enriched
-        && let Ok(safe) = SafeText::new("permissionSummary", raw)
-    {
-        return safe;
+        vec![AllowOnce, AllowAlways, RejectOnce]
     }
-    SafeText::new("permissionSummary", fallback).expect("fixed summary")
-}
-
-fn approval_reason(params: &Map<String, Value>) -> Option<SafeText<2048>> {
-    let reason = sanitize(params.get("reason")?.as_str()?.trim());
-    let mut end = reason.len().min(2048);
-    while !reason.is_char_boundary(end) {
-        end -= 1;
-    }
-    let reason = reason[..end].trim();
-    (!reason.is_empty())
-        .then(|| SafeText::new("permissionReason", reason).ok())
-        .flatten()
 }
 
 pub(crate) fn approval_category(method: &str) -> Option<ToolCategory> {

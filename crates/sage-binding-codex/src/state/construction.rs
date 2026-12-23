@@ -77,6 +77,8 @@ impl CodexAdapter {
             pending_browser_mcp_failure_threads: Vec::new(),
             pending_session_notices: Vec::new(),
             refuses_edits: false,
+            said_edits_are_refused: false,
+            files_awaiting_approval: None,
             recent_warnings: Vec::new(),
             turn_start_correlations: TurnStartCorrelations::new(),
             active_turn_id: None,

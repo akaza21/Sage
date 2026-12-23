@@ -60,9 +60,10 @@ mod wire;
 
 pub use access_policy::{
     AccessDowngrade, AccessDowngradeReason, BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES,
-    CODEX_ASK_NATIVE_APPROVAL_PROVEN, CODEX_REFUSES_EDITS, HarnessTurnAccessRegistry,
-    NativeAccessMode, ResolvedTurnAccess, Unavailable, admitted_modes, effective_among,
-    native_access_modes, resolve_turn_among, session_mode, turn_among,
+    CODEX_ASK_NATIVE_APPROVAL_PROVEN, CODEX_ASKS_FOR_EDITS, CODEX_REFUSES_EDITS,
+    CODEX_REVIEWS_EDITS, HarnessTurnAccessRegistry, NativeAccessMode, ResolvedTurnAccess,
+    Unavailable, admitted_modes, effective_among, native_access_modes, resolve_turn_among,
+    session_mode, turn_among,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,

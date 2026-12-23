@@ -14,7 +14,7 @@ pub(super) struct PermissionRequestEntry {
     pub(super) id: String,
     pub(super) fingerprint: u64,
     pub(super) method: String,
-    pub(super) always: Vec<always::CodexAlways>,
+    pub(super) always: bool,
     pub(super) turn_id: String,
     pub(super) item_id: String,
     pub(super) response: Vec<u8>,
@@ -27,7 +27,7 @@ pub(crate) struct PermissionRequestParams<'a> {
     pub request_id: &'a str,
     pub fingerprint: u64,
     pub method: &'a str,
-    pub always: Vec<always::CodexAlways>,
+    pub always: bool,
     pub turn_id: &'a str,
     pub item_id: &'a str,
     pub response: &'a [u8],
@@ -36,6 +36,19 @@ pub(crate) struct PermissionRequestParams<'a> {
 }
 
 impl CodexAdapter {
+    pub(crate) fn runs_without_sandbox(&self) -> bool {
+        self.refuses_edits
+    }
+
+    pub(crate) fn note_files_awaiting_approval(&mut self, item_id: &str, files: Option<String>) {
+        self.files_awaiting_approval = files.map(|files| (item_id.to_owned(), files));
+    }
+
+    pub(crate) fn files_awaiting_approval(&self, item_id: &str) -> Option<&str> {
+        let (item, files) = self.files_awaiting_approval.as_ref()?;
+        (item == item_id).then_some(files.as_str())
+    }
+
     pub(crate) fn register_permission_request(
         &mut self,
         params: PermissionRequestParams<'_>,
@@ -197,16 +210,16 @@ impl CodexAdapter {
             PermissionDecision::AllowOnce
             | PermissionDecision::AllowAlways(_)
             | PermissionDecision::Answer(_) => {
-                let always = match decision {
-                    PermissionDecision::AllowAlways(scope) => Some(
-                        super::always::chosen(
-                            &entry.always,
-                            scope.as_ref().map(|scope| scope.as_str()),
-                        )
-                        .ok_or(AdapterError::PermissionTeardownRequired)?
-                        .decision(),
-                    ),
-                    _ => None,
+                let accepted_decision = match decision {
+                    PermissionDecision::AllowAlways(scope) => {
+                        if !entry.always
+                            || !always::names_session(scope.as_ref().map(|scope| scope.as_str()))
+                        {
+                            return Err(AdapterError::PermissionTeardownRequired);
+                        }
+                        always::SESSION_DECISION
+                    }
+                    _ => "accept",
                 };
                 if asks_user != matches!(decision, PermissionDecision::Answer(_)) {
                     return Err(AdapterError::PermissionTeardownRequired);
@@ -227,7 +240,7 @@ impl CodexAdapter {
                             .unwrap_or_else(|| serde_json::json!({}));
                         serde_json::json!({"permissions": granted})
                     }
-                    _ => serde_json::json!({"decision": always.unwrap_or_else(|| "accept".into())}),
+                    _ => serde_json::json!({"decision": accepted_decision}),
                 };
                 value
                     .as_object_mut()

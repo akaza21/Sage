@@ -92,6 +92,8 @@ Verified against `codex app-server generate-json-schema` for `0.177.3` and `crat
 - **Effort Levels:** Projected directly from each model's `supportedReasoningEfforts` via `sage_binding_codex::launch_effort_option` and `SessionConfig` into composer's cascading `Effort >` submenu.
 - **Access Modes:** Maps `SessionAccessMode` to Codex `approvalPolicy` + `sandboxPolicy` (`read-only`, `workspace-write`, `danger-full-access`) through `sage-acp-service::service::registry::access`.
 - **Windows without a Codex sandbox:** Codex refuses every edit in `workspace-write` with approval `never` when neither `[windows] sandbox` nor a sandbox feature is set in its `config.toml`. Sage then says so in the access menu and once in the chat, and changes no Codex setting.
+- **Asking modes:** `Ask each time` sends `untrusted` with `read-only`, `Accept edits` sends `on-request` with `workspace-write`, and `Auto` adds Codex's own `auto_review` reviewer to that. Every turn names its reviewer, because Codex keeps the last one. All three stay hidden for Codex until `CODEX_ASK_NATIVE_APPROVAL_PROVEN` is on. Without a Codex sandbox on Windows, `Accept edits` asks before every edit instead of refusing it.
+- **Approval cards:** A command card shows the exact script, its folder and any network host, and says so when Codex has no sandbox here. A file card lists each file to create, edit, move or delete. A permission card lists each folder and the network. A request Sage can't show exactly says so and preselects Deny. "Don't ask again this session" covers only the same command or files. Codex's offer to always allow similar commands is not shown, because it would write a lasting rule into the person's Codex folder.
 
 ---
 

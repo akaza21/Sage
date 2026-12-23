@@ -40,27 +40,40 @@ impl TurnPolicySurface {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TurnRequestPolicy {
     pub(super) approval: &'static str,
+    pub(super) reviewer: &'static str,
     pub(super) sandbox: &'static str,
     pub(super) network_access: Option<bool>,
 }
 
 const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
+    reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
 };
 const ASK: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "on-request",
+    approval: "untrusted",
+    reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
 };
 const WORKSPACE_WRITE: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
+    reviewer: "user",
     sandbox: "workspaceWrite",
     network_access: Some(false),
 };
+const ACCEPT_EDITS: TurnRequestPolicy = TurnRequestPolicy {
+    approval: "on-request",
+    ..WORKSPACE_WRITE
+};
+const AUTO: TurnRequestPolicy = TurnRequestPolicy {
+    reviewer: "auto_review",
+    ..ACCEPT_EDITS
+};
 const FULL_ACCESS: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
+    reviewer: "user",
     sandbox: "dangerFullAccess",
     network_access: None,
 };
@@ -73,6 +86,8 @@ pub(super) fn turn_policy(
         (_, SessionAccessMode::ReadOnly) => READ_ONLY,
         (TurnPolicySurface::Supported, SessionAccessMode::Ask) => ASK,
         (TurnPolicySurface::Supported, SessionAccessMode::WorkspaceWrite) => WORKSPACE_WRITE,
+        (TurnPolicySurface::Supported, SessionAccessMode::AcceptEdits) => ACCEPT_EDITS,
+        (TurnPolicySurface::Supported, SessionAccessMode::Auto) => AUTO,
         (TurnPolicySurface::Supported, SessionAccessMode::FullAccess) => FULL_ACCESS,
         _ => return Err(RequestError::UnsupportedAccessMode),
     };
@@ -186,22 +201,32 @@ mod tests {
     }
 
     #[test]
-    fn pinned_ask_turn_uses_read_only_sandbox() {
-        let request = super::super::request::OutgoingRequest::turn_start_with_access_mode(
-            2,
-            &RequiredText::new("thread", "thread-1").unwrap(),
-            &Prompt::new("prompt", "inspect").unwrap(),
-            &RequiredText::new("client", "client-ask").unwrap(),
-            SessionAccessMode::Ask,
-            TurnPolicySurface::Supported,
-            TurnSettings::default(),
-        )
-        .unwrap();
-        let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
-        assert_eq!(wire["params"]["approvalPolicy"], "on-request");
-        assert_eq!(wire["params"]["sandboxPolicy"]["type"], "readOnly");
-        assert_eq!(wire["params"]["sandboxPolicy"]["networkAccess"], false);
-        assert!(wire["params"].get("collaborationMode").is_none());
+    fn each_asking_mode_sends_its_own_approval_policy_reviewer_and_sandbox() {
+        use SessionAccessMode::{AcceptEdits, Ask, Auto};
+        for (mode, approval, reviewer, sandbox) in [
+            (Ask, "untrusted", "user", "readOnly"),
+            (AcceptEdits, "on-request", "user", "workspaceWrite"),
+            (Auto, "on-request", "auto_review", "workspaceWrite"),
+        ] {
+            let request = super::super::request::OutgoingRequest::turn_start_with_access_mode(
+                2,
+                &RequiredText::new("thread", "thread-1").unwrap(),
+                &Prompt::new("prompt", "inspect").unwrap(),
+                &RequiredText::new("client", "client-ask").unwrap(),
+                mode,
+                TurnPolicySurface::Supported,
+                TurnSettings::default(),
+            )
+            .unwrap();
+            let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
+            assert_eq!(wire["params"]["approvalPolicy"], approval);
+            assert_eq!(wire["params"]["approvalsReviewer"], reviewer);
+            assert_eq!(
+                wire["params"]["sandboxPolicy"],
+                serde_json::json!({"type":sandbox,"networkAccess":false})
+            );
+            assert!(wire["params"].get("collaborationMode").is_none());
+        }
     }
 
     #[test]
@@ -212,6 +237,7 @@ mod tests {
                 SessionAccessMode::Ask,
                 TurnRequestPolicy {
                     approval: "on-request",
+                    reviewer: "user",
                     sandbox: "workspaceWrite",
                     network_access: Some(false),
                 },

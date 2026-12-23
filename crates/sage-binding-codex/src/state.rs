@@ -153,6 +153,8 @@ pub struct CodexAdapter {
     pending_browser_mcp_failure_threads: Vec<String>,
     pending_session_notices: Vec<SessionScopedEvent>,
     refuses_edits: bool,
+    said_edits_are_refused: bool,
+    files_awaiting_approval: Option<(String, String)>,
     recent_warnings: Vec<(WarningKind, String)>,
     turn_start_correlations: TurnStartCorrelations,
     active_turn_id: Option<ExternalId>,
