@@ -1,0 +1,92 @@
+use std::sync::{Arc, MutexGuard, PoisonError, atomic::AtomicBool};
+
+use sage_core::error::AppResult;
+use sage_domain::file_operations::TrashResourceKind;
+use sage_domain::resource::ResourceRef;
+use sage_workspace::file_rename::FileRenameMarker;
+use sage_workspace::resource_trash::ResourceTrashMarker;
+
+use crate::runtime::BackendRuntime;
+
+impl BackendRuntime {
+    pub fn create_workspace_file(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        basename: &str,
+    ) -> AppResult<ResourceRef> {
+        let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
+        let committed = Arc::new(AtomicBool::new(false));
+        let commit = workspace.create_empty_file_observed(parent, basename, committed);
+        self.after_workspace_edit(project_id, commit.map(|commit| commit.resource))
+    }
+
+    pub fn create_workspace_folder(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        basename: &str,
+    ) -> AppResult<ResourceRef> {
+        let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
+        let committed = Arc::new(AtomicBool::new(false));
+        let commit = workspace.create_directory_observed(parent, basename, committed);
+        self.after_workspace_edit(project_id, commit.map(|commit| commit.resource))
+    }
+
+    pub(super) fn one_save_or_move(&self) -> MutexGuard<'_, ()> {
+        let turn = self.inner.saves_and_moves.lock();
+        turn.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn rename_workspace_file(
+        &self,
+        project_id: &str,
+        source: &ResourceRef,
+        basename: &str,
+    ) -> AppResult<ResourceRef> {
+        let _turn = self.one_save_or_move();
+        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
+        let marker = Arc::new(FileRenameMarker::default());
+        let commit = workspace.rename_file_observed(source, basename, marker);
+        self.after_workspace_edit(project_id, commit.map(|commit| commit.target))
+    }
+
+    pub fn move_workspace_file(
+        &self,
+        project_id: &str,
+        source: &ResourceRef,
+        folder: &ResourceRef,
+    ) -> AppResult<ResourceRef> {
+        let _turn = self.one_save_or_move();
+        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
+        self.after_workspace_edit(project_id, workspace.move_file(source, folder))
+    }
+
+    pub fn check_folder_can_be_trashed(
+        &self,
+        project_id: &str,
+        folder: &ResourceRef,
+    ) -> AppResult<()> {
+        self.workspace_for_root(project_id, &folder.root_id)?
+            .resource_trash_identity(folder, TrashResourceKind::EmptyFolder)
+            .map(drop)
+    }
+
+    pub fn trash_workspace_resource(
+        &self,
+        project_id: &str,
+        source: &ResourceRef,
+        is_dir: bool,
+    ) -> AppResult<()> {
+        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
+        let kind = if is_dir {
+            TrashResourceKind::EmptyFolder
+        } else {
+            TrashResourceKind::File
+        };
+        let identity = workspace.resource_trash_identity(source, kind)?;
+        let marker = Arc::new(ResourceTrashMarker::default());
+        let trashed = workspace.trash_resource_observed(source, kind, identity, marker);
+        self.after_workspace_edit(project_id, trashed.map(|_| ()))
+    }
+}
