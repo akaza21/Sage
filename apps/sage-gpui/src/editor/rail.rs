@@ -46,6 +46,7 @@ pub(super) struct EditorRail {
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     last_git_rev: u64,
+    last_settings_rev: u64,
     /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
     revealed_resource: Option<ResourceRef>,
     was_search_visible: bool,
@@ -94,9 +95,9 @@ impl EditorRail {
         let outline_sub = cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
             cx.emit(EditorRailEvent::JumpToLine(*line));
         });
-        let (initial_mode, initial_git_rev) = {
+        let (initial_mode, initial_git_rev, initial_settings_rev) = {
             let st = state.read(cx);
-            (st.window_mode, st.git_revision)
+            (st.window_mode, st.git_revision, st.editor_settings_revision)
         };
         let mut this = Self {
             state,
@@ -108,10 +109,12 @@ impl EditorRail {
             live_width: None,
             last_mode: initial_mode,
             last_git_rev: initial_git_rev,
+            last_settings_rev: initial_settings_rev,
             revealed_resource: None,
             was_search_visible: false,
             _subs: vec![explorer_crud_sub, branch_sub, state_sub, outline_sub],
         };
+        this.explorer.read_changes(this.state.read(cx));
         this.sync_project(cx);
         this
     }
@@ -186,12 +189,13 @@ impl EditorRail {
     }
 
     fn sync_project(&mut self, cx: &mut Context<Self>) {
-        let (pid, mode, git_rev, active) = {
+        let (pid, mode, git_rev, settings_rev, active) = {
             let st = self.state.read(cx);
             (
                 st.active_project.as_ref().map(|p| p.id.clone()),
                 st.window_mode,
                 st.git_revision,
+                st.editor_settings_revision,
                 active_tab_resource(st),
             )
         };
@@ -200,6 +204,11 @@ impl EditorRail {
         let repo_changed = git_rev != self.last_git_rev;
         self.last_mode = mode;
         self.last_git_rev = git_rev;
+        let settings_changed =
+            std::mem::replace(&mut self.last_settings_rev, settings_rev) != settings_rev;
+        if repo_changed || settings_changed {
+            self.explorer.read_changes(self.state.read(cx));
+        }
         let reveal = in_editor && active.is_some() && active != self.revealed_resource;
         if in_editor {
             self.revealed_resource = active;
@@ -209,7 +218,7 @@ impl EditorRail {
             self.search.clear();
             self.git.reset_ephemeral();
             self.explorer.reset_for_project(&self.state, pid, cx);
-        } else if in_editor && (entered_editor || repo_changed) && !reveal {
+        } else if in_editor && (entered_editor || repo_changed || settings_changed) && !reveal {
             self.explorer.refresh(&self.state, cx);
         }
         if reveal && let Some(res) = self.revealed_resource.clone() {

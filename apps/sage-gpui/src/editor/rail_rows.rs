@@ -168,8 +168,12 @@ impl ExplorerState {
         let dragged = row.entry.resource.clone();
         let title = SharedString::from(row.entry.name.clone());
         let name_for_ren = row.entry.name.clone();
+        let change = self.change_of(&row.entry.resource);
+        let change_color = change.map(|(_, tone)| tone.color(&palette));
         let color = if row.entry.ignored || is_cut {
             palette.text_dim
+        } else if let Some(color) = change_color {
+            color
         } else if is_active || is_selected {
             palette.text_primary
         } else {
@@ -262,6 +266,16 @@ impl ExplorerState {
                     .truncate()
                     .child(row.entry.name),
             )
+            .when_some(change, |this, (badge, tone)| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(tone.color(&palette))
+                        .child(badge),
+                )
+            })
             .when(is_selected && !is_dir, |this| {
                 this.child(
                     ghost_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file")

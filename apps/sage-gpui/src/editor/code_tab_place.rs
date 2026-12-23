@@ -111,6 +111,7 @@ impl CodeTabView {
         }
         let next = (line_idx + 1, col + 1);
         self.last_cursor = next;
+        self.mark_around_cursor_soon(cx);
         cx.emit(CodeTabEvent::CursorChanged);
         cx.notify();
     }
@@ -127,6 +128,7 @@ impl CodeTabView {
             return;
         }
         self.last_cursor = next;
+        self.mark_around_cursor_soon(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
 }

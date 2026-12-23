@@ -23,6 +23,7 @@ use gpui::{
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -1538,5 +1539,61 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     typed(&mut vcx, "?");
     assert_eq!(on_disk(), "written elsewhere");
     assert!(read_active_editor_text(&mut vcx).contains("two  !??"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_bracket_finds_its_partner_and_a_word_its_other_uses() {
+    let text = "f(a[1], (b)) é a ab a";
+    assert_eq!(matching_brackets(text, 1), Some([1, 11]));
+    assert_eq!(matching_brackets(text, 12), Some([1, 11]));
+    assert_eq!(matching_brackets(text, 0), None);
+    assert_eq!(matching_brackets("(", 0), None);
+    let places = [2..3, 16..17, 21..22];
+    assert_eq!(uses_of_word(text, &(3..3)), places);
+    assert_eq!(uses_of_word(text, &(16..17)), places);
+    assert!(uses_of_word(text, &(2..5)).is_empty());
+    assert!(uses_of_word(text, &(13..13)).is_empty());
+}
+
+#[gpui::test]
+fn files_left_out_by_the_settings_leave_the_explorer_and_the_search(cx: &mut TestAppContext) {
+    let files = [
+        (".gitignore", "*.log\n"),
+        ("keep.txt", "needle"),
+        ("secret.txt", "needle"),
+    ];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "rules", &files);
+    fs::write(repo.join("run.log"), "needle").unwrap();
+    let shown = |vcx: &mut VisualTestContext| {
+        ["explorer-entry-secret.txt", "explorer-entry-run.log"]
+            .map(|row| vcx.debug_bounds(row).is_some())
+    };
+    let found = || {
+        let control = Default::default();
+        let found = rt.search_workspace(&pid, "needle", &Default::default(), &control);
+        let mut found: Vec<_> = found.unwrap().0.into_iter().collect();
+        found.sort_by(|a, b| a.resource.relative_path.cmp(&b.resource.relative_path));
+        found
+            .into_iter()
+            .map(|hit| hit.resource.relative_path)
+            .collect::<Vec<_>>()
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.show_editor_side_bar(EditorRailTab::Explorer, cx);
+    });
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "both listed", |vcx| shown(vcx) == [true, true]);
+    assert_eq!(found(), ["keep.txt", "secret.txt"]);
+
+    state.update(&mut vcx, |s, cx| {
+        s.save_editor_setting("files.exclude", serde_json::json!(["**/secret.txt"]), cx);
+        s.save_editor_setting("explorer.showIgnored", "hidden".into(), cx);
+        s.save_editor_setting("search.useIgnoreFiles", false.into(), cx);
+    });
+    wait_until(&mut vcx, "both hidden", |vcx| shown(vcx) == [false, false]);
+    assert_eq!(found(), ["keep.txt", "run.log"]);
+    let listed = rt.list_directory(&pid, &root_id, "").unwrap().entries;
+    assert!(listed.iter().any(|entry| entry.name == "keep.txt"));
     let _ = fs::remove_dir_all(&base);
 }

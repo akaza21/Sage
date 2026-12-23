@@ -4,7 +4,7 @@
 
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::{RefreshReason, parse_pr_url};
-use sage_workbench_store::PullRequestRecord;
+use sage_workbench_store::{EditorValue, PullRequestRecord};
 
 use super::WorkbenchState;
 
@@ -65,12 +65,23 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn refreshes_git_itself(&self) -> bool {
+        self.editor_settings.get("git.autoRefresh") != Some(&EditorValue::Bool(false))
+    }
+
+    pub(crate) fn watch_repo_changes(&self) {
+        let project = self
+            .active_repo_project()
+            .filter(|_| self.refreshes_git_itself());
+        self.runtime.repo_state().watch_project(project.as_deref());
+    }
+
     /// The active project changed: adopt its cached snapshot (or none), ask for
     /// a fresh one, and move the single workspace watch onto it.
     pub(crate) fn activate_repo_state(&mut self) {
         let project = self.active_repo_project();
+        self.watch_repo_changes();
         let repo_state = self.runtime.repo_state();
-        repo_state.watch_project(project.as_deref());
         let cached = project.as_deref().and_then(|pid| repo_state.snapshot(pid));
         self.async_refresh.repo_project = project.clone();
         self.async_refresh.repo_generation = cached.as_ref().map_or(0, |snap| snap.generation);
@@ -115,7 +126,10 @@ impl WorkbenchState {
     pub fn repo_window_focus(&self, focused: bool) {
         let repo_state = self.runtime.repo_state();
         if focused {
-            repo_state.window_focused(self.active_repo_project().as_deref());
+            let project = self
+                .active_repo_project()
+                .filter(|_| self.refreshes_git_itself());
+            repo_state.window_focused(project.as_deref());
         } else {
             repo_state.set_window_focused(false);
         }

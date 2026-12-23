@@ -23,6 +23,7 @@ use sage_editor::{
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
 };
+use sage_workspace::path_glob::PathGlobs;
 
 use super::BackendRuntime;
 
@@ -147,8 +148,14 @@ impl BackendRuntime {
             root_id: root_id.to_owned(),
             relative_path: relative_path.to_owned(),
         })?;
+        let settings = self.settings().editor_settings()?;
+        let hides_ignored =
+            settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
+        let excluded = PathGlobs::new(&self.search_rules()?.files_exclude);
         listing.entries.retain(|entry| {
-            !matches!(entry.name.as_str(), ".git" | "node_modules")
+            !(hides_ignored && entry.ignored)
+                && !excluded.matches(&entry.resource.relative_path)
+                && !matches!(entry.name.as_str(), ".git" | "node_modules")
                 && !(is_root && entry.name == "target")
         });
         if listing.entries.len() > MAX_EXPLORER_ENTRIES {

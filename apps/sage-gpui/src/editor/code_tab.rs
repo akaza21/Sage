@@ -60,6 +60,8 @@ pub(super) struct CodeTabView {
     pub(super) editor: Entity<EditorState>,
     pub(super) gutter_decorations: GutterDecorationCollection,
     pub(super) match_decorations: RangeDecorationCollection,
+    pub(super) cursor_marks: RangeDecorationCollection,
+    pub(super) cursor_marks_task: Option<Task<()>>,
     pub(super) find: Entity<FindWidget>,
     pub(super) language: &'static str,
     pub(super) last_cursor: (usize, usize),
@@ -116,6 +118,9 @@ impl CodeTabView {
         let gutter_decorations = editor.update(cx, |ed, cx| {
             ed.create_gutter_decorations_collection(Vec::new(), cx)
         });
+        let cursor_marks = editor.update(cx, |ed, cx| {
+            ed.create_range_decorations_collection(Vec::new(), cx)
+        });
         let match_decorations = editor.update(cx, |ed, cx| {
             ed.create_range_decorations_collection(Vec::new(), cx)
         });
@@ -154,6 +159,8 @@ impl CodeTabView {
             editor,
             gutter_decorations,
             match_decorations,
+            cursor_marks,
+            cursor_marks_task: None,
             find,
             language,
             last_cursor: (1, 1),
