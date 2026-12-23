@@ -6,7 +6,7 @@ use sage_acp_protocol::{
     contract::{
         ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
     },
-    lifecycle::{DeliveryState, TurnState, TurnTerminalOutcome},
+    lifecycle::{DeliveryState, TurnState, TurnTerminalOutcome, TurnTerminalReason},
 };
 use sage_core::limits::LIMITS;
 
@@ -133,16 +133,16 @@ pub(crate) fn terminalize_recovery_epoch(
         .first()
         .map(|row| {
             let terminal = recovery_turn_state(&row.1, &row.2)?;
-            Ok::<(SageTurnId, TurnState, DeliveryState, bool), StoreError>((
+            Ok::<(SageTurnId, TurnState, DeliveryState, &str), StoreError>((
                 SageTurnId::parse(row.0.clone()).map_err(|_| StoreError::Corrupt("turn id"))?,
                 terminal.0,
                 terminal.1,
-                row.1 == "queued",
+                row.1.as_str(),
             ))
         })
         .transpose()?;
     let counts = precheck_descendants(transaction, session, epoch, turns.len() as u64)?;
-    if let Some((turn_id, state, delivery, queued)) = &turn {
+    if let Some((turn_id, state, delivery, live_state)) = &turn {
         transaction.execute(
             "UPDATE turns SET state=?2,delivery_state=?3,revision=revision+1,
              updated_at=?4,terminal_at=?4 WHERE id=?1",
@@ -153,10 +153,12 @@ pub(crate) fn terminalize_recovery_epoch(
                 now
             ],
         )?;
-        let reason = if *queued {
-            Cow::Owned(terminal_reason::unsent())
-        } else {
-            Cow::Borrowed(reason)
+        let reason = match (*live_state, reason.reason) {
+            ("queued", _) => Cow::Owned(terminal_reason::unsent()),
+            ("cancelling", TurnTerminalReason::AppClosed) => {
+                Cow::Owned(TurnTerminalReason::CancelledByUser.into())
+            }
+            _ => Cow::Borrowed(reason),
         };
         terminal_reason::record_recovered_in(
             transaction,
