@@ -134,6 +134,48 @@ fn open_bench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
 }
 
 #[gpui::test]
+fn closing_the_terminal_returns_the_focus_to_the_field_used_before(cx: &mut TestAppContext) {
+    let bench = open_bench(cx, 1280.0);
+    let in_terminal = |vcx: &mut VisualTestContext| {
+        vcx.update(|w, _| {
+            w.context_stack()
+                .iter()
+                .any(|context| context.contains("Terminal"))
+        })
+    };
+    bench.state.update(bench.vcx, |s, cx| {
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    settle(bench.vcx);
+    let open_and_close_terminal = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("ctrl-j");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !in_terminal(vcx) {
+            assert!(std::time::Instant::now() < deadline);
+            settle(vcx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        vcx.simulate_keystrokes("ctrl-j");
+        settle(vcx);
+        assert!(!in_terminal(vcx));
+    };
+    open_and_close_terminal(bench.vcx);
+    bench.vcx.simulate_input("a");
+    settle(bench.vcx);
+    let draft = bench.state.read_with(bench.vcx, |s, _| {
+        s.composer_drafts.get(&bench.chat_a).cloned()
+    });
+    assert_eq!(draft.as_deref(), Some("a"));
+    bench.vcx.simulate_keystrokes("ctrl-f");
+    settle(bench.vcx);
+    let find_field = bench.vcx.update(|w, cx| w.focused(cx));
+    open_and_close_terminal(bench.vcx);
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), find_field);
+    bench.rt.terminals().shutdown().unwrap();
+}
+
+#[gpui::test]
 fn pr05_pre_1_toast_interaction_and_dismiss_never_close_modal_overlay(cx: &mut TestAppContext) {
     let bench = open_bench(cx, 1280.0);
     for overlay in [ActiveOverlay::SettingsModal, ActiveOverlay::CommandPalette] {

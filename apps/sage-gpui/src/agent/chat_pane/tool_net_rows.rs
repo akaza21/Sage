@@ -12,7 +12,8 @@ use super::display_prefs::{ToolRowEnv, is_tool_live};
 use super::format::{is_mcp_tool_label, strip_mcp_prefix};
 use super::shimmer::render_shimmer_text;
 use super::tool_detail::{attach_io_toggle, wrap_with_io_drawer};
-use super::tool_rows::shimmer_glow;
+use super::tool_rows::{render_state_word, shimmer_glow};
+use super::tool_wording::tool_state_word;
 use crate::theme::MONO_FONT_FAMILY;
 
 pub(super) fn render_mcp_row(
@@ -44,13 +45,7 @@ pub(super) fn render_mcp_row(
     let tail = if live {
         progress.map(str::trim).filter(|s| !s.is_empty())
     } else {
-        match state {
-            Some(ToolState::Completed) => Some("ok"),
-            Some(ToolState::Failed) => Some("failed"),
-            Some(ToolState::WaitingForApproval) => Some("approval"),
-            Some(ToolState::Declined | ToolState::Cancelled) => Some("stopped"),
-            _ => None,
-        }
+        tool_state_word(state).or((state == Some(ToolState::Completed)).then_some("ok"))
     };
     let inline_arg = effective_input
         .and_then(|s| s.lines().next())
@@ -199,15 +194,7 @@ pub(super) fn render_web_row(
                     shimmer_glow(palette),
                 )),
         )
-        .when(failed, |r| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(palette.danger.opacity(0.75))
-                    .child("failed"),
-            )
-        });
+        .children(render_state_word(env));
     let row = attach_io_toggle(row, expandable, env);
     wrap_with_io_drawer(row, effective_input, effective_output, failed, env)
 }
@@ -243,13 +230,8 @@ pub(super) fn render_other_row(
         .filter(|s| !s.is_empty() && *s != title && *s != raw_title);
     let effective_output = output_summary.map(str::trim).filter(|s| !s.is_empty());
     let expandable = effective_input.is_some() || effective_output.is_some();
-    let status_tail = match state {
-        Some(ToolState::Failed) => Some("failed"),
-        Some(ToolState::WaitingForApproval) => Some("approval"),
-        Some(ToolState::Declined | ToolState::Cancelled) => Some("stopped"),
-        Some(ToolState::Completed) if is_mcp => Some("ok"),
-        _ => None,
-    };
+    let status_tail =
+        tool_state_word(state).or((is_mcp && state == Some(ToolState::Completed)).then_some("ok"));
     let title_color = if live {
         palette.text_muted
     } else if is_mcp {

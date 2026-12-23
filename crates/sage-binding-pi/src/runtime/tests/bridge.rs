@@ -533,6 +533,14 @@ fn pi_bridge_journey_shell_command_asks_and_its_approval_frees_the_slot() {
         summary.as_str()
     );
     j.allow();
+    let started = j.runtime.answers_delivered(&Mapper).unwrap().unwrap();
+    assert!(matches!(
+        started.events(),
+        [AdapterEvent::Item {
+            tool_state: Some(ToolState::InProgress),
+            ..
+        }]
+    ));
     assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
     let commit = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
     assert_eq!(

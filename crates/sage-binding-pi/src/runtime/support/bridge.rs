@@ -388,8 +388,8 @@ impl PiRuntime {
             if resolution == EgressResolution::Written {
                 pending.written = true;
                 if !matches!(pending.prepared, files::Prepared::Edit(_)) {
-                    bridge.approved_tool = Some(pending.prepared.tool_id().to_owned());
-                    bridge.pending = None;
+                    let tool_id = pending.prepared.tool_id().to_owned();
+                    bridge.start_tool(tool_id);
                     return Ok(());
                 }
             }

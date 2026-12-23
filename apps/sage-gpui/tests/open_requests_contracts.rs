@@ -540,3 +540,29 @@ fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
     shown(vcx, "perm-opt-allow-selected");
     shown(vcx, "perm-writein-idle");
 }
+
+#[gpui::test]
+fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    vcx.simulate_keystrokes("2 ctrl-j");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !vcx.update(|w, _| w.context_stack().iter().any(|c| c.contains("Terminal"))) {
+        assert!(std::time::Instant::now() < deadline);
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    change_turns(&state, &chat, vcx, |turns| {
+        close_request(turns, ServerRequestState::AllowPending);
+        ask_in_a_new_turn(turns, "rm -rf build");
+    });
+    vcx.simulate_keystrokes("ctrl-j");
+    settle(vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    state.read_with(vcx, |s, _| {
+        s.runtime.terminals().shutdown().unwrap();
+        assert!(s.toasts.is_empty(), "the new card was answered");
+    });
+}
