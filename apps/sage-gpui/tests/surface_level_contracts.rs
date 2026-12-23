@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,

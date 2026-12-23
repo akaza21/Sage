@@ -51,13 +51,11 @@ pub(crate) use self::actions::{
 };
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
-pub(crate) use self::inbox_projection::binding_brand;
-use self::inbox_projection::collect_done_rows;
-pub(crate) use self::inbox_projection::resolve_chat_brand;
 pub use self::inbox_projection::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
     is_empty_unsent_draft,
 };
+pub(crate) use self::inbox_projection::{binding_brand, resolve_chat_brand};
 use self::menus::SidebarPopover;
 pub(crate) use self::project_menu::{ProjectMenuHost, render_project_menu};
 pub(crate) use self::quota_ring::{
@@ -367,7 +365,7 @@ impl Render for AgentSidebar {
                 panel = panel.child(self.render_chat_list(&params, snap.palette, window, cx));
 
                 if snap.rail_tab == SidebarRailTab::Home {
-                    let done_rows = collect_done_rows(&snap);
+                    let done_rows = inbox_projection::collect_done_rows(&snap);
                     if !done_rows.is_empty() {
                         panel = panel.child(render_done_footer(
                             &this_entity,
