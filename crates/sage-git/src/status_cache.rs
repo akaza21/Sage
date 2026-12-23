@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -10,7 +10,7 @@ use sage_domain::repository::FileChange;
 
 use crate::{
     branches::LocalBranchList,
-    change_stamp::{change_stamp, ref_stamp},
+    change_stamp::{change_stamp, git_dirs, ref_stamp},
     history::RecentCommitList,
     in_progress::InProgress,
     remotes::RemoteList,
@@ -54,7 +54,8 @@ struct IndexRefreshState {
     last_observed_stamp: Option<u64>,
     last_refreshed_stamp: Option<u64>,
     last_refresh_at: Option<Instant>,
-    in_flight: bool,
+    own_move: Option<(u64, u64)>,
+    running: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -293,7 +294,7 @@ fn apply_worktree_stats(changes: &mut [FileChange], stats: &[WorktreeStat]) -> u
 }
 
 pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current_stamp: u64) {
-    let should_spawn = {
+    let running = {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut guard.touch(root).index_refresh;
         let previous = state.last_observed_stamp.replace(current_stamp);
@@ -304,27 +305,52 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
         let slow = status_elapsed >= SLOW_STATUS_THRESHOLD;
         let moved_and_heavy = previous.is_some_and(|prev| prev != current_stamp)
             && status_elapsed >= STAMP_MOVE_REFRESH_THRESHOLD;
-        if !state.in_flight && !already_ours && cooled_down && (slow || moved_and_heavy) {
-            state.in_flight = true;
-            state.last_refresh_at = Some(Instant::now());
-            true
-        } else {
-            false
+        if already_ours || !cooled_down || !(slow || moved_and_heavy) {
+            return;
         }
+        let Ok(running) = Arc::clone(&state.running).try_lock_owned() else {
+            return;
+        };
+        state.last_refresh_at = Some(Instant::now());
+        running
     };
-    if !should_spawn {
-        return;
-    }
     let root_owned = root.to_path_buf();
     tokio::spawn(async move {
+        let _running = running;
+        let before = (ref_stamp(&root_owned), index_len(&root_owned));
+        let untouched = change_stamp(&root_owned) == current_stamp;
         let _ = crate::run_git(&root_owned, &["update-index", "-q", "--refresh"], 4096).await;
         let refreshed_stamp = change_stamp(&root_owned);
+        let ours = untouched && (ref_stamp(&root_owned), index_len(&root_owned)) == before;
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut guard.touch(&root_owned).index_refresh;
-        state.in_flight = false;
         state.last_refreshed_stamp = Some(refreshed_stamp);
         state.last_observed_stamp = Some(refreshed_stamp);
+        state.own_move = ours.then_some((current_stamp, refreshed_stamp));
     });
+}
+
+fn index_len(root: &Path) -> Option<u64> {
+    let (git_dir, _) = git_dirs(root)?;
+    Some(std::fs::metadata(git_dir.join("index")).ok()?.len())
+}
+
+pub fn changed_outside(root: &Path, held: u64) -> bool {
+    if change_stamp(root) == held {
+        return false;
+    }
+    let Ok(root) = root.canonicalize() else {
+        return true;
+    };
+    let refresh_state = || {
+        let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        let state = &guard.repos.get(&root)?.index_refresh;
+        Some((Arc::clone(&state.running), state.own_move))
+    };
+    if let Some((running, _)) = refresh_state() {
+        drop(running.blocking_lock());
+    }
+    refresh_state().and_then(|(_, own_move)| own_move) != Some((held, change_stamp(&root)))
 }
 
 pub(crate) fn current_ref_stamp(root: &Path) -> u64 {
@@ -349,4 +375,52 @@ fn porcelain_v1_xy(index_status: &str, worktree_status: &str) -> String {
     xy.push(code(index_status));
     xy.push(code(worktree_status));
     xy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixture::{committed_repository, git};
+
+    async fn refresh_index_while(root: &Path, outside: impl FnOnce()) -> (u64, bool) {
+        std::fs::write(root.join("readme.txt"), "first\n").unwrap();
+        let held = change_stamp(root);
+        maybe_refresh_index(root, SLOW_STATUS_THRESHOLD, held);
+        outside();
+        let running = Arc::clone(&cache().lock().unwrap().touch(root).index_refresh.running);
+        drop(running.lock().await);
+        (held, changed(root, held).await)
+    }
+
+    async fn changed(root: &Path, held: u64) -> bool {
+        let root = root.to_path_buf();
+        tokio::task::spawn_blocking(move || changed_outside(&root, held))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_changes_made_outside_sage_count_as_changed() {
+        let fixture = || {
+            committed_repository("own-index-refresh", "initial")
+                .canonicalize()
+                .unwrap()
+        };
+        let root = fixture();
+        let (held, moved) = refresh_index_while(&root, || {}).await;
+        assert_ne!(change_stamp(&root), held, "the refresh rewrites the index");
+        assert!(!moved, "Sage's own refresh is no change");
+
+        std::fs::write(root.join("readme.txt"), "second\n").unwrap();
+        git(&root, &["add", "readme.txt"]);
+        assert!(changed(&root, held).await, "a file staged later");
+
+        let root = fixture();
+        let stage = || {
+            std::fs::write(root.join("new.txt"), "new\n").unwrap();
+            git(&root, &["add", "new.txt"]);
+        };
+        let (_, moved) = refresh_index_while(&root, stage).await;
+        assert!(moved, "a file staged as the refresh starts");
+    }
 }

@@ -126,7 +126,8 @@ impl RepoStateService {
     }
 
     /// Refreshes only when a root's `change_stamp` moved since the last
-    /// snapshot (a spawn-free check). Returns whether a refresh ran.
+    /// snapshot for another reason than Sage's own index refresh (a
+    /// spawn-free check). Returns whether a refresh ran.
     pub async fn revalidate(&self, project_id: &str) -> bool {
         let inner = Arc::clone(self.inner());
         let id = project_id.to_owned();
@@ -140,7 +141,7 @@ impl RepoStateService {
             roots.len() != snapshot.stamps.len()
                 || roots.iter().any(|root| {
                     let held = snapshot.stamps.iter().find(|(rid, _)| *rid == root.root_id);
-                    held.map(|(_, stamp)| *stamp) != Some(change_stamp(&root.path))
+                    held.is_none_or(|(_, stamp)| sage_git::changed_outside(&root.path, *stamp))
                 })
         })
         .await

@@ -1,8 +1,8 @@
 //! Contracts (real Git CLI, real `RepoStateService`, no mocks):
 //! 1. Concurrent refreshes of one project coalesce into one `git status`, and
 //!    every stored snapshot carries a strictly greater generation.
-//! 2. Focus revalidation spawns no Git while `change_stamp` is unchanged and
-//!    picks up an external commit/checkout once it moves.
+//! 2. Focus revalidation spawns no Git while nothing outside Sage moved
+//!    `change_stamp`, and picks up an external commit/checkout once it moves.
 //! 3. A branch diff runs the same Git commands for one file and for fifty.
 //! 4. Branch hints read `HEAD` without Git for normal, detached and linked
 //!    worktree checkouts, and give none for a folder nested in a repository.
@@ -14,6 +14,7 @@ use std::{
 };
 
 use sage_git::{
+    change_stamp::change_stamp,
     process::GitCommandCounts,
     test_fixture::{committed_repository, git, git_stdout},
 };
@@ -134,11 +135,19 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-stamp");
     let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let held = change_stamp(&root);
     runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
     let counts = GitCommandCounts::observe(&root);
 
-    assert!(!runtime.block_on(service.revalidate("p")));
-    assert_eq!(counts.total(), 0, "an unchanged stamp starts no Git");
+    let refreshed = runtime.block_on(service.revalidate("p"));
+    let now = change_stamp(&root);
+    assert!(!refreshed, "stamp at the refresh {held:x}, now {now:x}");
+    let own_refresh = counts.count("update-index");
+    assert_eq!(
+        counts.total() - own_refresh,
+        0,
+        "the focus check itself starts no Git"
+    );
 
     // A checkout made outside Sage (the fixture spawns its own Git, uncounted).
     drop(counts);

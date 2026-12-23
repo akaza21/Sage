@@ -55,7 +55,7 @@ pub use crate::cli::{RepositoryBoundary, repository_boundary, run_git};
 pub(crate) use crate::diff::repository_diff_base;
 pub use crate::parse::MAX_CHANGES as MAX_STATUS_CHANGES;
 pub use crate::status::{project_status, status};
-pub use crate::status_cache::{CachedStatusBaseline, cached_status_baseline};
+pub use crate::status_cache::{CachedStatusBaseline, cached_status_baseline, changed_outside};
 
 #[cfg(test)]
 mod tests {
