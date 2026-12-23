@@ -7,7 +7,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::{
     commit_graph::{commit_files, commit_graph},
     diff::{GitDiffScope, whole_file_diff},
-    worktrees::{add_worktree, list_worktrees, remove_worktree},
+    worktrees::{RemovedWorktree, add_worktree, list_worktrees, remove_worktree},
 };
 use sage_test_support::{
     factories::{fixture_git_stdout as git_stdout, init_fixture_git_repo, run_fixture_git as git},
@@ -299,6 +299,34 @@ fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
     fs::write(folder.join(".git"), git_file).unwrap();
     fs::remove_dir_all(&folder).unwrap();
     remove(1).unwrap();
+    let remove_unlisted = || {
+        runtime
+            .block_on(remove_worktree(&workspace, &folder))
+            .unwrap()
+    };
+    fs::create_dir_all(folder.join("empty")).unwrap();
+    fs::write(folder.join("mine.txt"), "mine\n").unwrap();
+    assert_eq!(remove_unlisted(), RemovedWorktree::FilesStay);
+    assert!(folder.join("empty").exists());
+    fs::remove_file(folder.join("mine.txt")).unwrap();
+    assert_eq!(remove_unlisted(), RemovedWorktree::WithFolder);
+    assert!(!folder.exists());
+
+    #[cfg(windows)]
+    {
+        add("held").unwrap();
+        let mut holder = std::process::Command::new("cmd")
+            .current_dir(&folder)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        refused(1, "Another program is using");
+        assert!(folder.join("readme.txt").exists());
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        remove(1).unwrap();
+    }
 
     let deep = root.join("x".repeat(120)).join("y".repeat(120));
     fs::create_dir_all(&deep).unwrap();

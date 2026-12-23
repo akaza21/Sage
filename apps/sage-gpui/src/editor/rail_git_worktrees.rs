@@ -1,11 +1,13 @@
 //! Reads the worktrees of the shown repositories, and opens, creates and deletes one.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
+use sage_git::worktrees::RemovedWorktree;
 
-use crate::runtime::{ProjectWorktree, WorktreeUsers};
+use crate::runtime::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
@@ -270,7 +272,7 @@ impl EditorRail {
             return;
         }
         let meta = GitWorkMeta {
-            success_toast: asked.then(|| format!("Deleted the worktree “{name}”")),
+            success_toast: None,
             err_prefix: "The worktree can't be deleted",
         };
         let state = self.state.read(cx);
@@ -286,18 +288,70 @@ impl EditorRail {
             meta,
             move || {
                 if asked {
-                    runtime.git_remove_worktree(&project_id, &root, &worktree, &users)
+                    let removed =
+                        runtime.git_remove_worktree(&project_id, &root, &worktree, &users);
+                    removed.map(Some)
                 } else {
-                    runtime.refuse_worktree_in_use(&worktree, &users)
+                    let free = runtime.refuse_worktree_in_use(&worktree, &users);
+                    free.map(|()| None)
                 }
                 .map_err(|err| err.public_message())
             },
-            move |rail, (), cx| {
+            move |rail, removed, cx| {
                 rail.git.question = None;
-                if !asked {
-                    rail.git.ask(root_id, Question::DeleteWorktree(shown), cx);
+                match removed {
+                    None => rail.git.ask(root_id, Question::DeleteWorktree(shown), cx),
+                    Some(removed) => {
+                        rail.tell_removed_worktree(root_id, shown.worktree.path, removed, cx);
+                    }
                 }
                 rail.git.load_worktrees(&rail.state, cx);
+            },
+            cx,
+        );
+    }
+
+    fn tell_removed_worktree(
+        &mut self,
+        root_id: String,
+        folder: PathBuf,
+        removed: RemovedWorktree,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = folder.display();
+        let (words, is_err) = match removed {
+            RemovedWorktree::WithFolder => (format!("Deleted {shown}"), false),
+            RemovedWorktree::FilesStay => (
+                format!("Git no longer lists this worktree, but {shown} has files and stays."),
+                true,
+            ),
+            RemovedWorktree::EmptyFolderStays => {
+                return self
+                    .git
+                    .ask(root_id, Question::DeleteEmptyFolder(folder), cx);
+            }
+        };
+        toast(&self.state, words, is_err, cx);
+    }
+
+    pub(super) fn delete_empty_folder(
+        &mut self,
+        root_id: String,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let meta = GitWorkMeta {
+            success_toast: None,
+            err_prefix: "",
+        };
+        let empty = folder.clone();
+        self.git.spawn_git_work_then(
+            meta,
+            move || Ok(runtime.remove_empty_folder(&empty)),
+            move |rail, removed, cx| {
+                rail.git.question = None;
+                rail.tell_removed_worktree(root_id, folder, removed, cx);
             },
             cx,
         );
@@ -312,7 +366,7 @@ impl EditorRail {
         let projects = state.projects.iter().filter(|project| uses(&project.id));
         let mut chats = projects.flat_map(|project| &project.rail_chats);
         if chats.any(|chat| state.is_chat_busy(&chat.id)) {
-            return Some("An agent is still working in it. Stop the chat first.".into());
+            return Some(AGENT_IS_WORKING.into());
         }
         let terminals = self.terminals.read(cx);
         terminals

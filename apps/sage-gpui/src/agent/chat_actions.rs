@@ -1,6 +1,5 @@
 use gpui::{App, Entity};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_workbench_store::{CleanupScope, DataCleanupStore as _};
 
 use crate::state::{ArchivedUndo, WorkbenchState};
 
@@ -196,28 +195,19 @@ pub(crate) fn remove_project_with_cleanup(
                 return;
             }
         }
-        match s.runtime.database().clean_up(pid, CleanupScope::Project) {
-            Ok(out) => {
-                s.forget_deleted_chats(&out.deleted, cx);
-                if let Some(reason) = out.refusal {
-                    s.push_toast(format!("Remove incomplete: {reason}"), true);
-                } else {
-                    s.prune_project_editor_state(pid);
-                    let _ = s.runtime.settings().clear_agent_chat_split(pid);
-                    if s.undo_archive.as_ref().is_some_and(|u| u.project_id == pid) {
-                        s.undo_archive = None;
-                    }
-                    if s.active_project.as_ref().map(|p| p.id.as_str()) == Some(pid) {
-                        s.active_chat_id = None;
-                        s.split_chats = None;
-                    }
-                    s.reload_bootstrap();
-                    s.push_toast(format!("Removed {name}"), false);
-                }
-            }
-            Err(err) => s.push_toast(format!("Remove failed: {err}"), true),
-        }
-        cx.notify();
+        let runtime = s.runtime.clone();
+        let (project_id, name) = (pid.to_owned(), name.to_owned());
+        cx.spawn(async move |state, cx| {
+            let removing = project_id.clone();
+            let removed = cx
+                .background_executor()
+                .spawn(async move { runtime.remove_project(&removing) });
+            let removed = removed.await;
+            let _ = state.update(cx, |s, cx| {
+                s.forget_removed_project(&project_id, &name, removed, cx);
+            });
+        })
+        .detach();
     });
 }
 
