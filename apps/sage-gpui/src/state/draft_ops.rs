@@ -7,7 +7,7 @@ use sage_domain::project::AgentRailChat;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{NewChatDefaults, SideChatStore as _};
 
-use super::{ChatComposerSelection, DRAFT_CHAT_KEY, WorkbenchState};
+use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
 /// True when `harness` is visible, enabled, installed/usable, and eligible as a Default Agent.
 pub fn is_default_harness_eligible(
@@ -66,7 +66,6 @@ pub fn resolve_default_model_for_harness(
     target_harness_id: &str,
     target_models: &[ModelOption],
     active_model_for_target: Option<&str>,
-    fallback_effort: Option<&str>,
 ) -> (Option<String>, Option<String>) {
     let belongs = |mid: &str| target_models.is_empty() || target_models.iter().any(|m| m.id == mid);
     let same_harness = existing
@@ -90,7 +89,6 @@ pub fn resolve_default_model_for_harness(
     let candidate_effort = existing
         .filter(|_| same_harness)
         .and_then(|d| d.effort.as_deref())
-        .or(fallback_effort)
         .map(str::trim)
         .filter(|e| !e.is_empty());
     let effort = candidate_effort
@@ -118,33 +116,6 @@ pub fn is_reusable_empty_rail_draft(chat: &AgentRailChat) -> bool {
 }
 
 impl WorkbenchState {
-    pub(super) fn resolve_new_chat_default_selection(&self) -> Option<ChatComposerSelection> {
-        let defaults = self.runtime.settings().new_chat_defaults().ok();
-        let configured_id = defaults.as_ref().and_then(|d| d.harness_id.as_deref());
-        let harness = resolve_default_agent_harness(
-            configured_id,
-            &self.harnesses,
-            &self.disabled_harnesses,
-        )?;
-        let hid = harness.id.clone();
-        let cached = self.cached_models_for_harness(&hid);
-        let known_owned;
-        let models = if !cached.is_empty() {
-            cached
-        } else {
-            known_owned = self.runtime.known_models_for_harness(&hid);
-            known_owned.as_slice()
-        };
-        let (model_id, effort) =
-            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None, None);
-        Some(ChatComposerSelection {
-            harness_id: Some(hid),
-            model_id,
-            effort,
-            access_mode: None,
-        })
-    }
-
     pub(super) fn apply_new_chat_defaults_to_chat(
         &mut self,
         chat_id: &str,
@@ -156,6 +127,7 @@ impl WorkbenchState {
         let _ = self.runtime.settings().clear_chat_draft_access(chat_id);
         let hid = sel.harness_id.clone();
         self.insert_chat_selection(chat_id.to_owned(), sel.clone());
+        self.access_memory.step_downs.remove(chat_id);
         if self.active_chat_id.as_deref() == Some(chat_id) {
             self.selected_harness_id = sel.harness_id;
             self.selected_model_id = sel.model_id;
@@ -192,7 +164,7 @@ impl WorkbenchState {
     }
 
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {
-        let mut best: Option<(i64, String, String)> = None;
+        let mut best: Option<((bool, i64), String, String)> = None;
         for proj in &self.unscoped_chats {
             for chat in &proj.rail_chats {
                 if self.done_chat_ids.contains(&chat.id)
@@ -202,15 +174,14 @@ impl WorkbenchState {
                     || self.chat_pages.get(&chat.id).is_some_and(|l| {
                         !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
                     })
-                    || self
-                        .composer_drafts
-                        .get(&chat.id)
-                        .is_some_and(|d| !d.trim().is_empty())
                     || self.belongs_to_a_thread(&proj.id, &chat.id)
                 {
                     continue;
                 }
-                let score = chat.updated_at.unwrap_or(0);
+                let score = (
+                    self.holds_unsent_content(&chat.id),
+                    chat.updated_at.unwrap_or(0),
+                );
                 if best.as_ref().is_none_or(|(s, _, _)| score >= *s) {
                     best = Some((score, proj.id.clone(), chat.id.clone()));
                 }
@@ -220,7 +191,7 @@ impl WorkbenchState {
     }
 
     /// Creates a projectless-by-default `New chat` (switching to Agent mode, reusing
-    /// any existing untouched empty private draft, and honoring Settings Default Agent).
+    /// the unstarted private chat, first one with unsent text, and honoring Settings Default Agent).
     pub fn create_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         self.record_one_nav_step(|s| {
             s.open_projectless_new_chat(cx);
@@ -229,32 +200,46 @@ impl WorkbenchState {
     }
 
     fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
-        if self.is_active_project_private()
-            && let Some(pid) = self
-                .active_project
-                .as_ref()
-                .map(|project| project.id.clone())
-            && let Some(cid) = self.active_chat_id.clone()
-            && self.is_unstarted_draft_chat(&cid)
-            && !self.belongs_to_a_thread(&pid, &cid)
-        {
+        let open_blank_chat = self
+            .active_project
+            .as_ref()
+            .zip(self.active_chat_id.clone())
+            .filter(|(project, cid)| {
+                self.is_active_project_private()
+                    && self.is_unstarted_draft_chat(cid)
+                    && !self.belongs_to_a_thread(&project.id, cid)
+            })
+            .map(|(_, cid)| cid);
+        let reusable = match open_blank_chat {
+            Some(cid) => Some((None, cid)),
+            None => self
+                .find_reusable_empty_private_draft()
+                .map(|(pid, cid)| (Some(pid), cid)),
+        };
+        if let Some((pid_to_open, cid)) = reusable {
             self.subagent_stack.clear();
             self.return_thread = None;
-            self.apply_new_chat_defaults_to_chat(&cid, cx);
+            let has_content = self.holds_unsent_content(&cid);
+            self.seed_chat_selection_from_page(&cid);
+            let own_choice =
+                self.chat_selections.get(&cid).cloned().filter(|sel| {
+                    has_content || (pid_to_open.is_none() && sel.access_mode.is_some())
+                });
+            if let Some(pid) = pid_to_open {
+                self.select_chat_in_project(&pid, cid.clone(), cx);
+            }
+            if !has_content {
+                self.move_unsent_content_to(&cid);
+            }
+            match own_choice {
+                Some(sel) => self.insert_chat_selection(cid, sel),
+                None => self.apply_new_chat_defaults_to_chat(&cid, cx),
+            }
             self.request_composer_focus();
             cx.notify();
             return;
         }
-        if let Some((pid, cid)) = self.find_reusable_empty_private_draft() {
-            self.subagent_stack.clear();
-            self.return_thread = None;
-            self.select_chat_in_project(&pid, cid.clone(), cx);
-            self.apply_new_chat_defaults_to_chat(&cid, cx);
-            self.request_composer_focus();
-            cx.notify();
-            return;
-        }
-        let from_draft = self.active_chat_id.is_none();
+        let from_draft = self.active_chat_id.is_none() || self.holds_unsent_content(DRAFT_CHAT_KEY);
         match self.runtime.create_private_chat() {
             Ok(chat_id) => {
                 self.subagent_stack.clear();
@@ -262,13 +247,10 @@ impl WorkbenchState {
                 let created = self.finish_created_chat(from_draft, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
-                cx.notify();
             }
-            Err(err) => {
-                self.push_toast(format!("New chat failed: {err}"), true);
-                cx.notify();
-            }
+            Err(err) => self.push_toast(format!("New chat failed: {err}"), true),
         }
+        cx.notify();
     }
 
     /// Attaches an unstarted draft chat to `target_project_id`, ALWAYS keeping the draft active
@@ -388,7 +370,6 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let draft_text = self.composer_drafts.remove(old_cid);
-        let plan_mode = self.composer_plan_modes.remove(old_cid);
         let attachments = self.composer_attachments.remove(old_cid);
         let chips = self.composer_context_chips.remove(old_cid);
         let selection = self.chat_selections.remove(old_cid);
@@ -407,8 +388,9 @@ impl WorkbenchState {
         if let Some(text) = draft_text.filter(|t| !t.is_empty()) {
             self.composer_drafts.insert(new_cid.clone(), text);
         }
-        if let Some(true) = plan_mode {
-            self.composer_plan_modes.insert(new_cid.clone(), true);
+        if self.composer_plan_modes.get(old_cid) == Some(&true) {
+            self.set_plan_mode(old_cid, false);
+            self.set_plan_mode(&new_cid, true);
         }
         if let Some(atts) = attachments.filter(|a| !a.is_empty()) {
             self.composer_attachments.insert(new_cid.clone(), atts);
@@ -418,6 +400,7 @@ impl WorkbenchState {
         }
         if let Some(sel) = selection {
             self.insert_chat_selection(new_cid.clone(), sel);
+            self.carry_access_step_down(old_cid, &new_cid);
             self.sync_active_selection_fields();
         }
         if let Some(priv_pid) = old_private_pid {
@@ -425,7 +408,6 @@ impl WorkbenchState {
             self.purge_chat_ephemeral_state(old_cid, cx);
             self.reload_bootstrap_selecting(Some(new_cid));
         }
-        self.composer_drafts.remove(DRAFT_CHAT_KEY);
         self.refresh_repo_state(target_project_id, RefreshReason::ProjectActivated);
         cx.notify();
     }

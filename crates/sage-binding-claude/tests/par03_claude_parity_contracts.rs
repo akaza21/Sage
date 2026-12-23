@@ -382,3 +382,29 @@ fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
         sage_acp_core::NativeRpcReply::Rejected
     );
 }
+
+#[test]
+fn a_subagents_report_that_repeats_its_last_words_shows_once() {
+    for (report, shown) in [("Teal", 1), ("Teal, as in the logo", 2)] {
+        let events = replay_frames([
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[
+                {"type":"tool_use","id":"one","name":"Agent","input":{"description":"Color","prompt":""}}]}}),
+            json!({"type":"assistant","parent_tool_use_id":"one","uuid":"u1","message":{"id":"s1","content":[
+                {"type":"text","text":"Teal\n"}]}}),
+            json!({"type":"assistant","parent_tool_use_id":"one","uuid":"u2","message":{"id":"s2","content":[
+                {"type":"tool_use","id":"back","name":"SubagentHandback","input":{"report":report}}]}}),
+            json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+                {"type":"tool_result","tool_use_id":"one","content":report}]}}),
+        ]);
+        let answers = events.iter().filter(|event| {
+            matches!(
+                event,
+                AdapterEvent::ChildLiveItem {
+                    payload: NormalizedPayload::Text { .. },
+                    ..
+                }
+            )
+        });
+        assert_eq!(answers.count(), shown, "{events:?}");
+    }
+}

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,17 +16,18 @@ use sage_acp_protocol::{
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::harness::ModelOption;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ANSWER_HOLD, ActiveOverlay, CitationSource, ComposerAttachment, ComposerCitationMeta,
-    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SurfacePage, UnsentPrompt,
-    WorkbenchState, open_request_attention,
+    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SettingsSection,
+    SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::{EditorChatPopoverMode, RailAttention};
+use sage_ui_model::{EditorChatPopoverMode, RailAttention, SubagentUiState};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
@@ -34,6 +36,7 @@ use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
+const LASTING: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once","allow_always"],"alwaysAllowScopes":[]}}"#;
 const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
 const RESULT: &str = r#"{"kind":"text","payload":{"text":"All tests pass"}}"#;
@@ -58,7 +61,7 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
     .unwrap();
     tx.execute(
         "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,
-           installed_at) VALUES(?1,?2,?3,1,1)",
+           installed_at) VALUES(?1,?2,?3,0,1)",
         [project, chat, &session],
     )
     .unwrap();
@@ -78,7 +81,7 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i6
     tx.execute(
         "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
            item_bytes,fact_count,fact_bytes,payload_bytes,revision)
-         VALUES(?1,?2,?3,1,1,1024,0,0,1024,1)",
+         VALUES(?1,?2,?3,1,0,1024,0,0,1024,1)",
         [project, chat, &session],
     )
     .unwrap();
@@ -101,28 +104,31 @@ fn seed_item(
     at: i64,
 ) -> String {
     let id = Uuid::new_v4().to_string();
-    rt.database()
-        .write_connection()
-        .unwrap()
-        .execute(
-            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+    let conn = rt.database().write_connection().unwrap();
+    conn.execute(
+        "UPDATE acp_session_usage SET item_count=item_count+1 WHERE session_id=?1",
+        [session],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
                origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
                payload_digest,revision,created_at,updated_at,terminal_at)
              SELECT ?1,project_id,id,?3,?4,1,?8,'primary',json_extract(?6,'$.kind'),?5,
                IIF(?5='started','waitingForApproval',NULL),?1,?6,length(CAST(?6 AS BLOB)),?7,0,
                ?8,?8,IIF(?5='started',NULL,?8) FROM chats WHERE id=?2",
-            (
-                &id,
-                chat,
-                session,
-                turn,
-                lifecycle,
-                payload,
-                hex_digest(payload.as_bytes()),
-                at,
-            ),
-        )
-        .unwrap();
+        (
+            &id,
+            chat,
+            session,
+            turn,
+            lifecycle,
+            payload,
+            hex_digest(payload.as_bytes()),
+            at,
+        ),
+    )
+    .unwrap();
     id
 }
 
@@ -299,7 +305,7 @@ impl NowBench<'_> {
 
     fn key(&mut self, key: &'static str, is_held: bool) {
         self.cx.simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
+            keystroke: Keystroke::parse(key).unwrap().with_simulated_ime(),
             is_held,
             prefer_character_input: false,
         });
@@ -380,7 +386,7 @@ fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
     assert!(now.shows("now-dismiss"), "question first");
     assert!(now.shows("now-next-1"));
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty(), "a key pressed too early is ignored");
 
     now.settle(350);
@@ -393,11 +399,16 @@ fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
         cx.notify();
     });
     now.settle(0);
+    now.cx.simulate_keystrokes("a d");
+    now.settle(50);
     now.cx.simulate_keystrokes("escape");
-    now.settle(0);
+    now.settle(50);
+    now.press("1");
+    now.settle(350);
+    assert!(now.held().is_empty(), "typed for the command list");
 
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     let permission = (now.chats[1].clone(), PermissionDecision::AllowOnce);
     assert_eq!(now.held(), [permission]);
     assert!(now.shows("now-dismiss"), "next one is up");
@@ -425,7 +436,7 @@ fn numbers_answer_again_after_a_visit_to_another_page(cx: &mut TestAppContext) {
         now.click("surface-rail-now");
         now.settle(350);
         now.press("1");
-        now.settle(150);
+        now.settle(300);
         assert_eq!(now.held().len(), answered, "after {page:?}");
     }
 }
@@ -439,7 +450,7 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
     assert!(now.shows("perm-summary-cut"));
 
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty(), "1 shows the rest first");
     assert!(!now.shows("perm-summary-cut"));
     let page = now.cx.debug_bounds("surface-page-now").unwrap();
@@ -448,7 +459,7 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
 
     now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held()[0].1, PermissionDecision::AllowOnce);
 }
 
@@ -473,8 +484,9 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
     assert!(now.held().is_empty(), "the keys were meant for the reply");
 
     now.press("tab");
+    now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held()[0].0, now.chats[1]);
 }
 
@@ -488,7 +500,7 @@ fn numbers_answer_nothing_while_the_threads_cannot_be_shown(cx: &mut TestAppCont
     now.settle(400);
     assert!(!now.shows("now-card"));
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty());
 }
 
@@ -507,12 +519,13 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
     }
     assert!(now.shows("now-card"));
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty(), "the key was meant for the reply");
 
     now.press("tab");
+    now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held().len(), 1);
 }
 
@@ -523,14 +536,14 @@ fn numbers_answer_the_request_that_was_just_clicked(cx: &mut TestAppContext) {
     now.click("now-next-1");
     now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held().len(), 1, "after a click under Up next");
 
     now.click("now-undo");
     now.settle(350);
     assert!(now.held().is_empty());
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held().len(), 1, "after a click on Undo");
 }
 
@@ -653,7 +666,9 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
         s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Ask), cx);
+        s.choose_new_thread_project(None, cx);
         s.continue_in_surface(&old, cx);
+        assert!(s.new_thread_project().is_some());
         let unsent = UnsentPrompt {
             prompt: "Too early".into(),
             plan_mode: false,
@@ -709,6 +724,10 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         (own.harness_id.unwrap(), own.access_mode.unwrap())
     };
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Ask));
+    let project = |now: &mut NowBench| {
+        (now.state).read_with(now.cx, |s, _| s.new_thread_project().map(|p| p.id.clone()))
+    };
+    assert_eq!(project(&mut now), None, "the project chosen before");
     now.state
         .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
     now.settle(0);
@@ -723,16 +742,49 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.state.update(now.cx, |s, cx| {
         s.continue_in_surface(&old, cx);
         s.set_composer_draft(NEW_THREAD_KEY, "After a restart".into(), cx);
+        s.set_plan_mode(NEW_THREAD_KEY, true);
     });
     now.settle(1_500);
     now.state.update(now.cx, |s, cx| {
         *s = WorkbenchState::new(rt.clone());
         cx.notify();
     });
+    let is_checking = || {
+        let agents = rt.harness_definitions();
+        let mut agents = agents.iter();
+        agents.any(|agent| agent.install_state == "detecting" || agent.version_checking)
+    };
+    let started = std::time::Instant::now();
+    while is_checking() {
+        assert!(started.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    now.settle(0);
     install_every_agent(&mut now);
     now.settle(0);
     assert_eq!(own(&mut now).0, "antigravity");
     now.click("composer-new-thread");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
+    let planning = rt.settings().planning_chat_ids().unwrap();
+    assert_eq!(planning.len(), 2, "the box and the new chat");
+
+    let run = |sql| {
+        let database = rt.database().write_connection().unwrap();
+        database.execute_batch(sql).unwrap();
+    };
+    run("CREATE TRIGGER full BEFORE INSERT ON chats BEGIN SELECT RAISE(ABORT, 'full'); END");
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
+    now.settle(0);
+    now.cx.simulate_input("Again");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now).0, "antigravity", "a retry asks the old agent");
+    assert!(project(&mut now).is_some(), "in the old project");
+    assert!(now.shows("carried-summary"));
+    run("DROP TRIGGER full");
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
@@ -978,6 +1030,130 @@ fn finished_chat(now: &mut NowBench, answer: &str) -> (String, [String; 2]) {
 }
 
 #[gpui::test]
+fn another_default_agent_counts_for_new_chats_only(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    now.state.update(now.cx, |s, cx| {
+        s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Auto), cx);
+        s.open_settings_section(SettingsSection::Harnesses, cx);
+    });
+    let selection = |now: &mut NowBench, chat: &str| {
+        now.state
+            .read_with(now.cx, |s, _| s.selection_for_chat(chat))
+    };
+    let before = selection(&mut now, &chat);
+    assert_eq!(before.harness_id.as_deref(), Some("antigravity"));
+    now.settle(1_000);
+    now.click("default-harness-codex");
+    now.settle(1_000);
+    assert_eq!(selection(&mut now, &chat), before);
+    let agent = |now: &mut NowBench, chat: &str| selection(now, chat).harness_id;
+    let codex = Some("codex".to_owned());
+    assert_eq!(agent(&mut now, NEW_THREAD_KEY), codex);
+
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    now.state.update(now.cx, |s, cx| {
+        *s = WorkbenchState::new(rt.clone());
+        s.reload_bootstrap();
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(chat.clone(), cx);
+    });
+    install_every_agent(&mut now);
+    now.settle(1_000);
+    let restarted = selection(&mut now, &chat);
+    assert_eq!(restarted.harness_id, before.harness_id);
+    assert_eq!(restarted.access_mode, Some(SessionAccessMode::Auto));
+
+    let empty = now.state.update(now.cx, |s, cx| {
+        s.create_projectless_new_chat(cx);
+        s.active_chat_key()
+    });
+    now.settle(1_000);
+    assert_eq!(agent(&mut now, &empty), codex);
+    let choose = |now: &mut NowBench, pill| {
+        now.state.update(now.cx, |s, cx| {
+            s.open_settings_section(SettingsSection::Harnesses, cx);
+        });
+        now.settle(1_000);
+        now.click(pill);
+        now.settle(1_000);
+    };
+    choose(&mut now, "default-harness-claude-code");
+    let claude = Some("claude-code".to_owned());
+    assert_eq!(agent(&mut now, &empty), claude, "nobody has touched it");
+    choose(&mut now, "default-harness-antigravity");
+    now.state.update(now.cx, |s, _| {
+        let gemini = ModelOption {
+            id: "gemini".into(),
+            name: "Gemini".into(),
+            description: None,
+            is_default: Some(true),
+            context_window: None,
+            effort_levels: None,
+        };
+        s.cache_harness_models("antigravity".to_owned(), vec![gemini]);
+    });
+    choose(&mut now, "default-harness-claude-code");
+    assert_eq!(agent(&mut now, &empty), claude, "its models arrived later");
+    now.state.update(now.cx, |s, cx| {
+        s.set_composer_draft(&empty, "Fix the login".to_owned(), cx);
+        s.chat_selections.remove(&empty);
+    });
+    choose(&mut now, "default-harness-codex");
+    now.state.update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::HarnessesUpdated, cx);
+    });
+    assert_eq!(agent(&mut now, &empty), claude, "it holds text");
+    install_every_agent(&mut now);
+    now.state.update(now.cx, |s, cx| {
+        s.set_composer_draft(&empty, String::new(), cx);
+        s.select_access_mode_for_chat(&empty, Some(SessionAccessMode::Plan), cx);
+    });
+    choose(&mut now, "default-harness-claude-code");
+    choose(&mut now, "default-harness-codex");
+    assert_eq!(agent(&mut now, &empty), claude, "its access was chosen");
+}
+
+#[gpui::test]
+fn the_status_bar_opens_the_chat_that_works_in_the_folder(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let [_, turn] = seed_turn(&rt, &project, &chat, "running", 10);
+    let show_editor = |now: &mut NowBench| {
+        now.state.update(now.cx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+            let changed = BackendEvent::ProjectionChanged {
+                project_id: project.clone(),
+                chat_id: chat.clone(),
+            };
+            s.handle_backend_event(changed, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+    };
+    show_editor(&mut now);
+    now.click("editor-status-agent");
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_deref(), Some(&*chat));
+    });
+
+    let finish = "UPDATE turns SET state='completed',terminal_at=11,updated_at=11 WHERE id=?1";
+    let changed = rt
+        .database()
+        .write_connection()
+        .unwrap()
+        .execute(finish, [turn]);
+    assert_eq!(changed.unwrap(), 1);
+    show_editor(&mut now);
+    assert!(!now.shows("editor-status-agent"));
+}
+
+#[gpui::test]
 fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, _) = finished_chat(&mut now, &"One more line.\\n\\n".repeat(80));
@@ -1036,9 +1212,24 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     assert!(offers_review_after_change(&mut now, side_thread));
 
     let own_subagent = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
-    seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    let item_id = seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    now.state.update(now.cx, |s, cx| {
+        let reader = SubagentTranscriptRequest {
+            parent_chat_id: chat.clone(),
+            item_id,
+            child_thread_id: "reader".into(),
+            role_label: "Reader".into(),
+            identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+            ui_state: SubagentUiState::Running,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent(reader, cx);
+    });
     let is_offered = offers_review_after_change(&mut now, chat.clone());
     assert!(is_offered, "nothing runs it any more");
+    let shown = (now.state).read_with(now.cx, |s, _| s.right_pane_subagents.tabs[0].1.ui_state);
+    assert_eq!(shown.label(), "Interrupted", "its own tab says so too");
     for (state, is_offered) in [("running", false), ("completed", true)] {
         change_turns(&now.state, &chat, now.cx, |turns| {
             for item in turns[0].items.as_mut_slice() {
@@ -1054,6 +1245,25 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     seed_subagent(&rt, &project, &chat, &child);
     seed_turn(&rt, &project, &child, "running", 30);
     assert!(!offers_review_after_change(&mut now, child));
+}
+
+#[gpui::test]
+fn a_thread_and_its_side_thread_wait_on_now_as_one(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let side_thread = rt.create_side_thread(&project, &chat).unwrap();
+    seed_turn(&rt, &project, &side_thread, "completed", 20);
+    now.state.update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+        s.open_surface_page(SurfacePage::Now, cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(!now.shows("now-inbox-empty"));
+    assert!(!now.shows("now-next-1"));
 }
 
 #[gpui::test]
@@ -1245,6 +1455,17 @@ fn a_reply_to_a_finished_thread_keeps_its_access_mode(cx: &mut TestAppContext) {
         let selection = &s.chat_selections[&chat];
         assert_eq!(selection.harness_id.as_deref(), Some("antigravity"));
         assert_eq!(selection.access_mode, Some(SessionAccessMode::ReadOnly));
+    });
+    state.update(cx, |s, cx| {
+        let mut rows = s.projects[0].rail_chats.iter_mut();
+        rows.find(|row| row.id == chat).unwrap().title = "Fix the login".into();
+        let failed = BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: "Go on".into(),
+            error: "offline".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        assert_eq!(s.toasts.last().unwrap().message, "Fix the login: offline");
     });
     for dir in [profile, repo] {
         let _ = std::fs::remove_dir_all(dir);
@@ -1760,7 +1981,7 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.press(label("cmd-i", "ctrl-i"));
     bench.play(SETTLED);
     bench.press("2 2");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1, "the next request ignores a repeated key");
     bench.play(SETTLED);
     bench.press("1");
@@ -1770,6 +1991,131 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.play(Duration::from_secs(6));
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.size(), (280, 28));
+}
+
+const TYPED: [(&str, usize); 7] = [
+    ("d 2", 0),
+    ("shift-b 2", 0),
+    ("d 2 2 2", 0),
+    ("2 0 2 4", 0),
+    ("2 m o r e", 0),
+    ("2 space m", 0),
+    ("2", 1),
+];
+
+#[gpui::test]
+fn only_a_number_on_its_own_answers_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    for (typed, answers) in TYPED {
+        now.settle(400);
+        for key in typed.split(' ') {
+            now.press(key);
+            now.settle(150);
+        }
+        now.settle(400);
+        assert_eq!(now.held().len(), answers, "{typed}");
+    }
+}
+
+#[gpui::test]
+fn only_a_number_on_its_own_answers_in_the_notch_and_peek(cx: &mut TestAppContext) {
+    for open in [label("cmd-i", "ctrl-i"), "home space"] {
+        let mut bench = open_notch(cx, SurfacePage::Threads);
+        bench.ask(0, PERMISSION);
+        for (typed, answers) in TYPED {
+            bench.play(SETTLED);
+            bench.press("escape");
+            bench.press(open);
+            bench.play(SETTLED);
+            for key in typed.split(' ') {
+                bench.press(key);
+                bench.play(Duration::from_millis(150));
+            }
+            bench.play(Duration::from_millis(400));
+            assert_eq!(bench.held(), answers, "{typed} after {open}");
+            let refused = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
+            assert_eq!(refused, 0, "{typed} after {open} was sent");
+        }
+    }
+}
+
+const SELECTED_THEN_CONFIRMED: [(&str, bool, usize); 6] = [
+    ("2", true, 0),
+    ("m", false, 0),
+    ("2", true, 0),
+    ("shift-m", false, 0),
+    ("2", true, 0),
+    ("enter", false, 1),
+];
+
+#[gpui::test]
+fn a_number_only_selects_a_lasting_answer_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[LASTING]);
+    for (typed, selected, answers) in SELECTED_THEN_CONFIRMED {
+        now.settle(400);
+        now.press(typed);
+        now.settle(400);
+        assert_eq!(now.shows("confirm-with-enter"), selected, "{typed}");
+        assert_eq!(now.held().len(), answers, "{typed}");
+    }
+    assert_eq!(now.held()[0].1, PermissionDecision::ALLOW_ALWAYS);
+}
+
+#[gpui::test]
+fn typing_or_a_search_takes_a_selected_answer_back_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[LASTING]);
+    now.settle(400);
+    now.press("2");
+    now.settle(400);
+    now.click("now-reply");
+    now.press("a");
+    now.settle(400);
+    assert!(!now.shows("confirm-with-enter"));
+
+    now.click("surface-page-now");
+    now.settle(400);
+    now.press("2");
+    now.settle(400);
+    assert!(now.shows("confirm-with-enter"));
+    now.press(label("cmd-k", "ctrl-k"));
+    now.settle(400);
+    assert!(!now.shows("confirm-with-enter"), "a search covers Now");
+}
+
+#[gpui::test]
+fn a_search_takes_a_selected_answer_back_in_peek(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, LASTING);
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.press("2");
+    bench.play(SETTLED);
+    assert!(bench.shows("confirm-with-enter"));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(SETTLED);
+    assert!(!bench.shows("confirm-with-enter"), "a search covers Peek");
+}
+
+#[gpui::test]
+fn a_number_only_selects_a_lasting_answer_in_the_notch_and_peek(cx: &mut TestAppContext) {
+    for open in [label("cmd-i", "ctrl-i"), "home space"] {
+        let mut bench = open_notch(cx, SurfacePage::Threads);
+        bench.ask(0, LASTING);
+        bench.play(SETTLED);
+        bench.press(open);
+        for (typed, selected, answers) in SELECTED_THEN_CONFIRMED {
+            bench.play(SETTLED);
+            bench.press(typed);
+            bench.play(Duration::from_millis(400));
+            let shown = bench.shows("confirm-with-enter");
+            assert_eq!(
+                (shown, bench.held()),
+                (selected, answers),
+                "{typed} after {open}"
+            );
+        }
+    }
 }
 
 #[gpui::test]
@@ -2472,13 +2818,13 @@ fn peek_answers_by_number_and_sends_when_moving_on(cx: &mut TestAppContext) {
     assert!(bench.shows("notch-count"), "the other thread still counts");
 
     bench.press("1 1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1);
     bench.click("peek-undo");
     bench.play(Duration::from_millis(400));
     assert_eq!(bench.held(), 0);
     bench.press("1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1, "undo gives the keyboard back to the list");
 
     bench.press("down");
@@ -2522,13 +2868,13 @@ fn peek_allows_a_long_command_only_after_showing_its_end(cx: &mut TestAppContext
     bench.press("home space");
     bench.play(Duration::from_millis(400));
     bench.press("1 1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 0, "1 shows the whole command");
     assert!(bench.shows("peek-choice-0"));
 
     bench.play(Duration::from_millis(400));
     bench.press("1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1);
     let undo = bench.vcx.debug_bounds("peek-undo").expect("peek-undo");
     let reply = bench.vcx.debug_bounds("peek-reply").expect("peek-reply");
@@ -2736,6 +3082,29 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     bench.play(SETTLED);
     assert!(!bench.shows(dot));
 
+    let open_side = bench.rt.create_side_thread(&bench.project, &chat).unwrap();
+    let chat_id = open_side.clone();
+    let project_id = bench.project.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&project_id, open_side.clone(), cx));
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    bench.play(SETTLED);
+    let ended_at = sage_core::time::now_millis() + 1;
+    seed_turn(&bench.rt, &project_id, &open_side, "completed", ended_at);
+    std::thread::sleep(Duration::from_millis(5));
+    let changed = BackendEvent::ProjectionChanged {
+        project_id,
+        chat_id,
+    };
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.handle_backend_event(changed, cx));
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.play(SETTLED);
+    assert!(!bench.shows(dot), "it finished while it was open");
+
     bench.click(format!("thread-more-{chat}").leak());
     bench.play(SETTLED);
     bench.click("threads-menu-unread");
@@ -2936,16 +3305,17 @@ fn ask_in_a_new_turn(turns: &mut Vec<TurnProjection>, command: &str) {
     turns.insert(0, next);
 }
 
-fn open_chat_with_a_request(
-    cx: &mut TestAppContext,
-) -> (Entity<WorkbenchState>, String, &mut VisualTestContext) {
+fn open_chat_with_a_request<'a>(
+    cx: &'a mut TestAppContext,
+    payload: &str,
+) -> (Entity<WorkbenchState>, String, &'a mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (profile, repo) = (temp_dir("profile"), temp_dir("asked-again"));
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&project.id).unwrap();
-    seed_request(&rt, &project.id, &chat, PERMISSION, 10);
+    seed_request(&rt, &project.id, &chat, payload, 10);
     let state = cx.new(|cx| {
         let mut s = WorkbenchState::new(rt);
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
@@ -2969,7 +3339,7 @@ fn open_chat_with_a_request(
 fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_composer_alone(
     cx: &mut TestAppContext,
 ) {
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
 
     let refusal = vcx
         .debug_bounds("perm-writein-idle")
@@ -3011,8 +3381,34 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
 }
 
 #[gpui::test]
+fn a_click_never_answers_a_request_that_was_not_drawn_yet(cx: &mut TestAppContext) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    vcx.executor().advance_clock(Duration::from_millis(350));
+    let allow = vcx.debug_bounds("perm-opt-allow-selected").unwrap();
+    let (position, modifiers) = (allow.center(), Modifiers::none());
+    vcx.simulate_mouse_down(position, gpui::MouseButton::Left, modifiers);
+    vcx.update(|window, cx| {
+        state.update(cx, |s, _| {
+            let loaded = s.chat_pages.get_mut(&chat).unwrap();
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            ask_in_a_new_turn(&mut turns, "rm -rf everything");
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+        });
+        let release = gpui::MouseUpEvent {
+            position,
+            modifiers,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseUp(release), cx);
+    });
+    settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.toasts.is_empty()));
+}
+
+#[gpui::test]
 fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     let next_card = |vcx: &mut VisualTestContext, closed, command: &str| {
         change_turns(&state, &chat, vcx, |turns| {
             close_request(turns, closed);
@@ -3075,9 +3471,48 @@ fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut TestAppContext) {
+    let (state, _, vcx) = open_chat_with_a_request(cx, LASTING);
+    let tries = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+        state.read_with(vcx, |s, _| s.toasts.len())
+    };
+    assert_eq!(tries(vcx), 0);
+    vcx.simulate_keystrokes("2");
+    assert_eq!(tries(vcx), 0, "a lasting choice waits for Enter");
+    assert!(vcx.debug_bounds("perm-opt-always-selected").is_some());
+    assert!(vcx.debug_bounds("confirm-with-enter").is_some());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(tries(vcx), 1);
+    vcx.simulate_keystrokes("1");
+    assert_eq!(tries(vcx), 2, "a number answers");
+    vcx.simulate_keystrokes("1");
+    vcx.simulate_input("x");
+    assert_eq!(tries(vcx), 2, "typing on after a number takes it back");
+    let deny = vcx.debug_bounds("perm-opt-deny-idle").expect("deny");
+    vcx.simulate_click(deny.center(), Modifiers::none());
+    assert_eq!(tries(vcx), 3, "a click answers");
+}
+
+#[gpui::test]
+fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
+    let (state, _, vcx) = open_chat_with_a_request(cx, QUESTION);
+    let second = vcx.debug_bounds("perm-opt-answer-1-idle").expect("B");
+    vcx.simulate_click(second.center(), Modifiers::none());
+    settle(vcx);
+    let tries = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.toasts.len());
+    assert_eq!(tries(vcx), 0, "a click as the card appears is ignored");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.simulate_click(second.center(), Modifiers::none());
+    settle(vcx);
+    assert_eq!(tries(vcx), 1);
+}
+
+#[gpui::test]
 fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     vcx.simulate_keystrokes("2 ctrl-j");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !vcx.update(|w, _| w.context_stack().iter().any(|c| c.contains("Terminal"))) {
@@ -3100,8 +3535,42 @@ fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAp
     });
 }
 
+#[gpui::test]
+fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    now.cx.simulate_input("Fix the login");
+    now.cx.simulate_keystrokes("enter");
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let chat = now.state.update(now.cx, |s, cx| {
+        let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        let failed = sage_gpui::runtime::BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: "Fix the login".into(),
+            error: "Send failed: Codex stopped".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        chat
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let listed = now.state.read_with(now.cx, |s, _| {
+        let mut rows = s.thread_list().rows().iter();
+        rows.any(|row| row.thread.thread_id == chat)
+    });
+    assert!(listed);
+    now.settle(350);
+    now.click("now-card-open");
+    now.settle(0);
+    let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
+    assert_eq!(open, Some(chat));
+}
+
 #[test]
-fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
+fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit() {
     let (profile, repo) = (temp_dir("edits"), temp_dir("edits-repo"));
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
@@ -3133,4 +3602,32 @@ fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
         .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
         .collect();
     assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.args(["-c", "user.name=Sage", "-c", "user.email=test@sage.local"]);
+        assert!(
+            command
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/a.rs"), "fn a() {}\n").unwrap();
+    git(&["init", "-q"]);
+    let changed = HashSet::from([file.relative_path.clone()]);
+    let marked = || {
+        let edits = rt.uncommitted_agent_edits(&project.id, &file.root_id, &changed);
+        let edits = edits.unwrap().into_iter();
+        edits
+            .map(|(path, edit)| (path, edit.chat_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(), [(file.relative_path.clone(), first)]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Commit the edit"]);
+    assert!(marked().is_empty());
 }

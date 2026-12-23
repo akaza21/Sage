@@ -3,9 +3,7 @@
 use std::fs::File;
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use gpui::{Image, ImageFormat};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
@@ -50,27 +48,21 @@ pub(super) fn read_bounded_attachment(
                 IMAGE_UPLOAD_BYTES / (1024 * 1024)
             ));
         }
-        let byte_len = png.len();
         runtime.remember_attached_image_name(&png, &label);
-        let preview = Arc::new(Image::from_bytes(ImageFormat::Png, png.clone()));
-        return Ok(ComposerAttachment {
-            id: attach_id,
+        return Ok(ComposerAttachment::image(
+            attach_id,
             label,
-            kind: "image".into(),
-            content: String::new(),
-            byte_len,
-            image_media_type: Some(ImageMediaType::Png),
-            image_bytes: Some(png),
-            image_preview: Some(preview),
-        });
+            ImageMediaType::Png,
+            png,
+        ));
     }
     let raster = match ext.as_str() {
-        "png" => Some((ImageMediaType::Png, ImageFormat::Png)),
-        "jpg" | "jpeg" => Some((ImageMediaType::Jpeg, ImageFormat::Jpeg)),
-        "webp" => Some((ImageMediaType::Webp, ImageFormat::Webp)),
+        "png" => Some(ImageMediaType::Png),
+        "jpg" | "jpeg" => Some(ImageMediaType::Jpeg),
+        "webp" => Some(ImageMediaType::Webp),
         _ => None,
     };
-    if let Some((media_type, img_fmt)) = raster {
+    if let Some(media_type) = raster {
         let file = File::open(&path).map_err(|err| format!("Could not read {label}: {err}"))?;
         let mut buf = Vec::new();
         file.take((IMAGE_UPLOAD_BYTES + 1) as u64)
@@ -85,19 +77,8 @@ pub(super) fn read_bounded_attachment(
                 IMAGE_UPLOAD_BYTES / (1024 * 1024)
             ));
         }
-        let byte_len = buf.len();
         runtime.remember_attached_image_name(&buf, &label);
-        let preview = Arc::new(Image::from_bytes(img_fmt, buf.clone()));
-        return Ok(ComposerAttachment {
-            id: attach_id,
-            label,
-            kind: "image".into(),
-            content: String::new(),
-            byte_len,
-            image_media_type: Some(media_type),
-            image_bytes: Some(buf),
-            image_preview: Some(preview),
-        });
+        return Ok(ComposerAttachment::image(attach_id, label, media_type, buf));
     }
 
     let kind = match ext.as_str() {

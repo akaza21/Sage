@@ -11,6 +11,30 @@ use super::{
     composer::resolve_harness_id_for_binding, is_unsent_key,
 };
 
+pub(super) fn model_and_effort(
+    config: Option<&SessionConfig>,
+    started_model: Option<String>,
+) -> (Option<String>, Option<String>) {
+    let current = |keys: &[&str]| {
+        config?.config_options.as_slice().iter().find_map(|opt| {
+            let matches = opt
+                .category
+                .as_ref()
+                .is_some_and(|c| keys.contains(&c.as_str()))
+                || keys.contains(&opt.id.as_str());
+            match &opt.kind {
+                ConfigKind::Select { current_value, .. } if matches => {
+                    Some(current_value.as_str().to_owned())
+                }
+                _ => None,
+            }
+        })
+    };
+    let effort = current(&["effort", "thought_level"])
+        .filter(|effort| !effort.eq_ignore_ascii_case("default"));
+    (current(&["model"]).or(started_model), effort)
+}
+
 impl WorkbenchState {
     pub fn active_chat_key(&self) -> String {
         self.active_chat_id
@@ -55,6 +79,7 @@ impl WorkbenchState {
 
     pub(super) fn seed_chat_selection_from_page(&mut self, chat_id: &str) {
         if self.chat_selections.contains_key(chat_id) {
+            self.adopt_reported_model(chat_id);
             return;
         }
         let seeded = self
@@ -65,6 +90,29 @@ impl WorkbenchState {
             .or_else(|| self.selection_from_saved_draft(chat_id));
         if let Some(seeded) = seeded {
             self.insert_chat_selection(chat_id.to_owned(), seeded);
+        }
+    }
+
+    fn adopt_reported_model(&mut self, chat_id: &str) {
+        let unnamed = |sel: &ChatComposerSelection| sel.model_id.is_none();
+        if !self.chat_selections.get(chat_id).is_some_and(unnamed) {
+            return;
+        }
+        let reported = self
+            .chat_pages
+            .get(chat_id)
+            .and_then(|loaded| self.selection_from_page(&loaded.page, false))
+            .filter(|reported| !unnamed(reported));
+        if let Some(reported) = reported
+            && let Some(sel) = self.chat_selections.get_mut(chat_id)
+            && sel.harness_id == reported.harness_id
+        {
+            sel.model_id = reported.model_id;
+            sel.effort = sel.effort.take().or(reported.effort);
+            if self.active_chat_id.as_deref() == Some(chat_id) {
+                self.selected_model_id = sel.model_id.clone();
+                self.selected_effort = sel.effort.clone();
+            }
         }
     }
 
@@ -88,8 +136,7 @@ impl WorkbenchState {
             .as_ref()
             .map(|c| &c.config)
             .or_else(|| page.restored_session_config.as_ref().map(|c| &c.config));
-        let (model_id, effort) = self.model_and_effort(
-            harness_id.as_deref(),
+        let (model_id, effort) = model_and_effort(
             config,
             session.model_id.as_ref().map(|m| m.as_str().to_owned()),
         );
@@ -115,36 +162,6 @@ impl WorkbenchState {
         })
     }
 
-    pub(super) fn model_and_effort(
-        &self,
-        harness_id: Option<&str>,
-        config: Option<&SessionConfig>,
-        started_model: Option<String>,
-    ) -> (Option<String>, Option<String>) {
-        let current = |keys: &[&str]| {
-            config?.config_options.as_slice().iter().find_map(|opt| {
-                let matches = opt
-                    .category
-                    .as_ref()
-                    .is_some_and(|c| keys.contains(&c.as_str()))
-                    || keys.contains(&opt.id.as_str());
-                match &opt.kind {
-                    ConfigKind::Select { current_value, .. } if matches => {
-                        Some(current_value.as_str().to_owned())
-                    }
-                    _ => None,
-                }
-            })
-        };
-        let model_id = current(&["model"]).or(started_model).or_else(|| {
-            ModelOption::launched(self.cached_models_for_harness(harness_id?), None)
-                .map(|m| m.id.clone())
-        });
-        let effort = current(&["effort", "thought_level"])
-            .filter(|effort| !effort.eq_ignore_ascii_case("default"));
-        (model_id, effort)
-    }
-
     fn is_open_or_unsent(&self, chat_key: &str) -> bool {
         is_unsent_key(chat_key)
             || self.active_chat_id.as_deref() == Some(chat_key)
@@ -159,11 +176,12 @@ impl WorkbenchState {
         let saved = self.runtime.settings().chat_draft_access(chat_id);
         let saved = saved.ok().flatten()?;
         let harness_id = resolve_harness_id_for_binding(&self.harnesses, &saved.binding_id)?;
-        let (model_id, effort) = self.model_and_effort(Some(&harness_id), None, None);
+        let model_id = ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
+            .map(|m| m.id.clone());
         Some(ChatComposerSelection {
             harness_id: Some(harness_id),
             model_id,
-            effort,
+            effort: None,
             access_mode: Some(saved.mode),
         })
     }
@@ -183,7 +201,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn is_untouched_empty_draft(&self, chat_id: &str) -> bool {
-        if self.chat_selections.contains_key(chat_id) || !self.is_unstarted_draft_chat(chat_id) {
+        !self.chat_selections.contains_key(chat_id) && self.is_empty_draft(chat_id)
+    }
+
+    pub(super) fn is_empty_draft(&self, chat_id: &str) -> bool {
+        if !self.is_unstarted_draft_chat(chat_id) {
             return false;
         }
         if self.chat_pages.get(chat_id).is_some_and(|l| {
@@ -264,6 +286,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         if let Some(notice) = self.select_harness_for_chat_with_notice(chat_key, harness_id, cx) {
+            self.access_memory.notice = Some(self.next_toast_id);
             self.push_toast(notice, false);
             cx.notify();
         }
@@ -279,6 +302,9 @@ impl WorkbenchState {
     ) -> Option<String> {
         let prev_sel = self.selection_for_chat(chat_key);
         let same_harness = prev_sel.harness_id.as_deref() == Some(harness_id.as_str());
+        if !same_harness && let Some(outdated) = self.access_memory.notice.take() {
+            self.dismiss_toast(outdated, cx);
+        }
         let cached_default =
             ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
                 .map(|m| m.id.clone());
@@ -289,10 +315,8 @@ impl WorkbenchState {
         let (next_access, notice) = if same_harness {
             (prev_sel.access_mode, None)
         } else if had_mode {
-            let prev_mode = self.effective_access_mode_for(chat_key, false);
-            let target = self.harnesses.iter().find(|h| h.id == harness_id);
-            let outcome = super::composer::resolve_harness_switch_access_mode(prev_mode, target);
-            (Some(outcome.resolved_mode), outcome.notice)
+            let (mode, notice) = self.access_for_next_agent(chat_key, &prev_sel, &harness_id);
+            (Some(mode), notice)
         } else {
             (None, None)
         };

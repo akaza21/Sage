@@ -32,8 +32,10 @@ impl AgentView {
             }
             SplitterKind::AgentRightPane => {
                 if let Some(width) = self.drag_right_pane_width.take() {
-                    self.state
-                        .update(cx, |s, cx| s.set_agent_right_pane_width(width, cx));
+                    self.state.update(cx, |s, cx| {
+                        s.set_agent_right_pane_width(width, cx);
+                        s.persist_layout();
+                    });
                 }
             }
             SplitterKind::EditorToolRail

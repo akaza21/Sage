@@ -15,7 +15,7 @@ use super::answers::Reading;
 use super::shown::{SentAnswer, Shown};
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
-use crate::requests::{choice_row, is_cut, request_text, tick};
+use crate::requests::{ChoiceMark, choice_row, is_cut, request_text, tick};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{outlined_button, status_label, text_button};
 
@@ -40,19 +40,12 @@ impl Peek {
             let offered = reading.offered(card).enumerate();
             offered.map(|(index, choice)| {
                 let primary = index == 0 && card.suggests_first && choice.is_some();
-                let picked = self.picked.as_ref().is_some_and(|(row, _)| *row == index);
+                let picked = self.picked.as_ref().map(|picked| picked.0);
+                let mark = ChoiceMark::of(index, self.selected, picked);
                 let (label, detail) =
                     choice.map_or(("Show all", ""), |choice| (&choice.label, &choice.detail));
-                choice_row(
-                    "peek-choice",
-                    index,
-                    label,
-                    detail,
-                    primary,
-                    picked,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
+                choice_row("peek-choice", index, label, detail, primary, mark, palette)
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             })
         });
         let height = if reading.shows_all {

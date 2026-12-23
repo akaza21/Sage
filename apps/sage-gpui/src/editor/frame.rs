@@ -15,7 +15,7 @@ use crate::state::EditorRailTab;
 use crate::state::editor_chat::EditorPart;
 use crate::theme::SagePalette;
 
-use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
+use super::rail_activity::activity_bar_width;
 use super::status_bar::render_status_bar;
 use super::{EditorView, FindInFile, SaveFile};
 
@@ -69,7 +69,7 @@ impl EditorView {
         };
         let search_is_shown = state.editor_rail_tab == EditorRailTab::Search;
         let before = std::mem::replace(&mut self.open_sides, open);
-        let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + ACTIVITY_BAR_WIDTH_PX;
+        let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + activity_bar_width(state);
         let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
         let fits_one = is_narrow(window) || code < CODE_MIN_WIDTH_PX;
         let chat_has_keyboard = self.review_popover.read(cx).has_keyboard(window, cx);
@@ -122,8 +122,13 @@ impl EditorView {
         if event.drag(cx).kind != SplitterKind::EditorToolRail {
             return;
         }
-        let from_left = f32::from(event.event.position.x - event.bounds.origin.x);
-        let width = (from_left - CARD_GAP_PX * 1.5 - ACTIVITY_BAR_WIDTH_PX)
+        let state = self.state.read(cx);
+        let from_edge = f32::from(if state.is_editor_side_bar_right() {
+            event.bounds.right() - event.event.position.x
+        } else {
+            event.event.position.x - event.bounds.left()
+        });
+        let width = (from_edge - CARD_GAP_PX * 1.5 - activity_bar_width(state))
             .round()
             .clamp(
                 f32::from(EDITOR_TOOL_RAIL_BOUNDS.0),
@@ -215,7 +220,8 @@ impl Render for EditorView {
         let palette = st.palette();
         let chat_mode = st.editor_chat_mode();
         let chat_covers_code = chat_mode == EditorChatPopoverMode::Docked && is_narrow(window);
-        let show_status = st.show_editor_status_bar;
+        let side_bar_is_right = st.is_editor_side_bar_right();
+        let show_status = st.is_editor_option_on("editor.statusBar");
         let panel_open = st.terminal_open;
         let panel_fills_center = panel_open && st.editor_panel_fills_center;
 
@@ -289,6 +295,7 @@ impl Render for EditorView {
                     .min_h_0()
                     .w_full()
                     .px(px(CARD_GAP_PX))
+                    .when(side_bar_is_right, |row| row.flex_row_reverse())
                     .when(!show_status, |row| row.pb(px(CARD_GAP_PX)))
                     .child(self.rail.clone().cached(side_bar))
                     .child(self.render_side_bar_edge(palette))
@@ -303,7 +310,11 @@ impl Render for EditorView {
                                     |side| {
                                         side.w(px(EDITOR_CHAT_WIDTH + CARD_GAP_PX))
                                             .flex_shrink_0()
-                                            .pl(px(CARD_GAP_PX))
+                                            .when_else(
+                                                side_bar_is_right,
+                                                |side| side.pr(px(CARD_GAP_PX)),
+                                                |side| side.pl(px(CARD_GAP_PX)),
+                                            )
                                     },
                                 )
                                 .child(self.review_popover.clone()),
@@ -321,7 +332,11 @@ impl Render for EditorView {
                         div()
                             .absolute()
                             .bottom(px(44.0))
-                            .right_4()
+                            .when_else(
+                                side_bar_is_right,
+                                |chat| chat.left_4(),
+                                |chat| chat.right_4(),
+                            )
                             .child(self.review_popover.clone()),
                     )
                 },

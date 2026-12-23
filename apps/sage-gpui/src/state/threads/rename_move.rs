@@ -1,5 +1,7 @@
 use gpui::{AppContext as _, Context};
+use sage_acp_core::MAX_CHAT_TITLE_BYTES;
 use sage_core::error::AppResult;
+use sage_core::text::clip_utf8;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::runtime::BackendRuntime;
@@ -13,7 +15,7 @@ impl WorkbenchState {
         title: &str,
         cx: &Context<Self>,
     ) {
-        let title = title.trim().to_owned();
+        let title = clip_utf8(title.trim(), MAX_CHAT_TITLE_BYTES).to_owned();
         if title.is_empty() {
             return;
         }

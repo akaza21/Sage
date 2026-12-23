@@ -62,6 +62,7 @@ impl WorkbenchState {
                 .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
         }
         self.seed_chat_selection_from_page(chat_id);
+        self.sync_open_native_subagents(chat_id);
         self.sync_editor_review_for_chat(chat_id, false);
     }
 
@@ -308,18 +309,18 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.runtime.spawn_refresh_harnesses_and_caches();
-        if !self.is_in_progress(self.harness_refresh_toast_id) {
+        if !self.is_in_progress(self.async_refresh.harness_toast_id) {
             let id = self.push_progress_toast(message, cx);
-            self.harness_refresh_toast_id = Some(id);
+            self.async_refresh.harness_toast_id = Some(id);
         }
     }
 
     /// Starts manual provider usage refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_quota_refresh_with_toast(&mut self, cx: &mut Context<Self>) {
         self.runtime.spawn_quota_probe();
-        if !self.is_in_progress(self.quota_refresh_toast_id) {
+        if !self.is_in_progress(self.async_refresh.quota_toast_id) {
             let id = self.push_progress_toast("Refreshing provider usage…", cx);
-            self.quota_refresh_toast_id = Some(id);
+            self.async_refresh.quota_toast_id = Some(id);
         }
     }
 

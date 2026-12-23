@@ -1,4 +1,4 @@
-use super::{AdmittedCodexBinding, BINDING_ID, EntrypointIdentity, leaves_windows_sandbox_off};
+use super::{AdmittedCodexBinding, BINDING_ID, EntrypointIdentity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CodexAdmissionUnavailable {
@@ -165,4 +165,20 @@ impl AdmittedCodexBinding {
         .map(|(_, available)| available)
         .map_err(CodexAdmissionUnavailable::from)
     }
+}
+
+pub(super) fn leaves_windows_sandbox_off(config: &str) -> bool {
+    const SANDBOX_FEATURES: [&str; 4] = [
+        "elevated_windows_sandbox",
+        "enable_experimental_windows_sandbox",
+        "experimental_windows_sandbox",
+        "prefer_mxc",
+    ];
+    config.parse::<toml::Value>().is_ok_and(|config| {
+        let set = |table: &str, key: &str| config.get(table).and_then(|table| table.get(key));
+        set("windows", "sandbox").is_none()
+            && !SANDBOX_FEATURES
+                .iter()
+                .any(|key| set("features", key).and_then(toml::Value::as_bool) == Some(true))
+    })
 }

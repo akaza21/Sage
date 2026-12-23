@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use gpui::{Context, Task};
 use sage_acp_core::redact_prose_hiding_paths;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::{load_first_and_latest_prompts, load_thread};
+use sage_acp_store::load_first_and_latest_prompts;
 use sage_core::text::clip_utf8;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
@@ -63,7 +63,10 @@ impl WorkbenchState {
         let title = crate::shell::display_chat_title(self.chat_title(chat_id).unwrap_or_default());
         let title = sanitize_single_line_bounded(&private(&title), MAX_CITATION_LABEL_BYTES);
         let in_project = self.projects.iter().any(|p| p.id == project_id);
+        let own_project = self.new_thread.own_project.take();
+        let own_project = own_project.unwrap_or_else(|| self.new_thread.chosen_project.clone());
         self.choose_new_thread_project(in_project.then_some(project_id.as_str()), cx);
+        self.new_thread.own_project = Some(own_project);
         self.new_thread.wants_focus = true;
         self.open_surface_page(SurfacePage::Now, cx);
         let key = carried_key(chat_id);
@@ -155,6 +158,28 @@ impl WorkbenchState {
         }
     }
 
+    pub(in crate::state) fn continue_again(
+        &mut self,
+        sent: &ChatComposerSelection,
+        project_id: Option<String>,
+    ) {
+        if self.new_thread.own_project.is_none() {
+            let own = self.new_thread.chosen_project.replace(project_id);
+            self.new_thread.own_project = Some(own);
+        }
+        if self.new_thread.own_selection.is_some() {
+            return;
+        }
+        let own = self.selection_for_chat(NEW_THREAD_KEY);
+        let again = ChatComposerSelection {
+            access_mode: own.access_mode.or(sent.access_mode),
+            ..sent.clone()
+        };
+        self.new_thread.own_selection = Some(own);
+        self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), again);
+        self.access_memory.step_downs.remove(NEW_THREAD_KEY);
+    }
+
     pub(crate) fn new_agent_for_carried(
         &self,
         chat_key: &str,
@@ -227,7 +252,10 @@ fn write_summary(
     let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
     let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
     let database = runtime.database();
-    let chats = load_thread(database, &project, &chat).map_err(|error| error.to_string())?;
+    let chats = runtime
+        .acp()
+        .load_thread(&project, &chat)
+        .map_err(|error| error.to_string())?;
     let (first, mut latest) =
         load_first_and_latest_prompts(database, &project, &chat).map_err(|e| e.to_string())?;
     let main = &chats[..chats.len().min(1)];

@@ -1,8 +1,11 @@
 //! Persistent non-modal Overview panel state, `Settings -> Chats -> Threads` Agent panel
 //! preferences, and bounded right-pane Subagent tabs (owner decision 2026-12-18).
 
+use std::collections::HashSet;
+
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_ui_model::{SubagentOrigin, transcript_subagents};
 use sage_workbench_store::{AgentPanelPreferences, SubagentOpenTarget};
 
 use super::subagent_ops::SubagentFrameSlot;
@@ -72,6 +75,34 @@ impl WorkbenchState {
             Err(err) => self.push_toast(format!("Failed to save thread setting: {err}"), true),
         }
         cx.notify();
+    }
+
+    pub(super) fn sync_open_native_subagents(&mut self, parent_chat_id: &str) {
+        let tabs = self.right_pane_subagents.tabs.iter_mut();
+        let mut open: Vec<_> = (self.subagent_stack.iter_mut())
+            .chain(tabs.map(|(_, frame)| frame))
+            .filter(|frame| {
+                frame.parent_chat_id == parent_chat_id
+                    && frame.identity.origin == SubagentOrigin::Native
+            })
+            .collect();
+        let Some(parent) = self.chat_pages.get(parent_chat_id) else {
+            return;
+        };
+        if open.is_empty() {
+            return;
+        }
+        let turns = parent.page.turns.as_slice().iter();
+        let listed = transcript_subagents(turns.map(|turn| turn.items.as_slice()), HashSet::new());
+        for frame in &mut open {
+            let child = Some(frame.child_thread_id.as_str());
+            if let Some(row) = listed
+                .iter()
+                .find(|row| row.child_thread_id.as_deref() == child)
+            {
+                frame.ui_state = row.state;
+            }
+        }
     }
 
     /// Opens a subagent where `Settings -> Chats -> Threads` says (right-pane tab or center).

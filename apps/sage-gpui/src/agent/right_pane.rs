@@ -10,6 +10,7 @@ mod artifact_editor;
 mod artifact_explorer;
 mod artifact_explorer_row;
 mod artifact_export_menu;
+mod artifact_list;
 mod artifact_menus;
 pub(super) mod artifact_model;
 mod artifact_render;
@@ -249,7 +250,7 @@ impl AgentRightPane {
             last_change_count: 0,
             diff_cache: None,
             diff_surface,
-            unsent: unsent_comments::UnsentComments::default(),
+            unsent: Default::default(),
             diff_requested_key: None,
             diff_loading: false,
             diff_task: None,
@@ -301,10 +302,8 @@ impl Render for AgentRightPane {
         }
         let (lens, expanded, palette, tabs_len, active_tab_ix) = {
             let s = self.state.read(cx);
-            let ix = s
-                .right_pane_tabs
-                .iter()
-                .position(|l| *l == s.right_pane_lens);
+            let mut tabs = s.right_pane_tabs.iter();
+            let ix = tabs.position(|l| *l == s.right_pane_lens);
             (
                 s.right_pane_lens,
                 s.right_pane_expanded,

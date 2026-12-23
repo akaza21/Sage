@@ -1,7 +1,7 @@
-//! Single-row 40px Claude Artifacts header (kind icon + title switcher + version pill on the left;
+//! Single-row 40px Claude Artifacts header (kind icon + title + version pill on the left;
 //! mode switch, `Copy ⌄` split control, and Comments toggle on the right, every control labeled
 //! for tooltips and UI Automation). Narrow panes step down to icon-only captions, then fold the
-//! version pill and Reset into `Copy ⌄`; the title switcher never shrinks below its floor.
+//! version pill and Reset into `Copy ⌄`; the title never shrinks below its floor.
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -41,40 +41,27 @@ pub(super) fn render_artifact_header(
         .border_b_1()
         .border_color(p.hairline)
         .bg(p.subcard)
-        .child(render_selector_pill(pane, sel, header, p, cx))
+        .child(render_title(pane, sel, header, p, cx))
         .child(render_header_controls(pane, sel, header, is_dirty, p, cx))
         .into_any_element()
 }
 
-fn render_selector_pill(
+fn render_title(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
     header: &ArtifactHeaderModel,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let selector_open = pane.artifact_editor.open_menu == Some(ArtifactMenuKind::Selector);
     let versions_open = pane.artifact_editor.open_menu == Some(ArtifactMenuKind::Versions);
-    let switcher_tip = header.switcher_tooltip.clone();
-    let title_switcher = h_flex()
-        .id("rp-art-selector")
-        .debug_selector(|| "rp-art-selector".into())
-        .min_w(px(TITLE_SWITCHER_MIN_W))
+    let title = h_flex()
+        .debug_selector(|| "rp-art-title".into())
+        .min_w(px(TITLE_MIN_W))
         .flex_shrink(1.0)
         .h(px(28.0))
         .px(px(7.0))
         .gap(px(6.0))
-        .rounded(px(7.0))
         .items_center()
-        .when(selector_open, |d| d.bg(p.row_selected))
-        .when(header.show_artifact_switcher, |d| {
-            d.cursor_pointer()
-                .hover(|h| h.bg(p.row_hover))
-                .on_click(cx.listener(|t, _, win, cx| {
-                    t.toggle_artifact_menu(ArtifactMenuKind::Selector, win, cx);
-                }))
-        })
-        .when_some(switcher_tip, |d, tip| d.labeled(tip))
         .child(
             Icon::new(artifact_kind_icon(sel.kind, sel.lang.as_str()))
                 .size(px(13.5))
@@ -89,19 +76,7 @@ fn render_selector_pill(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.text_primary)
                 .child(sel.title.clone()),
-        )
-        .when(header.show_artifact_switcher, |d| {
-            d.child(
-                div()
-                    .debug_selector(|| "rp-art-selector-chevron".into())
-                    .flex_shrink_0()
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(px(11.0))
-                            .text_color(p.text_muted),
-                    ),
-            )
-        });
+        );
 
     // Ultra-compact headers fold the pill into `Copy ⌄` (`Version history (vN)`).
     let ultra = header_tier(pane) == HeaderTier::UltraCompact;
@@ -144,10 +119,10 @@ fn render_selector_pill(
 
     h_flex()
         .flex_1()
-        .min_w(px(TITLE_SWITCHER_MIN_W))
+        .min_w(px(TITLE_MIN_W))
         .items_center()
         .gap(px(8.0))
-        .child(title_switcher)
+        .child(title)
         .when_some(version_chip, |row, chip| row.child(chip))
         .into_any_element()
 }
@@ -228,10 +203,10 @@ fn icon_mode_pill(
 /// Pane width (px) below which header buttons render icon-only.
 const COMPACT_HEADER_WIDTH: f32 = 560.0;
 /// Pane width (px) below which the mode switch is icon-only and the version pill and Reset fold
-/// into the `Copy ⌄` menu, so the title switcher keeps its floor.
+/// into the `Copy ⌄` menu, so the title keeps its floor.
 const ULTRA_COMPACT_HEADER_WIDTH: f32 = 380.0;
-/// Width floor (px) of the kind icon + title + chevron switcher at every pane width.
-const TITLE_SWITCHER_MIN_W: f32 = 72.0;
+/// Width floor (px) of the kind icon + title at every pane width.
+const TITLE_MIN_W: f32 = 72.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HeaderTier {

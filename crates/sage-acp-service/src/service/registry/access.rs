@@ -1,4 +1,4 @@
-use crate::service::registry::BindingRegistry;
+use crate::service::registry::{BindingRegistry, record::BoundBuild};
 use sage_acp_core::{
     ResolvedTurnAccess, Unavailable, admitted_modes, native_access_modes, resolve_turn_among,
     session_mode,
@@ -14,7 +14,7 @@ pub(crate) fn access_modes(
     starting_access_modes(binding, version, characterised, None)
 }
 
-pub fn starting_access_modes(
+pub(crate) fn starting_access_modes(
     binding: &str,
     version: &str,
     characterised: bool,
@@ -85,12 +85,26 @@ pub fn admitted_access_modes_for_binding(
     let Some(bound) = record.bound_build() else {
         return Vec::new();
     };
-    starting_access_modes(
-        record.access_policy_binding_id(),
+    bound_access_modes(record.access_policy_binding_id(), &bound)
+}
+
+pub fn bound_access_modes(binding: &str, bound: &BoundBuild) -> Vec<AccessModeCapability> {
+    let mut modes = starting_access_modes(
+        binding,
         &bound.reported_version,
         bound.characterisation.runs_tested_features(),
         bound.start_mode,
-    )
+    );
+    let allowed = |mode: SessionAccessMode| !bound.forbidden_modes.contains(&mode);
+    let asks = allowed(SessionAccessMode::Ask)
+        && modes.iter().any(|mode| mode.id == SessionAccessMode::Ask);
+    modes.retain(|mode| allowed(mode.id) || (mode.id == SessionAccessMode::ReadOnly && !asks));
+    if !modes.iter().any(|mode| mode.fallback)
+        && let Some(first) = modes.first_mut()
+    {
+        first.fallback = true;
+    }
+    modes
 }
 
 pub fn resolve_turn_mode_for_binding(

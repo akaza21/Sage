@@ -8,7 +8,7 @@ use gpui_component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::{Layer, MAX_UP_NEXT, Notch};
-use crate::requests::{RequestCard, choice_row, request_text};
+use crate::requests::{ChoiceMark, RequestCard, choice_row, request_text};
 use crate::theme::SagePalette;
 use crate::ui::{Status, quiet_button};
 
@@ -44,7 +44,11 @@ impl Notch {
                 ),
             );
         let choices = (0..card.choices.len()).map(|index| {
-            let picked = seq == self.layer.seq && self.picked == Some(index);
+            let mark = if seq == self.layer.seq {
+                ChoiceMark::of(index, self.selected, self.picked)
+            } else {
+                ChoiceMark::Number
+            };
             let (choice, primary) = (&card.choices[index], index == 0 && card.suggests_first);
             choice_row(
                 "notch-choice",
@@ -52,10 +56,12 @@ impl Notch {
                 &choice.label,
                 &choice.detail,
                 primary,
-                picked,
+                mark,
                 palette,
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.choose(seq, index, false, window, cx)),
+            )
         });
         let choices = row().mt(px(12.0)).child(
             v_flex()

@@ -1,10 +1,10 @@
-use std::time::Duration;
-
 use gpui::{Context, ScrollHandle};
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::{Peek, PeekEvent};
-use crate::requests::{IGNORE_ANSWERS, RequestCard, RequestChoice, SHOW_TICK, allows, is_cut};
+use crate::requests::{
+    IGNORE_ANSWERS, RequestCard, RequestChoice, allows, answer_tick, is_cut, lasts,
+};
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -34,7 +34,12 @@ impl Reading {
 }
 
 impl Peek {
-    pub(in super::super) fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in super::super) fn choose(
+        &mut self,
+        index: usize,
+        by_number: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, card)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
             return;
         };
@@ -52,24 +57,35 @@ impl Peek {
             self.asked_at = cx.background_executor().now();
             return;
         };
-        self.picked = Some((index, choice));
-        let tick = if cx.reduce_motion() {
-            Duration::ZERO
-        } else {
-            SHOW_TICK
-        };
+        if by_number && lasts(&choice.decision) {
+            self.selected = Some(index);
+            return;
+        }
+        self.selected = None;
+        self.picked = Some((index, choice, by_number));
+        let tick = answer_tick(by_number, cx);
         self.pick_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(tick).await;
-            let _ = this.update(cx, |this, cx| {
-                this.hold_picked(cx);
-            });
+            let _ = this.update(cx, Self::hold_picked);
         }));
     }
 
-    pub(super) fn hold_picked(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, choice)) = self.picked.take() {
-            self.hold(choice.decision, None, cx);
+    pub(in super::super) fn take_selected(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        let selected = self.selected.take();
+        if selected.is_some() {
+            cx.notify();
         }
+        selected
+    }
+
+    pub(super) fn hold_picked(&mut self, cx: &mut Context<Self>) {
+        let Some((_, choice, by_number)) = self.picked.take() else {
+            return;
+        };
+        if by_number && self.state.read(cx).open_requests.numbers.typed_over() {
+            return cx.notify();
+        }
+        self.hold(choice.decision, None, cx);
     }
 
     pub(super) fn hold(

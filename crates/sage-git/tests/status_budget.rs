@@ -140,6 +140,7 @@ fn local_branch_list_create_and_checkout_contract() {
         .block_on(sage_git::branch_create::create_unlisted_local_branch(
             &workspace,
             "feat/branch-switcher",
+            None,
         ))
         .expect("create feature branch");
     runtime
@@ -156,12 +157,66 @@ fn local_branch_list_create_and_checkout_contract() {
     assert!(after.names.iter().any(|n| n == &default_branch));
     assert!(after.names.iter().any(|n| n == "feat/branch-switcher"));
 
+    run_fixture_git(root, &["commit", "-q", "--allow-empty", "-m", "ahead"]);
+    runtime
+        .block_on(sage_git::branch_create::create_unlisted_local_branch(
+            &workspace,
+            "from-default",
+            Some(&default_branch),
+        ))
+        .expect("create a branch from another one");
+    let details = runtime
+        .block_on(sage_git::list_branches_by_last_commit(&workspace))
+        .expect("list branches with details");
+    let named = |name: &str| details.iter().find(|branch| branch.name == name).unwrap();
+    assert!(named("feat/branch-switcher").is_current);
+    assert_eq!(
+        named("from-default").short_sha,
+        named(&default_branch).short_sha
+    );
+
+    runtime
+        .block_on(sage_git::checkout::checkout_listed_local_branch(
+            &workspace,
+            &default_branch,
+        ))
+        .expect("checkout default branch");
+    let delete = |name| runtime.block_on(sage_git::delete_merged_branch(&workspace, name));
+    assert!(delete("feat/branch-switcher").is_err());
+    delete("from-default").expect("delete a merged branch");
+    let left = runtime
+        .block_on(sage_git::list_local_branches(&workspace))
+        .expect("list after delete");
+    assert_eq!(
+        left.names,
+        ["feat/branch-switcher", default_branch.as_str()]
+    );
+
+    let heads = root.join(".git/refs/heads");
+    for index in 0..500 {
+        fs::copy(heads.join(&default_branch), heads.join(format!("b{index}"))).expect("branch");
+    }
+    runtime
+        .block_on(sage_git::branch_create::create_unlisted_local_branch(
+            &workspace,
+            "zz-beyond-the-list",
+            Some("feat/branch-switcher"),
+        ))
+        .expect("create a branch from one beyond the listed ones");
+    runtime
+        .block_on(sage_git::checkout::checkout_listed_local_branch(
+            &workspace,
+            "zz-beyond-the-list",
+        ))
+        .expect("switch to a branch beyond the listed ones");
+
     // Invalid ref name must fail closed without mutating HEAD.
     assert!(
         runtime
             .block_on(sage_git::branch_create::create_unlisted_local_branch(
                 &workspace,
                 "bad..branch",
+                None,
             ))
             .is_err()
     );

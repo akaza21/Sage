@@ -128,14 +128,8 @@ impl ComposerView {
             );
             (sid.map(|id| id.as_str().to_owned()), rev)
         });
-        let key = (
-            chat_id.clone(),
-            project_id,
-            sid,
-            harness_id,
-            live_rev,
-            s.draft_commands_rev,
-        );
+        let ids = [chat_id, project_id, sid];
+        let key = (ids, harness_id, live_rev, s.draft_commands_rev);
         if self.cached_slash_key.as_ref() != Some(&key) {
             self.cached_slash_commands = resolve_composer_slash_commands(s, chat_key, loaded);
             self.cached_slash_key = Some(key);

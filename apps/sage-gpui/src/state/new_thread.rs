@@ -6,7 +6,9 @@ use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::RefreshReason;
 
-use super::draft_ops::is_reusable_empty_rail_draft;
+use super::draft_ops::{
+    is_reusable_empty_rail_draft, resolve_default_agent_harness, resolve_default_model_for_harness,
+};
 use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
 use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
@@ -16,6 +18,7 @@ pub use carried_summary::CarriedLoad;
 #[derive(Default)]
 pub(super) struct NewThreadDraft {
     pub(super) chosen_project: Option<Option<String>>,
+    pub(super) own_project: Option<Option<Option<String>>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
     pub(super) own_selection: Option<ChatComposerSelection>,
     pub(super) carrying: Option<CarriedLoad>,
@@ -31,7 +34,9 @@ pub struct UnsentPrompt {
 
 impl WorkbenchState {
     pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
-        !is_reusable_empty_rail_draft(chat) || self.pending_send_turns.contains_key(&chat.id)
+        !is_reusable_empty_rail_draft(chat)
+            || self.pending_send_turns.contains_key(&chat.id)
+            || self.last_send_errors.contains_key(&chat.id)
     }
 
     pub fn has_threads(&self) -> bool {
@@ -73,6 +78,7 @@ impl WorkbenchState {
             self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
         }
         self.new_thread.chosen_project = Some(project_id.map(str::to_owned));
+        self.new_thread.own_project = None;
         cx.notify();
     }
 
@@ -80,6 +86,33 @@ impl WorkbenchState {
         self.new_thread_project()
             .and_then(|project| self.runtime.repo_state().snapshot(&project.id))
             .map_or_else(empty_repo_status, |snapshot| snapshot.status.clone())
+    }
+
+    pub(super) fn resolve_new_chat_default_selection(&self) -> Option<ChatComposerSelection> {
+        let defaults = self.runtime.settings().new_chat_defaults().ok();
+        let configured_id = defaults.as_ref().and_then(|d| d.harness_id.as_deref());
+        let harness = resolve_default_agent_harness(
+            configured_id,
+            &self.harnesses,
+            &self.disabled_harnesses,
+        )?;
+        let hid = harness.id.clone();
+        let cached = self.cached_models_for_harness(&hid);
+        let known_owned;
+        let models = if !cached.is_empty() {
+            cached
+        } else {
+            known_owned = self.runtime.known_models_for_harness(&hid);
+            known_owned.as_slice()
+        };
+        let (model_id, effort) =
+            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None);
+        Some(ChatComposerSelection {
+            harness_id: Some(hid),
+            model_id,
+            effort,
+            access_mode: None,
+        })
     }
 
     pub(crate) fn refresh_new_thread_defaults(&mut self) {
@@ -119,9 +152,14 @@ impl WorkbenchState {
         if started.is_ok() {
             self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
+            let own_project = self.new_thread.own_project.take();
+            if let Some(own_project) = own_project.filter(|_| continues) {
+                self.new_thread.chosen_project = own_project;
+            }
             let own = self.new_thread.own_selection.take();
             if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
+                self.access_memory.step_downs.remove(NEW_THREAD_KEY);
                 if own != self.selection_for_chat(NEW_THREAD_KEY) {
                     self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
                 }

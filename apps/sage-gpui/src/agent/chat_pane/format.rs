@@ -23,6 +23,7 @@ pub const fn turn_work_bounds(
 ) -> (i64, i64) {
     let ended_at = match terminal_at {
         Some(t) => t,
+        None if created_at == 0 => 0,
         None => fallback_end_ms,
     };
     (created_at, ended_at)
@@ -30,7 +31,8 @@ pub const fn turn_work_bounds(
 
 /// Resolves `(started_ms, ended_ms)` for a turn using `terminal_at`, falling back for legacy
 /// terminal rows with `terminal_at == None` to the max item `terminal_at` (never `updated_at`,
-/// which can move after the turn completes). Running turns use `now_ms`.
+/// which can move after the turn completes). Running turns use `now_ms`,
+/// unless their start is unknown (`0`), which leaves no time to show.
 pub fn resolved_turn_work_bounds(turn: &TurnProjection, now_ms: i64) -> (i64, i64) {
     let ended_at = if let Some(t) = turn.terminal_at {
         t
@@ -41,6 +43,8 @@ pub fn resolved_turn_work_bounds(turn: &TurnProjection, now_ms: i64) -> (i64, i6
             .filter_map(|item| item.terminal_at)
             .max()
             .unwrap_or(turn.created_at)
+    } else if turn.created_at == 0 {
+        0
     } else {
         now_ms
     };

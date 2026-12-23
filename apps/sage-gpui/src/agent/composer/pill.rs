@@ -90,8 +90,7 @@ pub(super) fn render_composer_pill(
         composer.clone(),
         composer.clone(),
     );
-    let dictating = props.dictating;
-    let active_turn = props.active_turn;
+    let (dictating, active_turn) = (props.dictating, props.active_turn);
     let ctx_pct = props.context_pct.unwrap_or(0).min(100) as u8;
     let tail = render_composer_pill_tail(
         &PillTailProps {
@@ -150,7 +149,15 @@ pub(super) fn render_composer_pill(
         .border_1()
         .border_color(card_border)
         .shadow_sm()
-        .children(render_carried_rows(props, state, composer, palette))
+        .children(render_carried_rows(
+            props.workbench,
+            props.chat_key,
+            props.chips,
+            props.carried_load,
+            state,
+            composer,
+            palette,
+        ))
         .when(has_citation_chips, |d| {
             d.child(render_citation_chips_row(
                 &CitationChipsRowProps {

@@ -39,13 +39,14 @@ impl GitRailState {
             success_toast: None,
             err_prefix: "Git action failed",
         };
-        self.spawn_git_work(
+        self.spawn_git_work_then(
             meta,
             move || {
                 runtime
                     .git_change_files(&pid, &root_id, &resources, action)
                     .map_err(|err| err.public_message())
             },
+            EditorRail::say_left_out,
             cx,
         );
     }
@@ -80,18 +81,22 @@ impl GitRailState {
         self.spawn_git_work_then(
             meta,
             move || {
-                if !changed.is_empty() {
+                let left_out = if changed.is_empty() {
+                    0
+                } else {
                     runtime
                         .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
-                        .map_err(|err| err.public_message())?;
-                }
+                        .map_err(|err| err.public_message())?
+                };
                 new.iter().try_for_each(|file| {
                     runtime
                         .trash_workspace_resource(&pid, file, false)
                         .map_err(|err| err.to_string())
-                })
+                })?;
+                Ok(left_out)
             },
-            move |rail, (), cx| {
+            move |rail, left_out, cx| {
+                rail.say_left_out(left_out, cx);
                 rail.state.update(cx, |state, cx| {
                     for file in &trashed {
                         state.close_resource_tabs(&trashed_in, file, cx);

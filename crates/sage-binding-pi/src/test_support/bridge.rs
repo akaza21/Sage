@@ -5,10 +5,6 @@ pub fn announcement() -> Value {
         "statusText":json!({"version":1,"digest":crate::bridge::install::digest()}).to_string()})
 }
 
-pub fn bridge_writes(runtime: &PiRuntime) -> u8 {
-    runtime.bridge.as_ref().unwrap().writes
-}
-
 pub struct Journey {
     pub runtime: PiRuntime,
     pub root: std::path::PathBuf,

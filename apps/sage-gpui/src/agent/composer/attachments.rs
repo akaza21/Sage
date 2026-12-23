@@ -78,7 +78,7 @@ pub(super) fn attachment_from_clipboard_image(
     if bytes.is_empty() {
         return Err("Clipboard image is empty.".into());
     }
-    let (format, media_type, ext, raw) = match clip_img.format() {
+    let (media_type, ext, raw) = match clip_img.format() {
         ImageFormat::Png => {
             if bytes.len() > IMAGE_UPLOAD_BYTES {
                 return Err(format!(
@@ -86,7 +86,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (ImageFormat::Png, ImageMediaType::Png, "png", bytes.to_vec())
+            (ImageMediaType::Png, "png", bytes.to_vec())
         }
         ImageFormat::Jpeg => {
             if bytes.len() > IMAGE_UPLOAD_BYTES {
@@ -95,12 +95,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (
-                ImageFormat::Jpeg,
-                ImageMediaType::Jpeg,
-                "jpg",
-                bytes.to_vec(),
-            )
+            (ImageMediaType::Jpeg, "jpg", bytes.to_vec())
         }
         ImageFormat::Webp => {
             if bytes.len() > IMAGE_UPLOAD_BYTES {
@@ -109,12 +104,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (
-                ImageFormat::Webp,
-                ImageMediaType::Webp,
-                "webp",
-                bytes.to_vec(),
-            )
+            (ImageMediaType::Webp, "webp", bytes.to_vec())
         }
         ImageFormat::Bmp => {
             let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes)
@@ -125,7 +115,7 @@ pub(super) fn attachment_from_clipboard_image(
                     IMAGE_UPLOAD_BYTES / (1024 * 1024)
                 ));
             }
-            (ImageFormat::Png, ImageMediaType::Png, "png", png)
+            (ImageMediaType::Png, "png", png)
         }
         other => {
             return Err(format!(
@@ -133,20 +123,9 @@ pub(super) fn attachment_from_clipboard_image(
             ));
         }
     };
-    let preview = Arc::new(Image::from_bytes(format, raw.clone()));
-    let byte_len = raw.len();
     let label = format!("pasted-image.{ext}");
     runtime.remember_attached_image_name(&raw, &label);
-    Ok(ComposerAttachment {
-        id: attach_id,
-        label,
-        kind: "image".into(),
-        content: String::new(),
-        byte_len,
-        image_media_type: Some(media_type),
-        image_bytes: Some(raw),
-        image_preview: Some(preview),
-    })
+    Ok(ComposerAttachment::image(attach_id, label, media_type, raw))
 }
 
 fn format_byte_size(bytes: usize) -> String {

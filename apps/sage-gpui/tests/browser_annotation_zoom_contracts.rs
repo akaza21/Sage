@@ -352,8 +352,18 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    std::thread::sleep(Duration::from_millis(250));
-    pump(&mut vcx);
+    let settle_dl = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < settle_dl {
+        pump(&mut vcx);
+        let mark = vcx.debug_bounds("browser-annotation-mark-2");
+        if read_scroll_y(&vcx)
+            .zip(mark)
+            .is_some_and(|(sy, b)| (f32::from(b.origin.y) - frame_y - 420.0 + sy).abs() <= 2.0)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let sy3 = read_scroll_y(&vcx).expect("OO1: scrollY after smooth ArrowDown");
     assert!(
         sy3 > sy2 + 30.0 && 420.0 - sy3 > 0.0,
@@ -1118,4 +1128,19 @@ fn p3_7_drag_resize_keeps_1to1_samples_backdrop_and_coalesces_wake(cx: &mut gpui
         "scrollable dark page edge_bg must skip scrollbar and match #102030 (got {dark_bg:?})"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn the_ask_button_keeps_its_text_beside_a_chat(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_shared_host();
+    let (_dir, _rt, _state, mut vcx, _bp) = mount_browser_tab(cx, "sage-ask-text", 61);
+    for (width, shows_text) in [(461.0, true), (400.0, false)] {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
+        pump_frame(&mut vcx);
+        pump_frame(&mut vcx);
+        let ask = vcx.debug_bounds("browser-comment-toggle").unwrap();
+        let menu = vcx.debug_bounds("browser-menu-trigger").unwrap();
+        assert_eq!(ask.size.width > gpui::px(60.0), shows_text, "{ask:?}");
+        assert!(menu.right() <= gpui::px(width), "{menu:?}");
+    }
 }

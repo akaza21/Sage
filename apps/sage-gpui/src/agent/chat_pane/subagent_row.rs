@@ -80,19 +80,19 @@ pub(crate) fn render_subagent_status_chip(
                 None,
                 false,
             ),
-            SubagentUiState::Cancelled | SubagentUiState::TimedOut | SubagentUiState::Unknown => (
-                ui_state.label().to_owned(),
-                palette.text_muted,
-                palette.fill_soft,
-                None,
-                false,
-            ),
             SubagentUiState::Orphaned => (
                 ui_state.label().to_owned(),
                 palette.text_dim,
                 palette.fill_soft,
                 None,
                 true,
+            ),
+            _ => (
+                ui_state.label().to_owned(),
+                palette.text_muted,
+                palette.fill_soft,
+                None,
+                false,
             ),
         }
     };
@@ -205,8 +205,7 @@ impl<'a> SubagentRowProps<'a> {
         let mut tooltip = self.identity.tooltip_for_state(self.ui_state);
         let reason = self.state_reason.filter(|reason| !reason.trim().is_empty());
         for detail in reason.into_iter().chain(self.duration_tag.as_deref()) {
-            tooltip.push_str(" · ");
-            tooltip.push_str(detail);
+            tooltip.extend([" · ", detail]);
         }
         tooltip
     }
@@ -245,8 +244,9 @@ pub(super) fn render_subagent_row(
     let mark_id = SharedString::from(format!("{}-mark", props.id));
     let focus = palette.accent;
 
+    let row_id = format!("{}-{:?}", props.id, props.ui_state);
     let row = h_flex()
-        .id(SharedString::from(props.id.clone()))
+        .id(SharedString::from(row_id))
         .debug_selector(move || dbg_id.clone())
         .h(px(if props.is_followup { 24.0 } else { 30.0 }))
         .px(px(6.0))

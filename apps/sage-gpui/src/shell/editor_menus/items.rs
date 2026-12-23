@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::rc::Rc;
 
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
@@ -9,15 +8,15 @@ use sage_workbench_store::{EditorValue, UiTheme};
 use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
     EditorCommand, EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand,
-    SaveFile,
+    SaveFile, move_side_bar_label,
 };
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme, keys_of,
+    OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane, ToggleSidebar,
+    ToggleTerminal, ToggleTheme, keys_of,
 };
-use crate::state::{ActiveOverlay, SettingsSection, WorkbenchState};
+use crate::state::{SettingsSection, WorkbenchState};
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
@@ -29,8 +28,6 @@ pub(super) const TITLES: [&str; 7] = [
     "Terminal",
     "Help",
 ];
-
-const MAX_RECENT: usize = 10;
 
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -151,25 +148,25 @@ impl Contents<'_> {
             .only_if(command.can_run(self.state.read(self.cx)))
     }
 
+    fn option(&self, label: &'static str, key: &'static str) -> MenuItem {
+        let on = self.state.read(self.cx).is_editor_option_on(key);
+        self.change_state(label, move |state, cx| state.toggle_editor_option(key, cx))
+            .check(on)
+    }
+
     fn setting(&self, label: &'static str, key: &str, command: EditorCommand) -> MenuItem {
         let value = self.state.read(self.cx).editor_settings.get(key);
-        let is_on = [EditorValue::Bool(true), EditorValue::Text("afterDelay")];
+        let off = [EditorValue::Bool(false), EditorValue::Text("off")];
         self.run(label, command)
-            .check(value.is_some_and(|value| is_on.contains(value)))
+            .check(value.is_some_and(|value| !off.contains(value)))
     }
 
     fn file(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
         let editor = self.editor.read(self.cx);
-        let open_id = state.active_project.as_ref().map(|project| &project.id);
-        let others = state.projects.iter();
-        let mut others: Vec<_> = others
-            .filter(|project| Some(&project.id) != open_id)
-            .collect();
-        others.sort_by_key(|project| Reverse(project.last_opened_at));
-        let recent = others
+        let recent = state
+            .recent_folders()
             .into_iter()
-            .take(MAX_RECENT)
             .map(|project| {
                 let id = project.id.clone();
                 self.change_state(project.name.clone(), move |state, cx| {
@@ -230,7 +227,6 @@ impl Contents<'_> {
 
     fn view(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
-        let shows_status = state.show_editor_status_bar;
         let theme = match state.theme {
             UiTheme::Light => "Dark Theme",
             UiTheme::Dark | UiTheme::System => "Light Theme",
@@ -243,10 +239,12 @@ impl Contents<'_> {
             self.action("Chat", ToggleRightPane)
                 .check(state.shows_editor_chat())
                 .only_if(state.editor_chat().is_some()),
-            self.change_state("Status Bar", move |state, cx| {
-                state.set_show_editor_status_bar(!shows_status, cx);
-            })
-            .check(shows_status),
+            self.option("Status Bar", "editor.statusBar"),
+            self.option("Compact Activity Bar", "workbench.activityBar.compact"),
+            MenuItem::Separator,
+            self.change_state(move_side_bar_label(state), |state, cx| {
+                state.move_editor_side_bar(cx);
+            }),
             MenuItem::Separator,
             self.run("Larger Code", EditorCommand::LargerCode),
             self.run("Smaller Code", EditorCommand::SmallerCode),
@@ -322,10 +320,8 @@ impl Contents<'_> {
 
     fn help(&self) -> Rc<[MenuItem]> {
         Rc::new([
-            self.change_state("Welcome", |state, cx| {
-                state.overlay = Some(ActiveOverlay::Onboarding);
-                cx.notify();
-            }),
+            self.action("Welcome", ShowWelcome),
+            self.change_state("Set Up Sage…", |state, cx| state.open_onboarding(cx)),
             self.action("Command Palette…", OpenCommandPalette),
         ])
     }

@@ -45,7 +45,10 @@ impl Status {
             SubagentUiState::Failed | SubagentUiState::TimedOut | SubagentUiState::Orphaned => {
                 Self::Failed
             }
-            SubagentUiState::Cancelled | SubagentUiState::Unknown => Self::Interrupted,
+            SubagentUiState::Cancelled
+            | SubagentUiState::Interrupted
+            | SubagentUiState::NotStarted
+            | SubagentUiState::Unknown => Self::Interrupted,
         }
     }
 

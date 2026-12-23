@@ -228,7 +228,8 @@ impl Notch {
             }));
         }
         self.shown_at = cx.background_executor().now();
-        (self.picked, self.pick_task, self.reply_error) = (None, None, None);
+        (self.selected, self.picked) = (None, None);
+        (self.pick_task, self.reply_error) = (None, None);
         self.shrink_after(
             match mode {
                 Mode::Rest | Mode::Open | Mode::Search | Mode::QuickOpen => None,

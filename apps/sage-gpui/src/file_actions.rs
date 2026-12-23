@@ -178,6 +178,7 @@ pub(crate) enum MenuTarget {
     TreeEntry { resource: ResourceRef, is_dir: bool },
     Tab { at: EditorSideAt, tab_id: String },
     Worktree { root_id: String, path: PathBuf },
+    ActivityBar,
 }
 
 #[derive(Clone)]

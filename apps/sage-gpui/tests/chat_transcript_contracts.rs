@@ -63,7 +63,7 @@ use sage_gpui::runtime::{
     AttachmentNameStore, BackendEvent, BackendRuntime, MAX_REMEMBERED_IMAGE_NAMES,
     SendPromptRequest,
 };
-use sage_gpui::state::LoadedChat;
+use sage_gpui::state::{LoadedChat, PermissionTarget};
 use sage_gpui::theme::apply_sage_theme;
 use sage_ui_model::ChatViewModelCache;
 use sage_workbench_store::UiTheme;
@@ -362,7 +362,7 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
     ];
     let pi_modes = vec![
         cap(M::ReadOnly, "Read-only", true),
-        cap(M::Ask, "Ask each time", false),
+        cap(M::Ask, "Supervised", false),
     ];
     let codex_modes = vec![
         cap(M::ReadOnly, "Read-only", true),
@@ -400,7 +400,7 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
         fallback_pi
             .notice
             .as_deref()
-            .is_some_and(|n| n.contains("Ask each time") && n.contains("Pi"))
+            .is_some_and(|n| n.contains("Supervised") && n.contains("Pi"))
     );
 
     let fallback_codex = resolve_harness_switch_access_mode(M::Auto, Some(&codex));
@@ -2365,6 +2365,61 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         .debug_bounds("perm-reason")
         .expect("the reason is shown");
     assert!(reason.size.height <= px(72.0), "a long reason scrolls");
+    state.update(vcx, |s, cx| {
+        let loaded = s.chat_pages.get_mut(&cid).unwrap();
+        let mut turns = loaded.page.turns.as_slice().to_vec();
+        let mut items = turns[0].items.as_slice().to_vec();
+        let item = items
+            .iter_mut()
+            .find(|it| it.id.as_str() == "i-perm-hidden")
+            .unwrap();
+        item.id = SageItemId::parse("i-perm-partly").unwrap();
+        let ItemContent::PermissionRequest {
+            summary,
+            offered_option_kinds,
+            always_allow_scopes,
+            ..
+        } = &mut item.content
+        else {
+            panic!("a permission request");
+        };
+        let shown = format!("{}[redacted]", "Write-Output one\n".repeat(20));
+        *summary = SafeText::new("sum", shown).unwrap();
+        *offered_option_kinds = None;
+        *always_allow_scopes = BoundedVec::new(
+            "scopes",
+            vec![AlwaysAllowScope {
+                id: SafeText::new("id", "session").unwrap(),
+                label: SafeText::new(
+                    "label",
+                    "Yes, and don't ask again for this command this session, ".repeat(2),
+                )
+                .unwrap(),
+            }],
+        )
+        .unwrap();
+        turns[0].items = BoundedVec::new("items", items).unwrap();
+        loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+        loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    vcx.simulate_window_resize(wh, gpui::size(px(720.0), px(600.0)));
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("perm-hidden-deny-warning").is_some());
+    let deny = vcx.debug_bounds("perm-opt-deny-selected").unwrap();
+    let always = vcx.debug_bounds("perm-opt-always-0-idle").unwrap();
+    let write_in = vcx.debug_bounds("perm-writein-idle").unwrap();
+    let actions = vcx.debug_bounds("perm-actions").unwrap();
+    assert!(always.size.height > px(32.0), "a long choice wraps");
+    assert!(always.right() <= px(720.0) && always.bottom() <= deny.top());
+    assert!(deny.bottom() <= write_in.top() && write_in.bottom() <= actions.bottom());
+    assert!(actions.bottom() <= px(600.0), "Submit stays in the window");
+    vcx.simulate_window_resize(wh, gpui::size(px(1280.0), px(960.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     let write_in = vcx
         .debug_bounds("perm-writein-idle")
         .expect("L-S2: approval write-in input bounds");
@@ -2375,7 +2430,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         vcx.debug_bounds("perm-writein-selected").is_some()
             && vcx.debug_bounds("perm-opt-allow-idle").is_some()
             && vcx.debug_bounds("perm-opt-deny-idle").is_some(),
-        "L-S2: typing in approval write-in must deselect all radio options and select write-in"
+        "L-S2: typing in approval write-in must deselect every answer and select write-in"
     );
     // R9/L-S2: Enter submits write-in through the real approval dispatch path (observed via toast).
     vcx.simulate_keystrokes("enter");
@@ -2393,7 +2448,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
             let mut turns = loaded.page.turns.as_slice().to_vec();
             let mut items = turns[0].items.as_slice().to_vec();
-            items.retain(|it| it.id.as_str() != "i-perm-hidden");
+            items.retain(|it| it.id.as_str() != "i-perm-partly");
             items.push(plan_perm_item);
             turns[0].items = BoundedVec::new("items", items).unwrap();
             loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
@@ -2894,6 +2949,13 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         minimum_version: Some("0.167.0".into()),
         config_dir_env_var: None,
     };
+    let claude = HarnessDefinition {
+        id: "claude".into(),
+        name: "Claude Code".into(),
+        binding_id: Some("claude-code-sdk".into()),
+        brand: Some(sage_domain::harness::HarnessBrand::Claude),
+        ..old_codex.clone()
+    };
     let prompt = outdated_harness_prompt_for(&old_codex).expect("H3 prompt");
     assert_eq!(
         prompt.headline,
@@ -3030,6 +3092,20 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             && vcx.debug_bounds("rewind-u-primary-turn-h1-1").is_none(),
         "H1 / S-034: unsupported ACP session must show disabled Fork controls and hide Rewind"
     );
+    assert!(
+        vcx.debug_bounds("reply-author-Codex").is_none(),
+        "an agent that is no longer in Sage must not hand its replies to the chosen one"
+    );
+    state.update(vcx, |s, cx| {
+        s.harnesses.push(claude);
+        cx.notify();
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let author = vcx
+        .debug_bounds("reply-author-Claude Code")
+        .expect("the reply names the agent that wrote it, not the one chosen for the next message");
+    let answer = vcx.debug_bounds("fork-a-primary-turn-h1-1").unwrap();
+    assert!(author.bottom() <= answer.top());
     let pages_before = state.read_with(vcx, |s, _| s.chat_pages.len());
     let active_before = state.read_with(vcx, |s, _| s.active_chat_id.clone());
     let disabled_fork = vcx
@@ -3094,6 +3170,7 @@ const heldElsewhere = (thread) => {{
   if (writer === 'archived') return true;
   try {{ return Number(writer) !== process.pid && process.kill(Number(writer), 0); }} catch {{ return false; }}
 }};
+const runs = () => fs.readFileSync(modePath, 'utf8').trim() === 'own_model' ? 'gpt-own' : 'gpt-5.4';
 const nextSeq = () => {{
   const n = Number(fs.readFileSync(seqPath, 'utf8').trim() || '0') + 1;
   fs.writeFileSync(seqPath, String(n));
@@ -3108,8 +3185,8 @@ rl.on('line', (line) => {{
   if (!line.trim()) return;
   const msg = JSON.parse(line);
   const mode = fs.readFileSync(modePath, 'utf8').trim();
-  fs.appendFileSync(logPath, JSON.stringify({{ method: msg.method, params: msg.params }}) + '\n');
-  if (msg.id === undefined) return;
+  fs.appendFileSync(logPath, JSON.stringify({{ method: msg.method, params: msg.params, result: msg.result }}) + '\n');
+  if (msg.id === undefined || !msg.method) return;
   if (mode === 'silent') {{
     spawn(process.execPath, ['-e', 'setTimeout(() => {{}}, 20000)'], {{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }}).unref();
     return;
@@ -3119,12 +3196,12 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'account/read') {{
     send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
   }} else if (msg.method === 'model/list') {{
-    const models = {{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }};
+    const models = {{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}, ...(mode === 'own_model' ? [{{ id: 'gpt-own', model: 'gpt-own', displayName: 'Own', supportedReasoningEfforts: [] }}] : [])], nextCursor: null }} }};
     if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
   }} else if (msg.method === 'thread/start') {{
-    send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: 'gpt-5.4' }} }});
+    send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
     const n = nextSeq();
     fs.writeFileSync(writerPath(`thr-fork-${{n}}`), String(process.pid));
@@ -3150,21 +3227,36 @@ rl.on('line', (line) => {{
     }} else if (mode === 'signed_out' && tid.startsWith('thr-fork-')) {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
-      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort: null }} }};
+      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: runs(), reasoningEffort: null }} }};
       setTimeout(() => send(reply), mode === 'slow_resume' ? 700 : 0);
     }}
   }} else if (msg.method === 'turn/start') {{
     const n = nextSeq();
     const tid = msg.params?.threadId ?? 'thr-parent';
     const turnId = `turn-${{n}}`;
-    send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
-    send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
+    const started = () => {{
+      send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
+      send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
+    }};
+    if (mode === 'slow_start') return setTimeout(started, 700);
+    started();
     if (mode.startsWith('busy')) {{
       if (mode === 'busy_command') spawn(process.execPath, ['-e', `setInterval(() => fs.writeFileSync(process.argv[1], ''), 20)`, path.join(root, 'command_runs')], {{ stdio: 'ignore' }});
       send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
       return;
     }}
     const command = {{ id: 'ping', type: 'commandExecution', command: 'ping', status: 'inProgress', processId: '7' }};
+    if (mode === 'asks') {{
+      const asked = {{ threadId: tid, turnId, itemId: 'ls' }};
+      send({{ method: 'item/started', params: {{ threadId: tid, turnId, item: {{ id: 'ls', type: 'commandExecution', command: 'ls', status: 'inProgress' }} }} }});
+      send({{ id: 900, method: 'item/commandExecution/requestApproval', params: {{ ...asked, command: 'ls', cwd: process.cwd() }} }});
+      return;
+    }}
+    if (mode.startsWith('asks_')) {{
+      const question = {{ id: 'db', header: 'Database', question: 'Which one?', isOther: true, isSecret: mode === 'asks_secret', options: null }};
+      send({{ id: 901, method: 'item/tool/requestUserInput', params: {{ threadId: tid, turnId, itemId: 'ask', questions: mode === 'asks_two' ? [question, {{ ...question, id: 'region' }}] : [question] }} }});
+      return;
+    }}
     if (mode === 'background') send({{ method: 'item/started', params: {{ threadId: tid, turnId, item: command }} }});
     const plans = msg.params.collaborationMode?.mode === 'plan';
     const item = plans ? {{ type: 'plan', text: '# Add a file\n\n1. Create `a.txt`' }} : {{ type: 'agentMessage', text: 'ok' }};
@@ -3287,6 +3379,20 @@ rl.on('line', (line) => {{
             Box::new(|| ()),
         );
         self.wait_turn_complete(rt, &project, &chat, 1);
+        (project, chat)
+    }
+
+    fn chat_that_is_asked(&self, rt: &BackendRuntime, mode: &str) -> (String, String) {
+        let (project, chat) = self.chat_with_one_turn(rt);
+        std::fs::write(self.mode_file(), mode).unwrap();
+        let mut prompt = codex_prompt(&project, &chat, Some("high"), "list the files");
+        prompt.access_mode = M::Ask;
+        rt.send_prompt_async(prompt, Box::new(|| ()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.open_requests().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "asks: {}", self.rpc_log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
         (project, chat)
     }
 
@@ -3440,6 +3546,59 @@ fn codex_prompt(
     }
 }
 
+#[gpui::test]
+fn a_chat_started_without_a_model_shows_and_keeps_the_one_the_agent_runs(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    std::fs::write(codex.mode_file(), "own_model").unwrap();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let repo = rt.create_project(&codex.base.join("repo")).unwrap();
+        let project = repo.project.unwrap().id;
+        let chat = rt.create_chat(&project).unwrap();
+        (project, chat)
+    };
+    let mut shown = Vec::new();
+    for turns in 1..=2 {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        rt.switch_project(&project).unwrap();
+        let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt.clone()));
+        let mut show = |cx: &mut TestAppContext| {
+            state.update(cx, |s, cx| {
+                s.select_chat(chat.clone(), cx);
+                s.reload_chat_page(&project, &chat, cx);
+            });
+            cx.run_until_parked();
+            let sel = state.read_with(cx, |s, _| s.selection_for_chat(&chat));
+            shown.push(sel.model_id.clone());
+            sel
+        };
+        if turns == 1 {
+            state.update(cx, |s, _| {
+                s.chat_selections.insert(
+                    chat.clone(),
+                    sage_gpui::state::ChatComposerSelection {
+                        harness_id: Some("codex".into()),
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+        let before = show(cx);
+        let request = SendPromptRequest {
+            model_id: before.model_id,
+            ..codex_prompt(&project, &chat, None, "hello")
+        };
+        rt.send_prompt_async(request, Box::new(|| ()));
+        codex.wait_turn_complete(&rt, &project, &chat, turns);
+        show(cx);
+    }
+    let own = Some("gpt-own".to_owned());
+    assert_eq!(shown, [None, own.clone(), own.clone(), own]);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
 #[test]
 fn a_message_after_a_request_the_agent_never_answered_continues_the_same_conversation() {
     let codex = FakeCodex::install();
@@ -3475,27 +3634,6 @@ fn a_ninth_project_starts_codex_while_eight_others_keep_it_open() {
 }
 
 #[test]
-fn a_message_after_the_agent_stopped_while_idle_continues_the_same_conversation() {
-    let codex = FakeCodex::install();
-    let rt = codex.open_runtime();
-    let _shutdown = ShutdownRuntime(rt.clone());
-    let (project, chat) = codex.chat_with_one_turn(&rt);
-
-    codex.stop_agent(&rt, &project, &chat);
-    std::fs::write(codex.mode_file(), "ok").unwrap();
-
-    rt.send_prompt_async(
-        codex_prompt(&project, &chat, Some("high"), "second"),
-        Box::new(|| ()),
-    );
-    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
-    assert_eq!(codex.count_rpc("thread/start"), 1);
-    assert_eq!(codex.count_rpc("thread/resume"), 1);
-    assert!(page.session_notices.is_empty());
-    let _ = std::fs::remove_dir_all(&codex.base);
-}
-
-#[test]
 fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -3512,18 +3650,19 @@ fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
         codex.wait_turn_complete(&rt, &project, &chat, answers);
         std::thread::sleep(Duration::from_millis(300));
     }
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    assert!(page.session_notices.is_empty());
     std::fs::write(codex.mode_file(), "output_of_nothing").unwrap();
     rt.send_prompt_async(
         codex_prompt(&project, &chat, Some("high"), "fourth"),
         Box::new(|| ()),
     );
-    let page = codex.wait_turn_complete(&rt, &project, &chat, 4);
+    codex.wait_turn_complete(&rt, &project, &chat, 4);
     assert_eq!(
         codex.count_rpc("thread/resume"),
         0,
         "one agent answered all"
     );
-    assert!(page.session_notices.is_empty());
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let notices = loop {
@@ -3869,6 +4008,67 @@ fn stopping_while_the_models_are_read_does_not_hold_up_the_next_message() {
 }
 
 #[test]
+fn a_stop_while_the_agent_starts_again_leaves_nothing_running() {
+    for (mode, reached) in [
+        ("ok", ""),
+        ("slow_resume", "thread/resume"),
+        ("slow_start", "turn/start"),
+        ("busy", "turn/start"),
+    ] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        codex.stop_agent(&rt, &project, &chat);
+        let before = codex.count_rpc(reached);
+        std::fs::write(codex.mode_file(), mode).unwrap();
+        rt.send_prompt_async(
+            codex_prompt(&project, &chat, Some("high"), "stopped"),
+            Box::new(|| ()),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        std::thread::sleep(Duration::from_millis(1));
+        while mode != "ok" && codex.count_rpc(reached) == before
+            || mode == "busy" && rt.is_send_in_flight(&chat)
+        {
+            assert!(Instant::now() < deadline, "{mode}: the agent starts again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        rt.cancel_pending_send(&chat);
+        std::fs::write(codex.mode_file(), "ok").unwrap();
+        rt.send_prompt_async(
+            codex_prompt(&project, &chat, Some("high"), "next"),
+            Box::new(|| ()),
+        );
+        let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+        assert!(page.turns.as_slice().iter().all(|t| t.state.is_terminal()));
+        let last = codex.sent_turns().pop().unwrap()["input"][0]["text"].to_string();
+        assert!(last.ends_with("next\""), "{mode}: {last}");
+        let _ = std::fs::remove_dir_all(&codex.base);
+    }
+}
+
+#[gpui::test]
+fn a_message_typed_right_after_stop_is_not_added_to_the_stopped_answer(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.start_unfinished_turn(&rt, &project, &chat);
+    std::fs::write(codex.mode_file(), "ignores_stop").unwrap();
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    state.update(vcx, |s, cx| {
+        assert!(s.is_chat_busy(&chat));
+        s.cancel_active_send_or_turn(&chat, cx);
+        assert!(!s.is_chat_busy(&chat));
+        s.queue_prompt(&chat, "next".into(), cx);
+        assert!(!s.queued_prompts[&chat][0].steering);
+    });
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
 fn a_stop_as_the_answer_starts_or_ends_shows_as_stopped_and_loses_nothing() {
     for (mode, next) in [("finishes", "next"), ("ignores_stop", "half an")] {
         let codex = FakeCodex::install();
@@ -3956,6 +4156,13 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
         assert!(Instant::now() < deadline, "the message failed at once");
         std::thread::sleep(Duration::from_millis(20));
     }
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    rt.send_prompt_async(
+        codex_prompt(&project, &chat, Some("high"), "later"),
+        Box::new(|| ()),
+    );
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 3);
+    assert!(page.session_notices.is_empty());
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
@@ -4412,6 +4619,203 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
 }
 
 #[gpui::test]
+fn a_chat_that_was_planning_still_plans_after_a_restart(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+        state.update(vcx, |s, _| s.set_plan_mode(&chat, true));
+        (project, chat)
+    };
+
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+    settle(vcx);
+    vcx.simulate_input("add a file");
+    vcx.simulate_keystrokes("enter");
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let sent = codex.sent_turns();
+    assert_eq!(sent[1]["collaborationMode"]["mode"], "plan", "{sent:?}");
+    assert_eq!(sent[1]["sandboxPolicy"]["type"], "readOnly");
+
+    state.update(vcx, |s, _| s.set_plan_mode(&chat, false));
+    assert!(rt.settings().planning_chat_ids().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
+fn a_plan_cut_off_by_a_restart_is_retried_as_a_plan(cx: &mut TestAppContext) {
+    use sage_gpui::state::DRAFT_CHAT_KEY;
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(rt.clone()));
+        state.update(cx, |s, _| s.set_plan_mode(DRAFT_CHAT_KEY, true));
+        std::fs::write(codex.mode_file(), "busy").unwrap();
+        let mut plan = codex_prompt(&project, &chat, Some("high"), "add a file");
+        plan.access_mode = M::Plan;
+        rt.send_prompt_async(plan, Box::new(|| ()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while codex.sent_turns().len() < 2 {
+            assert!(Instant::now() < deadline, "sent: {}", codex.rpc_log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (project, chat)
+    };
+
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let cut_off = page.turns.as_slice()[0].clone();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    std::thread::sleep(Duration::from_millis(1100));
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.composer_plan_modes.get(DRAFT_CHAT_KEY), Some(&true));
+        assert_eq!(s.effective_access_mode_for(&chat, false), M::WorkspaceWrite);
+        let (session, turn) = (cut_off.session_id.as_str(), cut_off.id.as_str());
+        let prompt = "add a file".to_owned();
+        s.retry_turn(chat.clone(), session.into(), turn.into(), prompt, cx);
+    });
+    settle(vcx);
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let sent = codex.sent_turns();
+    assert_eq!(sent[2]["collaborationMode"]["mode"], "plan", "{sent:?}");
+    assert_eq!(sent[2]["sandboxPolicy"]["type"], "readOnly");
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
+fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agent(
+    cx: &mut TestAppContext,
+) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    state.update(vcx, |s, cx| {
+        assert!(s.queue_prompt(&chat, "count them instead".into(), cx));
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while codex.count_rpc("turn/steer") == 0 {
+        assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let log = codex.rpc_log();
+    let declined = log.find(r#""decision":"decline""#).expect("declined");
+    assert!(declined < log.find("count them instead").unwrap(), "{log}");
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
+fn a_typed_message_answers_an_open_question_and_reaches_the_agent_once(cx: &mut TestAppContext) {
+    for (mode, already_answered, is_answer) in [
+        ("asks_question", false, true),
+        ("asks_question", true, false),
+        ("asks_secret", false, false),
+        ("asks_two", false, false),
+    ] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_that_is_asked(&rt, mode);
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let target = (page.turns.as_slice().iter())
+            .flat_map(|turn| turn.items.as_slice())
+            .find_map(PermissionTarget::from_item)
+            .unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+        settle(vcx);
+        if already_answered {
+            rt.resolve_permission(sage_acp_service::PermissionDecisionIntent {
+                project_id: target.project_id,
+                chat_id: target.chat_id,
+                session_id: target.session_id,
+                turn_id: target.turn_id,
+                runtime_epoch: target.runtime_epoch,
+                request_id: target.request_id,
+                decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
+            })
+            .unwrap();
+        }
+        vcx.simulate_input("postgres");
+        vcx.simulate_keystrokes("enter");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !codex.rpc_log().contains("postgres") {
+            assert!(Instant::now() < deadline, "{mode}: {}", codex.rpc_log());
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        settle(vcx);
+        let log = codex.rpc_log();
+        assert_eq!(log.matches("postgres").count(), 1, "{mode}: {log}");
+        let answered = log.contains(r#""answers":["user_note: postgres"]"#);
+        assert_eq!(answered, is_answer, "{mode}: {log}");
+        assert_eq!(codex.count_rpc("turn/steer"), usize::from(!is_answer));
+        let _ = std::fs::remove_dir_all(&codex.base);
+    }
+}
+
+#[gpui::test]
+fn starting_an_approved_plan_ends_plan_mode_for_the_chat(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let mut target = (page.turns.as_slice().iter())
+        .flat_map(|turn| turn.items.as_slice())
+        .find_map(PermissionTarget::from_item)
+        .unwrap();
+    target.is_plan_approval = true;
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    state.update(vcx, |s, cx| {
+        for harness in &mut s.harnesses {
+            harness.access_modes.push(AccessModeCapability {
+                id: M::Plan,
+                label: M::Plan.label().into(),
+                description: String::new(),
+                fallback: false,
+                session_mode_id: None,
+            });
+        }
+        s.set_plan_mode(&chat, true);
+        s.select_access_mode_for_chat(&chat, Some(M::Plan), cx);
+        s.answer_request(
+            &target,
+            sage_acp_protocol::permissions::PermissionDecision::AllowOnce,
+            None,
+            cx,
+        );
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rt.settings().planning_chat_ids().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the saved switch goes off");
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    state.read_with(vcx, |s, _| {
+        assert_ne!(s.composer_plan_modes.get(&chat), Some(&true));
+        assert_eq!(s.selection_for_chat(&chat).access_mode, Some(M::Ask));
+    });
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
 fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -4500,7 +4904,7 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
         diagnostic: false,
         text: sage_acp_protocol::contract::RequiredText::new(
             "notice",
-            sage_acp_core::CODEX_REFUSES_EDITS,
+            sage_acp_core::CODEX_REFUSES_EDITS_START,
         )
         .unwrap(),
         source: None,
@@ -4544,4 +4948,48 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
     assert!(!show(M::WorkspaceWrite, "", false), "a sandbox was set up");
     assert!(show(M::WorkspaceWrite, refuses, false));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks_question");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let turn = &page.turns.as_slice()[0];
+    let submit = "q-submit-primary";
+    let retry: &'static str = format!("err-retry-primary-{}", turn.id.as_str()).leak();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    let bounds_at_each_width = |vcx: &mut gpui::VisualTestContext, selector| {
+        [1440.0, 1000.0, 720.0].map(|width| {
+            vcx.simulate_resize(gpui::size(px(width), px(900.0)));
+            settle(vcx);
+            vcx.debug_bounds(selector).expect(selector)
+        })
+    };
+    let submits = bounds_at_each_width(vcx, submit);
+
+    state.update(vcx, |s, cx| s.cancel_active_send_or_turn(&chat, cx));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let page = loop {
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        if page.turns.as_slice()[0].state.is_terminal() {
+            break page;
+        }
+        assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    state.update(vcx, |s, cx| {
+        let mut cache = ChatViewModelCache::new();
+        let view = cache.apply_page(&page).clone();
+        let stopped = LoadedChat { page, cache, view };
+        s.chat_pages.insert(chat.clone(), stopped);
+        s.projection_revision += 1;
+        cx.notify();
+    });
+    for (submit, retry) in submits.iter().zip(bounds_at_each_width(vcx, retry)) {
+        assert!(retry.right() < submit.left(), "{retry:?} under {submit:?}");
+    }
+    let _ = std::fs::remove_dir_all(&codex.base);
 }

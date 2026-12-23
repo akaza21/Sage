@@ -98,9 +98,10 @@ async fn status_inner(
         status_output.stdout_truncated,
     )?;
     for change in &mut changes {
-        change.resource = workspace.git_resource_identity(&change.resource)?;
-        if let Some(original) = &change.original_resource {
-            change.original_resource = Some(workspace.git_resource_identity(original)?);
+        for resource in std::iter::once(&mut change.resource).chain(&mut change.original_resource) {
+            if let Ok(identity) = workspace.git_resource_identity(resource) {
+                *resource = identity;
+            }
         }
     }
     let worktree_stat_hash =
@@ -249,10 +250,13 @@ pub(crate) fn canonicalize_numstat_paths(
 ) -> AppResult<NumstatByPath> {
     let mut canonical = HashMap::with_capacity(stats.len());
     for (relative_path, counts) in stats {
-        let resource = workspace.git_resource_identity(&ResourceRef {
+        let reported = ResourceRef {
             root_id: workspace.root_id().into(),
             relative_path,
-        })?;
+        };
+        let resource = workspace
+            .git_resource_identity(&reported)
+            .unwrap_or(reported);
         if canonical.insert(resource.relative_path, counts).is_some() {
             return Err(AppError::Git(
                 "Git numstat returned duplicate canonical resource identities".into(),

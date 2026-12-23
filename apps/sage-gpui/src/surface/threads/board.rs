@@ -10,7 +10,9 @@ use gpui_component::VirtualListScrollHandle;
 use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::table::{TableThread, ThreadTable};
+use crate::popover::PopoverAnchor;
 use crate::state::{MAX_THREADS_PER_CALL, ThreadRow};
+use crate::surface::page_menu::anchor_in_view;
 use crate::ui::Status;
 
 const CARDS_LOADED_ABOVE: isize = 4;
@@ -34,7 +36,7 @@ impl Grouping {
         }
     }
 
-    fn from_label(label: &str) -> Option<Self> {
+    pub(super) fn from_label(label: &str) -> Option<Self> {
         Self::EACH.into_iter().find(|each| each.label() == label)
     }
 }
@@ -273,6 +275,14 @@ impl ThreadsPage {
     fn selected_card(&self) -> Option<(usize, usize)> {
         let index = self.selected_index()?;
         self.board.position(self.table.items[index].thread())
+    }
+
+    pub(super) fn anchor_under_selected_card(&self) -> Option<PopoverAnchor> {
+        let (lane, card) = self.selected_card()?;
+        let cards = &self.board.lanes[lane].cards;
+        let view = cards.viewport_bounds();
+        let card = cards.bounds_for_item(card).unwrap_or(view);
+        Some(anchor_in_view(view, card.bottom(), card.size.height))
     }
 
     fn move_card(&mut self, thread_id: &str, to: &LaneKey, cx: &mut Context<Self>) {

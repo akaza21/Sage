@@ -61,45 +61,19 @@ export default function approvalFixture(pi) {
     parameters: { type: "object", properties: {}, additionalProperties: false },
     async execute(_id, _args, signal, _update, ctx) {
       if (scenario === "abandoned") {
-        const held = ctx.executeTool(
-          "fixture_echo",
-          { text: "nested-held" },
-          { signal },
-        );
-        const controllers = Array.from(
-          { length: 8 },
-          () => new AbortController(),
-        );
-        const abandoned = controllers.map((controller, index) =>
-          ctx.executeTool(
-            "fixture_echo",
-            { text: `abandoned-${index}` },
-            { signal: controller.signal },
-          ),
-        );
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        controllers.forEach((controller) => controller.abort());
-        // The hook cannot see these per-call signals. Its bounded wait must
-        // release all eight slots, even while the first withdrawal is held.
-        await new Promise((resolve) => setTimeout(resolve, 60100));
-        const started = Date.now();
-        const nextCall = ctx.executeTool(
-          "fixture_echo",
-          { text: "nested-after-timeout" },
-          { signal },
-        );
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        ctx.ui.notify("Abandoned waiter probe queued");
-        const next = await nextCall;
-        if (next.isError || Date.now() - started >= 60000)
-          throw new Error(
-            "Abandoned waiters blocked the next call beyond the approval timeout",
+        // Never awaited: the end of this tool must withdraw the visible question
+        // and release the eight behind it.
+        for (let index = 0; index < 9; index++)
+          void ctx.executeTool(
+            index === 0 ? "bash" : "fixture_echo",
+            index === 0
+              ? { command: "echo abandoned" }
+              : { text: `abandoned-${index}` },
+            { signal },
           );
-        await Promise.all([held, ...abandoned]);
+        await new Promise((resolve) => setTimeout(resolve, 25));
         return {
-          content: [
-            { type: "text", text: "Abandoned approval slots released." },
-          ],
+          content: [{ type: "text", text: "Script ended early." }],
           details: {},
         };
       }

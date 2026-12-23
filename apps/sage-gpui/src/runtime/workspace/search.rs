@@ -50,14 +50,14 @@ impl BackendRuntime {
     ) -> AppResult<(Vec<SearchHit>, bool)> {
         let workspaces = self.project_workspaces(project_id)?;
         let options = WorkspaceSearchOptions {
-            rules: self.search_rules()?,
+            rules: self.search_rules(project_id)?,
             ..options.clone()
         };
         search_workspaces(project_id, workspaces, query, &options, control)
     }
 
-    pub(super) fn search_rules(&self) -> AppResult<SearchRules> {
-        let settings = self.settings().editor_settings()?;
+    pub(super) fn search_rules(&self, project_id: &str) -> AppResult<SearchRules> {
+        let settings = self.settings().editor_settings_in(project_id)?;
         Ok(SearchRules {
             use_ignore_files: settings.get("search.useIgnoreFiles")
                 != Some(&EditorValue::Bool(false)),
@@ -106,7 +106,7 @@ impl BackendRuntime {
 
     pub fn find_files(&self, project_id: &str, query: &FileQuery) -> AppResult<Outcome> {
         let workspaces = self.project_workspaces(project_id)?;
-        let rules = self.search_rules()?;
+        let rules = self.search_rules(project_id)?;
         let inputs = IndexInputs {
             project_id: project_id.to_owned(),
             roots: workspaces

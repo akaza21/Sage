@@ -145,8 +145,8 @@ pub fn handle_window_should_close(
         }
         CloseAction::ConfirmQuit { active_turns } => {
             state.update(cx, |s, cx| {
-                s.confirm_quit_active_turns = active_turns;
                 s.overlay = Some(ActiveOverlay::ConfirmQuit);
+                s.confirm_quit_active_turns = active_turns;
                 cx.notify();
             });
             false
@@ -177,8 +177,8 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
         CloseAction::ConfirmQuit { active_turns } => {
             restore_window_from_tray(window);
             state.update(cx, |s, cx| {
-                s.confirm_quit_active_turns = active_turns;
                 s.overlay = Some(ActiveOverlay::ConfirmQuit);
+                s.confirm_quit_active_turns = active_turns;
                 cx.notify();
             });
         }
@@ -210,6 +210,12 @@ pub fn confirm_quit_text(
     unsaved: &UnsavedFiles,
     has_tray: bool,
 ) -> (String, String) {
+    if active_turns == 0 && unsaved.count == 0 {
+        return (
+            "The agents have finished".to_owned(),
+            "Quitting Sage now stops no work.".to_owned(),
+        );
+    }
     let files = match unsaved.count {
         1 => "1 file is not saved".to_owned(),
         n => format!("{n} files are not saved"),
@@ -256,7 +262,9 @@ pub(crate) fn render_confirm_quit_modal(
 ) -> Dialog {
     let has_tray = TargetPlatform::CURRENT.has_system_tray();
     let (title, detail) = confirm_quit_text(active_turns, unsaved, has_tray);
-    let quit_label = if active_turns == 0 {
+    let quit_label = if active_turns == 0 && unsaved.count == 0 {
+        "Quit"
+    } else if active_turns == 0 {
         "Quit without saving"
     } else {
         "Stop & quit"

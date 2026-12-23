@@ -17,7 +17,7 @@ use self::answers::Reading;
 pub(super) use self::panel::width_beside_page;
 use self::shown::Shown;
 use crate::requests::{RequestChoice, typed_answer};
-use crate::state::{HeldAnswer, WorkbenchState};
+use crate::state::{HeldAnswer, SurfacePage, WorkbenchState};
 
 const QUICK_STEP: Duration = Duration::from_millis(150);
 const FADE_OUT: Duration = Duration::from_millis(70);
@@ -40,7 +40,8 @@ pub(super) struct Peek {
     can_step: [bool; 2],
     shown_at: Instant,
     asked_at: Instant,
-    picked: Option<(usize, RequestChoice)>,
+    selected: Option<usize>,
+    picked: Option<(usize, RequestChoice, bool)>,
     pick_task: Option<Task<()>>,
     reply: Entity<TextareaState>,
     draft: String,
@@ -94,6 +95,7 @@ impl Peek {
             can_step: [false; 2],
             shown_at: now,
             asked_at: now,
+            selected: None,
             picked: None,
             pick_task: None,
             reply,
@@ -344,7 +346,13 @@ impl Peek {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.read(cx).window_mode != WorkbenchWindowMode::Surface {
+        let state = self.state.read(cx);
+        let in_surface = state.window_mode == WorkbenchWindowMode::Surface;
+        let is_covered = state.overlay.is_some() || state.lightbox.is_some();
+        if !in_surface || state.surface_page != SurfacePage::Threads || is_covered {
+            self.take_selected(cx);
+        }
+        if !in_surface {
             return;
         }
         let Some(thread) = &self.thread else {
@@ -369,7 +377,8 @@ impl Peek {
         }
         if before.and_then(Shown::request_id) != shown.request_id() || before.is_none() {
             self.asked_at = cx.background_executor().now();
-            (self.picked, self.pick_task, self.reply_error) = (None, None, None);
+            (self.selected, self.picked) = (None, None);
+            (self.pick_task, self.reply_error) = (None, None);
             self.reading.start_question();
         }
         let chats = shown.chat_ids.clone();

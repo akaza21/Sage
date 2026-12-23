@@ -120,7 +120,7 @@ pub use store::edit_disposition::{
     AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };
 pub use store::facts::{append_fact_payload, hex_digest};
-pub use store::file_edits::{FileEdit, file_edits};
+pub use store::file_edits::{FileEdit, file_edits, last_edit_of_each_file};
 pub use store::harness_turn::open_harness_turn;
 pub use store::history::{load_chat_page_reserving, load_fork_history};
 pub use store::history_sessions::permission_requests_supported;
@@ -182,7 +182,7 @@ pub use store::session_head::{
     preceding_session, runs_next_send, session_chat_and_binding,
 };
 pub use store::session_notice::{
-    SessionNoticeCommand, record_session_notice, store_session_notice,
+    SessionNoticeCommand, clear_own_notices, record_session_notice, store_session_notice,
 };
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{

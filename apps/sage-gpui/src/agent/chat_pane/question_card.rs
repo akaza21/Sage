@@ -1,29 +1,25 @@
-//! Interactive docked Question Card for `UserInputRequest` (`AskUserQuestion` and MCP elicitations),
-//! supporting per-question text inputs, secret masking, `initial_text`, clickable URL elicitations,
-//! and Enter-to-submit `PermissionDecision::Answer(UserInputAnswers)`.
-
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::user_input::UserInputRequest;
+use gpui_component::{StyledExt as _, h_flex, v_flex};
+use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::resolve_permission;
-use super::approval_ui::{
-    pending_question_for_chat, render_primary_submit_button, render_question_url_row,
-    render_secondary_action_button,
+use super::approval::{resolve_permission, resolve_permission_clearing};
+use super::approval_ui::{pending_question, pending_question_for_chat, render_question_url_row};
+use super::request_answers::{Offer, one_step_question};
+use super::request_frame::{
+    RequestFrame, action_row, answer_button, answer_row, offered_answers, text_field,
 };
-use crate::agent::resolve_slot_chat_id;
+use crate::requests::tick;
 use crate::state::{PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -34,17 +30,19 @@ impl ChatPane {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let pending = {
-            let s = self.state.read(cx);
-            let chat_id = resolve_slot_chat_id(s, self.slot);
-            pending_question_for_chat(s, chat_id.as_deref())
-        };
-        let Some((req, target)) = pending else {
+        let Some((req, target)) = self.drawn_request(cx).and_then(pending_question) else {
             return false;
         };
         let pane = cx.entity();
         submit_question_answers(&self.state, &pane, &req, &target, win, cx);
         true
+    }
+
+    pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {
+        self.question_inputs
+            .iter()
+            .map(|(id, input)| (id.clone(), input.read(cx).value().to_string()))
+            .collect()
     }
 
     pub(super) fn sync_question_inputs(
@@ -59,7 +57,7 @@ impl ChatPane {
             return;
         };
         for q in req.questions.as_slice() {
-            if !(q.options.is_none() || q.allows_other || q.secret) {
+            if !q.admits_text() {
                 continue;
             }
             let placeholder = if q.options.is_some() {
@@ -79,10 +77,12 @@ impl ChatPane {
                 }
                 st
             });
-            let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, win, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+            let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, win, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
                     this.submit_pending_question_answer(win, cx);
                 }
+                _ => {}
             });
             self.question_inputs.insert(q.id.as_str().to_owned(), inp);
             self.question_input_subs.push(sub);
@@ -90,9 +90,7 @@ impl ChatPane {
     }
 }
 
-/// Collects per-question choices and text inputs, opens any validated elicitation URL, and submits
-/// `PermissionDecision::Answer(UserInputAnswers)`. Shared by Submit button click and `Enter`.
-pub(super) fn submit_question_answers(
+fn submit_question_answers(
     state: &Entity<WorkbenchState>,
     pane: &Entity<ChatPane>,
     req: &UserInputRequest,
@@ -102,13 +100,8 @@ pub(super) fn submit_question_answers(
 ) {
     let (choices, texts, inputs_to_clear) = {
         let p = pane.read(cx);
-        let texts: HashMap<String, String> = p
-            .question_inputs
-            .iter()
-            .map(|(k, inp)| (k.clone(), inp.read(cx).value().to_string()))
-            .collect();
         let inputs: Vec<_> = p.question_inputs.values().cloned().collect();
-        (p.question_choices.clone(), texts, inputs)
+        (p.question_choices.clone(), p.question_texts(cx), inputs)
     };
     match build_user_input_answers(req, &choices, &texts) {
         Ok(answers) => {
@@ -117,7 +110,7 @@ pub(super) fn submit_question_answers(
             {
                 cx.open_url(url.url.as_str());
             }
-            super::approval::resolve_permission_clearing(
+            resolve_permission_clearing(
                 state,
                 target,
                 PermissionDecision::Answer(answers),
@@ -133,265 +126,171 @@ pub(super) fn submit_question_answers(
     }
 }
 
-pub(super) struct QuestionCardProps<'a> {
-    pub item_id: &'a str,
-    pub heading: String,
-    pub req: &'a UserInputRequest,
-    pub target: PermissionTarget,
-    pub pending_count: usize,
+const SHORT_ANSWERS: usize = 6;
+
+pub(super) fn render_question_card(
+    frame: RequestFrame<'_>,
+    request: &UserInputRequest,
+    offer: &Offer,
+    sending: bool,
+    palette: &SagePalette,
+    cx: &App,
+) -> AnyElement {
+    let (pane, pane_ref) = (frame.pane, frame.pane_ref);
+    let slot_tag = pane_ref.slot.tag();
+    let single = one_step_question(request);
+    let header = single.map_or("", |question| question.header.as_str().trim());
+    let asked = single.map_or("", |question| question.question.as_str().trim());
+    let question = [asked, header, &frame.question, "Question from agent"]
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    let note = if header == question { "" } else { header }.to_owned();
+
+    let mut parts = v_flex().gap(px(10.0));
+    if let Some(url) = &request.url {
+        parts = parts.child(render_question_url_row(slot_tag, &frame.id, url, palette));
+    }
+    let field = single.and(pane_ref.reply_field(true));
+    let typed = field.is_some_and(|field| !field.read(cx).value().trim().is_empty());
+    let answers = (!offer.choices.is_empty())
+        .then(|| offered_answers(offer, pane, pane_ref, typed, sending, palette));
+    let short = field.is_none()
+        && offer.choices.len() <= SHORT_ANSWERS
+        && offer.choices.iter().all(|choice| choice.detail.is_empty());
+    let (beside, above) = if short {
+        (answers, None)
+    } else {
+        (None, answers)
+    };
+    let several = request.questions.as_slice().iter().enumerate();
+    for (index, question) in several.filter(|_| single.is_none()) {
+        parts = parts.child(render_one_of_several(
+            index, question, pane, pane_ref, palette,
+        ));
+    }
+    let has_parts = request.url.is_some() || single.is_none() || above.is_some();
+    let parts = has_parts.then(|| {
+        div()
+            .id("request-parts")
+            .max_h(px(360.0))
+            .min_h(px(36.0))
+            .overflow_y_scrollbar()
+            .child(parts.children(above))
+            .into_any_element()
+    });
+
+    let field = field.map(|field| {
+        text_field(field, false, palette)
+            .debug_selector(|| "q-reply".into())
+            .when(typed, |field| field.border_color(palette.accent))
+    });
+    let (state, target) = (pane_ref.state.clone(), offer.target.clone());
+    let dismiss = answer_button(format!("q-deny-{slot_tag}"), "Dismiss", "", false, palette)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            resolve_permission(&state, &target, PermissionDecision::DENY, cx);
+        });
+    let submit = (typed || offer.choices.is_empty()).then(|| {
+        let label = if request.url.is_some() && request.questions.as_slice().is_empty() {
+            "Open link"
+        } else {
+            "Submit answer"
+        };
+        let pane = pane.clone();
+        answer_button(format!("q-submit-{slot_tag}"), label, "", true, palette).on_click(
+            move |_, window, cx| {
+                cx.stop_propagation();
+                pane.update(cx, |pane, cx| {
+                    if !pane.too_soon_to_answer(cx) {
+                        pane.submit_pending_question_answer(window, cx);
+                    }
+                });
+            },
+        )
+    });
+    let actions = action_row(field.or(beside), dismiss, submit, sending, palette);
+    RequestFrame {
+        selector: "perm-card-question",
+        question,
+        note,
+        ..frame
+    }
+    .render(parts.into_iter().chain([actions]), palette)
 }
 
-pub(super) fn render_docked_question_card(
-    pane_ref: &ChatPane,
-    props: QuestionCardProps<'_>,
+fn render_one_of_several(
+    index: usize,
+    question: &UserInputQuestion,
     pane: &Entity<ChatPane>,
+    pane_ref: &ChatPane,
     palette: &SagePalette,
-) -> AnyElement {
-    let QuestionCardProps {
-        item_id,
-        heading,
-        req,
-        target,
-        pending_count,
-    } = props;
+) -> Div {
     let slot_tag = pane_ref.slot.tag();
-    let wb = &pane_ref.state;
-    let hover_bg = palette.row_hover;
-
-    let mut body = v_flex()
-        .id(SharedString::from(format!("q-body-{slot_tag}-{item_id}")))
-        .max_h(px(360.0))
-        .overflow_y_scrollbar()
-        .gap(px(10.0));
-    if let Some(url) = &req.url {
-        body = body.child(render_question_url_row(slot_tag, item_id, url, palette));
-    }
-
-    for (q_idx, q) in req.questions.as_slice().iter().enumerate() {
-        let picked = pane_ref
-            .question_choices
-            .get(q.id.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let mut q_col = v_flex().gap(px(5.0));
-        if !q.header.as_str().trim().is_empty() {
-            q_col = q_col.child(
-                div()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_secondary)
-                    .child(q.header.as_str().to_owned()),
-            );
-        }
-        if !q.question.as_str().trim().is_empty() {
-            q_col = q_col.child(
-                div()
-                    .whitespace_normal()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_primary)
-                    .child(q.question.as_str().to_owned()),
-            );
-        }
-        if let Some(opts) = &q.options {
-            let mut opt_col = v_flex().gap(px(4.0));
-            for (o_idx, opt) in opts.as_slice().iter().enumerate() {
-                let lbl = opt.label.as_str().to_owned();
-                let is_sel = picked.iter().any(|p| p == &lbl);
-                let sel_pane = pane.clone();
-                let qid = q.id.as_str().to_owned();
-                let multi = q.multi_select;
-                let pick_lbl = lbl.clone();
-                opt_col = opt_col.child(
-                    h_flex()
-                        .id(SharedString::from(format!(
-                            "q-opt-{slot_tag}-{item_id}-{q_idx}-{o_idx}"
-                        )))
-                        .min_h(px(30.0))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .gap(px(8.0))
-                        .items_center()
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(if is_sel {
-                            palette.accent.opacity(0.8)
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .cursor_pointer()
-                        .when(is_sel, |d| d.bg(palette.accent_surface))
-                        .when(!is_sel, |d| d.hover(move |s| s.bg(hover_bg)))
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            sel_pane.update(cx, |this, cx| {
-                                let entry = this.question_choices.entry(qid.clone()).or_default();
-                                if multi {
-                                    if let Some(pos) = entry.iter().position(|x| x == &pick_lbl) {
-                                        entry.remove(pos);
-                                    } else {
-                                        entry.push(pick_lbl.clone());
-                                    }
-                                } else {
-                                    entry.clear();
-                                    entry.push(pick_lbl.clone());
-                                }
-                                cx.notify();
-                            });
-                        })
-                        .child(
-                            Icon::new(if is_sel {
-                                IconName::Check
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(px(12.0))
-                            .text_color(if is_sel {
-                                palette.accent_text
-                            } else {
-                                palette.text_dim
-                            }),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(palette.text_primary)
-                                        .child(lbl),
-                                )
-                                .when(!opt.description.as_str().trim().is_empty(), |d| {
-                                    d.child(
-                                        div()
-                                            .whitespace_normal()
-                                            .text_size(px(11.0))
-                                            .text_color(palette.text_muted)
-                                            .child(opt.description.as_str().to_owned()),
-                                    )
-                                }),
-                        ),
-                );
-            }
-            q_col = q_col.child(opt_col);
-        }
-        if let Some(q_inp) = pane_ref.question_inputs.get(q.id.as_str()) {
-            let input_el = if q.secret {
-                Input::new(q_inp)
-                    .appearance(false)
-                    .bordered(false)
-                    .mask_toggle()
-                    .xsmall()
-            } else {
-                Input::new(q_inp).appearance(false).bordered(false).xsmall()
-            };
-            q_col = q_col.child(
-                h_flex()
-                    .px(px(10.0))
-                    .h(px(34.0))
-                    .items_center()
-                    .rounded(px(8.0))
-                    .bg(palette.card)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(div().flex_1().min_w_0().child(input_el)),
-            );
-        }
-        body = body.child(q_col);
-    }
-
-    let (deny_st, deny_tgt) = (wb.clone(), target.clone());
-    let (ans_st, ans_tgt, ans_pane, ans_req) = (wb.clone(), target, pane.clone(), req.clone());
-    let is_url_only = req.url.is_some() && req.questions.as_slice().is_empty();
-    let (submit_label, submit_icon) = if is_url_only {
-        ("Open link", Some(AssetIcon::ExternalLink))
-    } else {
-        ("Submit answer", Some(AssetIcon::CornerDownLeft))
-    };
-
-    v_flex()
-        .id(SharedString::from(format!("question-{slot_tag}-{item_id}")))
-        .w_full()
-        .max_w(px(768.0))
-        .mx_auto()
-        .px(px(20.0))
-        .pb(px(4.0))
-        .child(
-            v_flex()
-                .p(px(14.0))
-                .gap(px(10.0))
-                .rounded(px(12.0))
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .shadow_md()
-                .child(
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(
-                            Icon::new(AssetIcon::MessageSquare)
-                                .size(px(15.0))
-                                .text_color(palette.accent_text),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text_primary)
-                                .child(heading),
-                        )
-                        .when(pending_count > 1, |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(6.0))
-                                    .py(px(1.5))
-                                    .rounded(px(5.0))
-                                    .bg(palette.fill_soft)
-                                    .border_1()
-                                    .border_color(palette.hairline)
-                                    .text_size(px(10.5))
-                                    .text_color(palette.text_muted)
-                                    .child(format!("1 of {pending_count}")),
-                            )
-                        }),
-                )
-                .child(body)
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .pt(px(2.0))
-                        .child(render_secondary_action_button(
-                            format!("q-deny-{slot_tag}-{item_id}"),
-                            "Dismiss",
-                            palette,
-                            move |_, cx| {
-                                resolve_permission(
-                                    &deny_st,
-                                    &deny_tgt,
-                                    PermissionDecision::DENY,
-                                    cx,
-                                );
-                            },
-                        ))
-                        .child(render_primary_submit_button(
-                            format!("q-submit-{slot_tag}-{item_id}"),
-                            submit_label,
-                            submit_icon,
-                            palette,
-                            move |win, cx| {
-                                submit_question_answers(
-                                    &ans_st, &ans_pane, &ans_req, &ans_tgt, win, cx,
-                                );
-                            },
-                        )),
-                ),
+    let picked = pane_ref.question_choices.get(question.id.as_str());
+    let options = question
+        .options
+        .iter()
+        .flat_map(|options| options.as_slice());
+    let options = options.enumerate().map(|(option_index, option)| {
+        let label = option.label.as_str();
+        let is_picked = picked.is_some_and(|picked| picked.iter().any(|p| p == label));
+        let (pane, id) = (pane.clone(), question.id.as_str().to_owned());
+        let (picks, many) = (label.to_owned(), question.multi_select);
+        answer_button(
+            format!("q-opt-{slot_tag}-{index}-{option_index}"),
+            label,
+            option.description.as_str().trim(),
+            false,
+            palette,
         )
-        .into_any_element()
+        .aria_toggled(is_picked.into())
+        .when(is_picked, |button| {
+            button
+                .border_color(palette.accent)
+                .child(tick(false, palette))
+        })
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            pane.update(cx, |pane, cx| {
+                let picked = pane.question_choices.entry(id.clone()).or_default();
+                if let Some(at) = picked.iter().position(|p| p == &picks).filter(|_| many) {
+                    picked.remove(at);
+                } else {
+                    if !many {
+                        picked.clear();
+                    }
+                    picked.push(picks.clone());
+                }
+                cx.notify();
+            });
+        })
+    });
+    let (header, text) = (question.header.as_str(), question.question.as_str());
+    let input = pane_ref.question_inputs.get(question.id.as_str());
+    v_flex()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .text_size(px(13.0))
+        .when(!header.trim().is_empty(), |column| {
+            column.child(
+                div()
+                    .text_size(px(12.0))
+                    .font_medium()
+                    .text_color(palette.text_secondary)
+                    .child(header.to_owned()),
+            )
+        })
+        .when(!text.trim().is_empty(), |column| {
+            column.child(
+                div()
+                    .text_color(palette.text_primary)
+                    .child(text.to_owned()),
+            )
+        })
+        .when(question.options.is_some(), |column| {
+            column.child(answer_row().children(options))
+        })
+        .children(input.map(|input| h_flex().child(text_field(input, question.secret, palette))))
 }

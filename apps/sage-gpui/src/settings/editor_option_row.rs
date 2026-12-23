@@ -9,7 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use sage_workbench_store::EditorValue;
 
 use super::editor_choices::{EditorOption, OptionControl};
-use super::editor_options::{EditorOptions, OpenMenu, option_box};
+use super::editor_options::{EditorOptions, Layer, OpenMenu, option_box};
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenuItem, check_mark, copy_and_toast, ghost_icon_button};
 
@@ -38,9 +38,8 @@ impl EditorOptions {
         option: &'static EditorOption,
         options: &Entity<EditorOptions>,
         value: &serde_json::Value,
-        default: Option<serde_json::Value>,
+        is_modified: bool,
     ) -> Vec<Vec<ContextMenuItem>> {
-        let is_modified = default.as_ref().is_some_and(|default| default != value);
         let resets = options.clone();
         let copy = |id, label, text: String, told: &'static str| {
             let options = options.clone();
@@ -52,8 +51,7 @@ impl EditorOptions {
         vec![
             vec![
                 ContextMenuItem::new("option-reset", "Reset Setting", move |_, cx| {
-                    let default = default.clone().unwrap_or_default();
-                    resets.update(cx, |options, cx| options.save(option.key, default, cx));
+                    resets.update(cx, |options, cx| options.reset(option.key, cx));
                 })
                 .only_if(is_modified),
             ],
@@ -84,6 +82,13 @@ impl EditorOptions {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = option.key;
+        let state = self.state.read(cx);
+        let wins_elsewhere =
+            self.layer(cx) == Layer::User && state.editor_setting_layers.project.contains_key(key);
+        let signs = [
+            is_modified.then_some("\u{a0}(Modified)"),
+            wins_elsewhere.then_some("\u{a0}(This project uses its own value)"),
+        ];
         let hover_group = SharedString::from(format!("option-{key}"));
         let title = h_flex()
             .flex_wrap()
@@ -96,15 +101,13 @@ impl EditorOptions {
                     .child(format!("{group}:\u{a0}")),
             )
             .child(div().font_semibold().child(option.title))
-            .when(is_modified, |title| {
-                title.child(
-                    div()
-                        .text_size(px(11.0))
-                        .italic()
-                        .text_color(palette.text_muted)
-                        .child("\u{a0}(Modified)"),
-                )
-            });
+            .children(signs.into_iter().flatten().map(|sign| {
+                div()
+                    .text_size(px(11.0))
+                    .italic()
+                    .text_color(palette.text_muted)
+                    .child(sign)
+            }));
         let detail = div()
             .text_size(px(12.5))
             .line_height(px(18.0))

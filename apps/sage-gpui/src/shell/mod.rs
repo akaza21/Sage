@@ -66,9 +66,9 @@ pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
-    ShowMessages, ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
-    ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme,
-    ToggleWindowMode, register_keybindings,
+    ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode, SwitchToEditorMode,
+    SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar,
+    ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
@@ -84,7 +84,7 @@ pub use crate::browser::keys::{
 };
 use crate::editor::RunSideCommand;
 
-use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
+use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open, note_typed_keys};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
 use crate::popover::BoundsCell;
 
@@ -126,10 +126,9 @@ impl WorkbenchView {
         let was_terminal_open = focus_tracks_terminal_open(initial);
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
-        let last_overlay = initial.overlay;
+        let (last_overlay, last_mode) = (initial.overlay, initial.window_mode);
         let was_settings_open = initial.settings_page_open();
         let last_composer_focus_seq = initial.composer_focus_seq;
-        let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
         let initial_popover_sig = crate::popover::PopoverContextSig::capture(initial);
         let last_tray_turn_sig = (
@@ -212,6 +211,7 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
+        let keys_sub = note_typed_keys(&state, window, cx);
         let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
@@ -288,6 +288,7 @@ impl WorkbenchView {
                 bounds_sub,
                 appearance_sub,
                 focus_sub,
+                keys_sub,
                 state_sub,
                 quit_persist_sub,
             ],
@@ -364,9 +365,8 @@ impl Render for WorkbenchView {
             }))
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_terminal_command))
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_output_command))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.state.update(cx, |s, cx| s.open_settings(cx))
-            }))
+            .on_action(cx.listener(Self::on_open_settings))
+            .on_action(cx.listener(Self::on_show_welcome))
             .on_action(cx.listener(|this, _: &ToggleTheme, w, cx| {
                 titlebar::toggle_theme(&this.state, w, cx)
             }))
@@ -377,6 +377,7 @@ impl Render for WorkbenchView {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
             .on_action(cx.listener(Self::on_close_editor_tab))
+            .on_action(cx.listener(Self::on_switch_branch))
             .on_action(cx.listener(Self::on_editor_command))
             .on_action(cx.listener(|this, run: &RunSideCommand, _, cx| {
                 this.state.update(cx, |s, cx| s.run_side_command(run.0, cx));

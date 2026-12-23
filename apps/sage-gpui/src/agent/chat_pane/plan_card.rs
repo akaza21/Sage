@@ -3,79 +3,23 @@
 
 use gpui::{
     AnyElement, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, div, px,
 };
 use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 
-use super::format::is_mcp_tool_label;
 use super::md_style::chat_text_view_style;
-use super::proposed_plan::proposed_plan;
 use crate::theme::SagePalette;
 
-pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> Icon {
-    if category == ToolCategory::Mcp || is_mcp_tool_label(summary) {
-        return Icon::new(AssetIcon::Plug);
+pub(super) fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&str> {
+    match &item.content {
+        sage_acp_store::ItemContent::Plan {
+            markdown: Some(plan),
+            ..
+        } => Some(plan.as_str().trim()).filter(|plan| !plan.is_empty()),
+        _ => None,
     }
-    match category {
-        ToolCategory::Execute => Icon::new(IconName::SquareTerminal),
-        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
-            Icon::new(AssetIcon::Pencil)
-        }
-        ToolCategory::Read
-        | ToolCategory::List
-        | ToolCategory::Search
-        | ToolCategory::ImageView => Icon::new(IconName::FileText),
-        ToolCategory::WebSearch | ToolCategory::Fetch => Icon::new(IconName::Globe),
-        _ => Icon::new(AssetIcon::ShieldCheck),
-    }
-}
-
-/// Renders the docked approval card header row (icon, title, optional `1 of N` badge).
-pub(super) fn render_approval_header(
-    category: ToolCategory,
-    summary: &str,
-    heading: String,
-    pending_count: usize,
-    palette: &SagePalette,
-) -> AnyElement {
-    h_flex()
-        .gap(px(8.0))
-        .items_center()
-        .child(
-            approval_category_icon(category, summary)
-                .size(px(15.0))
-                .text_color(palette.accent_text),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .whitespace_normal()
-                .text_size(px(13.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_primary)
-                .child(heading),
-        )
-        .when(pending_count > 1, |row| {
-            row.child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(6.0))
-                    .py(px(1.5))
-                    .rounded(px(5.0))
-                    .bg(palette.fill_soft)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .text_size(px(10.5))
-                    .text_color(palette.text_muted)
-                    .child(format!("1 of {pending_count}")),
-            )
-        })
-        .into_any_element()
 }
 
 pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {

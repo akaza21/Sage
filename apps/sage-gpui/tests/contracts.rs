@@ -1033,7 +1033,10 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     });
     vcx.run_until_parked();
     vcx.update(|w, cx| w.blur(cx));
-    state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
+    state.update(&mut vcx, |s, cx| {
+        s.composer_drafts.clear();
+        s.create_projectless_new_chat(cx);
+    });
     step_draw(&mut vcx);
     vcx.simulate_keystrokes("h i");
     vcx.run_until_parked();
@@ -1373,14 +1376,14 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
         ),
         ("antigravity-acp", Some(M::Ask), false, M::Ask),
         ("codex-app-server", None, false, M::ReadOnly),
-        ("codex-app-server", Some(M::AcceptEdits), false, M::ReadOnly),
+        ("codex-app-server", Some(M::Ask), false, M::Ask),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
             false,
             M::WorkspaceWrite,
         ),
-        ("codex-app-server", Some(M::Auto), false, M::WorkspaceWrite),
+        ("codex-app-server", Some(M::Auto), false, M::Auto),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
@@ -1393,6 +1396,27 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
             resolve_harness_access_mode(&admitted, requested, plan_mode),
             expected,
             "access mode resolution mismatch for {binding}"
+        );
+    }
+
+    for (binding, ran_as, current, repeated) in [
+        ("codex-app-server", M::Plan, M::WorkspaceWrite, M::Plan),
+        ("codex-app-server", M::Ask, M::FullAccess, M::Ask),
+        ("codex-app-server", M::FullAccess, M::ReadOnly, M::ReadOnly),
+        ("claude-code-sdk", M::ReadOnly, M::Auto, M::Plan),
+        ("claude-code-sdk", M::Auto, M::Auto, M::Auto),
+        ("antigravity-acp", M::Plan, M::Auto, M::Plan),
+        ("codex-app-server", M::Plan, M::ReadOnly, M::Plan),
+        ("pi-rpc", M::Plan, M::FullAccess, M::ReadOnly),
+        ("pi-rpc", M::WorkspaceWrite, M::AcceptEdits, M::Ask),
+    ] {
+        let admitted = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            sage_gpui::state::selection_access::repeated_access_mode(
+                binding, &admitted, ran_as, current
+            ),
+            repeated,
+            "a retry of {ran_as:?} in {current:?} for {binding}"
         );
     }
 
@@ -1458,6 +1482,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
     reopened.read_with(cx, |s, _| {
         assert_eq!(s.agent_sidebar_width, 340.0);
         assert_eq!(s.editor_tool_rail_width, 310.0);
+        assert_eq!(s.agent_right_pane_width, Some(1200.0));
         assert!(s.right_pane_open);
         assert!(s.right_pane_expanded);
     });
@@ -1894,11 +1919,8 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     let none_opts = build_approval_options(None);
     assert_eq!(none_opts.len(), 3);
     assert_eq!(none_opts[0].decision, PermissionDecision::AllowOnce);
-    assert_eq!(none_opts[0].num, "1");
     assert_eq!(none_opts[1].decision, PermissionDecision::ALLOW_ALWAYS);
-    assert_eq!(none_opts[1].num, "2");
     assert_eq!(none_opts[2].decision, PermissionDecision::DENY);
-    assert_eq!(none_opts[2].num, "3");
 
     let once_opts = build_approval_options(Some(&[PermissionOptionKind::AllowOnce]));
     assert_eq!(once_opts.len(), 2);
@@ -1910,7 +1932,6 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
         PermissionOptionKind::AllowAlways,
     ]));
     assert_eq!(all_opts.len(), 3);
-    assert_eq!(all_opts[2].num, "3");
 
     // 6. Session reuse planning (hot same-binding, legacy Claude alias, binding switch, cold next_runtime_epoch).
     use sage_acp_protocol::contract::ProjectionRevision;
@@ -2695,7 +2716,9 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
 
     // 2c. Subagent child transcript read resolves native `external_session_id` != Sage `session_id`.
     state.read_with(cx, |s, _| {
+        use sage_acp_protocol::codex_protocol::{ChildItem, ChildTurn};
         use sage_acp_protocol::contract::RuntimeEpoch;
+        use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
         use sage_acp_service::ChildTranscriptRead;
         use sage_gpui::runtime::ChildTranscriptRequest;
 
@@ -2710,8 +2733,16 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         conn.execute(
             "INSERT INTO agent_sessions (id, project_id, chat_id, ordinal, binding_id, binding_digest, \
              external_session_id, state, residency, capabilities_json, revision, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 1, 'claude-code-sdk', ?4, ?5, 'ready', 'cold', '{}', 1, ?6, ?6)",
-            (sess_id, project_id.as_str(), first_chat.as_str(), hex64, ext_id, now),
+             VALUES (?1, ?2, ?3, 1, 'codex-app-server', ?4, ?5, 'ready', 'cold', json_object('protocolVersion', ?7), 1, ?6, ?6)",
+            (
+                sess_id,
+                project_id.as_str(),
+                first_chat.as_str(),
+                hex64,
+                ext_id,
+                now,
+                sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY,
+            ),
         )
         .unwrap();
         conn.execute(
@@ -2722,7 +2753,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .unwrap();
         conn.execute(
             "INSERT INTO session_runtime_epochs (project_id, chat_id, session_id, runtime_epoch, state, started_at, terminal_at) \
-             VALUES (?1, ?2, ?3, 2, 'exited', ?4, ?4)",
+             VALUES (?1, ?2, ?3, 2, 'running', ?4, NULL)",
             (project_id.as_str(), first_chat.as_str(), sess_id, now),
         )
         .unwrap();
@@ -2758,7 +2789,19 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             &sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot {
                 child_thread_id: child_id.to_owned(),
                 parent_thread_id: ext_id.to_owned(),
-                turns: Vec::new(),
+                turns: vec![ChildTurn {
+                    id: "child-turn".into(),
+                    status: "inProgress".into(),
+                    items: vec![ChildItem {
+                        id: "command".into(),
+                        role: None,
+                        observed_sequence: None,
+                        lifecycle: ItemLifecycle::Started,
+                        tool_state: Some(ToolState::InProgress),
+                        payload: serde_json::from_str(r#"{"kind":"text","payload":{"text":"ls"}}"#)
+                            .unwrap(),
+                    }],
+                }],
                 retention_limited: false,
             },
         )
@@ -2782,18 +2825,37 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         .unwrap();
         drop(conn);
 
-        let read = s
-            .runtime
-            .read_child_transcript(&ChildTranscriptRequest {
-                project_id: &project_id,
-                chat_id: &first_chat,
-                session_id: sess_id,
-                runtime_epoch: RuntimeEpoch::new(2).unwrap(),
-                item_id,
-                child_thread_id: child_id,
-            })
-            .expect("child transcript should resolve external parent_thread_id");
-        assert!(matches!(read, ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
+        let read = || {
+            s.runtime
+                .read_child_transcript(&ChildTranscriptRequest {
+                    project_id: &project_id,
+                    chat_id: &first_chat,
+                    session_id: sess_id,
+                    runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+                    item_id,
+                    child_thread_id: child_id,
+                })
+                .expect("child transcript should resolve external parent_thread_id")
+        };
+        assert!(
+            matches!(read(), ChildTranscriptRead::Current(snap) if snap.child_thread_id == child_id),
+            "an agent that cannot answer leaves the saved text"
+        );
+        s.runtime
+            .database()
+            .connection()
+            .execute(
+                "UPDATE session_runtime_epochs SET state='exited',terminal_at=?2 WHERE session_id=?1",
+                (sess_id, now),
+            )
+            .unwrap();
+        let ChildTranscriptRead::FromEarlierSession(ended) = read() else {
+            panic!("its agent has ended");
+        };
+        let (turn, command) = (&ended.turns[0], &ended.turns[0].items[0]);
+        assert_eq!(turn.status, "interrupted");
+        assert_eq!(command.lifecycle, ItemLifecycle::Cancelled);
+        assert_eq!(command.tool_state, Some(ToolState::Cancelled));
     });
 
     // 3. Referenced thread jump + return pill (clears on unrelated chat), Lightbox step/close, and lazy Browser Preview lens.

@@ -10,11 +10,12 @@ use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
-use super::super::{FRAME_PAD_PX, rail::rail_width};
+use super::super::{FRAME_PAD_PX, rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
 use super::layout::Layout;
-use super::table::THREAD_ROW_PX;
+use super::subagent_row::render_subagent;
+use super::table::{Item, THREAD_ROW_PX};
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
 use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
@@ -23,6 +24,23 @@ use crate::theme::SagePalette;
 use crate::ui::action_button;
 
 impl ThreadsPage {
+    fn render_row(
+        &self,
+        index: usize,
+        layout: Layout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let look = self.row_look(self.table.key(index), layout, window, cx);
+        match &self.table.items[index] {
+            Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
+            Item::Subagent { details, line, .. } => {
+                let last = line + 1 == details.subagents.len();
+                render_subagent(&details.subagents[*line], last, &look, cx)
+            }
+        }
+    }
+
     pub(super) fn scroll_page(&mut self, direction: f32, cx: &mut Context<Self>) {
         let step = f32::from(self.scroll.bounds().size.height) - THREAD_ROW_PX;
         let last = f32::from(self.scroll.max_offset().y);

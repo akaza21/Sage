@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, Window, canvas, div, prelude::*, px,
+    ScrollHandle, Window, canvas, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
@@ -197,6 +197,11 @@ impl EditorView {
                 .text_color(color)
                 .into_any_element(),
             EditorTabKind::Settings => Icon::new(IconName::Settings)
+                .size(px(13.0))
+                .text_color(color)
+                .into_any_element(),
+            EditorTabKind::Welcome => svg()
+                .path("harnesses/sage-mark.svg")
                 .size(px(13.0))
                 .text_color(color)
                 .into_any_element(),

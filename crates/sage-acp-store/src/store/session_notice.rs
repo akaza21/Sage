@@ -69,14 +69,32 @@ pub fn store_session_notice(
     record_session_notice(&mut connection, command)
 }
 
+pub fn clear_own_notices(database: &Database, chat: &SageChatId) -> Result<(), StoreError> {
+    database
+        .write_connection()
+        .map_err(|_| StoreError::Conflict {
+            resource: "sessionNotice",
+        })?
+        .execute(
+            "UPDATE acp_session_surfaces
+             SET revision=revision+1, surface_json=json_set(surface_json,'$.notices',
+               json((SELECT json_group_array(json(value)) FROM json_each(surface_json,'$.notices')
+                WHERE json_extract(value,'$.source') IS NOT NULL)))
+             WHERE chat_id=?1 AND EXISTS(SELECT 1 FROM json_each(surface_json,'$.notices')
+               WHERE json_extract(value,'$.source') IS NULL)",
+            [chat.as_str()],
+        )?;
+    Ok(())
+}
+
 pub(crate) fn note_agent_ended(
     transaction: &Transaction<'_>,
     candidate: &RecoveryCandidate,
     now_millis: i64,
 ) -> Result<(), StoreError> {
-    let turn_is_open = transaction.query_row(
+    let turn_says_it = transaction.query_row(
         &format!(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND {OPEN_TURNS})"
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ({OPEN_TURNS} OR (state='cancelled' AND ordinal=(SELECT MAX(ordinal) FROM turns WHERE session_id=?1))))"
         ),
         params![
             candidate.session_id.as_str(),
@@ -84,7 +102,7 @@ pub(crate) fn note_agent_ended(
         ],
         |row| row.get::<_, bool>(0),
     )?;
-    if turn_is_open {
+    if turn_says_it {
         return Ok(());
     }
     let text = RequiredText::new("text", AGENT_ENDED)

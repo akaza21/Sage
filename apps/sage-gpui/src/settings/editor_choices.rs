@@ -1,7 +1,5 @@
 //! Every code-editing option, in the order the settings screen shows them.
 
-use sage_workbench_store::EditorSettings;
-
 pub(super) enum OptionControl {
     Toggle,
     Number(&'static [(i64, &'static str)]),
@@ -17,10 +15,6 @@ pub(super) struct EditorOption {
 }
 
 impl EditorOption {
-    pub(super) fn is_modified(&self, settings: &EditorSettings, defaults: &EditorSettings) -> bool {
-        settings.get(self.key) != defaults.get(self.key)
-    }
-
     pub(super) fn matches(&self, group: &str, words: &str) -> bool {
         let text = [self.key, group, self.title, self.detail]
             .join(" ")
@@ -108,8 +102,8 @@ const TEXT_EDITOR: &[EditorOption] = &[
     option(
         "editor.lineNumbers",
         "Line Numbers",
-        "Show line numbers.",
-        TOGGLE,
+        "Show line numbers. Relative counts the lines up and down from the cursor.",
+        OptionControl::Choice(&[("off", "Off"), ("on", "On"), ("relative", "Relative")]),
     ),
     option(
         "editor.highlightActiveLine",
@@ -175,6 +169,24 @@ const TEXT_EDITOR: &[EditorOption] = &[
 
 const WORKBENCH: &[EditorOption] = &[
     option(
+        "workbench.startupEditor",
+        "Startup Editor",
+        "What Editor shows when Sage starts and no file was left open.",
+        OptionControl::Choice(&[("none", "Nothing"), ("welcomePage", "Welcome Page")]),
+    ),
+    option(
+        "workbench.sideBar.location",
+        "Side Bar: Location",
+        "The side of the window that holds the side bar and the activity bar.",
+        OptionControl::Choice(&[("left", "Left"), ("right", "Right")]),
+    ),
+    option(
+        "workbench.activityBar.compact",
+        "Activity Bar: Compact",
+        "Make the activity bar narrower.",
+        TOGGLE,
+    ),
+    option(
         "breadcrumbs.enabled",
         "Breadcrumbs: Enabled",
         "Show the path of the open file above it.",
@@ -228,6 +240,18 @@ const FILES: &[EditorOption] = &[
 ];
 
 const SOURCE_CONTROL: &[EditorOption] = &[
+    option(
+        "git.enableSmartCommit",
+        "Enable Smart Commit",
+        "Commit all changes when there are no staged changes, without asking.",
+        TOGGLE,
+    ),
+    option(
+        "git.confirmSync",
+        "Confirm Sync",
+        "Ask before Sage pulls and pushes commits.",
+        TOGGLE,
+    ),
     option(
         "scm.defaultViewMode",
         "Default View Mode",

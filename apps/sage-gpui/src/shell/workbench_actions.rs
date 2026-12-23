@@ -1,6 +1,6 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Subscription, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -37,6 +37,22 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
         }
         cx.notify();
     });
+}
+
+pub(super) fn note_typed_keys(
+    state: &Entity<WorkbenchState>,
+    window: &Window,
+    cx: &mut App,
+) -> Subscription {
+    let (state, typed_in) = (state.downgrade(), window.window_handle());
+    cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() == typed_in {
+            let now = cx.background_executor().now();
+            let _ = state.update(cx, |s, _| {
+                s.open_requests.numbers.note(&event.keystroke, now);
+            });
+        }
+    })
 }
 
 pub(super) fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {

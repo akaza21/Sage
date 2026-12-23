@@ -144,6 +144,10 @@ impl ListPage for ArchivePage {
 
     fn open(&mut self, _: &str, _: &mut Context<Self>) {}
 
+    fn has_menu(&self, _: &str) -> bool {
+        false
+    }
+
     fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
         let palette = self.state.read(cx).palette();
         let chat = &self.chats[index];

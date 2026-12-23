@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
 
+use super::super::now::first_line;
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
@@ -78,7 +79,16 @@ impl TableThread {
         } else if self.status == Some(Status::Running) {
             result().unwrap_or_else(|| "Working…".into())
         } else {
-            result().unwrap_or_default()
+            let draft = || state.typed_text(&self.row.thread.thread_id);
+            result()
+                .or_else(|| {
+                    let never_sent = self.status.is_none() && self.row.loaded;
+                    never_sent.then(|| match first_line(&draft()) {
+                        text if text.is_empty() => "Not sent".into(),
+                        text => format!("Not sent: {text}").into(),
+                    })
+                })
+                .unwrap_or_default()
         }
     }
 }

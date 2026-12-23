@@ -24,10 +24,15 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Replace in files from the Editor's Search: each result shows the new text before anything changes, one result, one file, or all of them can be replaced, and Undo puts the files back. Files with unsaved changes and files that changed since the search are skipped and named.
 - Search in the Editor lists every match, not only one per line, and a match, a file, or all results can be left out of the list or folded. The results show as a list or as a folder tree, where a whole folder can also be replaced or left out. `Ctrl/Cmd+Shift+F` opens it.
 - Source Control in the Editor has a new look: sections for repositories and changes, new files listed with the other changes, a commit message of several lines (`Ctrl/Cmd+Enter` commits), and one main button that commits, or publishes, pushes or pulls when nothing changed. Discarding a folder can also move its new files to the Trash. A file with unsaved text is not discarded, and a typed message stays with its repository.
+- Source Control marks each changed file with the agent that edited it, and the Editor's status bar says which agent is working in the open project; a click opens its thread.
+- The branch in the Editor's status bar opens a branch picker: find and switch, create a branch from any other one, delete a merged one, or open the worktree that uses it.
 - Branches and stashes under each repository in Source Control: switch the branch, stash all changes with a message, and apply, pop or drop a stash. Dropping one asks first.
 - Graph in the Editor's Source Control: the commits of all branches with their lines, branches, and tags, also in long histories. A click on a commit lists its files, and a click on a file shows what the commit changed in it. A right-click copies the commit's ID or title. Fetch, Pull, Push, and Refresh are in its heading.
 - The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first.
 - Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it.
+- Settings in the Editor as one searchable list with a sign on changed options and a reset. New options: Auto Save, side by side diffs, a side bar on the left or right, a compact activity bar, relative line numbers, commit all changes when nothing is staged, and ask before a sync. A project can have its own values.
+- Choose the line ending, the indentation and the language of the open file in the Editor's status bar or from the Command Palette.
+- Welcome page in Editor (Help > Welcome): new file, open folder, recent folders. It can open by itself when Sage starts with no file open. The first setup is now under Help > Set Up Sage.
 - One search place at every level: `Ctrl/Cmd+P` opens in the notch with recent files and threads. Add `:12` to a name to go to a line, or start with `>` for every command that works at this place with its shortcut (`Ctrl/Cmd+Shift+P` or `F1`, the last used first), `:` for a line of the open file (`Ctrl/Cmd+G`), `@` for its symbols (`Ctrl/Cmd+Shift+O`), `%` for the text of all files, and `?` for the list. File search now matches parts of a name and puts recent files first.
 - "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
@@ -54,6 +59,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- On Now, in the notch, and in Peek, a typed number only selects a lasting answer to a request, such as "Allow similar actions". `Enter` confirms it. Answers that count once still go out on the number alone.
 - The Editor is closer to its design: denser Explorer rows with guide lines, larger icons in the side bar, tabs, and panel, code on the same background as its card, and tab titles in the color of the file's Git status. The page without an open file lists the most used commands with their keys, `Ln, Col` in the status bar opens Go to Line, and Keyboard Shortcuts and Output are in the menus.
 - Settings > Keyboard Shortcuts lists every command with its keys and can be searched. Menus, tooltips and that page read the keys from the same list, so they always agree.
 - Settings is a page in Surface instead of a pop-up, with a new Surface page for the sidebar, what Now shows, where a new thread opens, and request notices. In Editor, `Ctrl/Cmd+,` opens a tab with the editing options and a link to all settings.
@@ -69,7 +75,34 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
+- Choosing another default agent, model, or effort counts for new chats only. An open chat keeps its agent, model, and access, also after a restart.
+- Stop pressed while an agent is still starting now ends its answer too, and the next message starts its own answer. Notices such as "The agent did not stop, so Sage ended it" go away with the next message.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
+- Threads shows a finished subagent as done instead of running, also after a restart.
+- A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.
+- A subagent's saved text stays readable when its agent cannot answer, and one unanswered read no longer blocks the later ones.
+- An open subagent no longer shows a working time of millions of minutes.
+- A thread that finishes while it is open is no longer marked unread, and the notice about a changed access mode closes when the agent changes again.
+- Now and Threads count a subagent that starts or ends while its thread or project is not open.
+- When an agent stops, the tab of its subagent stops working too, and the chat, the tab, and Threads all say "Interrupted".
+- A Sage subagent that is starting or could not start says so instead of "Unknown".
+- Changing back to an agent that supports the access you chose restores that access and closes the notice about the change, also in the message box on Now. Plan mode hides the notice while it is on.
+- A Claude subagent's report shows once when it repeats its last message.
+- A chat started without a chosen model shows the model its agent runs after the first message, not only after a restart.
+- Git status keeps working when a folder in the project was replaced by a link to another place. Stage all and Discard all leave out the files behind it and say how many.
+- "This turn" in Changes also lists files the agent deleted.
+- Retry sends a message that is only a picture with its picture, and a queued message that could not be sent comes back with its pictures.
+- Going elsewhere while a new chat is being created no longer brings you back to it, and stopping it shows one notice.
+- After "Continue in Surface", the project chosen before is back for the next new thread.
+- `New side thread` opens the empty side thread again instead of making another one.
+- The question before quitting follows the agents and says when they have finished.
+- Stopping a turn no longer adds a notice that the agent sent something unreadable.
+- "Reference in chat" is no longer offered for a picture, sound, or video, where it put encoded data in the message.
+- A new chat with unsent text is listed in Threads, so it can be found again after a restart. It keeps its agent and model too. A first message that could not be sent is listed there at once, and on Now with a way to open it.
+- Now shows a thread and its side thread as one entry.
+- A question from Pi waits until it is answered. Before, it vanished after 60 seconds and Pi went on without the command.
+- Changing the default agent no longer carries over the thinking level chosen for the agent before.
+- A thread name that is too long is shortened instead of refused.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 
 ## [0.1.0] - Initial Architecture Milestone

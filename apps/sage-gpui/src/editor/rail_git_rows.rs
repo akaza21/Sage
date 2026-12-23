@@ -12,7 +12,7 @@ use sage_git::diff::GitDiffScope;
 
 use crate::file_icons::render_file_icon;
 use crate::state::{GitStatusTone, git_status_badge_for_field};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
 
 use super::rail::{EditorRail, EditorRailEvent};
@@ -168,9 +168,14 @@ impl ChangeRows<'_> {
             ChangeGroup::Changes => Some(GitDiffScope::Unstaged),
         };
         let resource = change.resource.clone();
+        let agent = self.git.agent_marks.of(&change.resource);
+        let label = match agent {
+            Some((_, words)) => format!("{path}. {words}"),
+            None => path.clone(),
+        };
         let row = self
             .row_shell(&id, depth, selected)
-            .labeled(path.clone())
+            .labeled(label)
             .on_click(cx.listener(move |rail, _, _, cx| {
                 let resource = resource.clone();
                 if scope.is_some() {
@@ -201,6 +206,12 @@ impl ChangeRows<'_> {
                     .text_color(p.text_muted)
                     .when(!in_tree, |place| place.child(dir.to_owned())),
             )
+            .children(agent.map(|(mark, _)| {
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(|| "scm-agent-mark".to_owned())
+                    .child(harness_mark(mark, 12.0, &p))
+            }))
             .child(
                 div()
                     .w(px(14.0))

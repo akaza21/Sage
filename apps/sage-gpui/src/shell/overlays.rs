@@ -84,10 +84,9 @@ impl OverlayHost {
             ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
             ActiveOverlay::ConfirmQuit => {
                 let s = self.state.read(cx);
-                let active = s.active_turn_count().max(s.confirm_quit_active_turns);
                 super::close_guard::render_confirm_quit_modal(
                     &self.state,
-                    active,
+                    s.active_turn_count(),
                     &s.unsaved_files(),
                     self.dialog_focus.clone(),
                     palette,

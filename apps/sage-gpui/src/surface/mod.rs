@@ -2,6 +2,7 @@ mod apps;
 mod archive;
 mod now;
 mod page;
+mod page_menu;
 mod peek;
 mod project_menu;
 mod projects;
@@ -28,9 +29,10 @@ use sage_workbench_store::{SurfacePreferences, UiTheme};
 use self::apps::AppsPage;
 use self::archive::ArchivePage;
 use self::now::NowPage;
+pub(crate) use self::page_menu::PageMenu;
 use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
-pub(crate) use self::thread_menu::{PageMenu, THREAD_MENU_SIZE, thread_menu};
+pub(crate) use self::thread_menu::{THREAD_MENU_SIZE, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
 use crate::settings::SettingsView;
@@ -41,6 +43,12 @@ use crate::ui::Status;
 
 const FRAME_PAD_PX: f32 = 8.0;
 const MAX_RAIL_PINS: usize = 6;
+const RAIL_CLOSED_PX: f32 = 56.0;
+const RAIL_OPEN_PX: f32 = 228.0;
+
+const fn rail_width(open: bool) -> f32 {
+    if open { RAIL_OPEN_PX } else { RAIL_CLOSED_PX }
+}
 
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,

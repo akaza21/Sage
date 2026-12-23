@@ -131,7 +131,10 @@ impl EditorView {
             EditorCommand::CloseSavedTabs => self.close_active_tabs_like(ClosedTabs::Saved, cx),
             EditorCommand::CloseAllTabs => self.close_active_tabs_like(ClosedTabs::All, cx),
             EditorCommand::ToggleWordWrap => self.flip_setting("editor.wordWrap", cx),
-            EditorCommand::ToggleLineNumbers => self.flip_setting("editor.lineNumbers", cx),
+            EditorCommand::ToggleLineNumbers => {
+                let is_off = self.has_setting("editor.lineNumbers", EditorValue::Text("off"), cx);
+                self.set_setting("editor.lineNumbers", is_off, cx);
+            }
             EditorCommand::ToggleOriginalRequest => self.state.update(cx, |state, cx| {
                 if let Some(chat_id) = state.editor_chat().map(|(chat, _)| chat.to_owned()) {
                     state.toggle_pinned_request(&chat_id, cx);
@@ -192,8 +195,8 @@ impl EditorView {
     }
 
     fn flip_setting(&self, key: &str, cx: &mut Context<Self>) {
-        let is_on = self.has_setting(key, EditorValue::Bool(true), cx);
-        self.set_setting(key, !is_on, cx);
+        self.state
+            .update(cx, |state, cx| state.toggle_editor_option(key, cx));
     }
 
     fn change_font_size(&self, is_larger: bool, cx: &mut Context<Self>) {

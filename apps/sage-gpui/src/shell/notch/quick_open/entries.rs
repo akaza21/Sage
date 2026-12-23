@@ -3,14 +3,16 @@ use std::ops::Range;
 
 use gpui::{Action, SharedString, Window};
 use gpui_component::RopeExt as _;
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::HarnessMark;
 use sage_workspace::path_index::query::Ranked;
 
+use super::branches::BranchStep;
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
-use crate::editor::{ActiveCode, GoToLine, GoToSymbol};
+use crate::editor::{ActiveCode, BranchAction, FileChange, GoToLine, GoToSymbol};
 use crate::runtime::SearchHit;
 use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::shell::command_list::Command;
@@ -41,6 +43,7 @@ pub(super) enum EntryIcon {
     File,
     Status(Option<Status>),
     Symbol { is_type: bool },
+    Glyph(AssetIcon),
 }
 
 #[derive(Clone)]
@@ -51,6 +54,9 @@ pub(super) enum Run {
     Command(&'static Command),
     GoToLine(usize),
     Type(&'static str),
+    BranchStep(BranchStep),
+    Branch(BranchAction),
+    ChangeFile(FileChange),
 }
 
 impl Entry {

@@ -29,10 +29,13 @@ impl ScopePolicy for CodexScope {
             return None;
         }
         let item = frame.get("params")?.get("item")?;
-        if item.get("type").and_then(Value::as_str) != Some("subAgentActivity") {
-            return None;
+        match item.get("type")?.as_str()? {
+            "subAgentActivity" => item.get("agentThreadId")?.as_str(),
+            "collabAgentToolCall" if item.get("tool")? == "spawnAgent" => {
+                item.pointer("/receiverThreadIds/0")?.as_str()
+            }
+            _ => None,
         }
-        item.get("agentThreadId").and_then(Value::as_str)
     }
 
     fn request_resolved<'a>(&self, frame: &'a Value) -> Option<&'a Value> {

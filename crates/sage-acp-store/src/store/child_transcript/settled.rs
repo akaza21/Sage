@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::ChildTranscriptScope;
@@ -352,34 +353,94 @@ pub fn settle_lost_children(
             continue;
         }
         for item in turn.items.as_mut_slice() {
-            let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
-                continue;
-            };
-            if !agent_states
-                .as_slice()
-                .iter()
-                .any(|(_, state)| live(state.as_str()))
+            settle_lost_item(item, &|owner: &RuntimeOwner| {
+                current.as_ref() == Some(&owner.session_id)
+                    && live_epoch == Some(owner.runtime_epoch)
+                    && runs(owner)
+            })?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn end_with_its_runtime(snapshot: &mut ChildTranscriptSnapshot) {
+    for turn in &mut snapshot.turns {
+        if !live(turn_state(&turn.status)) {
+            continue;
+        }
+        "interrupted".clone_into(&mut turn.status);
+        for item in &mut turn.items {
+            if !item.lifecycle.is_terminal() {
+                item.lifecycle = ItemLifecycle::Cancelled;
+            }
+            if let Some(state) = item
+                .tool_state
+                .as_mut()
+                .filter(|state| !state.is_terminal())
             {
-                continue;
+                *state = ToolState::Cancelled;
             }
-            let owner = RuntimeOwner {
-                project_id: item.project_id.clone(),
-                chat_id: item.chat_id.clone(),
-                session_id: item.session_id.clone(),
-                runtime_epoch: item.runtime_epoch,
-            };
-            if current.as_ref() == Some(&owner.session_id)
-                && live_epoch == Some(owner.runtime_epoch)
-                && runs(&owner)
-            {
-                continue;
-            }
-            for (_, state) in agent_states.as_mut_slice() {
-                if live(state.as_str()) {
-                    *state = SafeText::new("agentState", "unknown")
-                        .map_err(|_| StoreError::Corrupt("agent state"))?;
-                }
-            }
+        }
+    }
+}
+
+pub(in crate::store) fn settle_ended_turn(
+    connection: &Connection,
+    items: &mut [ItemProjection],
+    runs: &impl Fn(&RuntimeOwner) -> bool,
+) -> Result<(), StoreError> {
+    for item in items {
+        project_settled_children(connection, item)?;
+        settle_lost_item(item, &|owner| {
+            runs(owner) && is_current_runtime(connection, owner).unwrap_or(false)
+        })?;
+    }
+    Ok(())
+}
+
+fn is_current_runtime(
+    connection: &Connection,
+    owner: &RuntimeOwner,
+) -> Result<bool, rusqlite::Error> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_session_heads h
+           JOIN session_runtime_epochs e ON e.session_id=h.session_id
+           WHERE h.project_id=?1 AND h.chat_id=?2 AND h.session_id=?3 AND e.runtime_epoch=?4
+             AND e.state IN ('starting','running','terminating'))",
+        params![
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+        ],
+        |row| row.get(0),
+    )
+}
+
+fn settle_lost_item(
+    item: &mut ItemProjection,
+    runs: &impl Fn(&RuntimeOwner) -> bool,
+) -> Result<(), StoreError> {
+    let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
+        return Ok(());
+    };
+    if !agent_states
+        .as_slice()
+        .iter()
+        .any(|(_, state)| live(state.as_str()))
+        || runs(&RuntimeOwner {
+            project_id: item.project_id.clone(),
+            chat_id: item.chat_id.clone(),
+            session_id: item.session_id.clone(),
+            runtime_epoch: item.runtime_epoch,
+        })
+    {
+        return Ok(());
+    }
+    for (_, state) in agent_states.as_mut_slice() {
+        if live(state.as_str()) {
+            *state = SafeText::new("agentState", "interrupted")
+                .map_err(|_| StoreError::Corrupt("agent state"))?;
         }
     }
     Ok(())

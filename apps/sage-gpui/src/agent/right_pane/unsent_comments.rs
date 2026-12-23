@@ -50,7 +50,7 @@ impl AgentRightPane {
     /// The first message of a new chat gives it an id. Its comments go with it.
     fn move_comments_of_draft(&mut self, cx: &mut Context<Self>) {
         let state = &self.state;
-        let Some(chat_id) = state.update(cx, |state, _| state.chat_of_draft.take()) else {
+        let Some(chat_id) = state.update(cx, |state, _| state.take_chat_of_draft()) else {
             return;
         };
         let project_id = state.read(cx).strict_project_id_for_chat(&chat_id);

@@ -2,11 +2,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
-pub const CODEX_ASK_NATIVE_APPROVAL_PROVEN: bool = false;
+pub const CODEX_ASK_NATIVE_APPROVAL_PROVEN: bool = true;
+pub const CODEX_REFUSES_EDITS_START: &str =
+    "Codex can't edit files here in this mode, because its own Windows sandbox is off.";
 pub const CODEX_REFUSES_EDITS: &str = if CODEX_ASK_NATIVE_APPROVAL_PROVEN {
-    "Codex can't edit files here in this mode, because its own Windows sandbox is off. Accept edits asks you first instead."
+    "Codex can't edit files here in this mode, because its own Windows sandbox is off. Auto-accept edits asks you first instead."
 } else {
-    "Codex can't edit files here in this mode, because its own Windows sandbox is off."
+    CODEX_REFUSES_EDITS_START
 };
 pub const CODEX_ASKS_FOR_EDITS: &str = "Codex asks before each edit and command here, because its own Windows sandbox is off. What you allow runs without a sandbox.";
 pub const CODEX_REVIEWS_EDITS: &str = "Codex reviews each edit and command here itself, because its own Windows sandbox is off. What it approves runs without a sandbox.";
@@ -37,6 +39,14 @@ pub fn codex_offers_asking() -> bool {
     CODEX_ASK_NATIVE_APPROVAL_PROVEN && !CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
 }
 
+pub fn child_can_use(binding: &str, mode: SessionAccessMode) -> bool {
+    binding != "codex-app-server"
+        || !matches!(
+            mode,
+            SessionAccessMode::AcceptEdits | SessionAccessMode::Auto
+        )
+}
+
 pub fn usable_saved_mode(binding: &str, saved: SessionAccessMode) -> SessionAccessMode {
     if binding == "codex-app-server"
         && CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
@@ -48,9 +58,8 @@ pub fn usable_saved_mode(binding: &str, saved: SessionAccessMode) -> SessionAcce
     }
 }
 
-const PI_READ_ONLY: &[(SessionAccessMode, &str, &str)] = &[(
+const PI_READ_ONLY: &[(SessionAccessMode, &str)] = &[(
     SessionAccessMode::ReadOnly,
-    "Read-only",
     "Read-only tools only; workspace editing is not admitted.",
 )];
 
@@ -59,7 +68,6 @@ const PI_READ_ONLY: &[(SessionAccessMode, &str, &str)] = &[(
 #[derive(Debug, Clone, Copy)]
 pub struct NativeAccessMode {
     pub id: SessionAccessMode,
-    pub label: &'static str,
     pub description: &'static str,
     pub session_mode: &'static str,
 }
@@ -67,31 +75,26 @@ pub struct NativeAccessMode {
 pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
     NativeAccessMode {
         id: SessionAccessMode::Ask,
-        label: "Ask each time",
         description: "Review permission requests before tool execution.",
         session_mode: "default",
     },
     NativeAccessMode {
         id: SessionAccessMode::AcceptEdits,
-        label: "Accept edits",
         description: "File edits apply automatically; commands and other tools still ask.",
         session_mode: "accept-edits",
     },
     NativeAccessMode {
         id: SessionAccessMode::Plan,
-        label: "Plan",
         description: "Plan without modifying workspace files; read-only list and search tools run without asking.",
         session_mode: "plan",
     },
     NativeAccessMode {
         id: SessionAccessMode::Auto,
-        label: "Auto",
         description: "Approve edits and safe commands; asks before external MCP tools and irreversible actions.",
         session_mode: "auto",
     },
     NativeAccessMode {
         id: SessionAccessMode::FullAccess,
-        label: "Full access",
         description: "Runs all tools, commands, and MCP calls without asking.",
         session_mode: "auto",
     },
@@ -99,31 +102,26 @@ pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
 
 const ASK: NativeAccessMode = NativeAccessMode {
     id: SessionAccessMode::Ask,
-    label: "Ask each time",
     description: "Review each permission request; no filesystem sandbox.",
     session_mode: "default",
 };
 const ACCEPT_EDITS: NativeAccessMode = NativeAccessMode {
     id: SessionAccessMode::AcceptEdits,
-    label: "Accept edits",
     description: "File edits run without asking; other tools still ask. No filesystem sandbox.",
     session_mode: "acceptEdits",
 };
 const PLAN: NativeAccessMode = NativeAccessMode {
     id: SessionAccessMode::Plan,
-    label: "Plan",
     description: "Claude plans without changing files and asks before it starts.",
     session_mode: "plan",
 };
 const AUTO: NativeAccessMode = NativeAccessMode {
     id: SessionAccessMode::Auto,
-    label: "Auto",
     description: "Claude runs the actions it judges safe and asks about the rest. No filesystem sandbox.",
     session_mode: "auto",
 };
 const FULL_ACCESS: NativeAccessMode = NativeAccessMode {
     id: SessionAccessMode::FullAccess,
-    label: "Bypass permissions",
     description: "Runs all tools and commands without asking. No filesystem sandbox.",
     session_mode: "bypassPermissions",
 };
@@ -142,6 +140,10 @@ pub fn native_access_modes(binding: &str) -> &'static [NativeAccessMode] {
 
 pub fn plans_in_read_only(binding: &str) -> bool {
     binding == "codex-app-server"
+}
+
+pub fn asks_for_workspace_edits(binding: &str) -> bool {
+    binding == "pi-rpc"
 }
 
 pub fn session_mode(binding: &str, mode: SessionAccessMode) -> Option<&'static str> {
@@ -169,68 +171,55 @@ pub fn admitted_modes(
             .enumerate()
             .map(|(index, mode)| AccessModeCapability {
                 id: mode.id,
-                label: mode.label.into(),
+                label: mode.id.label().into(),
                 description: mode.description.into(),
                 fallback: index == default && mode.id.is_default_eligible(),
                 session_mode_id: Some(mode.session_mode.into()),
             })
             .collect();
     }
-    let rows: &[(SessionAccessMode, &str, &str)] = match binding {
+    let rows: &[(SessionAccessMode, &str)] = match binding {
         "codex-app-server" if characterised => &[
-            (
-                ReadOnly,
-                "Read-only",
-                "Read workspace files; no writes or network.",
-            ),
+            (ReadOnly, "Read workspace files; no writes or network."),
             (
                 WorkspaceWrite,
-                "Workspace edits",
                 "Edits and commands run without asking inside the workspace and temp folders; no network access.",
             ),
-            (
-                Ask,
-                "Ask each time",
-                "Codex asks before each command and edit.",
-            ),
+            (Ask, "Codex asks before each command and edit."),
             (
                 AcceptEdits,
-                "Accept edits",
                 "Edits and commands inside the workspace and temp folders run without asking; Codex asks before anything else.",
             ),
             (
                 Auto,
-                "Auto",
-                "Like Accept edits, but Codex reviews anything else itself instead of asking.",
+                "Like Auto-accept edits, but Codex reviews anything else itself instead of asking.",
             ),
             (
                 FullAccess,
-                "Full access",
                 "Unrestricted edits, commands, and network access without asking.",
             ),
         ],
-        "codex-app-server" => &[(
-            ReadOnly,
-            "Read-only",
-            "Read workspace files; no writes or network.",
-        )],
+        "codex-app-server" => &[(ReadOnly, "Read workspace files; no writes or network.")],
         "pi-rpc" if characterised => match pi_bridge {
             Ok(_) => &[
-                (
-                    ReadOnly,
-                    "Read-only",
-                    "Sage declines every Pi write and shell command.",
-                ),
+                (ReadOnly, "Sage declines every Pi write and shell command."),
                 (
                     WorkspaceWrite,
-                    "Workspace edits",
                     "Ask before each verified workspace edit or shell command; read-only commands run without asking.",
+                ),
+                (Ask, "Pi asks before each command, edit and extension tool."),
+                (
+                    AcceptEdits,
+                    "Edits inside the workspace run without asking; Pi asks before commands and extension tools.",
+                ),
+                (
+                    FullAccess,
+                    "Runs all commands and tools without asking. Pi's edit tools still write only inside the workspace.",
                 ),
             ],
             // Say why edits are off instead of quietly offering less.
             Err(Unavailable::Missing | Unavailable::Modified) => &[(
                 ReadOnly,
-                "Read-only",
                 "Workspace edits are unavailable: this Sage build's Pi bridge is missing or altered.",
             )],
             Err(Unavailable::UnsupportedVersion) => PI_READ_ONLY,
@@ -239,17 +228,14 @@ pub fn admitted_modes(
         "opencode-acp" => &[
             (
                 ReadOnly,
-                "Read-only",
                 "Sage declines every permission request and file write.",
             ),
             (
                 Ask,
-                "Ask each time",
                 "Review non-read tool permission requests before execution.",
             ),
             (
                 WorkspaceWrite,
-                "Workspace edits",
                 "Auto-approve verified workspace edits; ask for other tools.",
             ),
         ],
@@ -258,27 +244,25 @@ pub fn admitted_modes(
         "custom-acp" => &[
             (
                 Ask,
-                "Ask each time",
                 "Review each permission request; a tool run without asking stops the Turn.",
             ),
             (
                 ReadOnly,
-                "Read-only",
                 "Sage declines every permission request and file write.",
             ),
         ],
         _ => &[],
     };
     rows.iter()
-        .filter(|(id, _, _)| {
+        .filter(|(id, _)| {
             binding != "codex-app-server"
                 || !CODEX_ASKING_MODES.contains(id)
                 || codex_offers_asking()
         })
         .enumerate()
-        .map(|(index, (id, label, description))| AccessModeCapability {
+        .map(|(index, (id, description))| AccessModeCapability {
             id: *id,
-            label: (*label).into(),
+            label: id.label().into(),
             description: (*description).into(),
             fallback: index == 0,
             session_mode_id: None,

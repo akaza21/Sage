@@ -20,6 +20,7 @@ use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
     ImageFormat, TestAppContext,
 };
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
     SageChatId, SageItemId, SageProjectId, SageTurnId,
@@ -460,6 +461,18 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
         s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        let mut stopped = synthetic_page(&pid, &chat, &["stopped"]);
+        let mut turns = stopped.turns.as_slice().to_vec();
+        turns[0].state = TurnState::Cancelled;
+        turns[0].terminal_at = Some(sage_core::time::now_millis());
+        stopped.turns = BoundedVec::new("turns", turns).unwrap();
+        s.chat_pages.insert(chat.clone(), loaded_chat(stopped));
+        s.retry_sent_prompt(chat.clone(), "Fix this".into(), cx);
+        assert!(s.pending_send_turns.is_empty(), "too soon after the stop");
+        let just_stopped = s.chat_pages.remove(&chat).unwrap();
+        s.chat_pages.insert("stopped".into(), just_stopped);
+        s.chat_pages
+            .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
         for _ in 0..2 {
             s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
         }
@@ -484,6 +497,16 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         cx.notify();
     });
     vcx.run_until_parked();
+    for (resend, refused) in [(Some("Fix this".into()), 0), (None, 1)] {
+        state.update(vcx, |s, cx| {
+            s.toasts.clear();
+            let (chat, session, turn) = ("stopped".into(), "gone".into(), "stopped".into());
+            s.rewind_chat_to_turn(chat, session, turn, false, resend, cx);
+        });
+        vcx.run_until_parked();
+        let toasts = state.read_with(vcx, |s, _| s.toasts.len());
+        assert_eq!(toasts, refused, "only a rewind that resends waits");
+    }
     let queued = state.read_with(vcx, |s, _| s.queued_prompts_for(&chat)[0].id);
     assert!(
         vcx.debug_bounds(Box::leak(
@@ -491,6 +514,33 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         ))
         .is_some()
     );
+
+    let chat = runtime.create_chat(&pid).expect("create chat");
+    let picture = vec![(ImageMediaType::Png, TINY_PNG.to_vec())];
+    state.update(vcx, |s, cx| {
+        assert!(s.queue_prompt_with_plan_and_images(&chat, String::new(), false, picture, cx));
+        let queued = s.queued_prompts_for(&chat)[0].id;
+        assert!(s.send_queued_now(&chat, queued, cx));
+        let failed = BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: String::new(),
+            error: "Send failed: offline".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        assert_eq!(s.attachments_for(&chat).len(), 1, "the picture is back");
+        s.retry_sent_prompt(chat.clone(), String::new(), cx);
+        assert_eq!(s.pending_send_turns[&chat].images.len(), 1);
+
+        s.active_chat_id = None;
+        s.dispatch_prompt_to_chat(None, "Start".into(), false, cx)
+            .unwrap();
+        s.select_chat(chat.clone(), cx);
+    });
+    vcx.run_until_parked();
+    state.read_with(vcx, |s, _| {
+        assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+    });
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
@@ -1200,6 +1250,71 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
                 .is_some_and(|t| t.is_error && t.message.contains("Unsupported clipboard image"))
         );
     });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("unsent-profile");
+    let repo = temp_dir("unsent-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let other_chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.active_chat_id = None;
+        s.harnesses = vec![stub_available_harness()];
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+    });
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    let shown = |vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        window.read_with(vcx, |view, cx| view.composer_snapshot(false, cx).1)
+    };
+    let leave_and_open_a_new_chat = |vcx: &mut gpui::VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            assert!(s.select_chat_in_project(&pid, other_chat.clone(), cx));
+        });
+        assert_eq!(shown(vcx), "");
+        state.update(vcx, |s, cx| s.create_projectless_new_chat(cx));
+    };
+
+    vcx.update(|win, cx| {
+        let composer = window.read(cx).primary_composer_textarea(cx);
+        composer.focus_handle(cx).focus(win, cx);
+    });
+    vcx.simulate_input("first idea");
+    assert_eq!(shown(vcx), "first idea");
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea");
+
+    vcx.simulate_input(" grows");
+    let full = Some(SessionAccessMode::FullAccess);
+    state.update(vcx, |s, cx| {
+        s.select_access_mode_for_chat(&other_chat, full, cx);
+        s.chat_selections.retain(|chat, _| *chat == other_chat);
+    });
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea grows");
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.selected_access_mode, None);
+        let unsent_chat = s.active_chat_key();
+        s.select_access_mode_for_chat(&unsent_chat, full, cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.selected_access_mode, full, "New chat keeps the choice");
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Typed without a chat".into());
+        s.select_chat_in_project(&pid, other_chat.clone(), cx);
+        assert_eq!(s.selected_access_mode, full);
+        s.create_chat_in_project(&pid, cx).expect("project chat");
+        assert_eq!(s.selected_access_mode, None);
+    });
+    assert_eq!(shown(vcx), "", "a project's new chat starts blank");
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);

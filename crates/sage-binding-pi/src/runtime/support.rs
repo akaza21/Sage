@@ -18,6 +18,7 @@ mod artifacts;
 pub(super) use artifacts::PiArtifactStream;
 mod authority;
 mod bridge;
+mod bridge_answer;
 mod bridge_ready;
 mod capabilities;
 mod chrome;

@@ -11,13 +11,13 @@ use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
-use super::approval_card::render_docked_approval_card;
+use super::approval_card::render_request_card;
 use super::approval_ui::pending_permission_count;
 use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
-use super::finished_work::render_finished_work;
+use super::finished_work::{centered_turn_slot, render_finished_work};
 use super::image_cache::resolve_chronological_turn_media;
 use super::pane_ops::slot_width;
 use super::pending_turn::{
@@ -34,15 +34,7 @@ use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
-fn centered_turn_slot(child: impl IntoElement) -> gpui::Div {
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
-        .child(child)
-}
+const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
 pub(super) struct RenderLifecycleSync<'a> {
     pub(super) chat_id: Option<&'a str>,
@@ -182,11 +174,9 @@ pub(super) fn render_loaded_chat_body(
     let chat_running =
         pending_send.is_some() || chat.is_some_and(|c| c.view.cancellable_turn_id.is_some());
     let pending_approval = chat.and_then(latest_pending_permission_item);
-    let pending_count = if pending_approval.is_some() {
-        chat.map_or(0, pending_permission_count)
-    } else {
-        0
-    };
+    let pending_count = chat
+        .filter(|_| pending_approval.is_some())
+        .map_or(0, pending_permission_count);
     let mut scroll = v_flex()
         .id(SharedString::from(format!("chat-scroll-{slot_tag}")))
         .size_full()
@@ -280,6 +270,7 @@ pub(super) fn render_loaded_chat_body(
         scroll = scroll.child(centered_turn_slot(render_pending_send_turn(
             pane_ref,
             pending,
+            state_snap.harness_for_chat(chat_key),
             chat_id,
             props.shimmer_phase,
             palette,
@@ -315,7 +306,8 @@ pub(super) fn render_loaded_chat_body(
                 .filter(|n| {
                     !n.diagnostic
                         && !(n.level == SessionNoticeLevel::Info && n.usage_limit.is_some())
-                        && (n.text.as_str() != sage_acp_core::CODEX_REFUSES_EDITS
+                        && (!(n.text.as_str())
+                            .starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
                             || state_snap.codex_refuses_edits_in(chat_key))
                 })
                 .collect()
@@ -331,25 +323,32 @@ pub(super) fn render_loaded_chat_body(
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(wrap_chat_scroll_with_selection_scope(
-            pane_ref,
-            chat_id,
-            scroll_area,
-            palette,
-            cx,
-        ))
+        .child(
+            div()
+                .min_h_0()
+                .w_full()
+                .map(|transcript| match pending_approval {
+                    Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
+                    None => transcript.flex_1(),
+                })
+                .child(wrap_chat_scroll_with_selection_scope(
+                    pane_ref,
+                    chat_id,
+                    scroll_area,
+                    palette,
+                    cx,
+                )),
+        )
         .when(!visible_notices.is_empty(), |col| {
             col.child(render_session_notices_strip(&visible_notices, palette))
         })
-        .when_some(pending_approval, |col, item| {
-            col.child(render_docked_approval_card(
-                pane_ref,
-                item,
-                pending_count,
-                pane,
-                palette,
-                cx,
-            ))
+        .children(
+            pending_approval.and_then(|item| {
+                render_request_card(pane_ref, item, pending_count, pane, palette, cx)
+            }),
+        )
+        .when(pending_approval.is_some(), |column| {
+            column.child(div().flex_1())
         })
         .child(pane_ref.composer.clone())
         .into_any_element()

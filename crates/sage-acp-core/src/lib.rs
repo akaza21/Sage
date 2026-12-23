@@ -61,10 +61,11 @@ mod wire;
 pub use access_policy::{
     AccessDowngrade, AccessDowngradeReason, BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES,
     CODEX_ASK_NATIVE_APPROVAL_PROVEN, CODEX_ASKING_MODES, CODEX_ASKS_FOR_EDITS,
-    CODEX_REFUSES_EDITS, CODEX_REVIEWS_EDITS, HarnessTurnAccessRegistry, NativeAccessMode,
-    ResolvedTurnAccess, Unavailable, admitted_modes, codex_offers_asking, effective_among,
-    hold_back_codex_asking, native_access_modes, plans_in_read_only, resolve_turn_among,
-    session_mode, turn_among, usable_saved_mode,
+    CODEX_REFUSES_EDITS, CODEX_REFUSES_EDITS_START, CODEX_REVIEWS_EDITS, HarnessTurnAccessRegistry,
+    NativeAccessMode, ResolvedTurnAccess, Unavailable, admitted_modes, asks_for_workspace_edits,
+    child_can_use, codex_offers_asking, effective_among, hold_back_codex_asking,
+    native_access_modes, plans_in_read_only, resolve_turn_among, session_mode, turn_among,
+    usable_saved_mode,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
@@ -210,10 +211,11 @@ pub use process::ProcessIdentityReceipt;
 #[cfg(all(windows, feature = "test-support"))]
 pub use process::batch_launch_plan_for_test;
 pub use process::graceful_exit::{
-    EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before, output_settle_deadline,
+    EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before,
 };
 #[cfg(all(any(test, feature = "test-support"), not(windows)))]
 pub use process::launch_shell_for_test;
+pub use process::output_settle::output_settle_deadline;
 pub use process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchFailure, LaunchRecovery,
     LaunchSpec, ManifestExpectation, ManifestGuard, PlatformSupervisor, ProcessDeadlines,

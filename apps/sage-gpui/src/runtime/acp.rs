@@ -19,7 +19,7 @@ use super::model_discovery::{
 };
 use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
-    invalid_request as invalid, plan_session_reuse,
+    invalid_request as invalid, plan_page_session_reuse,
 };
 use super::turn_access::{keep_chat_access_choice, record_delivery, record_turn_access};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
@@ -27,6 +27,8 @@ use super::{BackendEvent, BackendRuntime};
 
 #[path = "pending_send_cancel.rs"]
 mod cancel_reg;
+
+const SESSION_TRANSITION_POLLS: usize = 600;
 
 impl BackendRuntime {
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {
@@ -52,9 +54,22 @@ impl BackendRuntime {
         Ok(page)
     }
 
-    /// Cancels an in-flight cold-start `send_prompt_async` task for `chat_id` if one is running.
+    /// Ends the last send of `chat_id` and the turn it started. The chat's next message waits for that.
     pub fn cancel_pending_send(&self, chat_id: &str) -> bool {
-        cancel_reg::cancel_in_flight_send(Arc::as_ptr(&self.inner) as usize, chat_id)
+        let Some(send) = cancel_reg::take_send(Arc::as_ptr(&self.inner) as usize, chat_id) else {
+            return false;
+        };
+        let rt = self.clone();
+        let chat_id = chat_id.to_owned();
+        let held = self.hold_sends(&chat_id);
+        self.inner.tokio.spawn(async move {
+            let project_id = send.end().await;
+            if let Some((session_id, turn_id, binding_id)) = rt.open_turn(&project_id, &chat_id) {
+                rt.cancel_turn_async(project_id, chat_id, session_id, turn_id, binding_id);
+            }
+            drop(held);
+        });
+        true
     }
 
     pub fn is_send_in_flight(&self, chat_id: &str) -> bool {
@@ -63,45 +78,59 @@ impl BackendRuntime {
 
     /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
     pub fn send_prompt_async(&self, req: SendPromptRequest, save_first: SaveFirst) {
-        let rt = self.clone();
-        let rt_ptr = Arc::as_ptr(&self.inner) as usize;
-        let chat_id = req.chat_id.clone();
+        let req = Arc::new(req);
         let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_task = Arc::clone(&cancelled);
-        let guard_cid = chat_id.clone();
-        let handle = self.inner.tokio.spawn(async move {
-            let guard =
-                cancel_reg::InFlightSendGuard::new(rt_ptr, guard_cid, Arc::clone(&cancel_task));
-            let _ = tokio::task::spawn_blocking(save_first).await;
-            if cancel_task.load(Ordering::Acquire) {
-                return;
-            }
-            let sent = rt.send_prompt_with_intent(&req, None, &cancel_task).await;
-            drop(guard);
-            if let Err(err) = sent {
-                if cancel_task.load(Ordering::Acquire) {
-                    return;
+        let send = self.inner.tokio.spawn({
+            let (rt, req, cancelled) = (self.clone(), Arc::clone(&req), Arc::clone(&cancelled));
+            async move {
+                let _ = tokio::task::spawn_blocking(save_first).await;
+                if cancelled.load(Ordering::Acquire) {
+                    return Ok(());
                 }
-                tracing::warn!(
-                    project_id = %req.project_id,
-                    chat_id = %req.chat_id,
-                    binding_id = %req.binding_id,
-                    %err,
-                    "send_prompt_inner failed"
-                );
-                rt.emit(BackendEvent::SendFailed {
-                    chat_id: req.chat_id,
-                    prompt: req.prompt_text,
-                    error: format!("Send failed: {}", err.public_message()),
-                });
-            } else if !cancel_task.load(Ordering::Acquire) {
-                rt.emit(BackendEvent::ProjectionChanged {
-                    project_id: req.project_id,
-                    chat_id: req.chat_id,
-                });
+                rt.send_prompt_with_intent(&req, None, &cancelled).await
             }
         });
-        cancel_reg::register_in_flight_send(rt_ptr, chat_id, cancelled, handle.abort_handle());
+        let delivery = send.abort_handle();
+        let report = self.inner.tokio.spawn({
+            let (rt, req, cancelled) = (self.clone(), Arc::clone(&req), Arc::clone(&cancelled));
+            async move {
+                let sent = send.await;
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                match sent {
+                    Ok(Ok(())) => rt.emit(BackendEvent::ProjectionChanged {
+                        project_id: req.project_id.clone(),
+                        chat_id: req.chat_id.clone(),
+                    }),
+                    Ok(Err(err)) => {
+                        tracing::warn!(
+                            project_id = %req.project_id,
+                            chat_id = %req.chat_id,
+                            binding_id = %req.binding_id,
+                            %err,
+                            "send_prompt_inner failed"
+                        );
+                        rt.emit(BackendEvent::SendFailed {
+                            chat_id: req.chat_id.clone(),
+                            prompt: req.prompt_text.clone(),
+                            error: format!("Send failed: {}", err.public_message()),
+                        });
+                    }
+                    Err(err) => tracing::warn!(%err, "send ended early"),
+                }
+            }
+        });
+        cancel_reg::track_send(
+            Arc::as_ptr(&self.inner) as usize,
+            req.chat_id.clone(),
+            cancel_reg::TrackedSend {
+                project_id: req.project_id.clone(),
+                cancelled,
+                delivery,
+                report,
+            },
+        );
     }
 
     pub(super) async fn send_prompt_with_intent(
@@ -113,6 +142,9 @@ impl BackendRuntime {
         self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id).map_err(invalid)?;
         let chat_typed = SageChatId::parse(&req.chat_id).map_err(invalid)?;
+        if let Err(err) = sage_acp_store::clear_own_notices(&self.inner.database, &chat_typed) {
+            tracing::warn!(%err, "earlier notices stay in the chat");
+        }
         self.wait_until_sendable(&proj_id, &chat_typed).await;
         let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid)?;
         let generation = ProjectGeneration::new(1).map_err(invalid)?;
@@ -133,12 +165,15 @@ impl BackendRuntime {
         let mut admitted = Some(admitted);
 
         let mut page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
-
-        let current_session = page
-            .current_session_id
-            .as_ref()
-            .and_then(|sid| page.sessions.as_slice().iter().find(|s| &s.id == sid));
-        let plan = plan_session_reuse(current_session, req.binding_id.as_str());
+        let mut plan = plan_page_session_reuse(&page, &req.binding_id);
+        for _ in 0..SESSION_TRANSITION_POLLS {
+            if plan != SessionReusePlan::Busy {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
+            plan = plan_page_session_reuse(&page, &req.binding_id);
+        }
 
         let (session_id, runtime_epoch, already_hot, mut existing_model_id) = match plan {
             SessionReusePlan::Busy => {
@@ -275,7 +310,11 @@ impl BackendRuntime {
             .acp
             .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
             .map_err(invalid)?;
+        let client_intent_id = explicit_intent_id.unwrap_or_default();
         let send = |prompt, stage: &'static str| -> AppResult<()> {
+            self.inner
+                .settings
+                .record_turn_access(client_intent_id.as_str(), req.access_mode)?;
             let intent = HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id: owner.project_id.clone(),
@@ -284,7 +323,7 @@ impl BackendRuntime {
                     session_id: owner.session_id.clone(),
                     runtime_epoch: owner.runtime_epoch,
                     expected_projection_revision: fresh.projection_revision,
-                    client_intent_id: explicit_intent_id.clone().unwrap_or_default(),
+                    client_intent_id: client_intent_id.clone(),
                     prompt,
                     now_millis: sage_core::time::now_millis(),
                 },

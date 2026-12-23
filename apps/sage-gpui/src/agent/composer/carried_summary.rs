@@ -9,11 +9,10 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::pill::PillProps;
 use super::queued::set_textarea_value_at_cursor;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{PopoverDismissRegistry, popover_surface};
-use crate::state::WorkbenchState;
+use crate::state::{CarriedLoad, ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, ghost_icon_button};
 
@@ -179,22 +178,24 @@ fn row_action(id: &'static str, label: &'static str, p: &SagePalette) -> Statefu
 }
 
 pub(super) fn render_carried_rows(
-    props: &PillProps<'_>,
+    workbench: &WorkbenchState,
+    chat_key: &str,
+    chips: &[ComposerContextChip],
+    load: Option<&CarriedLoad>,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
     p: &SagePalette,
 ) -> Vec<Stateful<Div>> {
-    let mut rows: Vec<_> = props
-        .chips
+    let mut rows: Vec<_> = chips
         .iter()
         .filter(|chip| chip.is_carried())
         .map(|chip| {
             let (editor, id) = (composer.clone(), chip.id.clone());
-            let (state, key, removed) = (state.clone(), props.chat_key.to_owned(), id.clone());
+            let (state, key, removed) = (state.clone(), chat_key.to_owned(), id.clone());
             let (hover, accent) = (p.row_hover, p.accent);
             let (title, detail) = chip.label.rsplit_once(" · ").unwrap_or((&chip.label, ""));
             let detail = format!(" · {detail}");
-            let goes_to = (props.workbench.new_agent_for_carried(props.chat_key, chip))
+            let goes_to = (workbench.new_agent_for_carried(chat_key, chip))
                 .map(|agent| format!("Goes to {agent}"));
             let mut spoken = format!("Read or change: {}", chip.label);
             if let Some(goes_to) = &goes_to {
@@ -232,7 +233,7 @@ pub(super) fn render_carried_rows(
                 )
         })
         .collect();
-    if let Some(load) = props.carried_load {
+    if let Some(load) = load {
         let label = match &load.error {
             None => format!("Putting together a summary of {}…", load.title),
             Some(error) => format!("No summary: {error} · {}", load.title),

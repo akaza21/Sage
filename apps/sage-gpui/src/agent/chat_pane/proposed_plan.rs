@@ -3,20 +3,10 @@ use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use sage_acp_protocol::lifecycle::TurnState;
 
-use super::plan_card::{SwitchModeRowProps, render_switch_mode_row};
+use super::plan_card::{SwitchModeRowProps, proposed_plan, render_switch_mode_row};
 use super::turn_items::TurnRenderCtx;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-
-pub(super) fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&str> {
-    match &item.content {
-        sage_acp_store::ItemContent::Plan {
-            markdown: Some(plan),
-            ..
-        } => Some(plan.as_str().trim()).filter(|plan| !plan.is_empty()),
-        _ => None,
-    }
-}
 
 pub(super) fn render_proposed_plan(
     slot_tag: &str,
@@ -37,7 +27,7 @@ pub(super) fn render_proposed_plan(
         let (turn_id, plan) = (turn.id.as_str().to_owned(), plan.to_owned());
         Button::new(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
-            .xsmall()
+            .small()
             .primary()
             .label("Implement plan")
             .on_click(move |_, _, cx| {

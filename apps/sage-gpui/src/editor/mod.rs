@@ -31,6 +31,7 @@ pub(crate) mod diff_syntax;
 pub(crate) mod diff_tab;
 pub mod dir_tree;
 mod file_menu;
+mod file_options;
 mod frame;
 pub mod git_rules;
 pub mod image_tab;
@@ -46,6 +47,7 @@ mod rail_explorer_keys;
 mod rail_explorer_move;
 mod rail_explorer_view;
 mod rail_git;
+mod rail_git_agent_marks;
 mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;
@@ -76,6 +78,7 @@ pub mod rail_search_results;
 mod rail_search_rows;
 mod rail_search_view;
 mod rail_timeline;
+mod relative_numbers;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
@@ -88,6 +91,7 @@ mod tab_strip;
 mod view_tabs;
 #[cfg(test)]
 mod w8_editor_tests;
+mod welcome;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -112,18 +116,23 @@ pub(crate) use self::code_tab_keys::{
 };
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
+pub(crate) use self::file_options::FileChange;
+pub use self::file_options::PickFileOption;
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 pub use self::menu_commands::EditorCommand;
 use self::rail::{EditorRail, EditorRailEvent};
+pub(crate) use self::rail_activity::move_side_bar_label;
 pub(crate) use self::rail_explorer::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
+pub(crate) use self::rail_git_branches::BranchAction;
 pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_views_of_moved_tabs};
+pub use self::status_bar::SwitchBranch;
 pub use self::status_bar::welcome_modified_files;
 use crate::file_actions::FileMenu;
 

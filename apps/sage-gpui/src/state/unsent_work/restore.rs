@@ -89,8 +89,10 @@ impl WorkbenchState {
             chat
         }
         .to_owned();
-        if part == TARGET {
+        if part == TARGET && chat == NEW_THREAD_KEY {
             self.restore_new_thread_target(body);
+        } else if part == TARGET {
+            self.restore_unsent_agent(chat, body);
         } else if part == TEXT || part == TEXT_TYPED_DURING_SEND {
             let draft = self.composer_drafts.entry(chat).or_default();
             if !draft.is_empty() {

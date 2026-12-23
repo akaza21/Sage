@@ -19,6 +19,7 @@ use crate::ui::toast;
 
 use super::git_rules::{Transport, current_local_branch, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
@@ -45,6 +46,7 @@ pub(super) struct GitRailState {
     pub(super) changes_open: bool,
     pub(super) open_parts: HashSet<(String, RepositoryPart)>,
     pub(super) stash_lists: HashMap<String, StashList>,
+    pub(super) agent_marks: AgentMarks,
     pub(super) stash_read: Option<Task<()>>,
     pub(super) worktrees: WorktreesState,
     pub(super) stash_message: Entity<InputState>,
@@ -55,10 +57,6 @@ pub(super) struct GitRailState {
     pub(super) default_view_mode: Option<EditorValue>,
     pub(super) view_mode_override: Option<ScmViewMode>,
     pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
-    pub(super) branch_input: Entity<InputState>,
-    pub(super) branch_picker_root: Option<String>,
-    pub(super) branch_create_mode: bool,
-    pub(super) branch_confirm_switch: Option<(String, String)>,
     pub(super) more_menu_root: Option<String>,
     pub(super) commit_menu_root: Option<String>,
     pub(super) recent_commits_root: Option<String>,
@@ -71,7 +69,6 @@ pub(super) struct GitRailState {
     pub(super) question_focus: FocusHandle,
     pub(super) focus_before_question: Option<FocusHandle>,
     refill_messages: Vec<String>,
-    pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
 }
 
@@ -88,8 +85,6 @@ impl GitRailState {
                 cx.notify();
             }
         });
-        let branch_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter or create branch…"));
         let stash_message = cx
             .new(|cx| InputState::new(window, cx).placeholder("Message for the stash (optional)"));
         let _stash_enter = cx.subscribe(&stash_message, |rail, _, event: &InputEvent, cx| {
@@ -106,6 +101,7 @@ impl GitRailState {
             changes_open: true,
             open_parts: HashSet::new(),
             stash_lists: HashMap::new(),
+            agent_marks: AgentMarks::default(),
             stash_read: None,
             worktrees: WorktreesState::new(window, cx),
             stash_message,
@@ -116,10 +112,6 @@ impl GitRailState {
             default_view_mode: None,
             view_mode_override: None,
             folder_collapse_overrides: HashMap::new(),
-            branch_input,
-            branch_picker_root: None,
-            branch_create_mode: false,
-            branch_confirm_switch: None,
             more_menu_root: None,
             commit_menu_root: None,
             recent_commits_root: None,
@@ -132,7 +124,6 @@ impl GitRailState {
             question_focus: cx.focus_handle(),
             focus_before_question: None,
             refill_messages: Vec::new(),
-            clear_branch_input_pending: false,
             git_task: None,
         }
     }
@@ -141,13 +132,11 @@ impl GitRailState {
         self.confirm_discard = None;
         self.question = None;
         self.folder_collapse_overrides.clear();
-        self.branch_picker_root = None;
-        self.branch_create_mode = false;
-        self.branch_confirm_switch = None;
         self.more_menu_root = None;
         self.commit_menu_root = None;
         self.recent_commits_root = None;
         self.stash_lists.clear();
+        self.agent_marks = AgentMarks::default();
         self.stash_read = None;
     }
 
@@ -213,11 +202,6 @@ impl GitRailState {
                     .message
                     .update(cx, |message, cx| message.set_value(text, window, cx));
             }
-        }
-        if self.clear_branch_input_pending {
-            self.clear_branch_input_pending = false;
-            self.branch_input
-                .update(cx, |i, cx| i.set_value("", window, cx));
         }
     }
 
@@ -315,8 +299,9 @@ impl GitRailState {
         if message.is_empty() {
             return;
         }
-        let (has_staged, merge_active, stageable_resources, remote) = {
+        let (has_staged, merge_active, stageable_resources, remote, is_smart) = {
             let st = state.read(cx);
+            let is_smart = st.is_editor_option_on("git.enableSmartCommit");
             let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
                 return;
             };
@@ -328,9 +313,12 @@ impl GitRailState {
                 .filter(|change| super::git_rules::is_unstaged(change))
                 .map(|c| c.resource.clone())
                 .collect();
-            (staged, merge, stageable, push_remote(root))
+            (staged, merge, stageable, push_remote(root), is_smart)
         };
-        if !has_staged && !merge_active && !stage_all_first {
+        let nothing_picked = !has_staged && !merge_active;
+        let stage_all_first =
+            stage_all_first || (nothing_picked && is_smart && !stageable_resources.is_empty());
+        if nothing_picked && !stage_all_first {
             if !stageable_resources.is_empty() {
                 self.ask(root_id, Question::StageAll(then), cx);
             }
@@ -351,22 +339,25 @@ impl GitRailState {
         self.spawn_git_work_then(
             meta,
             move || {
-                if stage_all_first
-                    && !stageable_resources.is_empty()
-                    && let Err(err) = runtime.git_change_files(
-                        &pid,
-                        &root_id,
-                        &stageable_resources,
-                        GitFileMutationAction::Stage,
-                    )
-                {
-                    return Err(err.public_message());
-                }
+                let left_out = if stage_all_first && !stageable_resources.is_empty() {
+                    runtime
+                        .git_change_files(
+                            &pid,
+                            &root_id,
+                            &stageable_resources,
+                            GitFileMutationAction::Stage,
+                        )
+                        .map_err(|err| err.public_message())?
+                } else {
+                    0
+                };
                 runtime
                     .git_commit(&pid, &root_id, &message)
+                    .map(|_| left_out)
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
-            move |rail, (), cx| {
+            move |rail, left_out, cx| {
+                rail.say_left_out(left_out, cx);
                 if rail.git.message(&done_root, cx) == committed_message {
                     rail.set_commit_message(&done_root, String::new(), cx);
                 }
@@ -389,6 +380,15 @@ impl GitRailState {
 }
 
 impl EditorRail {
+    pub(super) fn say_left_out(&mut self, left_out: usize, cx: &mut Context<Self>) {
+        if left_out > 0 {
+            let files = if left_out == 1 { "file" } else { "files" };
+            let msg = format!("Left out {left_out} {files} behind a folder link.");
+            self.state
+                .update(cx, |state, _| state.push_toast(msg, false));
+        }
+    }
+
     pub(super) fn set_commit_message(
         &mut self,
         root_id: &str,

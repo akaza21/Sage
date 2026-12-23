@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-const MAX_DONE_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
+const MAX_MARKED_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
+const DONE_CHATS: &str = "done_chats";
+const PLANNING_CHATS: &str = "planning_chats";
 
 const fn default_true() -> bool {
     true
@@ -172,6 +174,10 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
              CREATE TABLE IF NOT EXISTS done_chats (
                chat_id TEXT PRIMARY KEY,
                marked_at_ms INTEGER NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS planning_chats (
+               chat_id TEXT PRIMARY KEY,
+               marked_at_ms INTEGER NOT NULL
              ) STRICT;",
         )
         .db()?;
@@ -322,15 +328,30 @@ impl SettingsStore {
     }
 
     pub fn done_chat_ids(&self) -> AppResult<HashSet<String>> {
+        self.marked_chats(DONE_CHATS)
+    }
+
+    pub fn planning_chat_ids(&self) -> AppResult<HashSet<String>> {
+        self.marked_chats(PLANNING_CHATS)
+    }
+
+    pub fn set_chat_planning(&self, chat_id: &str, planning: bool) -> AppResult<()> {
+        let planning_at = planning.then(sage_core::time::now_millis);
+        self.set_marked_at(PLANNING_CHATS, [(chat_id, planning_at)])
+    }
+
+    fn marked_chats(&self, table: &str) -> AppResult<HashSet<String>> {
         let connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut stmt = connection
-            .prepare("SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1")
+            .prepare(&format!(
+                "SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1"
+            ))
             .db()?;
         let rows = stmt
-            .query_map(params![MAX_DONE_CHATS], |r| r.get::<_, String>(0))
+            .query_map(params![MAX_MARKED_CHATS], |r| r.get::<_, String>(0))
             .db()?;
         let mut out = HashSet::new();
         for id in rows {
@@ -368,6 +389,14 @@ impl SettingsStore {
         &self,
         chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
     ) -> AppResult<()> {
+        self.set_marked_at(DONE_CHATS, chats)
+    }
+
+    fn set_marked_at<'a>(
+        &self,
+        table: &str,
+        chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
+    ) -> AppResult<()> {
         let mut connection = self
             .0
             .lock()
@@ -380,24 +409,26 @@ impl SettingsStore {
             }
             if let Some(done_at) = done_at {
                 transaction
-                    .prepare_cached(
-                        "INSERT INTO done_chats(chat_id, marked_at_ms) VALUES (?1, ?2)
-                         ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms",
-                    )
+                    .prepare_cached(&format!(
+                        "INSERT INTO {table}(chat_id, marked_at_ms) VALUES (?1, ?2)
+                         ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms"
+                    ))
                     .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
             } else {
                 transaction
-                    .prepare_cached("DELETE FROM done_chats WHERE chat_id = ?1")
+                    .prepare_cached(&format!("DELETE FROM {table} WHERE chat_id = ?1"))
                     .and_then(|mut reopen| reopen.execute([chat_id]))
             }
             .db()?;
         }
         transaction
             .execute(
-                "DELETE FROM done_chats WHERE chat_id NOT IN (
-                   SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
-                 )",
-                params![MAX_DONE_CHATS],
+                &format!(
+                    "DELETE FROM {table} WHERE chat_id NOT IN (
+                       SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1
+                     )"
+                ),
+                params![MAX_MARKED_CHATS],
             )
             .db()?;
         transaction.commit().db()

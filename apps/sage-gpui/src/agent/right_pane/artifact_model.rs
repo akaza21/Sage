@@ -47,7 +47,6 @@ pub enum ArtifactViewMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactMenuKind {
-    Selector,
     Versions,
     Toc,
     /// The `Copy ⌄` split control's actions menu (save, export, jump, outline, catalog).
@@ -84,7 +83,6 @@ pub struct ArtifactHeaderInput<'a> {
     pub title: &'a str,
     pub version: u32,
     pub version_count: u32,
-    pub artifact_count: usize,
     pub is_dirty: bool,
     pub staged_annotations: usize,
 }
@@ -96,11 +94,6 @@ pub struct ArtifactHeaderModel {
     /// Rendered only when `version_count >= 2` (e.g. `"v3"` paired with `⌄` and `"Version history"` tooltip).
     pub version_chip_label: Option<String>,
     pub version_tooltip: Option<&'static str>,
-    /// True when `artifact_count >= 2`; shows `⌄` on the title switcher and enables the Selector menu.
-    pub show_artifact_switcher: bool,
-    pub switcher_tooltip: Option<String>,
-    pub selector_menu_header: String,
-    pub artifact_count: usize,
     pub show_diff_tab: bool,
     pub show_toc_toggle: bool,
     pub comments_count: usize,
@@ -108,19 +101,9 @@ pub struct ArtifactHeaderModel {
     pub send_label: Option<String>,
 }
 
-pub(super) fn format_selector_menu_header(count: usize) -> String {
-    if count == 1 {
-        "1 artifact".to_owned()
-    } else {
-        format!("{count} artifacts")
-    }
-}
-
 /// Computes the exact header visibility contract (`A1`):
 /// - Single compact `40px` row (zero fixed empty list gap).
 /// - Version chip renders ONLY when `version_count >= 2` as `v<N> ⌄` with `"Version history"` tooltip.
-/// - Title switcher shows `⌄` ONLY when `artifact_count >= 2` with `"Switch artifact · <N> in this chat"` tooltip;
-///   no bare artifact-count number pill sits next to the version chip.
 /// - `Diff` tab shown only when edited or `version_count > 1`.
 /// - `Send to Chat` completely hidden when `staged_annotations == 0 && !is_dirty`.
 pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactHeaderModel {
@@ -137,17 +120,10 @@ pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactH
     let show_toc_toggle = matches!(input.lang, "markdown" | "md")
         || matches!(input.kind, "Doc" | "Plan" | "Note" | "Markdown");
     let show_version_chip = version_count >= 2;
-    let show_artifact_switcher = input.artifact_count >= 2;
-    let selector_menu_header = format_selector_menu_header(input.artifact_count);
     ArtifactHeaderModel {
         height_px: ARTIFACT_HEADER_HEIGHT_PX,
         version_chip_label: show_version_chip.then(|| format!("v{version}")),
         version_tooltip: show_version_chip.then_some("Version history"),
-        show_artifact_switcher,
-        switcher_tooltip: show_artifact_switcher
-            .then(|| format!("Switch artifact · {} in this chat", input.artifact_count)),
-        selector_menu_header,
-        artifact_count: input.artifact_count,
         show_diff_tab: input.is_dirty || version_count > 1,
         show_toc_toggle,
         comments_count: input.staged_annotations,
@@ -357,6 +333,10 @@ pub fn write_artifact_file(
     }
     fs::write(&target, content.as_bytes()).map_err(|e| format!("Write failed: {e}"))?;
     Ok(SaveOutcome::Written)
+}
+
+pub(super) fn is_media(kind: &str) -> bool {
+    matches!(kind, "Image" | "Audio" | "Video")
 }
 
 /// Maps an artifact kind/language to an embedded Lucide icon for headers and inline chat cards.

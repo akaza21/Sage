@@ -9,8 +9,8 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::decode::{
-    category_label, lifecycle_for_tool, object, object_value, offered_option_kinds, rpc_id, string,
-    transition_tool,
+    always_allow_warning, category_label, lifecycle_for_tool, object, object_value,
+    offered_option_kinds, rpc_id, string, transition_tool,
 };
 use super::permission_text::{card_summary, permission_command};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
@@ -145,7 +145,7 @@ impl StandardAcpTranslator {
                 offered_option_kinds,
                 always_allow_scopes: Default::default(),
                 accepts_deny_reason: false,
-                reason: None,
+                reason: always_allow_warning(self.profile, params),
                 is_plan_approval: false,
             },
         });

@@ -299,7 +299,7 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessRefreshFinished { error } => {
                 self.harnesses = self.runtime.harness_definitions();
-                let id = self.harness_refresh_toast_id.take();
+                let id = self.async_refresh.harness_toast_id.take();
                 self.finish_tracked_refresh_toast(id, "Harnesses updated.", error, cx);
             }
             BackendEvent::HarnessModelsReady { harness_id, models } => {
@@ -324,7 +324,7 @@ impl WorkbenchState {
                 if let Some(s) = summary {
                     self.provider_usage = Some(s);
                 }
-                let id = self.quota_refresh_toast_id.take();
+                let id = self.async_refresh.quota_toast_id.take();
                 self.finish_tracked_refresh_toast(id, "Provider usage updated.", error, cx);
             }
             BackendEvent::VoiceProgress(progress) => {

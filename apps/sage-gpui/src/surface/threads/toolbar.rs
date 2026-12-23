@@ -1,5 +1,5 @@
 use gpui::{
-    Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
@@ -131,7 +131,7 @@ impl ThreadsPage {
                 .tab_index(0)
                 .h(px(30.0))
                 .px(px(if layout == Layout::Narrow { 7.0 } else { 10.0 }))
-                .gap(px(7.0))
+                .gap(px(if layout == Layout::Narrow { 5.0 } else { 7.0 }))
                 .flex_shrink_0()
                 .items_center()
                 .rounded(px(7.0))
@@ -175,16 +175,16 @@ impl ThreadsPage {
             )
             .children(self.finished_threads(self.state.read(cx)).next().map(|_| {
                 let keys = keys_of(&MarkAllDone, cx);
-                action_button(
-                    "threads-mark-all-done",
-                    MARK_ALL_DONE,
-                    IconName::Check,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.mark_all_done(cx)),
-                )
-                .tab_index(0)
-                .labeled(format!("{MARK_ALL_DONE} ({keys})"))
+                let (id, name) = ("threads-mark-all-done", format!("{MARK_ALL_DONE} ({keys})"));
+                let run = cx.listener(|this, _, _, cx| this.mark_all_done(cx));
+                if layout == Layout::Narrow {
+                    render_icon_button(id, IconName::Check, name, palette.text_secondary, palette)
+                        .on_click(run)
+                } else {
+                    action_button(id, MARK_ALL_DONE, IconName::Check, false, palette, run)
+                        .tab_index(0)
+                        .labeled(name)
+                }
             }))
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.label();
@@ -231,23 +231,17 @@ impl ThreadsPage {
                     .child(bounds_tracker(self.project_button.clone()))
             })
             .child(
-                icon_button(
+                render_icon_button(
                     "threads-collapse-all",
-                    Icon::new(AssetIcon::ChevronsDownUp)
-                        .size(px(14.0))
-                        .text_color(if self.expanded.is_empty() {
-                            palette.text_disabled
-                        } else {
-                            palette.text_secondary
-                        }),
+                    AssetIcon::ChevronsDownUp,
                     "Hide all subagents",
+                    if self.expanded.is_empty() {
+                        palette.text_disabled
+                    } else {
+                        palette.text_secondary
+                    },
+                    palette,
                 )
-                .debug_selector(|| "threads-collapse-all".to_owned())
-                .tab_index(0)
-                .border_1()
-                .border_color(transparent_black())
-                .hover(move |style| style.bg(palette.row_hover))
-                .focus_visible(move |style| style.border_color(palette.accent))
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
             )
     }
@@ -350,6 +344,22 @@ impl ThreadsPage {
                 .on_click(cx.listener(move |this, _, _, cx| this.scroll_page(direction, cx)))
         })
     }
+}
+
+fn render_icon_button(
+    id: &'static str,
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+    color: Hsla,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    icon_button(id, icon.into().size(px(14.0)).text_color(color), label)
+        .debug_selector(move || id.to_owned())
+        .tab_index(0)
+        .border_1()
+        .border_color(transparent_black())
+        .hover(move |style| style.bg(palette.row_hover))
+        .focus_visible(move |style| style.border_color(palette.accent))
 }
 
 fn render_menu_button(

@@ -18,7 +18,7 @@
 //!    `sage-annotation:` links (code, links, and multi-line quotes stay highlight-only), hovering
 //!    shows the comment card, and clicking opens the Comments drawer focused on that comment.
 //! 6. Narrow HTML artifact headers (~420px and ~295px panes, v2, 2 artifacts) keep the title
-//!    switcher readable (>= 50px) and clicking it opens its menu inside the pane; below 380px the
+//!    readable (>= 50px) and the list inside the pane; below 380px the
 //!    version pill folds into `Copy ⌄`, whose `Version history` row opens the Versions menu.
 
 use std::cell::RefCell;
@@ -283,7 +283,7 @@ fn cross_pane_selection_scope_isolation_and_capture_contract(cx: &mut TestAppCon
 #[test]
 fn claude_artifacts_header_visibility_and_toc_contracts() {
     // A1: 0 notes + unmodified + 1 version + 1 artifact:
-    // compact 40px single row, NO version chip, NO count pill, NO switcher chevron, Diff hidden,
+    // compact 40px single row, NO version chip, Diff hidden,
     // Send to Chat COMPLETELY HIDDEN.
     let idle = build_artifact_header_model(&ArtifactHeaderInput {
         kind: "Doc",
@@ -291,7 +291,6 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
         title: "Architecture",
         version: 1,
         version_count: 1,
-        artifact_count: 1,
         is_dirty: false,
         staged_annotations: 0,
     });
@@ -299,9 +298,6 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
     assert_eq!(idle.height_px, 40.0);
     assert_eq!(idle.version_chip_label, None);
     assert_eq!(idle.version_tooltip, None);
-    assert!(!idle.show_artifact_switcher);
-    assert_eq!(idle.switcher_tooltip, None);
-    assert_eq!(idle.selector_menu_header, "1 artifact");
     assert!(!idle.show_diff_tab);
     assert!(idle.show_toc_toggle);
     assert!(!idle.show_send_to_chat);
@@ -314,7 +310,6 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
         title: "Architecture",
         version: 1,
         version_count: 1,
-        artifact_count: 1,
         is_dirty: false,
         staged_annotations: 3,
     });
@@ -323,15 +318,13 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
     assert_eq!(annotated.comments_count, 3);
     assert!(!annotated.show_diff_tab);
 
-    // A1: 2 artifacts and 3 versions -> "v3" chip with "Version history" tooltip, title switcher
-    // with "Switch artifact · 2 in this chat" tooltip, menu header "2 artifacts", no bare count pill.
+    // A1: 2 artifacts and 3 versions -> "v3" chip with "Version history" tooltip.
     let multi = build_artifact_header_model(&ArtifactHeaderInput {
         kind: "Diagram",
         lang: "mermaid",
         title: "Flow",
         version: 3,
         version_count: 3,
-        artifact_count: 2,
         is_dirty: true,
         staged_annotations: 0,
     });
@@ -340,12 +333,6 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
     assert_eq!(multi.send_label.as_deref(), Some("Send to Chat"));
     assert_eq!(multi.version_chip_label.as_deref(), Some("v3"));
     assert_eq!(multi.version_tooltip, Some("Version history"));
-    assert!(multi.show_artifact_switcher);
-    assert_eq!(
-        multi.switcher_tooltip.as_deref(),
-        Some("Switch artifact · 2 in this chat")
-    );
-    assert_eq!(multi.selector_menu_header, "2 artifacts");
     assert!(!multi.show_toc_toggle);
 
     // TOC heading extractor skips fenced code blocks.
@@ -502,7 +489,7 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
             .iter()
             .enumerate()
             .map(|(idx, text)| ItemProjection {
-                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                id: SageItemId::parse(format!("diagram-{idx}")).unwrap(),
                 project_id: page.project_id.clone(),
                 chat_id: page.chat_id.clone(),
                 session_id: sid.clone(),
@@ -555,7 +542,7 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
         LoadedChat { page, cache, view }
     };
 
-    // Case 1: 1 artifact, 1 version -> NO version chip, NO switcher chevron.
+    // Case 1: 1 artifact, 1 version -> NO version chip, no list.
     let loaded_single = make_loaded(&["```mermaid\nflowchart TD\nA --> B\n```"]);
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
@@ -574,18 +561,18 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
         cx.add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(st_win, w, cx))));
     settle(vcx);
 
-    assert!(vcx.debug_bounds("rp-art-selector").is_some());
+    assert!(vcx.debug_bounds("rp-art-title").is_some());
     assert!(
         vcx.debug_bounds("rp-art-version-pill").is_none(),
         "A1: single version must NOT render version chip"
     );
     assert!(
-        vcx.debug_bounds("rp-art-selector-chevron").is_none(),
-        "A1: single artifact must NOT render switcher chevron"
+        vcx.debug_bounds("rp-art-list").is_none(),
+        "a single artifact needs no list"
     );
 
-    // Case 2: 2 artifacts, 1st artifact updated (2 versions via DB) -> BOTH chevron and version
-    // chip render, and clicking switcher opens menu with "<N> artifacts" header.
+    // Case 2: 2 artifacts, 1st artifact updated (2 versions via DB) -> the list and the version
+    // chip render, and a click in the list opens that artifact.
     let loaded_multi = make_loaded(&[
         "```mermaid\nflowchart TD\nA --> B\n```",
         "```mermaid\nsequenceDiagram\nUser->>App: Ping\n```",
@@ -596,18 +583,30 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
         cx.notify();
     });
     settle(vcx);
+    assert!(vcx.debug_bounds("rp-art-list").is_some());
     assert!(
-        vcx.debug_bounds("rp-art-selector-chevron").is_some(),
-        "A1: 2 artifacts must show switcher chevron"
+        vcx.debug_bounds("rp-artifact-active-diagram-1-mmd-0")
+            .is_some()
     );
-    let sel_b = vcx.debug_bounds("rp-art-selector").expect("selector");
-    vcx.simulate_click(sel_b.center(), Modifiers::default());
-    settle(vcx);
+    for _ in 0..2 {
+        for target in ["rp-art-pick-diagram-0-mmd-0", "rp-art-reference"] {
+            let at = vcx.debug_bounds(target).expect(target).center();
+            vcx.simulate_click(at, Modifiers::default());
+            settle(vcx);
+        }
+    }
     assert!(
-        vcx.debug_bounds("rp-art-selector-menu-header").is_some(),
-        "A1: clicking switcher must show '<N> artifacts' header inside menu"
+        vcx.debug_bounds("rp-artifact-active-diagram-0-mmd-0")
+            .is_some()
     );
-
+    vcx.simulate_input("Use this");
+    vcx.read(|cx| {
+        let draft = state.read(cx).composer_drafts.get(&chat_id);
+        assert_eq!(draft.map(String::as_str), Some("Use this"));
+        let chips = state.read(cx).context_chips_for(&chat_id);
+        assert_eq!(chips.len(), 1, "one reference, however often it is clicked");
+        assert_eq!(chips[0].payload.trim(), "flowchart TD\nA --> B");
+    });
     // AR1 + V2/V5/L5 live GPUI: Explorer chips, Load N more (>25 items), L5 item-level Jump to
     // a diagram buried after 20 paragraphs, and opening written docs/arch.md in Editor.
     use sage_acp_protocol::contract::SageRootId;
@@ -1106,8 +1105,8 @@ fn html_artifact_preview_autostarts_live_sandbox_and_tears_down_on_leave(cx: &mu
         .debug_bounds("rp-art-v-html-a-html-live")
         .expect("live sandbox auto-starts");
     assert!(
-        f32::from(live_a.size.height) > 520.0,
-        "fills pane height: {live_a:?}"
+        f32::from(live_a.bottom()) > 700.0,
+        "fills the pane below the list: {live_a:?}"
     );
     assert!(
         vcx.debug_bounds("rp-art-v-html-a-html-launch").is_none(),
@@ -1686,7 +1685,7 @@ fn markdown_annotation_marks_link_prose_quotes_hover_and_focus_comment(cx: &mut 
 }
 
 #[gpui::test]
-fn narrow_html_header_keeps_switcher_readable_and_opens_menu(cx: &mut TestAppContext) {
+fn narrow_html_header_keeps_the_title_readable_and_the_list_inside(cx: &mut TestAppContext) {
     use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
     use sage_domain::chat::WorkbenchWindowMode as Mode;
     use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
@@ -1704,7 +1703,7 @@ fn narrow_html_header_keeps_switcher_readable_and_opens_menu(cx: &mut TestAppCon
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat_id = rt.create_chat(&proj.id).unwrap();
-    // A Markdown sibling plus an HTML artifact at v2: switcher chevron, version pill, Diff segment.
+    // A Markdown sibling plus an HTML artifact at v2: list, version pill, Diff segment.
     let arts = [
         ("doc", ArtifactKind::Markdown, "# Overview seams plan"),
         (
@@ -1739,6 +1738,7 @@ fn narrow_html_header_keeps_switcher_readable_and_opens_menu(cx: &mut TestAppCon
         s.window_mode = Mode::Agent;
         s.active_project = Some(proj.clone());
         s.active_chat_id = Some(chat_id.clone());
+        s.agent_right_pane_width = Some(426.0);
         s.right_pane_open = true;
         s.right_pane_lens = RightPaneLens::Artifacts;
         s.right_pane_tabs = vec![RightPaneLens::Artifacts];
@@ -1778,17 +1778,14 @@ fn narrow_html_header_keeps_switcher_readable_and_opens_menu(cx: &mut TestAppCon
             .expect("HTML preview");
         let pane_w = f32::from(pane.size.width);
         assert!((280.0..440.0).contains(&pane_w), "pane width {pane_w}");
-        let sel = vcx.debug_bounds("rp-art-selector").expect("switcher");
+        let sel = vcx.debug_bounds("rp-art-title").expect("title");
         assert!(f32::from(sel.size.width) >= 50.0, "{pane_w}px: {sel:?}");
         assert_eq!(vcx.debug_bounds("rp-art-version-pill").is_none(), ultra);
-        click(vcx, "rp-art-selector");
-        assert!(vcx.debug_bounds("rp-art-selector-menu-header").is_some());
-        let menu = vcx.debug_bounds("rp-art-menu-Selector").expect("menu");
+        let list = vcx.debug_bounds("rp-art-list").expect("list");
         assert!(
-            menu.right() <= pane.right() && menu.left() >= pane.left(),
-            "{menu:?}"
+            list.right() <= pane.right() && list.left() >= pane.left(),
+            "{list:?}"
         );
-        click(vcx, "rp-art-selector");
         if ultra {
             // Version history stays reachable from `Copy ⌄`.
             click(vcx, "rp-art-export-toggle");

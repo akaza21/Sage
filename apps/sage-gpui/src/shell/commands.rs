@@ -6,7 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode::Editor;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
-use crate::editor::{EditorCommand, RunSideCommand};
+use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
 pub(super) struct CommandPlaces {
@@ -57,6 +57,16 @@ pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str
 }
 
 impl WorkbenchView {
+    pub(super) fn on_switch_branch(
+        &mut self,
+        _: &SwitchBranch,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state
+            .update(cx, |state, cx| state.pick_branch_in_front(cx));
+    }
+
     pub(super) fn on_rediscover_harnesses(
         &mut self,
         _: &RediscoverHarnesses,
@@ -137,6 +147,24 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         prompt_open_project_folder(self.state.clone(), cx);
+    }
+
+    pub(super) fn on_open_settings(
+        &mut self,
+        _: &OpenSettings,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| state.open_settings(cx));
+    }
+
+    pub(super) fn on_show_welcome(
+        &mut self,
+        _: &ShowWelcome,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| state.open_welcome(cx));
     }
 
     pub(super) fn on_search_all_text(

@@ -32,6 +32,7 @@ mod last_seen;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
+mod project_editor_settings;
 pub(crate) mod pull_requests;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
@@ -45,6 +46,7 @@ mod theme_colors;
 mod title_preferences;
 pub(crate) mod transcript_display;
 mod tray_preferences;
+mod turn_access;
 pub(crate) mod ui_appearance;
 pub(crate) mod unsent_work;
 pub(crate) mod voice_preferences;
@@ -88,6 +90,7 @@ impl SettingsStore {
                 .db()?;
             access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
+            turn_access::migrate(&migration)?;
             if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
                 migration
                     .execute_batch(
@@ -109,6 +112,7 @@ impl SettingsStore {
             ui_appearance::migrate(&migration, table_has_column)?;
             editor_settings::migrate(&migration)?;
             editor_open_tabs::migrate(&migration)?;
+            project_editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_tabs::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;
@@ -193,6 +197,7 @@ fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppRe
         "editor_appearance" => "PRAGMA table_info(editor_appearance)",
         "saved_thread_views" => "PRAGMA table_info(saved_thread_views)",
         "ui_appearance" => "PRAGMA table_info(ui_appearance)",
+        "workbench_layout" => "PRAGMA table_info(workbench_layout)",
         _ => {
             return Err(AppError::InvalidRequest(
                 "unsupported settings table for migration check".into(),

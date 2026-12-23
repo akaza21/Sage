@@ -3,11 +3,15 @@
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent};
+use sage_domain::chat::WorkbenchWindowMode;
 
-use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
+use super::{ComposerAttachment, PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn try_steer_queued_entry(&mut self, chat_id: &str, queue_id: u64) {
+        if !self.has_live_turn(chat_id) {
+            return;
+        }
         let Some(project_id) = self.project_id_for_chat(chat_id) else {
             return;
         };
@@ -92,6 +96,36 @@ impl WorkbenchState {
         );
     }
 
+    pub(super) fn steer_when_declined(
+        &mut self,
+        chat_id: String,
+        queue_id: u64,
+        declined: Vec<tokio::sync::oneshot::Receiver<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        let first = (self.queued_prompts.get(&chat_id))
+            .and_then(|queue| queue.iter().find(|queued| !queued.held));
+        if !first.is_some_and(|q| q.id == queue_id && !q.text.trim_start().starts_with('/')) {
+            return;
+        }
+        if declined.is_empty() {
+            self.try_steer_queued_entry(&chat_id, queue_id);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for answer in declined {
+                if answer.await != Ok(true) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |state, cx| {
+                state.try_steer_queued_entry(&chat_id, queue_id);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn dispatch_queued_entry(
         &mut self,
         project_id: Option<String>,
@@ -107,11 +141,21 @@ impl WorkbenchState {
             return Err(msg);
         };
         self.apply_auto_pin_if_enabled(&project_id, &chat_id);
+        let images = queued.images.iter().map(|(media_type, bytes)| {
+            let name = self.runtime.attached_image_name(bytes);
+            ComposerAttachment::image(
+                uuid::Uuid::new_v4().to_string(),
+                name.unwrap_or_else(|| "image".to_owned()),
+                *media_type,
+                bytes.clone(),
+            )
+        });
+        let attachments = images.collect();
         self.pending_sends.insert(
             chat_id.clone(),
             PendingSendSnapshot {
                 raw_draft: queued.text.clone(),
-                attachments: Vec::new(),
+                attachments,
                 chips: Vec::new(),
             },
         );
@@ -361,7 +405,13 @@ impl WorkbenchState {
         {
             self.last_send_errors.remove(&evict);
         }
-        self.last_send_errors.insert(chat_id, error.clone());
-        self.push_toast(error, true);
+        let elsewhere = self.window_mode == WorkbenchWindowMode::Surface
+            || !self.visible_chat_ids().contains(&chat_id);
+        let message = match self.chat_title(&chat_id).filter(|_| elsewhere) {
+            Some(title) => format!("{}: {error}", crate::shell::display_chat_title(title)),
+            None => error.clone(),
+        };
+        self.last_send_errors.insert(chat_id, error);
+        self.push_toast(message, true);
     }
 }

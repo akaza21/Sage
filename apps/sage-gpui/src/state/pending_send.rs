@@ -50,6 +50,11 @@ pub fn pending_turn_reconciled(pending: &PendingSendTurn, page: &AcpChatPage) ->
     newest_id.is_some() && newest_id != pending.baseline_latest_turn_id.as_deref()
 }
 
+fn turns_before_send(page: &AcpChatPage) -> (usize, Option<String>) {
+    let turns = page.turns.as_slice();
+    (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
+}
+
 pub(super) fn image_previews_from_attachments(
     attachments: &[ComposerAttachment],
 ) -> Vec<PendingSendImagePreview> {
@@ -140,11 +145,10 @@ impl WorkbenchState {
         } else {
             snap.raw_draft.clone()
         };
-        let (baseline_turn_count, baseline_latest_turn_id) =
-            self.chat_pages.get(chat_key).map_or((0, None), |loaded| {
-                let turns = loaded.page.turns.as_slice();
-                (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
-            });
+        let (baseline_turn_count, baseline_latest_turn_id) = self
+            .chat_pages
+            .get(chat_key)
+            .map_or((0, None), |loaded| turns_before_send(&loaded.page));
         PendingSendTurn {
             prompt_text: prompt.to_owned(),
             display_text,
@@ -188,7 +192,12 @@ impl WorkbenchState {
             return false;
         };
         let send_ended = !self.runtime.is_send_in_flight(chat_id);
-        if let Some(pending) = self.pending_send_turns.get(chat_id) {
+        if let Some(pending) = self.pending_send_turns.get_mut(chat_id) {
+            if self.runtime.holds_sends(chat_id) {
+                (pending.baseline_turn_count, pending.baseline_latest_turn_id) =
+                    turns_before_send(&loaded.page);
+                return false;
+            }
             if pending_turn_reconciled(pending, &loaded.page) {
                 self.pending_send_turns.remove(chat_id);
                 if send_ended {
@@ -202,7 +211,9 @@ impl WorkbenchState {
     }
 
     pub(super) fn discard_pending_send(&mut self, chat_id: &str) {
-        self.runtime.cancel_pending_send(chat_id);
+        if self.runtime.is_send_in_flight(chat_id) {
+            self.runtime.cancel_pending_send(chat_id);
+        }
         self.pending_sends.remove(chat_id);
         self.pending_send_turns.remove(chat_id);
     }
@@ -211,11 +222,7 @@ impl WorkbenchState {
     pub fn cancel_active_send_or_turn(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         let has_pending = self.pending_send_turns.contains_key(chat_key)
             || self.pending_sends.contains_key(chat_key);
-        let has_running = self
-            .chat_pages
-            .get(chat_key)
-            .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-        if has_pending && !has_running {
+        if has_pending && !self.has_live_turn(chat_key) {
             self.runtime.cancel_pending_send(chat_key);
             let pending = self.pending_send_turns.remove(chat_key);
             let fallback_prompt = pending
@@ -228,12 +235,13 @@ impl WorkbenchState {
                     fallback_prompt,
                     "Cancelled starting session.".to_owned(),
                 );
+                self.last_send_errors.remove(chat_key);
                 // Replace the error flag on the cancellation toast so it reads calmly.
                 let listed = &mut self.message_list.messages;
                 for last in [self.toasts.last_mut(), listed.last_mut()]
                     .into_iter()
                     .flatten()
-                    .filter(|last| last.message == "Cancelled starting session.")
+                    .filter(|last| last.message.ends_with("Cancelled starting session."))
                 {
                     last.is_error = false;
                 }
@@ -251,6 +259,10 @@ impl WorkbenchState {
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
+        let left_project = self
+            .active_project
+            .as_ref()
+            .map(|project| project.id.clone());
         cx.spawn(async move |this, cx| {
             let created = cx
                 .background_executor()
@@ -302,30 +314,38 @@ impl WorkbenchState {
                         let pending_snap = state.pending_sends.remove(&req.pending_key);
                         state.projects = snap.projects;
                         state.unscoped_chats = snap.unscoped_chats;
+                        let shows_draft = state.active_chat_id.is_none()
+                            && state.active_project.as_ref().map(|project| &project.id)
+                                == left_project.as_ref();
                         if matches!(req.arrival, DraftArrival::ActiveDraft) {
-                            if let Some(plan) = state.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                                && plan
-                            {
-                                state.composer_plan_modes.insert(chat_id.clone(), true);
+                            if state.composer_plan_modes.get(DRAFT_CHAT_KEY) == Some(&true) {
+                                state.set_plan_mode(DRAFT_CHAT_KEY, false);
+                                state.set_plan_mode(&chat_id, true);
                             }
                             if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
                                 state.insert_chat_selection(chat_id.clone(), sel);
+                                state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
                             }
-                            state.active_project = snap.project;
-                            state.show_active_folder_tabs();
-                            state.active_chat_id = Some(chat_id.clone());
-                            state.chat_of_draft.get_or_insert_with(|| chat_id.clone());
+                            if shows_draft {
+                                state.active_project = snap.project;
+                                state.show_active_folder_tabs();
+                                state.active_chat_id = Some(chat_id.clone());
+                            }
+                            state
+                                .async_refresh
+                                .chat_of_draft
+                                .get_or_insert_with(|| chat_id.clone());
                         } else {
                             state.insert_chat_selection(chat_id.clone(), req.selection.clone());
                             if req.plan_mode {
-                                state.composer_plan_modes.insert(chat_id.clone(), true);
+                                state.set_plan_mode(&chat_id, true);
                             }
                         }
                         state.async_refresh.last_rail_refresh = Some(Instant::now());
                         state.rail_revision = state.rail_revision.wrapping_add(1);
                         state.projection_revision = state.projection_revision.wrapping_add(1);
                         let opens = match &req.arrival {
-                            DraftArrival::ActiveDraft => true,
+                            DraftArrival::ActiveDraft => shows_draft,
                             DraftArrival::StayInSurface => false,
                             DraftArrival::OpenInAgent { from_chat } => {
                                 state.window_mode == WorkbenchWindowMode::Surface
@@ -365,6 +385,9 @@ impl WorkbenchState {
                         state.pending_send_turns.remove(&req.pending_key);
                         let draft_key = req.arrival.draft_key();
                         if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
+                            if snap.chips.iter().any(|chip| chip.is_carried()) {
+                                state.continue_again(&req.selection, req.target_project_id);
+                            }
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
                         state

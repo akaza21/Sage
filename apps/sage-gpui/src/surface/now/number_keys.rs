@@ -1,6 +1,7 @@
 use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Window};
 
 use super::NowPage;
+use super::inbox_card::InboxCard;
 
 fn number(keystroke: &Keystroke) -> Option<usize> {
     let number = keystroke.key.parse().ok()?;
@@ -44,6 +45,12 @@ impl NowPage {
         }
     }
 
+    pub(super) fn take_selected(&self, cx: &mut Context<Self>) -> Option<usize> {
+        self.front_card()?
+            .clone()
+            .update(cx, InboxCard::take_selected)
+    }
+
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -53,29 +60,43 @@ impl NowPage {
         let key = &event.keystroke;
         let mut contexts = window.context_stack().into_iter();
         let writing = contexts.any(|context| context.contains("Input"));
-        if writing || key.modifiers.modified() {
+        let modified = key.modifiers.modified();
+        let number = number(key).filter(|_| !modified);
+        let held = event.is_held || (number.is_some() && self.number_down == number);
+        let selected = (!held).then(|| self.take_selected(cx)).flatten();
+        if writing {
             return;
         }
-        let Some(number) = number(key) else {
-            if matches!(key.key.as_str(), "tab" | "escape") {
-                self.set_numbers(true, cx);
-            }
+        if !modified && matches!(key.key.as_str(), "tab" | "escape") {
+            self.set_numbers(true, cx);
+        }
+        self.number_down = number.or(self.number_down);
+        if held {
+            return;
+        }
+        let Some(card) = self.front_card().cloned() else {
             return;
         };
-        let held = event.is_held || self.number_down == Some(number);
-        self.number_down = Some(number);
         let composing = self.composer.read(cx).contains_focus(window, cx);
         let covered = self.sig.as_ref().is_none_or(|sig| sig.covered);
-        if held || composing || covered || self.numbers_off || self.model.error.is_some() {
+        if composing || covered || self.numbers_off || self.model.error.is_some() {
             return;
         }
-        if let Some(card) = self.front_card().cloned() {
-            card.update(cx, |card, cx| {
-                if card.answers_by_number() {
-                    cx.stop_propagation();
-                    card.choose(number - 1, cx);
-                }
-            });
+        let (index, by_number) = match (number, selected) {
+            (Some(number), _) => (number - 1, true),
+            (None, Some(index)) if key.key == "enter" && !modified => (index, false),
+            _ => return,
+        };
+        if !card.read(cx).answers_by_number() {
+            return;
+        }
+        cx.stop_propagation();
+        if by_number && !self.state.read(cx).open_requests.numbers.counts() {
+            return;
+        }
+        card.update(cx, |card, cx| card.choose(index, by_number, cx));
+        if card.read(cx).selected.is_some() {
+            self.take_focus(window, cx);
         }
     }
 

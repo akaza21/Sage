@@ -7,14 +7,36 @@ use super::{
 use crate::editor::diff_tab::{DIFF_EDITOR_KEY_CONTEXT as DIFF, NextChange, PreviousChange};
 use crate::editor::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, FindInFile, FindNext, FindPrevious, GoToLine,
-    GoToSymbol, OpenToTheSide, PasteFile, RenameFile, ReplaceAllInFile, ReplaceInFile, RevealFile,
-    RunSideCommand, SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile,
+    GoToSymbol, OpenToTheSide, PasteFile, PickFileOption, RenameFile, ReplaceAllInFile,
+    ReplaceInFile, RevealFile, RunSideCommand, SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile,
+    SwitchBranch,
 };
 use crate::shell::keybindings::*;
-use crate::state::SideCommand;
+use crate::state::{FileOption, SideCommand};
 use crate::terminal::{OutputCommand, TerminalCommand};
 
 pub(super) const COMMANDS: &[Command] = &[
+    command(
+        "change-end-of-line-sequence",
+        "Change End of Line Sequence",
+        &PickFileOption(FileOption::LineEnding),
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "change-indentation",
+        "Change Indentation",
+        &PickFileOption(FileOption::Indentation),
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "change-language-mode",
+        "Change Language Mode",
+        &PickFileOption(FileOption::Language),
+        EVERYWHERE,
+        &[],
+    ),
     command(
         "file-save",
         "File: Save",
@@ -51,6 +73,13 @@ pub(super) const COMMANDS: &[Command] = &[
         "git-show-git-output",
         "Git: Show Git Output",
         &OutputCommand::Show,
+        &[Editor],
+        &[],
+    ),
+    command(
+        "git-switch-branch",
+        "Git: Switch Branch…",
+        &SwitchBranch,
         &[Editor],
         &[],
     ),

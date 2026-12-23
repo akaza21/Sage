@@ -30,8 +30,9 @@ use sage_acp_protocol::{
 };
 use sage_acp_runtime::{
     AdapterBatchJournal, AdapterPump, CoordinatorError, DurableAdapterEvent, JournalHandle,
-    JournalLane, ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
-    ProjectionPublisher, SendCoordinator, SqliteAdapterBatchJournal, TurnNotice, TurnScope,
+    JournalLane, NotificationSink, NotificationSinkFuture, ProjectIntentAuthority,
+    ProjectionNotifier, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
+    SendCoordinator, SqliteAdapterBatchJournal, TurnNotice, TurnScope,
 };
 use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, ItemContent,
@@ -491,6 +492,7 @@ async fn prompted_claude(
     handle: &JournalHandle,
     intent: &PumpIntent,
     owner: &RuntimeOwner,
+    publisher: Arc<dyn ProjectionPublisher>,
 ) -> AdapterPump<
     impl sage_acp_core::LaunchableRuntime + use<>,
     SqliteAdapterBatchJournal,
@@ -502,7 +504,7 @@ async fn prompted_claude(
         claude.await.unwrap(),
         SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
         sage_acp_core::NoResources,
-        Arc::new(NoopPublisher),
+        publisher,
         intent.clone(),
     )
     .unwrap();
@@ -545,7 +547,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         Arc::new(NoopPublisher),
     );
     let now = sage_core::time::now_millis();
-    let mut pump = prompted_claude(&handle, &intent, &owner).await;
+    let mut pump = prompted_claude(&handle, &intent, &owner, Arc::new(NoopPublisher)).await;
     let edit = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
     let mut frames = subagent_asks("one", "Bash", json!({"command":"ls"})).to_vec();
     frames.extend(subagent_asks("two", "Edit", edit));
@@ -640,7 +642,7 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
     let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
     let now = sage_core::time::now_millis();
-    let mut pump = prompted_claude(&handle, &intent, &owner).await;
+    let mut pump = prompted_claude(&handle, &intent, &owner, Arc::new(NoopPublisher)).await;
     let prompt = |text| sage_acp_core::Prompt::new("prompt", text).unwrap();
     for (text, last_state) in [("was read", "started"), ("was not read", "queued")] {
         let id = RequiredText::new("clientMessageId", text).unwrap();
@@ -871,4 +873,64 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
             "Edited vanishing.txt",
         ]
     );
+}
+
+struct AnotherProjectOpen(std::sync::Mutex<Vec<u64>>);
+
+impl NotificationSink for AnotherProjectOpen {
+    fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
+        self.0.lock().unwrap().push(event.child_projection_epoch);
+    }
+
+    fn publish<'a>(&'a self, _: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
+        Box::pin(async { panic!("its project is not the open one") })
+    }
+}
+
+#[tokio::test]
+async fn a_subagent_working_after_its_parent_is_told_to_a_project_that_is_not_open() {
+    let (db, intent, owner, _) = setup_running_turn();
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let sink = Arc::new(AnotherProjectOpen(std::sync::Mutex::default()));
+    let notifier = Arc::new(ProjectionNotifier::start(sink.clone()));
+    notifier.set_active_project(SageProjectId::parse("another-project").unwrap());
+    let now = sage_core::time::now_millis();
+    let mut pump = prompted_claude(&handle, &intent, &owner, notifier).await;
+    let [spawn, started, _] = subagent_asks("one", "Bash", json!({}));
+    let ended = json!({"type":"result","subtype":"success","is_error":false,"usage":{}});
+    for frame in [spawn, started, ended] {
+        pump.push_stdout_chunk(format!("{frame}\n").as_bytes(), now)
+            .await
+            .unwrap();
+    }
+    assert_eq!(sink.0.lock().unwrap().len(), 1, "the parent ended");
+    let mut idle = pump.try_into_completed_parts().map_err(|f| f.1).unwrap();
+    for text in ["Looking", "Still looking"] {
+        let said = json!({"type":"assistant","parent_tool_use_id":"one","uuid":text,
+            "message":{"id":text,"content":[{"type":"text","text":text}]}});
+        idle.accept_idle_stdout_chunk(format!("{said}\n").as_bytes(), now, &mut Written::default())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        sink.0.lock().unwrap().len(),
+        2,
+        "its first words show it works"
+    );
+    let finished = json!({"type":"system","subtype":"task_notification","task_id":"agent-one",
+        "tool_use_id":"one","status":"completed","summary":"Looked"});
+    idle.accept_idle_stdout_chunk(
+        format!("{finished}\n").as_bytes(),
+        now + 1,
+        &mut Written::default(),
+    )
+    .await
+    .unwrap();
+    let notices = sink.0.lock().unwrap().clone();
+    assert!(notices.len() > 2 && notices[1..].iter().all(|child| *child > 0));
+
+    drop(idle);
+    handle.shutdown();
+    let _ = runner_task.await;
 }

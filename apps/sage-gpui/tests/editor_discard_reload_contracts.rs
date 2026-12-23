@@ -993,6 +993,26 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
             git(&repo, &["commit", "--allow-empty", "-m", "Fourth"]);
         }
     }
+
+    state.update(&mut vcx, |s, cx| {
+        s.save_editor_setting("git.enableSmartCommit", true.into(), cx);
+        s.save_editor_setting("git.confirmSync", true.into(), cx);
+    });
+    fs::write(repo.join("keep.txt"), "three\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("Smart");
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("end enter");
+    wait_until(&mut vcx, "all is committed and Sync asks first", |vcx| {
+        last_is(vcx, "Smart") && vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    let is_ahead = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| s.repositories.roots[0].ahead > 0)
+    };
+    assert!(is_ahead(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the commit is pushed", |vcx| !is_ahead(vcx));
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1049,6 +1069,72 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
         vcx.debug_bounds("scm-stash-row").is_none()
     });
     assert!(app_is("two\n"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppContext) {
+    let files = [("app.txt", "one\n")];
+    let (base, repo, _rt, _, _, state, mut vcx) = setup_repo_workbench(cx, "branch", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let branch_is = |vcx: &mut VisualTestContext, name: &str| {
+        state.read_with(vcx, |s, _| {
+            let root = s.repositories.roots.first();
+            root.and_then(|root| root.branch.as_deref()) == Some(name)
+        })
+    };
+    let pick = |vcx: &mut VisualTestContext, typed: &[&str]| {
+        click(vcx, "editor-status-branch");
+        for text in typed {
+            vcx.simulate_input(text);
+            vcx.simulate_keystrokes("enter");
+            vcx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
+            vcx.executor().advance_clock(Duration::from_millis(50));
+            settle(vcx);
+        }
+    };
+    wait_until(&mut vcx, "Git has answered", |vcx| branch_is(vcx, "main"));
+    pick(&mut vcx, &["from", "main", "bad name"]);
+    assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    pick(&mut vcx, &["from", "main", "topic"]);
+    wait_until(&mut vcx, "the new branch is open", |vcx| {
+        branch_is(vcx, "topic")
+    });
+    git(&repo, &["commit", "--allow-empty", "-m", "only here"]);
+    pick(&mut vcx, &["main"]);
+    wait_until(&mut vcx, "main is open again", |vcx| branch_is(vcx, "main"));
+
+    let topic = repo.join(".git/refs/heads/topic");
+    pick(&mut vcx, &["delete", "topic"]);
+    wait_until(&mut vcx, "deleting was refused", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts
+                .iter()
+                .any(|toast| toast.message.contains("not merged"))
+        })
+    });
+    assert!(topic.exists());
+    git(&repo, &["merge", "--ff-only", "topic"]);
+    let branches = ["one", "three", "two"].map(|name| repo.join(".git/refs/heads").join(name));
+    for name in ["one", "three", "two"] {
+        git(&repo, &["branch", name]);
+    }
+    click(&mut vcx, "editor-status-branch");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    click(&mut vcx, "quick-open-3");
+    second_click(&mut vcx, "quick-open-3");
+    settle(&mut vcx);
+    assert!(topic.exists() && branches.iter().all(|branch| branch.exists()));
+    assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    pick(&mut vcx, &["delete", "topic"]);
+    wait_until(&mut vcx, "the merged branch is gone", |_| !topic.exists());
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1879,6 +1965,70 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     typed(&mut vcx, "?");
     assert_eq!(on_disk(), "written elsewhere");
     assert!(read_active_editor_text(&mut vcx).contains("two  !ab??"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppContext) {
+    let (base, repo, _, _, root_id, state, mut vcx) = setup_repo_workbench(
+        cx,
+        "file-options",
+        &[("notes", "one\ntwo\n"), ("single", "a")],
+    );
+    let pick = |vcx: &mut VisualTestContext, option: &'static str, typed: &str| {
+        click(vcx, option);
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    let on_disk = || fs::read_to_string(repo.join("notes")).unwrap();
+    let file = |name: &str| ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: name.into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("notes"), cx));
+    focus_code_editor(&mut vcx);
+
+    for (ending, is_dirty) in [("crlf", true), ("lf", false), ("crlf", true)] {
+        pick(&mut vcx, "editor-status-eol", ending);
+        assert_eq!(tab_is_dirty(&state, &mut vcx, "notes"), is_dirty);
+    }
+    assert_eq!(on_disk(), "one\ntwo\n");
+    pick(&mut vcx, "editor-status-indent", "spaces: 4");
+    pick(&mut vcx, "editor-status-language", "python");
+    vcx.simulate_keystrokes(&format!("{} pageup tab", CHORDS.0));
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "saved with the new line ending", |_| {
+        on_disk() == "    one\r\ntwo\r\n"
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes"));
+
+    pick(&mut vcx, "editor-status-eol", "lf");
+    fs::write(repo.join("notes"), "written elsewhere\n").unwrap();
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "told about the conflict", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains("conflict"))
+        })
+    });
+    assert_eq!(on_disk(), "written elsewhere\n");
+
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("single"), cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    pick(&mut vcx, "editor-status-eol", "crlf");
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    vcx.simulate_input("b");
+    vcx.simulate_keystrokes(&format!("enter {}", CHORDS.2));
+    wait_until(&mut vcx, "saved with the line ending chosen before", |_| {
+        fs::read_to_string(repo.join("single"))
+            .unwrap()
+            .contains("\r\n")
+    });
     let _ = fs::remove_dir_all(&base);
 }
 
