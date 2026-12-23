@@ -3597,7 +3597,8 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {
             let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
@@ -3619,7 +3620,7 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         .iter()
         .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
         .collect();
-    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+    assert_eq!(edits, [(first.as_str(), late), (second.as_str(), middle)]);
 
     let git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");
