@@ -80,7 +80,7 @@ pub(super) fn render_toolbar(
                         IconName::Search,
                         crate::platform::label("Find & Replace (Cmd+F)", "Find & Replace (Ctrl+F)"),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_find(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_find(window, cx))),
                 )
                 .child(
                     Button::new(("code-goto", eid))
@@ -92,7 +92,7 @@ pub(super) fn render_toolbar(
                             "Go to Line (Cmd+G)",
                             "Go to Line (Ctrl+G)",
                         ))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_goto(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.go_to_line_in_notch(cx))),
                 )
                 .child({
                     let btn = Button::new(("code-save", eid))
@@ -365,7 +365,12 @@ pub(super) fn sync_editor_settings_and_line(
                 .map(|(_, l)| l)
         })
     {
-        view.go_to_line(line, window, cx);
+        match line {
+            Some(line) => view.go_to_line(line, window, cx),
+            None => view
+                .editor
+                .update(cx, |editor, cx| editor.focus(window, cx)),
+        }
     }
     let settings_rev = view.state.read(cx).editor_settings_revision;
     if view.applied_settings_rev == settings_rev {

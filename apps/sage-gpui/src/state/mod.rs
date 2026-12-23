@@ -165,7 +165,7 @@ pub struct WorkbenchState {
     pub(super) right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
-    pub editor_pending_line: Option<(ResourceRef, usize)>,
+    pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
     pub(crate) overview_artifacts: OverviewArtifactsState,

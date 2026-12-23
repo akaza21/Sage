@@ -20,7 +20,7 @@ use crate::shell::chat_search::{ChatSearchHitRow, ChatSearchState, run_chat_sear
 use crate::shell::chat_search_text::{
     find_case_insensitive_match_ranges, highlighted_text, render_chat_search_loading,
 };
-use crate::state::open_request_attention;
+use crate::state::{WorkbenchState, open_request_attention};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Status;
 
@@ -31,17 +31,73 @@ pub(super) struct Search {
     pub(super) picked: usize,
     chats: ChatSearchState,
     rows: Vec<Row>,
-    rails: HashMap<String, ChatRailStatusViewModel>,
+    rails: Rails,
     task: Option<Task<()>>,
 }
 
-struct Row {
-    hit: ChatSearchHitRow,
-    title_matches: Vec<Range<usize>>,
+pub(super) struct Row {
+    pub(super) hit: ChatSearchHitRow,
+    pub(super) title_matches: Vec<Range<usize>>,
     snippet_matches: Vec<Range<usize>>,
-    status: Option<Status>,
-    mark: Option<HarnessMark>,
+    pub(super) status: Option<Status>,
+    pub(super) mark: Option<HarnessMark>,
     age: String,
+}
+
+pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
+
+impl Row {
+    pub(super) fn all(
+        hits: &[ChatSearchHitRow],
+        query: &str,
+        rails: &Rails,
+        state: &WorkbenchState,
+    ) -> Vec<Self> {
+        let bindings: HashMap<_, _> = state
+            .all_chat_containers()
+            .flat_map(|project| &project.rail_chats)
+            .filter_map(|chat| Some((chat.id.as_str(), chat.last_binding_id.as_deref()?)))
+            .collect();
+        let requests = state.open_requests.list();
+        let done = state.settled_chat_ids();
+        let now = now_millis();
+        hits.iter()
+            .map(|hit| Self {
+                title_matches: find_case_insensitive_match_ranges(&hit.title, query),
+                snippet_matches: hit
+                    .snippet
+                    .as_ref()
+                    .map(|snippet| find_case_insensitive_match_ranges(snippet, query))
+                    .unwrap_or_default(),
+                status: rails.get(&hit.chat_id).map(|rail| {
+                    let rail =
+                        rail.with_open_request(open_request_attention(requests, &hit.chat_id));
+                    Status::of_chat(Some(rail), done.contains(&hit.chat_id))
+                }),
+                mark: bindings.get(hit.chat_id.as_str()).map(|binding| {
+                    let brand = binding_brand(binding, &state.harnesses);
+                    HarnessMark::from_harness(brand, binding, Some(binding))
+                }),
+                age: format_relative_age(Some(hit.updated_at).filter(|at| *at > 0), now),
+                hit: hit.clone(),
+            })
+            .collect()
+    }
+
+    pub(super) fn without_status(
+        rows: &[Self],
+        rails: &Rails,
+    ) -> BTreeMap<String, Vec<SageChatId>> {
+        let mut chats: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for hit in rows.iter().map(|row| &row.hit) {
+            if !rails.contains_key(&hit.chat_id)
+                && let Ok(chat) = SageChatId::parse(&hit.chat_id)
+            {
+                chats.entry(hit.project_id.clone()).or_default().push(chat);
+            }
+        }
+        chats
+    }
 }
 
 impl Search {
@@ -52,21 +108,9 @@ impl Search {
             picked: 0,
             chats: ChatSearchState::new(),
             rows: Vec::new(),
-            rails: HashMap::new(),
+            rails: Rails::new(),
             task: None,
         }
-    }
-
-    fn chats_without_status(&self) -> BTreeMap<String, Vec<SageChatId>> {
-        let mut chats: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for hit in self.rows.iter().map(|row| &row.hit) {
-            if !self.rails.contains_key(&hit.chat_id)
-                && let Ok(chat) = SageChatId::parse(&hit.chat_id)
-            {
-                chats.entry(hit.project_id.clone()).or_default().push(chat);
-            }
-        }
-        chats
     }
 }
 
@@ -111,7 +155,9 @@ impl Notch {
                     }
                 });
             }
-            let Ok(chats) = this.update(cx, |this, _| this.search.chats_without_status()) else {
+            let Ok(chats) = this.update(cx, |this, _| {
+                Row::without_status(&this.search.rows, &this.search.rails)
+            }) else {
                 return;
             };
             let rails = cx
@@ -129,38 +175,8 @@ impl Notch {
         let search = &mut self.search;
         let picked = search.rows.get(search.picked).filter(|_| search.picked > 0);
         let picked = picked.map(|row| row.hit.chat_id.clone());
-        let bindings: HashMap<_, _> = state
-            .all_chat_containers()
-            .flat_map(|project| &project.rail_chats)
-            .filter_map(|chat| Some((chat.id.as_str(), chat.last_binding_id.as_deref()?)))
-            .collect();
-        let requests = state.open_requests.list();
-        let done = state.settled_chat_ids();
-        let (query, now) = (search.chats.query(), now_millis());
-        search.rows = search
-            .chats
-            .results()
-            .iter()
-            .map(|hit| Row {
-                title_matches: find_case_insensitive_match_ranges(&hit.title, query),
-                snippet_matches: hit
-                    .snippet
-                    .as_ref()
-                    .map(|snippet| find_case_insensitive_match_ranges(snippet, query))
-                    .unwrap_or_default(),
-                status: search.rails.get(&hit.chat_id).map(|rail| {
-                    let rail =
-                        rail.with_open_request(open_request_attention(requests, &hit.chat_id));
-                    Status::of_chat(Some(rail), done.contains(&hit.chat_id))
-                }),
-                mark: bindings.get(hit.chat_id.as_str()).map(|binding| {
-                    let brand = binding_brand(binding, &state.harnesses);
-                    HarnessMark::from_harness(brand, binding, Some(binding))
-                }),
-                age: format_relative_age(Some(hit.updated_at).filter(|at| *at > 0), now),
-                hit: hit.clone(),
-            })
-            .collect();
+        let (hits, query) = (search.chats.results(), search.chats.query());
+        search.rows = Row::all(hits, query, &search.rails, state);
         let place = picked
             .and_then(|id| search.rows.iter().position(|row| row.hit.chat_id == id))
             .unwrap_or(0);

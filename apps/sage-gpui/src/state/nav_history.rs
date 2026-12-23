@@ -2,6 +2,7 @@
 
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 use sage_workbench_store::SurfacePreferences;
 
 use super::{NavHistoryEntry, SurfacePage, WorkbenchState};
@@ -92,6 +93,34 @@ impl WorkbenchState {
             }
             opened
         })
+    }
+
+    pub fn recent_editor_files(&self) -> Vec<ResourceRef> {
+        let project = self.active_project.as_ref().map(|project| &project.id);
+        let visited = self
+            .nav_history
+            .iter()
+            .rev()
+            .filter_map(|entry| match entry {
+                NavHistoryEntry::Editor { tab_id, .. } => tab_id.as_ref(),
+                _ => None,
+            });
+        let tabs = self.editor_tabs.iter().rev();
+        let mut files: Vec<ResourceRef> = Vec::new();
+        for id in visited.chain(tabs.map(|tab| &tab.id)) {
+            let tab = self.editor_tabs.iter().find(|tab| tab.id == *id);
+            if let Some((owner, file)) = tab.and_then(|tab| tab.kind.project_resource())
+                && project.is_some_and(|project| project == owner)
+                && !files.contains(file)
+            {
+                files.push(file.clone());
+            }
+        }
+        let active = self.active_editor_file().map(|(_, file)| file);
+        if files.len() > 1 && files.first() == active {
+            files.swap(0, 1);
+        }
+        files
     }
 
     pub fn sidebar_open(&self) -> bool {

@@ -34,6 +34,9 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
 pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+W", "Close active tab"),
     ("Ctrl+F", "Find in active file"),
+    ("Ctrl+H", "Replace in active file"),
+    ("F3 / Shift+F3", "Next / previous match"),
+    ("Ctrl+Alt+Enter", "Replace all matches"),
     ("Ctrl+G", "Go to line"),
     ("Ctrl+S", "Save active file"),
     ("Escape", "Close Find bar"),

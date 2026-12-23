@@ -278,9 +278,7 @@ pub(super) fn project_and_runtime(
 }
 
 pub(super) fn active_tab_project_resource(st: &WorkbenchState) -> Option<(String, ResourceRef)> {
-    let active_id = st.active_editor_tab_id.as_deref()?;
-    let tab = st.editor_tabs.iter().find(|t| t.id == active_id)?;
-    let (pid, resource) = tab.kind.project_resource()?;
+    let (pid, resource) = st.active_editor_file()?;
     Some((pid.to_owned(), resource.clone()))
 }
 

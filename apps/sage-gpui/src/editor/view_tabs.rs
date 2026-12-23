@@ -41,7 +41,7 @@ impl EditorView {
         };
         self.state.update(cx, |st, cx| {
             if st.open_file_tab_for_project(project_id, resource.clone(), cx) {
-                st.editor_pending_line = Some((resource, line));
+                st.editor_pending_line = Some((resource, Some(line)));
             }
         });
     }

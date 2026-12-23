@@ -25,7 +25,6 @@ mod overview_goal;
 mod overview_model;
 mod overview_sections;
 mod overview_tasks;
-mod quick_open;
 mod shell_sig;
 pub mod single_instance;
 pub(crate) mod splitter;

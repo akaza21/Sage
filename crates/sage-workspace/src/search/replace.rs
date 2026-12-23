@@ -1,6 +1,8 @@
 //! The Search query's own matcher finds the matches, so Replace changes
 //! exactly what Search showed.
 
+use std::ops::Range;
+
 use sage_core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 
@@ -67,7 +69,14 @@ pub struct Replacer {
 
 impl Replacer {
     pub fn new(spec: &ReplaceSpec) -> AppResult<Self> {
-        let query = spec.query.trim();
+        Self::with_query(spec.query.trim(), spec)
+    }
+
+    pub fn keeping_spaces(spec: &ReplaceSpec) -> AppResult<Self> {
+        Self::with_query(&spec.query, spec)
+    }
+
+    fn with_query(query: &str, spec: &ReplaceSpec) -> AppResult<Self> {
         if query.is_empty() {
             return Err(AppError::InvalidRequest(
                 "workspace replace query must not be empty".into(),
@@ -101,6 +110,35 @@ impl Replacer {
             use_regex: spec.use_regex,
             preserve_case: spec.preserve_case,
         })
+    }
+
+    pub fn matches(&self, content: &str, limit: usize) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        let mut line_start = 0;
+        for raw_line in content.split('\n') {
+            if ranges.len() >= limit {
+                break;
+            }
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            self.query
+                .for_each_match(line, self.whole_word, |(start, end)| {
+                    ranges.push(line_start + start..line_start + end);
+                    ranges.len() < limit
+                });
+            line_start += raw_line.len() + 1;
+        }
+        ranges
+    }
+
+    pub fn replacement_at(&self, content: &str, found: &Range<usize>) -> AppResult<String> {
+        let line_start = content[..found.start].rfind('\n').map_or(0, |end| end + 1);
+        let line = content[line_start..].lines().next().unwrap_or_default();
+        self.replacement_for(
+            line,
+            found.start - line_start,
+            found.end - line_start,
+            usize::MAX,
+        )
     }
 
     /// `content`'s lines end in `\n`; `only` limits it to the match Search reported

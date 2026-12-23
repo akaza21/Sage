@@ -265,9 +265,16 @@ pub struct EditorTab {
 pub enum ActiveOverlay {
     QuickOpen,
     CommandPalette,
+    GoToLine,
     ChatSearch,
     Onboarding,
     ConfirmQuit,
+}
+
+impl ActiveOverlay {
+    pub fn is_in_notch(self) -> bool {
+        !matches!(self, Self::Onboarding | Self::ConfirmQuit)
+    }
 }
 
 #[derive(Debug, Clone)]
