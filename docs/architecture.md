@@ -15,9 +15,9 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Left: the open thread with its main chat and side threads. Projects and all threads are in Surface.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
-  - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
+  - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
-  - Left bar and side bar: Explorer (files, with the Outline of the open file below), Search & Replace, and Source Control. A click on the open view hides the side bar.
+  - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace, and Source Control. A click on the open view hides the side bar.
   - Center: one side, or two side by side, each with its own File / Diff / Settings tab strip. Only the user splits; Sage never does. Tabs are reordered, moved or copied between sides by dragging or by shortcut (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
   - The same file on both sides is one document: one text, one unsaved state, and undo follows the side that was edited last. In a narrow window only the active side shows, with a button to the other. Tabs move and change order by keyboard, menu, and Command Palette.
   - A path bar above each file opens the folders along its path.
@@ -85,6 +85,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 - **Agent Conversation Resume:** When an agent process fails or stops, `recover_after_restart` and runtime recovery in `sage-acp-store` keep a resumable session as the chat's head, so the next message resumes the same native conversation. A new session after a failed one links to its conversation through `resumes_session_id`. If the harness no longer has it (`SessionNotFound`), `continue_in_new_session` in `sage-gpui` starts a new one and records a session notice in the chat. When the last turn failed before it finished, the next message carries what the resumed agent may lack (`attach_cut_off_turn`): the half answer and, except for Codex, which saves them at once, the messages sent during it. The message that started the turn is never repeated, and the agent is told not to act on the record by itself.
 - **Saved Chat Choices:** A chat comes back with its newest saved access mode, read across its sessions and its pre-session choice by `newest_chat_access`, and with the model and thinking level of its current or last session. A used or forked chat without a saved access mode returns to asking. Sending never replaces a saved choice.
 - **Codex Forks:** The Codex process that makes a fork stays its only writer. Sage archives and at once unarchives the fork there, so the fork's own process can open it. If a fork without its own messages cannot be opened, it is made again from its original. Messages to a chat wait while it is being forked.
+- **Replace In Files:** `replace_in_files` in `sage-gpui` writes each file through `replace_on_disk` in `sage-editor`, only while its text still has the fingerprint the search saw. Line endings and matches that were left out stay. Files with an unsaved Editor tab are skipped. The text before is kept in memory for Undo, at most 64 MB, until the next replacement.
 - **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
 
 ## 5. Git & Workspace Bounds

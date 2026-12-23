@@ -228,7 +228,7 @@ impl Render for PathBar {
                 .flex_shrink_0()
                 .text_color(palette.text_dim)
         };
-        let parts = path.split('/').enumerate().map(|(part, name)| {
+        let mut parts = path.split('/').enumerate().map(|(part, name)| {
             let name = name.to_owned();
             let label = format!("Files next to {name}");
             h_flex()
@@ -272,7 +272,14 @@ impl Render for PathBar {
             .text_size(px(12.0))
             .text_color(palette.text_muted)
             .child(bounds_tracker(self.bar_bounds.clone()))
-            .children(root.clone().map(|name| div().truncate().child(name)))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .gap(px(2.0))
+                    .children(root.clone().map(|name| div().truncate().child(name)))
+                    .children(parts.by_ref().take(last)),
+            )
             .children(parts)
             .children(self.render_menu(window, cx))
     }

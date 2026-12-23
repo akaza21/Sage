@@ -4,6 +4,9 @@
 //! cursor moves do not fan out through `WorkbenchState::notify()`.
 
 mod active_code;
+mod change_marks;
+mod change_peek;
+mod change_peek_view;
 mod close_question;
 mod code_document;
 mod code_tab;
@@ -12,6 +15,7 @@ mod code_tab_find;
 mod code_tab_find_view;
 mod code_tab_follow;
 mod code_tab_io;
+mod code_tab_keys;
 mod code_tab_place;
 mod code_tab_sync;
 mod diff_blocks;
@@ -47,7 +51,11 @@ mod rail_rows;
 mod rail_search;
 mod rail_search_filters;
 pub mod rail_search_model;
+mod rail_search_replace;
+pub mod rail_search_results;
 mod rail_search_rows;
+mod rail_search_view;
+mod rail_timeline;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
@@ -68,17 +76,17 @@ use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
 use crate::settings::EditorSettingsTab;
-use crate::state::{EditorSideAt, TabLanding, WorkbenchState};
+use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 pub(crate) use self::active_code::ActiveCode;
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
-pub(crate) use self::code_tab::{
+pub use self::code_tab_io::resolve_post_save_dirty;
+pub(crate) use self::code_tab_keys::{
     FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
     SaveFile,
 };
-pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::frame::PANEL_DEFAULT_HEIGHT_PX;
@@ -99,6 +107,8 @@ pub struct EditorView {
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
+    unfinished_reviews: Vec<Entity<DiffTabView>>,
+    review_chat: Option<String>,
     settings_tab: Option<Entity<EditorSettingsTab>>,
     pub(super) confirm_close_tab: Option<String>,
     pub(super) hovered_tab: Option<SideTab>,
@@ -167,6 +177,8 @@ impl EditorView {
             code_tabs: HashMap::new(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
+            unfinished_reviews: Vec::new(),
+            review_chat: None,
             settings_tab: None,
             confirm_close_tab: None,
             hovered_tab: None,
@@ -204,6 +216,15 @@ impl EditorView {
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
+        let review = state.editor_review.session.as_ref();
+        let review_chat = review.map(|review| &review.chat_id);
+        if self.review_chat.as_ref() != review_chat {
+            self.review_chat = review_chat.cloned();
+            self.unfinished_reviews.clear();
+            let is_review = |tab: &SideTab| tab.1 == EditorTab::REVIEW_ID;
+            self.diff_tabs.retain(|tab, _| !is_review(tab));
+            self.focused_diff_tab.take_if(|tab| is_review(tab));
+        }
         let open = state.editor_tabs_with_live_views();
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);

@@ -1,14 +1,12 @@
 //! Conflict recovery & revert banners, O(N) Git gutter computation,
 //! and file-language helpers for `CodeTabView`.
 
-use std::ops::Range;
 use std::path::Path;
 
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Editor, GutterDecoration, TabSize};
+use gpui_component::input::{Editor, TabSize};
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
-use sage_domain::editor::FileDiff;
 use sage_workbench_store::{EditorSettings, EditorValue};
 
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
@@ -146,83 +144,6 @@ pub(super) fn render_revert_confirm_banner(
         actions,
         &palette,
     )
-}
-
-/// Computes Git gutter decorations in a single O(N) pass over `content` line offsets.
-pub(super) fn compute_gutter_decorations(
-    content: &str,
-    diff: &FileDiff,
-    palette: SagePalette,
-) -> Vec<GutterDecoration> {
-    let line_ranges = build_line_ranges(content);
-    let lookup = |one_based: usize| -> Option<Range<usize>> {
-        let idx = one_based.saturating_sub(1);
-        line_ranges.get(idx).cloned()
-    };
-    let mut out = Vec::new();
-    for hunk in &diff.hunks {
-        let mut idx = 0;
-        while idx < hunk.lines.len() {
-            if hunk.lines[idx].kind == "removed" {
-                let rem_start = idx;
-                while idx < hunk.lines.len() && hunk.lines[idx].kind == "removed" {
-                    idx += 1;
-                }
-                let add_start = idx;
-                while idx < hunk.lines.len() && hunk.lines[idx].kind == "added" {
-                    idx += 1;
-                }
-                let adds = &hunk.lines[add_start..idx];
-                if adds.is_empty() {
-                    let anchor = hunk.lines.get(idx).and_then(|l| l.new_line).unwrap_or(1);
-                    if let Some(r) = lookup(anchor as usize) {
-                        out.push(
-                            GutterDecoration::new(r.start..r.start).with_color(palette.danger),
-                        );
-                    }
-                } else {
-                    let paired = (add_start - rem_start).min(adds.len());
-                    for (offset, line) in adds.iter().enumerate() {
-                        let color = if offset < paired {
-                            palette.accent
-                        } else {
-                            palette.success
-                        };
-                        if let Some(ln) = line.new_line
-                            && let Some(r) = lookup(ln as usize)
-                        {
-                            out.push(GutterDecoration::new(r).with_color(color));
-                        }
-                    }
-                }
-            } else if hunk.lines[idx].kind == "added" {
-                if let Some(ln) = hunk.lines[idx].new_line
-                    && let Some(r) = lookup(ln as usize)
-                {
-                    out.push(GutterDecoration::new(r).with_color(palette.success));
-                }
-                idx += 1;
-            } else {
-                idx += 1;
-            }
-        }
-    }
-    out
-}
-
-fn build_line_ranges(text: &str) -> Vec<Range<usize>> {
-    if text.is_empty() {
-        return std::iter::once(0..0).collect();
-    }
-    let mut out = Vec::new();
-    let mut offset = 0;
-    for segment in text.split_inclusive('\n') {
-        let trimmed = segment.trim_end_matches(['\r', '\n']);
-        let end = (offset + trimmed.len()).max(offset + usize::from(!segment.is_empty()));
-        out.push(offset..end.min(text.len()));
-        offset += segment.len();
-    }
-    out
 }
 
 pub(super) fn infer_language(relative_path: &str) -> &'static str {

@@ -18,7 +18,7 @@ use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
 use super::diff_surface::{DiffHost, render_inline_comment_box};
 use super::diff_syntax::DiffSyntax;
 
-const MONO_CHAR_WIDTH: f32 = 0.617;
+pub(super) const MONO_CHAR_WIDTH: f32 = 0.617;
 
 /// Host-specific chrome around the shared virtual diff list.
 pub(crate) struct DiffListChrome {

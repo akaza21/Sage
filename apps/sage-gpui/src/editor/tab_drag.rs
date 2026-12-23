@@ -6,7 +6,7 @@ use gpui::{
 use sage_domain::resource::ResourceRef;
 
 use crate::platform::TargetPlatform;
-use crate::state::{EditorSideAt, EditorTab, EditorTabKind, TabLanding};
+use crate::state::{EditorSideAt, EditorTab, TabLanding};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -189,11 +189,11 @@ impl EditorView {
             EditorDrag::Tab { from, .. } if *from == at => None,
             _ => Some(TabLanding::Side(at)),
         };
-        let is_only_settings = matches!(
+        let is_only_copy = matches!(
             state.editor_tabs.as_slice(),
-            [tab] if matches!(tab.kind, EditorTabKind::Settings)
+            [tab] if tab.kind.exists_once()
         ) && matches!(drag, EditorDrag::Tab { .. });
-        if state.has_two_editor_sides() || tab_count == 0 || is_only_settings {
+        if state.has_two_editor_sides() || tab_count == 0 || is_only_copy {
             return on_this_side;
         }
         let third = event.bounds.size.width / 3.0;

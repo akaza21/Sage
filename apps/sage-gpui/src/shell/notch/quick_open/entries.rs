@@ -7,7 +7,8 @@ use sage_domain::resource::ResourceRef;
 use sage_ui_model::HarnessMark;
 use sage_workspace::path_index::query::Ranked;
 
-use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions, group_search_hits};
+use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
+use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
 use crate::editor::{ActiveCode, GoToLine, GoToSymbol};
 use crate::runtime::SearchHit;
@@ -191,7 +192,7 @@ impl Entry {
         entries
     }
 
-    pub(super) fn text_matches(hits: &[SearchHit], query: &str) -> Vec<Self> {
+    pub(super) fn text_matches(hits: Vec<SearchHit>, query: &str) -> Vec<Self> {
         let query = SearchQueryOptions {
             query: query.to_owned(),
             case_sensitive: false,
@@ -206,17 +207,23 @@ impl Entry {
                 run: Some(Run::OpenMatch(
                     hit.resource,
                     SearchJumpTarget {
-                        line: hit.line_number,
-                        query: Some(query.clone()),
+                        line: hit.line_number as usize,
+                        found: Some((query.clone(), hit.column_number)),
                     },
                 )),
                 ..Default::default()
             }
         };
         let mut entries = Vec::new();
-        for file in group_search_hits(hits) {
+        for mut file in group_search_hits(hits) {
             let first = entries.len();
-            entries.extend(file.matches.into_iter().take(MATCHES_PER_FILE).map(row));
+            file.matches.dedup_by_key(|found| found.hit.line_number);
+            entries.extend(
+                file.matches
+                    .into_iter()
+                    .take(MATCHES_PER_FILE)
+                    .map(|found| row(found.hit)),
+            );
             entries[first].group = Some(file.resource.relative_path.into());
             if entries.len() >= MAX_ROWS {
                 break;

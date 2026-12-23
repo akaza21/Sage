@@ -17,7 +17,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px,
+    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -25,7 +26,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -182,6 +183,10 @@ const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
 const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 #[cfg(target_os = "macos")]
 const REPLACE: &str = "cmd-alt-f";
+#[cfg(target_os = "macos")]
+const SEARCH: &str = "cmd-shift-f";
+#[cfg(not(target_os = "macos"))]
+const SEARCH: &str = "ctrl-shift-f";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
 #[cfg(target_os = "macos")]
@@ -797,6 +802,133 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
 }
 
 #[gpui::test]
+fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
+    let long_line = format!("foo foo {}\n", "wide ".repeat(40));
+    let files = [("a.txt", long_line.as_str())];
+    let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let [first, second] =
+        [1, 5].map(|column| &*format!("search-match-{root_id}:a.txt:1:{column}").leak());
+    wait_until(&mut vcx, "both matches of the line", |vcx| {
+        vcx.debug_bounds(first).is_some() && vcx.debug_bounds(second).is_some()
+    });
+    click(&mut vcx, second);
+    let dismiss: &str = format!("dismiss-{second}").leak();
+    let side_bar_end = 48.0 + state.read_with(&vcx, |s, _| s.editor_tool_rail_width);
+    assert!(vcx.debug_bounds(dismiss).unwrap().right() < gpui::px(side_bar_end));
+    click(&mut vcx, dismiss);
+    assert!(vcx.debug_bounds(first).is_some());
+    assert!(vcx.debug_bounds(second).is_none());
+    assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_undone(
+    cx: &mut TestAppContext,
+) {
+    let files = [
+        ("a.txt", "one foo\r\nfoo two\r\n"),
+        ("changed.txt", "foo\n"),
+        ("unsaved.txt", "foo\n"),
+        ("read-only.txt", "foo\n"),
+    ];
+    let (base, repo, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "files", &files);
+    let on_disk = |name: &str| fs::read_to_string(repo.join(name)).unwrap();
+    let mut read_only = fs::metadata(repo.join("read-only.txt"))
+        .unwrap()
+        .permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(repo.join("read-only.txt"), read_only).unwrap();
+    let unsaved = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "unsaved.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(unsaved, cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_input("typed ");
+    wait_until(&mut vcx, "the typed text is unsaved", |vcx| {
+        tab_is_dirty(&state, vcx, "unsaved.txt")
+    });
+
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let first: &'static str = format!("search-match-{root_id}:a.txt:1:5").leak();
+    wait_until(&mut vcx, "the results", |vcx| {
+        vcx.debug_bounds(first).is_some()
+    });
+    click(&mut vcx, first);
+    click(&mut vcx, format!("dismiss-{first}").leak());
+    assert!(vcx.debug_bounds(first).is_none());
+    state.update(&mut vcx, |s, cx| {
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    settle(&mut vcx);
+    fs::write(repo.join("changed.txt"), "foo changed\n").unwrap();
+
+    click(&mut vcx, "search-toggle-replace");
+    vcx.simulate_input("bar");
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    assert_eq!(on_disk("a.txt"), files[0].1, "it asks first");
+    click(&mut vcx, "search-replace-confirm");
+    wait_until(&mut vcx, "the skipped files are named", |vcx| {
+        [
+            "search-skipped-changed.txt",
+            "search-skipped-unsaved.txt",
+            "search-skipped-read-only.txt",
+        ]
+        .into_iter()
+        .all(|skipped| vcx.debug_bounds(skipped).is_some())
+    });
+    assert_eq!(on_disk("a.txt"), "one foo\r\nbar two\r\n");
+    assert_eq!(on_disk("changed.txt"), "foo changed\n");
+    assert_eq!(on_disk("unsaved.txt"), "foo\n");
+    wait_until(&mut vcx, "the open file shows the new text", |vcx| {
+        read_active_editor_text(vcx).contains("bar two")
+    });
+    vcx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    vcx.simulate_keystrokes("f6");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+    let other_side = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert!(other_side.is_some_and(|text| text.contains("bar two")));
+
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "Undo puts the file back", |_| {
+        on_disk("a.txt") == files[0].1
+    });
+    assert_eq!(on_disk("read-only.txt"), "foo\n");
+
+    wait_until(&mut vcx, "the results are back", |vcx| {
+        vcx.debug_bounds(first).is_some()
+    });
+    let second: &'static str = format!("search-match-{root_id}:a.txt:2:1").leak();
+    for (row, pause) in [(first, 300), (second, 0)] {
+        let hovered = vcx.debug_bounds(row).unwrap().center();
+        vcx.simulate_mouse_move(hovered, None, Modifiers::default());
+        settle(&mut vcx);
+        click(&mut vcx, format!("replace-{row}").leak());
+        vcx.executor().advance_clock(Duration::from_millis(pause));
+        settle(&mut vcx);
+        let one_replaced = "one bar\r\nfoo two\r\n";
+        assert_eq!(
+            on_disk("a.txt"),
+            one_replaced,
+            "a double click replaces one"
+        );
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &mut TestAppContext) {
     let files = [
         ("notes.txt", "one\ntwo\nthree\n"),
@@ -1001,4 +1133,284 @@ fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
             .collect();
         assert_eq!(found, expected, "{path}");
     }
+}
+
+#[gpui::test]
+fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContext) {
+    let text = |top: &str, changed: &[usize]| -> String {
+        let line = |n| match changed.contains(&n) {
+            true => format!("new {n}\n"),
+            false => format!("line {n}\n"),
+        };
+        top.to_owned() + &(1..=30).map(line).collect::<String>()
+    };
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "bars", &[("alpha.txt", &text("", &[]))]);
+    let file = repo.join("alpha.txt");
+    fs::write(&file, text("top\n", &[])).unwrap();
+    git(&repo, &["add", "."]);
+    fs::write(&file, text("top\n", &[10, 20])).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let new_root = root_id.clone();
+    let alpha = ResourceRef {
+        root_id,
+        relative_path: "alpha.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    let staged = || {
+        let show = Command::new("git")
+            .current_dir(&repo)
+            .args(["show", ":alpha.txt"])
+            .output()
+            .unwrap();
+        String::from_utf8(show.stdout).unwrap()
+    };
+    let shown = |vcx: &mut VisualTestContext, selector: &'static str, open: bool| {
+        wait_until(vcx, selector, |vcx| {
+            vcx.debug_bounds(selector).is_some() == open
+        });
+    };
+
+    shown(&mut vcx, "change-mark-2", true);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    click(&mut vcx, "Stage Change");
+    assert!(vcx.debug_bounds("change-peek-0").is_some());
+
+    click(&mut vcx, "Show Next Change");
+    shown(&mut vcx, "change-peek-1", true);
+    click(&mut vcx, "Stage Change");
+    shown(&mut vcx, "change-peek-1", false);
+    assert_eq!(staged(), text("top\n", &[10]));
+
+    vcx.simulate_keystrokes("alt-f5");
+    shown(&mut vcx, "change-peek-2", true);
+    click(&mut vcx, "Revert Change");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-peek-undo").is_none());
+    let icon = vcx.debug_bounds("Revert Change").unwrap().center();
+    vcx.simulate_click(icon, Modifiers::default());
+    settle(&mut vcx);
+    vcx.simulate_click(icon, Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-peek-2").is_some(), "asked first");
+    click(&mut vcx, "Revert Change");
+    click(&mut vcx, "change-peek-undo");
+    shown(&mut vcx, "change-peek-2", false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), text("top\n", &[10]));
+    wait_until(&mut vcx, "the undone line under the same cursor", |vcx| {
+        vcx.simulate_keystrokes("shift-down");
+        vcx.simulate_keystrokes(CHORDS.1);
+        vcx.simulate_keystrokes("left");
+        vcx.read_from_clipboard().and_then(|item| item.text()) == Some("line 20\n".into())
+    });
+
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", false);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    focus_code_editor(&mut vcx);
+    shown(&mut vcx, "change-peek-0", false);
+
+    vcx.simulate_keystrokes(CHORDS.0);
+    vcx.simulate_keystrokes("left");
+    vcx.simulate_input(&"\n".repeat(25));
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("alt-f5");
+    shown(&mut vcx, "change-peek-1", true);
+
+    fs::write(repo.join("new.txt"), "new\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let new = ResourceRef {
+        root_id: new_root,
+        relative_path: "new.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(new, cx));
+    shown(&mut vcx, "change-mark-1", false);
+    shown(&mut vcx, "change-mark-0", true);
+    click(&mut vcx, "change-mark-0");
+    shown(&mut vcx, "change-peek-0", true);
+    click(&mut vcx, "Revert Change");
+    assert!(vcx.debug_bounds("change-peek-undo").is_none());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_review_keeps_unsent_comments_and_ends_when_nothing_of_it_is_shown(cx: &mut TestAppContext) {
+    let files = ["a.txt", "b.txt"];
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "review", &files.map(|file| (file, "one\n")));
+    for file in files {
+        fs::write(repo.join(file), "two\n").unwrap();
+    }
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let chat = rt.create_chat(&pid).unwrap();
+    let first = ResourceRef {
+        root_id,
+        relative_path: files[0].into(),
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(chat.clone()), None, first.clone(), cx);
+    });
+    let comment_box = |vcx: &mut VisualTestContext, open: bool| {
+        wait_until(vcx, "the comment box", |vcx| {
+            vcx.debug_bounds("diff-comment-submit").is_some() == open
+        });
+    };
+
+    wait_until(&mut vcx, "the first file", |vcx| {
+        vcx.debug_bounds("diff-cmt-0").is_some()
+    });
+    click(&mut vcx, "diff-cmt-0");
+    comment_box(&mut vcx, true);
+    vcx.simulate_input("half a thought");
+    click(&mut vcx, "review-next-file");
+    comment_box(&mut vcx, false);
+    click(&mut vcx, "review-previous-file");
+    comment_box(&mut vcx, true);
+    click(&mut vcx, "diff-comment-submit");
+    state.read_with(&vcx, |s, _| {
+        let sent = &s.context_chips_for(&chat)[0].payload;
+        assert!(sent.ends_with("half a thought"), "{sent}");
+    });
+
+    click(&mut vcx, "diff-cmt-0");
+    comment_box(&mut vcx, true);
+    vcx.simulate_input("for the first chat");
+    let other_chat = rt.create_chat(&pid).unwrap();
+    let review = |file: &ResourceRef, vcx: &mut VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            let chat = Some(other_chat.clone());
+            s.enter_editor_review_for_file_in_chat(chat, None, file.clone(), cx);
+        });
+        settle(vcx);
+    };
+    let second = ResourceRef {
+        relative_path: files[1].into(),
+        ..first.clone()
+    };
+    review(&second, &mut vcx);
+    click(&mut vcx, "review-previous-file");
+    wait_until(&mut vcx, "the first file again", |vcx| {
+        vcx.debug_bounds("diff-cmt-0").is_some()
+    });
+    comment_box(&mut vcx, false);
+
+    let is_reviewing =
+        |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.editor_review.session.is_some());
+    state.update(&mut vcx, |s, cx| s.close_resource_tabs(&pid, &first, cx));
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("review-bar").is_some());
+    click(&mut vcx, "review-Hide");
+    assert!(is_reviewing(&vcx), "its tab is still open");
+    state.update(&mut vcx, |s, cx| s.close_editor_tab("review", cx));
+    assert!(!is_reviewing(&vcx));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
+    let text = "fn first() {}\n\nfn second() {}\n";
+    let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "outline", &[("notes.rs", text)]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.rs".into(),
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.show_editor_side_bar(EditorRailTab::Explorer, cx);
+        s.open_file_tab(file.clone(), cx);
+    });
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == text
+    });
+    click(&mut vcx, "rail-pane-outline");
+    click(&mut vcx, "rail-pane-timeline");
+    wait_until(&mut vcx, "the commit is listed", |vcx| {
+        vcx.debug_bounds("timeline-initial commit").is_some()
+    });
+    assert!(vcx.debug_bounds("timeline-Unsaved changes").is_none());
+
+    click(&mut vcx, "outline-sym-L3-current");
+    vcx.simulate_input("mod third {}\n");
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    wait_until(&mut vcx, "the typed symbol is listed", |vcx| {
+        vcx.debug_bounds("outline-sym-L4-current").is_some()
+    });
+    assert!(vcx.debug_bounds("outline-sym-L3").is_some());
+    assert!(vcx.debug_bounds("timeline-Unsaved changes").is_some());
+    vcx.simulate_keystrokes("up");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("outline-sym-L3-current").is_some());
+
+    vcx.simulate_input("mod fourth {}\n");
+    click(&mut vcx, "rail-pane-outline");
+    click(&mut vcx, "rail-pane-outline");
+    wait_until(&mut vcx, "the symbols are read again", |vcx| {
+        vcx.debug_bounds("outline-sym-L5").is_some()
+    });
+
+    state.update(&mut vcx, |s, cx| s.open_diff_tab(file, cx));
+    settle(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("outline-sym-L5").is_some());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext) {
+    let text = "one\ntwo\nthree\nfour\n";
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "cursors", &[("notes.txt", text)]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == text
+    });
+    state.update(&mut vcx, |s, cx| {
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    settle(&mut vcx);
+    let both_at = |vcx: &mut VisualTestContext, why: &str, places: [&'static str; 2]| {
+        wait_until(vcx, why, |vcx| {
+            places.iter().all(|place| vcx.debug_bounds(place).is_some())
+        });
+    };
+    vcx.simulate_keystrokes("pageup down f6");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("pageup down down");
+    both_at(
+        &mut vcx,
+        "a cursor on each side",
+        ["code-tab-cursor-2-1", "code-tab-cursor-3-1"],
+    );
+
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("two");
+
+    fs::write(repo.join("notes.txt"), format!("zero\n{text}")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    both_at(
+        &mut vcx,
+        "both on their line",
+        ["code-tab-cursor-3-1", "code-tab-cursor-4-1"],
+    );
+
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("zero");
+    vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+    let searched = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(searched.as_deref(), Some("zero"));
+    let _ = fs::remove_dir_all(&base);
 }

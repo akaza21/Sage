@@ -11,12 +11,15 @@ use crate::file_actions::FileContextMenuTarget;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
+use super::code_document::CodeDocument;
+use super::code_tab::CodeTabView;
 use super::rail_activity::{ACTIVITY_BAR_WIDTH_PX, render_activity_bar};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
-use super::rail_outline::OutlineState;
+use super::rail_outline::{JumpToLine, Outline};
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
+use super::rail_timeline::Timeline;
 
 pub(super) enum EditorRailEvent {
     OpenFileMenu(FileContextMenuTarget),
@@ -30,7 +33,8 @@ pub(super) struct EditorRail {
     pub(super) explorer: ExplorerState,
     pub(super) search: SearchState,
     pub(super) git: GitRailState,
-    pub(super) outline: OutlineState,
+    pub(super) outline: Entity<Outline>,
+    pub(super) timeline: Entity<Timeline>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     last_git_rev: u64,
@@ -74,8 +78,13 @@ impl EditorRail {
             },
         );
         let state_sub = cx.observe(&state, |this, _, cx| {
-            this.sync_project_and_outline(cx);
+            this.sync_project(cx);
             cx.notify();
+        });
+        let outline = cx.new(|_| Outline::new(state.clone()));
+        let timeline = cx.new(|_| Timeline::new(state.clone()));
+        let outline_sub = cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
+            cx.emit(EditorRailEvent::JumpToLine(*line));
         });
         let (initial_mode, initial_git_rev) = {
             let st = state.read(cx);
@@ -86,15 +95,16 @@ impl EditorRail {
             explorer,
             search,
             git,
-            outline: OutlineState::new(),
+            outline,
+            timeline,
             live_width: None,
             last_mode: initial_mode,
             last_git_rev: initial_git_rev,
             revealed_resource: None,
             was_search_visible: false,
-            _subs: vec![explorer_crud_sub, branch_sub, state_sub],
+            _subs: vec![explorer_crud_sub, branch_sub, state_sub, outline_sub],
         };
-        this.sync_project_and_outline(cx);
+        this.sync_project(cx);
         this
     }
 
@@ -105,6 +115,25 @@ impl EditorRail {
         }
     }
 
+    pub(super) fn follow_file(
+        &self,
+        code: Option<Entity<CodeTabView>>,
+        document: Option<Entity<CodeDocument>>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if state.sidebar_collapsed || state.editor_rail_tab != EditorRailTab::Explorer {
+            return;
+        }
+        let (file, revision) = (active_tab_project_resource(state), state.git_revision);
+        self.timeline.update(cx, |timeline, cx| {
+            timeline.follow(file.clone(), revision, cx)
+        });
+        self.outline.update(cx, |outline, cx| {
+            outline.follow(file, code, document, revision, cx)
+        });
+    }
+
     pub(super) fn toggle_view(&mut self, view: EditorRailTab, cx: &mut Context<Self>) {
         self.state.update(cx, |st, cx| {
             st.sidebar_collapsed = st.editor_rail_tab == view && !st.sidebar_collapsed;
@@ -113,7 +142,7 @@ impl EditorRail {
         });
     }
 
-    fn sync_project_and_outline(&mut self, cx: &mut Context<Self>) {
+    fn sync_project(&mut self, cx: &mut Context<Self>) {
         let (pid, mode, git_rev, active) = {
             let st = self.state.read(cx);
             (
@@ -135,7 +164,6 @@ impl EditorRail {
 
         if pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
-            self.outline.clear();
             self.git.reset_ephemeral();
             self.explorer.reset_for_project(&self.state, pid, cx);
         } else if in_editor && (entered_editor || repo_changed) && !reveal {
@@ -144,7 +172,6 @@ impl EditorRail {
         if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);
         }
-        self.outline.refresh_if_needed(&self.state, false, cx);
     }
 }
 
@@ -160,6 +187,7 @@ impl Render for EditorRail {
             .collect();
         self.git.sync_inputs_and_clears(&root_ids, window, cx);
         self.explorer.sync_crud_input(window, cx);
+        let project_id = self.explorer.tree.project_id().map(str::to_owned);
         let (palette, active_tab, collapsed, rail_width, is_docked, dirty_count) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
@@ -197,7 +225,11 @@ impl Render for EditorRail {
             render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
         let view = (!collapsed).then(|| match active_tab {
             EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
-            EditorRailTab::Search => self.search.render(palette, cx),
+            EditorRailTab::Search => {
+                let project = project_id.as_deref();
+                self.search
+                    .render(effective_rail_w, project, palette, window, cx)
+            }
             EditorRailTab::Git => self.git.render(self, palette, cx),
         });
         h_flex()

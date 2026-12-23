@@ -739,9 +739,27 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
             .editor_tabs
             .iter()
             .find(|t| s.active_editor_tab_id.as_deref() == Some(t.id.as_str()))
-            .expect("active Diff tab");
-        assert!(matches!(tab.kind, EditorTabKind::Diff { .. }));
+            .expect("active Review tab");
+        assert!(matches!(tab.kind, EditorTabKind::Review { .. }));
     });
+    draw_settle(vcx);
+    let active_kind = |vcx: &mut gpui::VisualTestContext| {
+        ws.state.read_with(vcx, |s, _| {
+            let mut tabs = s.editor_tabs.iter();
+            let tab = tabs.find(|t| s.active_editor_tab_id.as_ref() == Some(&t.id));
+            tab.map(|tab| tab.kind.clone())
+        })
+    };
+    click_selector(vcx, "review-open-file");
+    draw_settle(vcx);
+    assert!(matches!(active_kind(vcx), Some(EditorTabKind::File { .. })));
+    assert!(vcx.debug_bounds("review-bar").is_none(), "only on its tab");
+    click_selector(vcx, "editor-tab-left-1");
+    draw_settle(vcx);
+    click_selector(vcx, "review-done");
+    draw_settle(vcx);
+    assert!(matches!(active_kind(vcx), Some(EditorTabKind::File { .. })));
+    assert!(vcx.debug_bounds("review-bar").is_none());
     click_selector(vcx, "editor-back-to-chat");
 
     // Entering Editor mode directly shows NO Back-to-chat control.

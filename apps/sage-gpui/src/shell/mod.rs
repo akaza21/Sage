@@ -62,10 +62,10 @@ pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, ShowQuickAccess,
-    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
-    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
-    workbench_bindings_for,
+    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
+    ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
+    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
+    register_keybindings, workbench_bindings_for,
 };
 use self::notch::Notch;
 use self::overlays::OverlayHost;
@@ -335,6 +335,12 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_find_in_chat))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SearchInFiles, window, cx| {
+                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+                    this.editor_view
+                        .update(cx, |editor, cx| editor.search_in_files(window, cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, _, cx| {
                 this.open_overlay(ActiveOverlay::CommandPalette, cx)

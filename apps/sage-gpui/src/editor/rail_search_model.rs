@@ -1,13 +1,10 @@
-//! Pure workspace search grouping, filename-first path formatting, match highlighting,
-//! and document jump-target resolution for the Editor Search rail (`S-23`).
+//! Path formatting and jump targets for the Editor Search rail (`S-23`).
 
-use std::collections::HashMap;
 use std::ops::Range;
 
-use sage_domain::resource::ResourceRef;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
-use crate::runtime::SearchHit;
+use crate::runtime::MAX_SEARCH_MATCHES;
 
 /// Search query and matching flags captured when a workspace search runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,21 +15,24 @@ pub struct SearchQueryOptions {
     pub use_regex: bool,
 }
 
-/// Target line and optional query options for jumping into a `CodeTabView` with highlight.
+impl SearchQueryOptions {
+    pub fn replacing_with(&self, replacement: impl Into<String>) -> ReplaceSpec {
+        ReplaceSpec {
+            query: self.query.clone(),
+            replacement: replacement.into(),
+            case_sensitive: self.case_sensitive,
+            whole_word: self.whole_word,
+            use_regex: self.use_regex,
+            preserve_case: false,
+        }
+    }
+}
+
+/// Target line, and the query and column of the match to mark there, for `CodeTabView`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchJumpTarget {
     pub line: usize,
-    pub query: Option<SearchQueryOptions>,
-}
-
-/// All workspace search hits belonging to a single file, formatted filename-first.
-#[derive(Debug, Clone)]
-pub struct SearchFileGroup {
-    pub key: String,
-    pub resource: ResourceRef,
-    pub file_name: String,
-    pub dir_path: String,
-    pub matches: Vec<SearchHit>,
+    pub found: Option<(SearchQueryOptions, u32)>,
 }
 
 /// Splits a repo-relative path into `(file_name, parent_dir)`.
@@ -44,47 +44,11 @@ pub fn split_file_name_and_dir(relative_path: &str) -> (&str, &str) {
     }
 }
 
-/// Groups flat workspace search hits by file in deterministic encounter order.
-pub fn group_search_hits(hits: &[SearchHit]) -> Vec<SearchFileGroup> {
-    let mut index_by_key: HashMap<String, usize> = HashMap::new();
-    let mut groups: Vec<SearchFileGroup> = Vec::new();
-
-    for hit in hits {
-        let key = format!("{}:{}", hit.resource.root_id, hit.resource.relative_path);
-        if let Some(&idx) = index_by_key.get(&key) {
-            groups[idx].matches.push(hit.clone());
-        } else {
-            let (file_name, dir_path) = split_file_name_and_dir(&hit.resource.relative_path);
-            let idx = groups.len();
-            index_by_key.insert(key.clone(), idx);
-            groups.push(SearchFileGroup {
-                key,
-                resource: hit.resource.clone(),
-                file_name: file_name.to_owned(),
-                dir_path: dir_path.to_owned(),
-                matches: vec![hit.clone()],
-            });
-        }
-    }
-
-    groups
-}
-
-fn line_matcher(opts: &SearchQueryOptions) -> Option<Replacer> {
-    let spec = ReplaceSpec {
-        query: opts.query.clone(),
-        replacement: String::new(),
-        case_sensitive: opts.case_sensitive,
-        whole_word: opts.whole_word,
-        use_regex: opts.use_regex,
-        preserve_case: false,
-    };
-    Replacer::new(&spec).ok()
-}
-
-/// Finds the first matching UTF-8 byte range inside `line` according to `opts`.
-pub fn find_match_byte_range(line: &str, opts: &SearchQueryOptions) -> Option<Range<usize>> {
-    line_matcher(opts)?.matches(line, 1).pop()
+fn match_near(matcher: &Replacer, line: &str, column: usize) -> Option<Range<usize>> {
+    let start = line.char_indices().nth(column).map(|(byte, _)| byte);
+    let matches = matcher.matches(line, MAX_SEARCH_MATCHES);
+    let exact = matches.iter().find(|found| Some(found.start) == start);
+    exact.or(matches.first()).cloned()
 }
 
 /// Resolves a jump target inside full document `content` into `(zero_based_line, zero_based_col,
@@ -105,7 +69,12 @@ pub fn resolve_jump_in_document(
             start..start + text.strip_suffix('\r').unwrap_or(text).len()
         })
         .collect();
-    if let Some(matcher) = target.query.as_ref().and_then(line_matcher) {
+    let found = target.found.as_ref();
+    let matcher = found.and_then(|(query, column)| {
+        let matcher = Replacer::new(&query.replacing_with("")).ok()?;
+        Some((matcher, column.saturating_sub(1) as usize))
+    });
+    if let Some((matcher, column)) = matcher {
         let last = lines.len().saturating_sub(1);
         let near = wanted.min(last);
         let nearest = (0..=last).flat_map(|away| [near.checked_sub(away), Some(near + away)]);
@@ -114,7 +83,7 @@ pub fn resolve_jump_in_document(
                 continue;
             };
             let text = &content[line.clone()];
-            if let Some(found) = matcher.matches(text, 1).pop() {
+            if let Some(found) = match_near(&matcher, text, column) {
                 let column = text[..found.start].chars().count();
                 let found = line.start + found.start..line.start + found.end;
                 return (index, column, Some(found));

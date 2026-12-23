@@ -44,6 +44,7 @@ actions!(
         OpenProjectFolder,
         RediscoverHarnesses,
         SearchAllText,
+        SearchInFiles,
         ShowQuickAccess,
     ]
 );
@@ -80,6 +81,7 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new(c("cmd-n", "ctrl-n"), NewChat, np),
         KeyBinding::new(c("cmd-f", "ctrl-f"), FindInChat, np),
         KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
+        KeyBinding::new(c("cmd-shift-f", "ctrl-shift-f"), SearchInFiles, ctx),
         KeyBinding::new("f1", OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
         KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
