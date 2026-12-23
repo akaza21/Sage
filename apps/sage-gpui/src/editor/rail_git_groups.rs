@@ -1,6 +1,8 @@
 //! Layout of the Source Control view: repositories, then the changes of each one.
 
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
@@ -25,6 +27,8 @@ use super::rail_git_tree::{
     ScmViewMode, filter_change_refs, format_group_count, is_root_truncated, resolve_scm_view_mode,
 };
 use super::rail_rows::{pane_header, side_bar_title};
+
+const LONG_WORK: Duration = Duration::from_secs(5);
 
 struct RootLook<'a> {
     name: Option<&'a str>,
@@ -89,6 +93,10 @@ impl GitRailState {
             .flex_1()
             .min_h_0()
             .child(side_bar_title("Source Control"))
+            .when(self.takes_long, |view| {
+                let text = "Git is still working. Keep Sage open until it is done.";
+                view.child(note(text, palette))
+            })
             .when(!repositories.is_empty(), |view| {
                 view.child(
                     pane_header(
@@ -167,8 +175,8 @@ impl GitRailState {
         }
 
         let parts = partition_root_changes(&root.changes);
-        let conflicts =
-            exclusive_sequence(root).map_or("Conflicts", ExclusiveSequence::conflict_group_title);
+        let sequence = exclusive_sequence(root);
+        let conflicts = sequence.map_or("Conflicts", ExclusiveSequence::conflict_group_title);
         let groups = [
             (ChangeGroup::Conflicts, conflicts, &parts.conflicts),
             (ChangeGroup::Staged, "Staged Changes", &parts.staged),
@@ -189,6 +197,7 @@ impl GitRailState {
                 git: self,
                 root_id: &root.root_id,
                 group,
+                sequence,
                 view_mode: look.view_mode,
                 filter_active,
                 active_res: look.active_res,
@@ -207,6 +216,16 @@ impl GitRailState {
             section
         }
     }
+}
+
+pub(super) fn say_when_work_takes_long(cx: &mut Context<EditorRail>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(LONG_WORK).await;
+        let _ = this.update(cx, |rail, cx| {
+            rail.git.takes_long = true;
+            cx.notify();
+        });
+    })
 }
 
 fn note(text: impl Into<SharedString>, p: SagePalette) -> Div {

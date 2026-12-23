@@ -28,6 +28,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Source Control marks each changed file with the agent that edited it, and the Editor's status bar says which agent is working in the open project; a click opens its thread.
 - The branch in the Editor's status bar opens a branch picker: find and switch, create a branch from any other one, delete a merged one, or open the worktree that uses it.
 - Branches and stashes under each repository in Source Control: switch the branch, stash all changes with a message, and apply, pop or drop a stash. Dropping one asks first.
+- Mark as Resolved for a conflict solved by hand in Source Control. Taking one side of a conflict also works after a stash and asks before it replaces text written by hand, which goes to the Trash.
 - Graph in the Editor's Source Control: the commits of all branches with their lines, branches, and tags, also in long histories. A click on a commit lists its files, and a click on a file shows what the commit changed in it. A right-click copies the commit's ID or title. Fetch, Pull, Push, and Refresh are in its heading.
 - The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first.
 - Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it.
@@ -79,10 +80,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new chat or side thread starts with a model that has no thinking levels, also when the chat before it reported thinking as "off". Before, the message could not be sent.
 - The floating chat in Editor grows while its agent waits for an answer, and the request scrolls in a small window, so its buttons no longer sit behind the message box. A request in the chat you see beside the code no longer drops down from the title bar as well.
 - A comment on a line of a diff reads as your words and the place they belong to, in the message and in the thread's title.
+- Fetch, pull, push and clone work when the GitHub command line tool (`gh auth setup-git`) signs Git in, and a helper for one host no longer turns off the others.
 - Text you typed in the Editor and did not save is still there when Sage crashes or is stopped from outside. The file opens with it, marked as not saved.
 - The cursor stays in the open file when you come back to Editor from Surface or Agent, and `Ctrl/Cmd+S` saves the open file from anywhere in Editor.
 - Removing a project works right after an agent answered in it. Before, Sage asked to try again until the agent's program had ended.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
+- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says that Git is still working.
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.

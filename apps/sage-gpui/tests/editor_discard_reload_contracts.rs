@@ -457,6 +457,52 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
 }
 
 #[gpui::test]
+fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
+    git(&repo, &["checkout", "-qb", "other"]);
+    fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    git(&repo, &["commit", "-qam", "theirs"]);
+    git(&repo, &["checkout", "-q", "-"]);
+    fs::write(repo.join("a.txt"), "ours\n").unwrap();
+    git(&repo, &["stash", "-q"]);
+    git(&repo, &["merge", "-q", "--ff-only", "other"]);
+    let popped = std::process::Command::new("git")
+        .args(["stash", "pop"])
+        .current_dir(&repo)
+        .output();
+    assert!(!popped.unwrap().status.success());
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let is_conflicted = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let mut changes = s.repositories.roots.iter().flat_map(|root| &root.changes);
+            changes.any(|change| change.index_status == "conflicted")
+        })
+    };
+
+    let row = &*format!("scm-conflicts-{root_id}:a.txt").leak();
+    wait_until(&mut vcx, "the conflict", |vcx| {
+        vcx.debug_bounds(row).is_some()
+    });
+    let over = vcx.debug_bounds(row).unwrap().center();
+    vcx.simulate_mouse_move(over, None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, format!("{row}-resolved").leak());
+    wait_until(&mut vcx, "the question about the marks", |vcx| {
+        vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    assert!(is_conflicted(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the file is resolved", |vcx| !is_conflicted(vcx));
+    assert!(
+        fs::read_to_string(repo.join("a.txt"))
+            .unwrap()
+            .contains("<<<")
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     cx: &mut TestAppContext,
 ) {

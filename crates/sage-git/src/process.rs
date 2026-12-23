@@ -178,7 +178,7 @@ fn configured_command(
     args: &[&str],
     root_authority: Option<&GitRootAuthority>,
     repository: Option<&repository_config::AdmittedRepository>,
-    remote_helpers: Option<&[&'static str]>,
+    remote_helpers: Option<&[String]>,
     is_clone: bool,
 ) -> Command {
     let mut command = Command::new("git");
@@ -196,6 +196,9 @@ fn configured_command(
     for s in BASE_CFG.split(' ').chain(submodule_isolation::CONFIG) {
         command.args(["-c", s]);
     }
+    if cfg!(windows) {
+        command.args(["-c", "core.fscache=true"]);
+    }
     for s in repository
         .into_iter()
         .flat_map(repository_config::AdmittedRepository::config_overrides)
@@ -207,7 +210,7 @@ fn configured_command(
     {
         command.args(["-c", "credential.helper="]);
         for h in helpers {
-            command.args(["-c", &format!("credential.helper={h}")]);
+            command.args(["-c", h]);
         }
     }
     if let Some(root_authority) = root_authority {
