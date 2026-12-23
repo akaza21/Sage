@@ -51,7 +51,7 @@ pub(crate) mod session_restart;
 pub(crate) mod session_resume;
 pub(crate) mod session_surface;
 pub(crate) mod session_switch;
-pub(crate) use session_notice::SessionNoticeCommand;
+pub(crate) use session_notice::{SessionNoticeCommand, note_agent_ended};
 pub(crate) mod sessions;
 pub(crate) mod snapshots;
 pub(crate) mod state;

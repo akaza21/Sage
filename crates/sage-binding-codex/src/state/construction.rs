@@ -94,6 +94,7 @@ impl CodexAdapter {
             active_turn_user_stop: false,
             active_turn_plan: None,
             previous_turn: None,
+            older_turns: std::collections::VecDeque::new(),
             command_item_snapshots: CommandItemSnapshots::default(),
             running_mcp_tools: Default::default(),
             running_hooks: Default::default(),

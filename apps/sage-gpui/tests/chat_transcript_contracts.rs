@@ -3157,8 +3157,15 @@ rl.on('line', (line) => {{
       send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
       return;
     }}
+    const command = {{ id: 'ping', type: 'commandExecution', command: 'ping', status: 'inProgress', processId: '7' }};
+    if (mode === 'background') send({{ method: 'item/started', params: {{ threadId: tid, turnId, item: command }} }});
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+    if (mode.startsWith('output_of_')) {{
+      const from = {{ threadId: tid, turnId: mode.slice('output_of_'.length) }};
+      send({{ method: 'item/commandExecution/outputDelta', params: {{ ...from, itemId: 'ping', delta: 'reply' }} }});
+      send({{ method: 'item/completed', params: {{ ...from, item: {{ ...command, status: 'completed', exitCode: 0 }} }} }});
+    }}
   }} else if (msg.method === 'turn/interrupt' && mode !== 'ignores_stop') {{
     send({{ id: msg.id, result: {{}} }});
     send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: mode === 'finishes' ? 'completed' : 'interrupted' }} }} }});
@@ -3461,6 +3468,43 @@ fn a_message_after_the_agent_stopped_while_idle_continues_the_same_conversation(
     assert_eq!(codex.count_rpc("thread/start"), 1);
     assert_eq!(codex.count_rpc("thread/resume"), 1);
     assert!(page.session_notices.is_empty());
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    std::fs::write(codex.mode_file(), "background").unwrap();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+
+    std::fs::write(codex.mode_file(), "output_of_turn-1").unwrap();
+    for (text, answers) in [("second", 2), ("third", 3)] {
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
+        codex.wait_turn_complete(&rt, &project, &chat, answers);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    std::fs::write(codex.mode_file(), "output_of_nothing").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "fourth"));
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 4);
+    assert_eq!(
+        codex.count_rpc("thread/resume"),
+        0,
+        "one agent answered all"
+    );
+    assert!(page.session_notices.is_empty());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let notices = loop {
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        if !page.session_notices.is_empty() {
+            break page.session_notices;
+        }
+        assert!(Instant::now() < deadline, "the chat says its agent ended");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(notices[0].text.as_str().contains("Sage ended the agent"));
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

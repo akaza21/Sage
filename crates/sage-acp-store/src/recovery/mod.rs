@@ -7,7 +7,7 @@ use crate::store::{
 use sage_acp_core::sage_closed;
 use sage_acp_protocol::{
     contract::{ProjectionRevision, SageTurnId},
-    lifecycle::{SessionState, TurnState, TurnTerminalOutcome},
+    lifecycle::{SessionState, TurnState, TurnTerminalOutcome, TurnTerminalReason},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +173,9 @@ fn recover_candidate(
             && live
             && rewind.is_none()
             && resumes_conversation(&transaction, &candidate)?);
+    if park && reason.reason == TurnTerminalReason::ProtocolError {
+        crate::store::note_agent_ended(&transaction, &candidate, now_millis)?;
+    }
     let projection = next_projection_revision(
         &transaction,
         candidate.project_id.as_str(),
