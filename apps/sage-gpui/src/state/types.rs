@@ -68,6 +68,7 @@ pub struct VoiceUiState {
     pub progress: Option<VoiceProgressDto>,
     pub error: Option<String>,
     pub dictating_chat_id: Option<String>,
+    pub session_id: String,
     pub partial_text: String,
     pub stable_partial_text: String,
     pub unstable_tail_text: String,

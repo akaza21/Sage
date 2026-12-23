@@ -42,6 +42,8 @@ pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
+#[cfg(windows)]
+pub(crate) use self::voice::shutdown_limit;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -112,6 +114,7 @@ pub enum BackendEvent {
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {
+        session_id: String,
         target_chat_id: String,
         text: String,
         stable_text: String,
@@ -119,6 +122,7 @@ pub enum BackendEvent {
         is_final: bool,
     },
     VoiceDictationEnded {
+        session_id: String,
         error: Option<String>,
     },
     SteerAccepted {

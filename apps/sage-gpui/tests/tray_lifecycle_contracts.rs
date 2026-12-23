@@ -116,8 +116,30 @@ fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
     let S::Acquired(g) = try_acquire_profile_lock(&dir) else {
         panic!()
     };
-    assert!(!got(&dir));
-    drop(g);
+    #[cfg(not(windows))]
+    {
+        assert!(!got(&dir));
+        drop(g);
+    }
+    #[cfg(windows)]
+    {
+        use sage_gpui::shell::tray::{SystemTray, TrayCommand};
+        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
+        let tray = SystemTray::start(&dir, 0, 0, tx);
+        assert!(matches!(
+            try_acquire_profile_lock(&dir),
+            S::ActivatedExisting
+        ));
+        assert!(matches!(
+            commands.blocking_recv(),
+            Some(TrayCommand::RestoreWindow)
+        ));
+        tray.shutdown();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            drop(g);
+        });
+    }
     assert!(got(&dir));
     let raw = "Bearer tok_s1 Authorization: Bearer hdr_s2 https://a:hunter2@e.co \
         sk-live-secret123 ghp_1234567890abcdef1234567890abcdef1234 \

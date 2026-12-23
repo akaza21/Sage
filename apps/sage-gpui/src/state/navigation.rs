@@ -261,7 +261,8 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut gpui::App) {
+    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.cancel_dictation_for_chat(chat_id, cx);
         self.discard_pending_send(chat_id);
         self.queued_prompts.remove(chat_id);
         self.chat_selections.remove(chat_id);
