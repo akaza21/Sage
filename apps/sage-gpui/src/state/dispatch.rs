@@ -379,7 +379,6 @@ impl WorkbenchState {
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         if sends_the_box {
-            self.composer_drafts.remove(DRAFT_CHAT_KEY);
             self.composer_drafts.remove(&chat_id);
         }
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);

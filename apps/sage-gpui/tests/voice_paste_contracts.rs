@@ -196,6 +196,8 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         s.select_chat(cid.clone(), cx);
         s.composer_drafts
             .insert(cid.clone(), "Explain the send pipeline".into());
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Another chat".into());
 
         let img_att = ComposerAttachment {
             id: "att-1".into(),
@@ -237,6 +239,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         assert_eq!(pending.baseline_turn_count, 0);
         assert!(s.is_chat_busy(&cid));
         assert!(!s.composer_drafts.contains_key(&cid));
+        assert_eq!(s.composer_drafts[DRAFT_CHAT_KEY], "Another chat");
 
         // Intermediate session-start ProjectionChanged (still 0 turns) must NOT clear PendingSendTurn.
         let empty_page = synthetic_page(&pid, &cid, &[]);
