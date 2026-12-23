@@ -24,10 +24,11 @@ pub(super) struct CodeOptions {
     pub(super) change_bars: bool,
     word_wrap: bool,
     line_numbers: bool,
+    pub(super) relative_numbers: bool,
     indent_guides: bool,
     whitespace: bool,
     auto_close: bool,
-    folding: bool,
+    pub(super) folding: bool,
 }
 
 impl CodeOptions {
@@ -52,7 +53,8 @@ impl CodeOptions {
             insert_spaces: is_on("editor.insertSpaces"),
             change_bars: is_on("editor.gitGutter"),
             word_wrap: is_on("editor.wordWrap"),
-            line_numbers: is_on("editor.lineNumbers"),
+            line_numbers: text("editor.lineNumbers") != "off",
+            relative_numbers: text("editor.lineNumbers") == "relative",
             indent_guides: is_on("editor.indentGuides"),
             whitespace: is_on("editor.renderWhitespace"),
             auto_close: is_on("editor.autoClosingBrackets"),

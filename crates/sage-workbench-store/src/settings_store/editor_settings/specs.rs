@@ -34,8 +34,10 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
     },
     SettingSpec {
         key: "editor.lineNumbers",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
+        kind: SettingKind::Choice {
+            choices: &["off", "on", "relative"],
+        },
+        default: SettingValue::Text("on"),
     },
     SettingSpec {
         key: "editor.highlightActiveLine",
@@ -138,6 +140,16 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         default: SettingValue::Bool(true),
     },
     SettingSpec {
+        key: "git.enableSmartCommit",
+        kind: SettingKind::Bool,
+        default: SettingValue::Bool(false),
+    },
+    SettingSpec {
+        key: "git.confirmSync",
+        kind: SettingKind::Bool,
+        default: SettingValue::Bool(false),
+    },
+    SettingSpec {
         key: "git.decorations",
         kind: SettingKind::Bool,
         default: SettingValue::Bool(true),
@@ -151,6 +163,18 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         key: "editor.statusBar",
         kind: SettingKind::Bool,
         default: SettingValue::Bool(true),
+    },
+    SettingSpec {
+        key: "workbench.sideBar.location",
+        kind: SettingKind::Choice {
+            choices: &["left", "right"],
+        },
+        default: SettingValue::Text("left"),
+    },
+    SettingSpec {
+        key: "workbench.activityBar.compact",
+        kind: SettingKind::Bool,
+        default: SettingValue::Bool(false),
     },
     SettingSpec {
         key: "diffEditor.renderSideBySide",

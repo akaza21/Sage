@@ -13,6 +13,7 @@ use crate::theme::SagePalette;
 
 use super::code_options::CodeOptions;
 use super::code_tab::CodeTabView;
+use super::relative_numbers::{hidden_numbers, relative_numbers};
 
 pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &App) -> AnyElement {
     let document = view.document.read(cx);
@@ -42,21 +43,33 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &Ap
             .bg(palette.card)
             .into_any_element()
     } else {
+        let options = &view.options;
         div()
             .debug_selector(|| "code-tab-editor-body".into())
+            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
+            .overflow_hidden()
             .bg(palette.card)
+            .font_family(options.font_family.clone())
+            .text_size(px(options.font_size))
+            .line_height(options.line_height)
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
-                    .font_family(view.options.font_family.clone())
-                    .text_size(px(view.options.font_size))
-                    .line_height(view.options.line_height)
+                    .font_family(options.font_family.clone())
+                    .text_size(px(options.font_size))
+                    .line_height(options.line_height)
+                    .when(options.relative_numbers, |editor| {
+                        editor.gutter_style(hidden_numbers())
+                    })
                     .h(relative(1.0))
                     .w_full(),
             )
+            .when(options.relative_numbers, |body| {
+                body.child(relative_numbers(&view.editor, options.folding))
+            })
             .into_any_element()
     }
 }

@@ -99,7 +99,9 @@ fn admit(spec: &SettingSpec, value: &Value) -> Option<EditorValue> {
     match spec.kind {
         SettingKind::Bool => value.as_bool().map(EditorValue::Bool),
         SettingKind::Choice { choices } => value
-            .as_str()
+            .as_bool()
+            .map(|on| if on { "on" } else { "off" })
+            .or_else(|| value.as_str())
             .and_then(|name| choices.iter().find(|choice| **choice == name))
             .map(|choice| EditorValue::Text(choice)),
         SettingKind::Globs => admit_globs(value).map(EditorValue::Globs),

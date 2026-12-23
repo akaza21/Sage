@@ -9,6 +9,7 @@ use super::git_rules::{ExclusiveSequence, Transport, admit_local_branch_name};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
+use super::rail_git_questions::Question;
 use super::rail_git_tree::ScmViewMode;
 
 impl GitRailState {
@@ -206,6 +207,23 @@ impl GitRailState {
     }
 
     pub(super) fn remote_transport(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        remote: String,
+        transport: Transport,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if transport == Transport::Sync && state.read(cx).is_editor_option_on("git.confirmSync") {
+            self.more_menu_root = None;
+            self.question = Some((root_id, Question::Sync { remote }));
+            cx.notify();
+            return;
+        }
+        self.run_transport(state, root_id, remote, transport, cx);
+    }
+
+    pub(super) fn run_transport(
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: String,

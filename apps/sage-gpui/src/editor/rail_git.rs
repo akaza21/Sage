@@ -276,8 +276,9 @@ impl GitRailState {
         if message.is_empty() {
             return;
         }
-        let (has_staged, merge_active, stageable_resources, remote) = {
+        let (has_staged, merge_active, stageable_resources, remote, is_smart) = {
             let st = state.read(cx);
+            let is_smart = st.is_editor_option_on("git.enableSmartCommit");
             let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
                 return;
             };
@@ -289,9 +290,12 @@ impl GitRailState {
                 .filter(|change| super::git_rules::is_unstaged(change))
                 .map(|c| c.resource.clone())
                 .collect();
-            (staged, merge, stageable, push_remote(root))
+            (staged, merge, stageable, push_remote(root), is_smart)
         };
-        if !has_staged && !merge_active && !stage_all_first {
+        let nothing_picked = !has_staged && !merge_active;
+        let stage_all_first =
+            stage_all_first || (nothing_picked && is_smart && !stageable_resources.is_empty());
+        if nothing_picked && !stage_all_first {
             if !stageable_resources.is_empty() {
                 self.question = Some((root_id, Question::StageAll(then)));
                 cx.notify();

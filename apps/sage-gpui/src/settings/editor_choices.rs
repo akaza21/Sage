@@ -106,8 +106,8 @@ const TEXT_EDITOR: &[EditorOption] = &[
     option(
         "editor.lineNumbers",
         "Line Numbers",
-        "Show line numbers.",
-        TOGGLE,
+        "Show line numbers. Relative counts the lines up and down from the cursor.",
+        OptionControl::Choice(&[("off", "Off"), ("on", "On"), ("relative", "Relative")]),
     ),
     option(
         "editor.highlightActiveLine",
@@ -173,6 +173,18 @@ const TEXT_EDITOR: &[EditorOption] = &[
 
 const WORKBENCH: &[EditorOption] = &[
     option(
+        "workbench.sideBar.location",
+        "Side Bar: Location",
+        "The side of the window that holds the side bar and the activity bar.",
+        OptionControl::Choice(&[("left", "Left"), ("right", "Right")]),
+    ),
+    option(
+        "workbench.activityBar.compact",
+        "Activity Bar: Compact",
+        "Make the activity bar narrower.",
+        TOGGLE,
+    ),
+    option(
         "breadcrumbs.enabled",
         "Breadcrumbs: Enabled",
         "Show the path of the open file above it.",
@@ -226,6 +238,18 @@ const FILES: &[EditorOption] = &[
 ];
 
 const SOURCE_CONTROL: &[EditorOption] = &[
+    option(
+        "git.enableSmartCommit",
+        "Enable Smart Commit",
+        "Commit all changes when there are no staged changes, without asking.",
+        TOGGLE,
+    ),
+    option(
+        "git.confirmSync",
+        "Confirm Sync",
+        "Ask before Sage pulls and pushes commits.",
+        TOGGLE,
+    ),
     option(
         "scm.defaultViewMode",
         "Default View Mode",
