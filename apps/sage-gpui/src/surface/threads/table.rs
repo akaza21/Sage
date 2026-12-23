@@ -10,7 +10,7 @@ use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
 
 use super::super::row_details::RowDetails;
-use super::details::{ThreadDetails, open_question};
+use super::details::{ThreadDetails, one_line};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::order::ThreadOrder;
 use super::{Status, WorkbenchState};
@@ -55,8 +55,9 @@ impl TableThread {
             status_after_move: state.status_after_done_toggle(row),
             done: state.done_chat_ids.contains(&thread.thread_id),
             question: (status == Some(Status::NeedsInput))
-                .then(|| open_question(state.open_requests.list(), &row.chat_ids))
-                .flatten(),
+                .then(|| state.open_requests.question_in(&row.chat_ids))
+                .flatten()
+                .map(one_line),
             row: row.clone(),
         }
     }

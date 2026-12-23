@@ -30,6 +30,19 @@ impl OpenRequests {
         &self.list
     }
 
+    pub(crate) fn question_in(&self, chat_ids: &[impl AsRef<str>]) -> Option<&str> {
+        let request = self.list.iter().find(|request| {
+            let (chat, thread) = (&request.item.chat_id, &request.thread_chat_id);
+            let mut ids = chat_ids.iter().map(AsRef::as_ref);
+            ids.any(|id| id == chat.as_str() || id == thread.as_str())
+        })?;
+        let ItemContent::PermissionRequest { label, summary, .. } = &request.item.content else {
+            return None;
+        };
+        let mut texts = [summary.as_str(), label.as_str()].into_iter();
+        texts.find(|text| !text.trim().is_empty())
+    }
+
     pub fn is_answering(&self, request_id: &str) -> bool {
         self.answering.contains(request_id)
             || self.held.iter().any(|h| h.request_id() == request_id)

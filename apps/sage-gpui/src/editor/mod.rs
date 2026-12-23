@@ -36,6 +36,7 @@ pub mod git_rules;
 pub mod image_tab;
 pub(crate) mod line_comment;
 mod menu_commands;
+mod original_request;
 mod path_bar;
 mod rail;
 mod rail_activity;

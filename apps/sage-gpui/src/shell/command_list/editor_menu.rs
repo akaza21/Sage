@@ -110,6 +110,13 @@ pub(super) const COMMANDS: &[Command] = &[
         &[],
     ),
     command(
+        "view-toggle-original-request",
+        "View: Toggle Original Request",
+        &EditorCommand::ToggleOriginalRequest,
+        &[Editor],
+        &[],
+    ),
+    command(
         "view-toggle-breadcrumbs",
         "View: Toggle Breadcrumbs",
         &EditorCommand::ToggleBreadcrumbs,

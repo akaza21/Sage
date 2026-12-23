@@ -32,6 +32,7 @@ pub enum EditorCommand {
     ToggleWordWrap,
     ToggleBreadcrumbs,
     ToggleLineNumbers,
+    ToggleOriginalRequest,
     LargerCode,
     SmallerCode,
 }
@@ -54,6 +55,7 @@ impl EditorCommand {
             Self::CloseOtherTabs => active.is_some() && tabs.len() > 1,
             Self::CloseSavedTabs => tabs.iter().any(|tab| !tab.is_unsaved()),
             Self::CloseAllTabs => active.is_some(),
+            Self::ToggleOriginalRequest => state.editor_chat().is_some(),
             _ => true,
         }
     }
@@ -130,6 +132,11 @@ impl EditorView {
             EditorCommand::CloseAllTabs => self.close_active_tabs_like(ClosedTabs::All, cx),
             EditorCommand::ToggleWordWrap => self.flip_setting("editor.wordWrap", cx),
             EditorCommand::ToggleLineNumbers => self.flip_setting("editor.lineNumbers", cx),
+            EditorCommand::ToggleOriginalRequest => self.state.update(cx, |state, cx| {
+                if let Some(chat_id) = state.editor_chat().map(|(chat, _)| chat.to_owned()) {
+                    state.toggle_pinned_request(&chat_id, cx);
+                }
+            }),
             EditorCommand::ToggleBreadcrumbs => self.flip_setting("breadcrumbs.enabled", cx),
             EditorCommand::LargerCode => self.change_font_size(true, cx),
             EditorCommand::SmallerCode => self.change_font_size(false, cx),
