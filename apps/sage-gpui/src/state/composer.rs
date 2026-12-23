@@ -224,6 +224,15 @@ impl WorkbenchState {
         resolve_harness_access_mode(admitted, sel.access_mode, plan_mode)
     }
 
+    pub fn codex_refuses_edits_in(&self, chat_key: &str) -> bool {
+        let plan_mode = self.composer_plan_modes.get(chat_key) == Some(&true);
+        let mode = self.effective_access_mode_for(chat_key, plan_mode);
+        self.harness_for_chat(chat_key).is_some_and(|harness| {
+            (harness.access_modes.iter())
+                .any(|m| m.id == mode && m.description == sage_acp_core::CODEX_REFUSES_EDITS)
+        })
+    }
+
     pub fn effective_access_label_for(&self, chat_key: &str, plan_mode: bool) -> String {
         let mode = self.effective_access_mode_for(chat_key, plan_mode);
         self.harness_for_chat(chat_key)
