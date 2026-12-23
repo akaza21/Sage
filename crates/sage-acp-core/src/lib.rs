@@ -63,8 +63,8 @@ pub use access_policy::{
     CODEX_ASK_NATIVE_APPROVAL_PROVEN, CODEX_ASKING_MODES, CODEX_ASKS_FOR_EDITS,
     CODEX_REFUSES_EDITS, CODEX_REVIEWS_EDITS, HarnessTurnAccessRegistry, NativeAccessMode,
     ResolvedTurnAccess, Unavailable, admitted_modes, child_can_use, codex_offers_asking,
-    effective_among, hold_back_codex_asking, native_access_modes, resolve_turn_among, session_mode,
-    turn_among, usable_saved_mode,
+    effective_among, hold_back_codex_asking, native_access_modes, plans_in_read_only,
+    resolve_turn_among, session_mode, turn_among, usable_saved_mode,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
