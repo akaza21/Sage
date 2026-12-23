@@ -15,7 +15,7 @@ use super::inline_popovers::{
 use super::queued::{
     replace_mention_at_cursor, set_textarea_value_at_cursor, set_textarea_value_at_end,
 };
-use super::{ComposerPopover, ComposerView, MAX_PER_CHAT_DRAFTS, ModelFlyout};
+use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
 use crate::runtime::SlashCommandEntry;
 use crate::ui::toast;
@@ -27,12 +27,13 @@ impl ComposerView {
         let key = self.active_chat_key.clone();
         let text = self.textarea.read(cx).value().to_string();
         self.last_synced_draft = text.clone();
-        self.state.update(cx, |s, _| {
+        self.state.update(cx, |s, cx| {
+            s.save_unsent_text_soon(cx);
             if text.is_empty() {
                 s.composer_drafts.remove(&key);
                 return;
             }
-            if s.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
+            if s.composer_drafts.len() >= sage_workbench_store::MAX_COMPOSER_DRAFTS
                 && !s.composer_drafts.contains_key(&key)
             {
                 let split = s.split_chats.as_ref();

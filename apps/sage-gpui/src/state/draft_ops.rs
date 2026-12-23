@@ -186,7 +186,7 @@ impl WorkbenchState {
     }
 
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {
-        let mut best: Option<(i64, String, String)> = None;
+        let mut best: Option<((bool, i64), String, String)> = None;
         for proj in &self.unscoped_chats {
             for chat in &proj.rail_chats {
                 if self.done_chat_ids.contains(&chat.id) || !is_reusable_empty_rail_draft(chat) {
@@ -202,14 +202,10 @@ impl WorkbenchState {
                 }) {
                     continue;
                 }
-                if self
-                    .composer_drafts
-                    .get(&chat.id)
-                    .is_some_and(|d| !d.trim().is_empty())
-                {
-                    continue;
-                }
-                let score = chat.updated_at.unwrap_or(0);
+                let score = (
+                    self.holds_unsent_content(&chat.id),
+                    chat.updated_at.unwrap_or(0),
+                );
                 if best.as_ref().is_none_or(|(s, _, _)| score >= *s) {
                     best = Some((score, proj.id.clone(), chat.id.clone()));
                 }
@@ -219,7 +215,7 @@ impl WorkbenchState {
     }
 
     /// Creates a projectless-by-default `New chat` (switching to Agent mode, reusing
-    /// any existing untouched empty private draft, and honoring Settings Default Agent).
+    /// the unstarted private chat, first one with unsent text, and honoring Settings Default Agent).
     pub fn create_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         if self.window_mode != sage_domain::chat::WorkbenchWindowMode::Agent {
             self.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
@@ -230,6 +226,9 @@ impl WorkbenchState {
         {
             self.subagent_stack.clear();
             self.return_thread = None;
+            if !self.holds_unsent_content(&cid) {
+                self.move_unsent_content_to(&cid, cx);
+            }
             self.apply_new_chat_defaults_to_chat(&cid, cx);
             self.request_composer_focus();
             cx.notify();
@@ -239,7 +238,10 @@ impl WorkbenchState {
             self.subagent_stack.clear();
             self.return_thread = None;
             self.select_chat_in_project(&pid, cid.clone(), cx);
-            self.apply_new_chat_defaults_to_chat(&cid, cx);
+            if !self.holds_unsent_content(&cid) {
+                self.move_unsent_content_to(&cid, cx);
+                self.apply_new_chat_defaults_to_chat(&cid, cx);
+            }
             self.request_composer_focus();
             cx.notify();
             return;
@@ -394,9 +396,13 @@ impl WorkbenchState {
             return;
         };
 
-        if let Some(text) = draft_text.filter(|t| !t.is_empty()) {
-            self.composer_drafts.insert(new_cid.clone(), text);
+        if let Some(text) = draft_text.filter(|t| !t.is_empty())
+            && let Some(typed_elsewhere) = self.composer_drafts.insert(new_cid.clone(), text)
+        {
+            self.composer_drafts
+                .insert(DRAFT_CHAT_KEY.to_owned(), typed_elsewhere);
         }
+        self.save_unsent_text_soon(cx);
         if let Some(true) = plan_mode {
             self.composer_plan_modes.insert(new_cid.clone(), true);
         }
@@ -415,7 +421,6 @@ impl WorkbenchState {
             self.purge_chat_ephemeral_state(old_cid, cx);
             self.reload_bootstrap_selecting(Some(new_cid));
         }
-        self.composer_drafts.remove(DRAFT_CHAT_KEY);
         self.refresh_repo_state(target_project_id, RefreshReason::ProjectActivated);
         cx.notify();
     }

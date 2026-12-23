@@ -1040,7 +1040,10 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     });
     vcx.run_until_parked();
     vcx.update(|w, cx| w.blur(cx));
-    state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
+    state.update(&mut vcx, |s, cx| {
+        s.composer_drafts.clear();
+        s.create_projectless_new_chat(cx);
+    });
     step_draw(&mut vcx);
     vcx.simulate_keystrokes("h i");
     vcx.run_until_parked();

@@ -157,35 +157,8 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
-        if from_draft {
-            if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                && plan
-            {
-                self.composer_plan_modes.insert(chat_id.clone(), true);
-            }
-            if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
-                && !draft.is_empty()
-            {
-                self.composer_drafts.insert(chat_id.clone(), draft);
-            }
-            if let Some(atts) = self.composer_attachments.remove(DRAFT_CHAT_KEY)
-                && !atts.is_empty()
-            {
-                self.composer_attachments.insert(chat_id.clone(), atts);
-            }
-            if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY)
-                && !chips.is_empty()
-            {
-                self.composer_context_chips.insert(chat_id.clone(), chips);
-            }
-        }
-        let had_draft_sel = from_draft
-            && if let Some(sel) = self.chat_selections.remove(DRAFT_CHAT_KEY) {
-                self.insert_chat_selection(chat_id.clone(), sel);
-                true
-            } else {
-                false
-            };
+        let had_draft_sel = (from_draft || self.holds_unsent_content(DRAFT_CHAT_KEY))
+            && self.move_unsent_content_to(&chat_id, cx);
         self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);
         self.select_chat(chat_id.clone(), cx);
@@ -351,6 +324,7 @@ impl WorkbenchState {
             let auto_pin = self.sidebar_auto_pin;
             if sends_the_box {
                 self.composer_drafts.remove(DRAFT_CHAT_KEY);
+                self.save_unsent_text_soon(cx);
             }
             self.insert_pending_send(DRAFT_CHAT_KEY.to_owned(), snap, pending_turn);
             self.spawn_draft_chat_send(
@@ -381,6 +355,7 @@ impl WorkbenchState {
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         if sends_the_box {
             self.composer_drafts.remove(&chat_id);
+            self.save_unsent_text_soon(cx);
         }
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);
         self.runtime

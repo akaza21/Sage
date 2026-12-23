@@ -1,6 +1,6 @@
 //! Persisted and session-scoped workbench pane widths and split ratios.
 
-mod persist;
+pub(super) mod persist;
 
 use gpui::Context;
 use sage_domain::chat::{
@@ -144,7 +144,7 @@ pub(super) struct InitialLayout {
 
 impl Drop for WorkbenchState {
     fn drop(&mut self) {
-        persist::flush_for(&self.runtime.browser_profile_dir());
+        self.flush_pending_saves();
     }
 }
 
@@ -407,10 +407,6 @@ impl WorkbenchState {
             agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
         };
         persist::enqueue_layout(self.runtime.clone(), layout);
-    }
-
-    pub fn flush_layout_persistence(&self) {
-        persist::flush_for(&self.runtime.browser_profile_dir());
     }
 
     pub fn persist_split_percent(&self) {

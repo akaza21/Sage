@@ -1,4 +1,4 @@
-//! Serialized, coalescing off-UI-thread writer for `WorkbenchLayout` SQLite persistence (`T1.4`).
+//! Serialized, coalescing off-UI-thread writer for the `WorkbenchLayout` and unsent composer text (`T1.4`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,8 +12,26 @@ use crate::runtime::BackendRuntime;
 const MAX_PENDING_STORES: usize = 16;
 
 #[derive(Default)]
+struct PendingWrite {
+    layout: Option<WorkbenchLayout>,
+    drafts: Option<HashMap<String, String>>,
+}
+
+impl PendingWrite {
+    fn commit(self, runtime: &BackendRuntime) {
+        let settings = runtime.settings();
+        if let Some(Err(err)) = self.layout.map(|l| settings.set_workbench_layout(l)) {
+            tracing::warn!(%err, "failed to persist workbench layout");
+        }
+        if let Some(Err(err)) = self.drafts.map(|d| settings.set_composer_drafts(&d)) {
+            tracing::warn!(%err, "failed to persist unsent composer text");
+        }
+    }
+}
+
+#[derive(Default)]
 struct QueueState {
-    pending: HashMap<PathBuf, (BackendRuntime, WorkbenchLayout)>,
+    pending: HashMap<PathBuf, (BackendRuntime, PendingWrite)>,
     in_flight: Option<PathBuf>,
     running: bool,
 }
@@ -21,20 +39,30 @@ struct QueueState {
 static LAYOUT_QUEUE: LazyLock<(Mutex<QueueState>, Condvar)> =
     LazyLock::new(|| (Mutex::new(QueueState::default()), Condvar::new()));
 
-fn write_layout(runtime: &BackendRuntime, layout: WorkbenchLayout) {
-    if let Err(err) = runtime.settings().set_workbench_layout(layout) {
-        tracing::warn!(%err, "failed to persist workbench layout");
-    }
+pub(super) fn enqueue_layout(runtime: BackendRuntime, layout: WorkbenchLayout) {
+    enqueue(runtime, |write| write.layout = Some(layout));
 }
 
-pub(super) fn enqueue_layout(runtime: BackendRuntime, layout: WorkbenchLayout) {
+pub(in crate::state) fn enqueue_drafts(runtime: BackendRuntime, drafts: HashMap<String, String>) {
+    enqueue(runtime, |write| write.drafts = Some(drafts));
+}
+
+fn enqueue(runtime: BackendRuntime, change: impl FnOnce(&mut PendingWrite)) {
     let key = runtime.browser_profile_dir();
     let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
     if !state.pending.contains_key(&key) && state.pending.len() >= MAX_PENDING_STORES {
         drop(state);
-        return write_layout(&runtime, layout);
+        let mut write = PendingWrite::default();
+        change(&mut write);
+        return write.commit(&runtime);
     }
-    state.pending.insert(key, (runtime, layout));
+    change(
+        &mut state
+            .pending
+            .entry(key)
+            .or_insert_with(|| (runtime, PendingWrite::default()))
+            .1,
+    );
     if state.running {
         return;
     }
@@ -63,14 +91,14 @@ fn drain_loop() {
             LAYOUT_QUEUE.1.notify_all();
             state.pending.remove(&key)
         };
-        if let Some((runtime, layout)) = next {
-            write_layout(&runtime, layout);
+        if let Some((runtime, write)) = next {
+            write.commit(&runtime);
         }
     }
 }
 
-/// Waits up to 2 s for any queued or in-flight layout write for `key` to commit (`PBP-1`).
-pub(super) fn flush_for(key: &Path) {
+/// Waits up to 2 s for any queued or in-flight write for `key` to commit (`PBP-1`).
+pub(in crate::state) fn flush_for(key: &Path) {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
     while state.pending.contains_key(key) || state.in_flight.as_deref() == Some(key) {

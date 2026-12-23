@@ -33,6 +33,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsent_text;
 mod voice_ops;
 mod workbench_extras;
 
@@ -250,6 +251,7 @@ impl WorkbenchState {
         let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
+        let composer_drafts = settings.composer_drafts().unwrap_or_default();
         let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
             editor_settings.get("editor.statusBar"),
@@ -289,7 +291,7 @@ impl WorkbenchState {
             draft_commands_rev: 0,
             pinned_apps_rev: 0,
             hovered_rail_pinned_app: None,
-            composer_drafts: HashMap::new(),
+            composer_drafts,
             composer_plan_modes: HashMap::new(),
             projects: Vec::new(),
             bootstrap_loaded: false,

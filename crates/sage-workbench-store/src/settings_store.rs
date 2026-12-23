@@ -16,6 +16,7 @@ pub(crate) mod browser_tabs;
 pub(crate) mod chat_access;
 pub(crate) mod chat_access_draft;
 pub(crate) mod chat_read_marks;
+pub(crate) mod composer_drafts;
 pub(crate) mod custom_acp_agents;
 pub(crate) mod device_preferences;
 mod draft_commands;
@@ -126,6 +127,7 @@ impl SettingsStore {
             workbench_layout::migrate(&migration)?;
             new_chat_defaults::migrate(&migration)?;
             custom_acp_agents::migrate(&migration).db()?;
+            composer_drafts::migrate(&migration)?;
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
             window_placement::migrate(&migration)?;

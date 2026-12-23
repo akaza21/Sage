@@ -144,6 +144,7 @@ pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 pub use settings_store::chat_access_draft::{ChatDraftAccessChoice, DraftSeedOutcome};
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
+pub use settings_store::composer_drafts::MAX_COMPOSER_DRAFTS;
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use settings_store::device_preferences::{
     DeviceEntry, DeviceKind, DevicePreferences, LOCAL_DEVICE_ID, MAX_REMOTE_DEVICES,

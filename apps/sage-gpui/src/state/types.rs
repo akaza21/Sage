@@ -466,6 +466,7 @@ pub(super) struct AsyncRefreshState {
     pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
     pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
+    pub unsent_text_save: Option<gpui::Task<()>>,
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,

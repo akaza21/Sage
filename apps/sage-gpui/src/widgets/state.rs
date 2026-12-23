@@ -133,6 +133,7 @@ pub fn stage_widget_action_prompt(
             trimmed.to_owned()
         };
         s.composer_drafts.insert(key, next);
+        s.save_unsent_text_soon(cx);
         s.push_toast("Staged action prompt in chat composer.", false);
         cx.notify();
         true

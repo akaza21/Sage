@@ -118,6 +118,7 @@ impl WorkbenchState {
         match self.runtime.start_voice_dictation(chat_key.clone()) {
             Ok(session_id) => {
                 self.keep_words_for_another_chat(&chat_key);
+                self.save_unsent_text_soon(cx);
                 let pre = self.composer_drafts.get(&chat_key).cloned();
                 self.capture_voice_pre_dictation_draft(&chat_key, pre.unwrap_or_default());
                 self.reset_composer_voice_state();
@@ -213,6 +214,7 @@ impl WorkbenchState {
                 } else {
                     self.composer_drafts.insert(chat_key, draft);
                 }
+                self.save_unsent_text_soon(cx);
             }
             self.reset_composer_voice_state();
             self.runtime.stop_voice_dictation(false);
@@ -321,6 +323,7 @@ impl WorkbenchState {
             self.clear_composer_extras(chat_key, cx);
         } else {
             self.composer_drafts.insert(chat_key.to_owned(), raw_prompt);
+            self.save_unsent_text_soon(cx);
         }
         res
     }
