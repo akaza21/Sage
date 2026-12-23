@@ -4,7 +4,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
-use sage_workbench_store::EditorPlace;
+use sage_workbench_store::{CommittedChange, EditorPlace};
 
 use crate::runtime::VoiceProgressDto;
 
@@ -250,7 +250,7 @@ pub enum EditorTabKind {
     Diff {
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        committed: Option<CommittedChange>,
     },
     Review {
         project_id: String,

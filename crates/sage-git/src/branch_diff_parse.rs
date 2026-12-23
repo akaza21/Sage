@@ -19,9 +19,11 @@ pub(crate) struct CollectedDiffEntries {
     pub(crate) numstat_incomplete: bool,
 }
 
-pub(crate) async fn collect_diff_entries(
+/// The tracked files that `git diff` lists for `diff_target`, with their line counts.
+pub(crate) async fn collect_tracked_entries(
     workspace: &Workspace,
     diff_target: &str,
+    resource_of: impl Fn(&str) -> Option<ResourceRef>,
 ) -> AppResult<CollectedDiffEntries> {
     let ns_args = [
         "diff",
@@ -43,25 +45,15 @@ pub(crate) async fn collect_diff_entries(
         diff_target,
         "--",
     ];
-    let unt_args = ["ls-files", "--others", "--exclude-standard", "-z"];
 
-    let (ns_res, num_res, unt_res) = tokio::join!(
+    let (ns_res, num_res) = tokio::join!(
         run_git(workspace.root(), &ns_args, MAX_NAME_STATUS_BYTES),
         run_git(workspace.root(), &num_args, MAX_NUMSTAT_BYTES),
-        run_git(workspace.root(), &unt_args, MAX_UNTRACKED_BYTES),
     );
 
-    let resource_of = |path: &str| {
-        workspace
-            .git_resource_identity(&ResourceRef {
-                root_id: workspace.root_id().to_owned(),
-                relative_path: path.to_owned(),
-            })
-            .ok()
-    };
     let ns_out = ns_res?;
     crate::ensure_success(&ns_out)?;
-    let (mut changes, mut truncated) =
+    let (mut changes, truncated) =
         parse_name_status(resource_of, &ns_out.stdout, ns_out.stdout_truncated)?;
 
     let mut stats: HashMap<String, (Option<u64>, Option<u64>)> = HashMap::new();
@@ -76,14 +68,45 @@ pub(crate) async fn collect_diff_entries(
         _ => numstat_incomplete = true,
     }
 
-    let mut seen: HashSet<String> = HashSet::with_capacity(changes.len());
     for ch in &mut changes {
         if let Some(&(adds, dels)) = stats.get(&ch.resource.relative_path) {
             ch.additions = adds;
             ch.deletions = dels;
         }
-        seen.insert(ch.resource.relative_path.clone());
     }
+    Ok(CollectedDiffEntries {
+        changes,
+        truncated,
+        numstat_incomplete,
+    })
+}
+
+pub(crate) async fn collect_diff_entries(
+    workspace: &Workspace,
+    diff_target: &str,
+) -> AppResult<CollectedDiffEntries> {
+    let unt_args = ["ls-files", "--others", "--exclude-standard", "-z"];
+    let resource_of = |path: &str| {
+        workspace
+            .git_resource_identity(&ResourceRef {
+                root_id: workspace.root_id().to_owned(),
+                relative_path: path.to_owned(),
+            })
+            .ok()
+    };
+    let (tracked, unt_res) = tokio::join!(
+        collect_tracked_entries(workspace, diff_target, resource_of),
+        run_git(workspace.root(), &unt_args, MAX_UNTRACKED_BYTES),
+    );
+    let CollectedDiffEntries {
+        mut changes,
+        mut truncated,
+        numstat_incomplete,
+    } = tracked?;
+    let listed = changes.iter();
+    let mut seen: HashSet<String> = listed
+        .map(|change| change.resource.relative_path.clone())
+        .collect();
 
     if let Ok(unt_out) = unt_res
         && unt_out.status.success()

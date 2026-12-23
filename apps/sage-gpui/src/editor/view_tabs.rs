@@ -1,11 +1,12 @@
 use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
 use sage_domain::resource::ResourceRef;
-use sage_git::diff::GitDiffScope;
 
 use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
+use sage_git::diff::GitDiffScope;
+use sage_workbench_store::CommittedChange;
 
 use super::EditorView;
 use super::code_document::CodeDocument;
@@ -27,6 +28,16 @@ const fn shows_changes(kind: &EditorTabKind) -> bool {
         kind,
         EditorTabKind::Diff { .. } | EditorTabKind::Review { .. }
     )
+}
+
+fn committed_scope(change: &CommittedChange) -> GitDiffScope {
+    match change {
+        CommittedChange::Commit(oid) => GitDiffScope::Commit(oid.clone()),
+        CommittedChange::PullRequest { base, head, .. } => GitDiffScope::SinceBase {
+            base: base.clone(),
+            head: head.clone(),
+        },
+    }
 }
 
 impl EditorView {
@@ -283,8 +294,9 @@ impl EditorView {
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = match &tab.kind {
                     EditorTabKind::Diff {
-                        commit: Some(oid), ..
-                    } => Some(GitDiffScope::Commit(oid.clone())),
+                        committed: Some(change),
+                        ..
+                    } => Some(committed_scope(change)),
                     _ => scope.and_then(|(_, scope)| scope),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {

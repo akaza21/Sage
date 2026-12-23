@@ -23,8 +23,20 @@ pub enum SavedEditorTab {
     },
     Diff {
         resource: ResourceRef,
-        #[serde(default)]
-        commit: Option<String>,
+        #[serde(default, rename = "commit")]
+        committed: Option<CommittedChange>,
+    },
+}
+
+/// The commit or the pull request whose change of a file a Diff tab shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CommittedChange {
+    Commit(String),
+    PullRequest {
+        number: u64,
+        base: String,
+        head: String,
     },
 }
 

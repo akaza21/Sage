@@ -12,6 +12,7 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::BranchDetail;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
+use sage_git::branch_diff::files_since_base;
 use sage_git::commit_graph::{
     GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
 };
@@ -88,6 +89,18 @@ impl BackendRuntime {
     ) -> AppResult<(Vec<FileChange>, bool)> {
         let workspace = self.workspace_for_root(project_id, root_id)?;
         let files = commit_files(&workspace, oid);
+        self.inner.tokio.block_on(files)
+    }
+
+    pub fn files_since_base(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        base: &str,
+        head: &str,
+    ) -> AppResult<(Vec<FileChange>, bool)> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let files = files_since_base(&workspace, base, head);
         self.inner.tokio.block_on(files)
     }
 

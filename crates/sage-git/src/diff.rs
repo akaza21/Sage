@@ -5,6 +5,8 @@ use sage_core::error::{AppError, AppResult};
 pub use crate::diff_parse::MAX_DIFF_LINES;
 use crate::{
     RepositoryBoundary,
+    branch_diff::since_base,
+    branch_diff_parse::MAX_NAME_STATUS_BYTES,
     cli::run_git_user,
     diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success,
@@ -34,6 +36,13 @@ pub enum GitDiffScope {
     Staged,
     Unstaged,
     Commit(String),
+    SinceBase { base: String, head: String },
+}
+
+impl GitDiffScope {
+    pub const fn is_committed(&self) -> bool {
+        matches!(self, Self::Commit(_) | Self::SinceBase { .. })
+    }
 }
 
 enum RawDiff {
@@ -83,6 +92,27 @@ fn read_untracked_diff_prefix(
     Ok((content, false, truncated))
 }
 
+async fn path_before_rename(
+    workspace: &Workspace,
+    target: &str,
+    path: &str,
+) -> AppResult<Option<String>> {
+    let args = [
+        "diff",
+        "--name-status",
+        "--diff-filter=R",
+        "-z",
+        target,
+        "--",
+    ];
+    let output = run_git_user(workspace.root(), &args, MAX_NAME_STATUS_BYTES).await?;
+    ensure_success(&output)?;
+    let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
+    let mut renames = fields.chunks_exact(3);
+    let renamed = renames.find(|rename| rename[2] == path.as_bytes());
+    Ok(renamed.map(|rename| String::from_utf8_lossy(rename[1]).into_owned()))
+}
+
 async fn load_raw_diff(
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -106,6 +136,21 @@ async fn load_raw_diff(
         let mut args = vec!["log", "--max-count=1", "--follow", "--patch", &context];
         args.extend(ONE_COMMIT);
         args.extend([oid, "--", &resource.relative_path]);
+        let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
+        ensure_success(&output)?;
+        return Ok(RawDiff::Unified {
+            resource: resource.clone(),
+            stdout: output.stdout,
+            truncated: output.stdout_truncated,
+        });
+    }
+    if let Some(GitDiffScope::SinceBase { base, head }) = scope {
+        let path = resource.relative_path.as_str();
+        let target = since_base(base, head)?;
+        let old_path = path_before_rename(workspace, &target, path).await?;
+        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+        args.extend([&context, &target, "--", path]);
+        args.extend(old_path.as_deref());
         let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
         ensure_success(&output)?;
         return Ok(RawDiff::Unified {

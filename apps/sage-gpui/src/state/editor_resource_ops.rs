@@ -6,7 +6,7 @@ use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
 };
 
-use sage_workbench_store::EditorPlace;
+use sage_workbench_store::{CommittedChange, EditorPlace};
 
 use super::{ChatTurnFilter, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState};
 
@@ -15,11 +15,11 @@ impl EditorTabKind {
         matches!(self, Self::Settings | Self::Review { .. })
     }
 
-    const fn is_of_commit(&self) -> bool {
+    const fn is_committed(&self) -> bool {
         matches!(
             self,
             Self::Diff {
-                commit: Some(_),
+                committed: Some(_),
                 ..
             }
         )
@@ -54,8 +54,16 @@ pub(crate) fn editor_tab_id(kind: &str, project_id: &str, res: &ResourceRef) -> 
     (id, name.to_owned())
 }
 
-pub(crate) fn commit_tab_id(oid: &str, project_id: &str, res: &ResourceRef) -> String {
-    editor_tab_id(&format!("commit-{oid}"), project_id, res).0
+pub(crate) fn committed_tab_id(
+    change: &CommittedChange,
+    project_id: &str,
+    res: &ResourceRef,
+) -> String {
+    let kind = match change {
+        CommittedChange::Commit(oid) => format!("commit-{oid}"),
+        CommittedChange::PullRequest { number, base, .. } => format!("pull-{number}-{base}"),
+    };
+    editor_tab_id(&kind, project_id, res).0
 }
 
 pub(crate) fn short_oid(oid: &str) -> &str {
@@ -141,13 +149,13 @@ impl WorkbenchState {
         &mut self,
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        committed: Option<CommittedChange>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.ensure_project_active(&project_id, cx) {
             return false;
         }
-        let tab = self.changes_tab(project_id, resource, commit);
+        let tab = self.changes_tab(project_id, resource, committed);
         let id = tab.id.clone();
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
@@ -164,18 +172,22 @@ impl WorkbenchState {
         &self,
         project_id: String,
         resource: ResourceRef,
-        commit: Option<String>,
+        committed: Option<CommittedChange>,
     ) -> EditorTab {
-        let (id, title) = match commit.as_deref() {
+        let (id, title) = match &committed {
             None => (
                 editor_tab_id("diff", &project_id, &resource).0,
                 self.disambiguated_tab_title(&resource, true),
             ),
-            Some(oid) => {
+            Some(change) => {
                 let file = self.disambiguated_tab_title(&resource, false);
+                let of = match change {
+                    CommittedChange::Commit(oid) => short_oid(oid).to_owned(),
+                    CommittedChange::PullRequest { number, .. } => format!("#{number}"),
+                };
                 (
-                    commit_tab_id(oid, &project_id, &resource),
-                    format!("{file} ({})", short_oid(oid)),
+                    committed_tab_id(change, &project_id, &resource),
+                    format!("{file} ({of})"),
                 )
             }
         };
@@ -185,7 +197,7 @@ impl WorkbenchState {
             kind: EditorTabKind::Diff {
                 project_id,
                 resource,
-                commit,
+                committed,
             },
             place: EditorPlace::default(),
         }
@@ -313,7 +325,7 @@ impl WorkbenchState {
         let gone_tabs = tabs.filter(|t| {
             t.id != EditorTab::REVIEW_ID
                 && !t.is_unsaved()
-                && !t.kind.is_of_commit()
+                && !t.kind.is_committed()
                 && t.kind.project_resource() == Some((pid, gone))
         });
         let ids: Vec<String> = gone_tabs.map(|t| t.id.clone()).collect();

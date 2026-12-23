@@ -110,7 +110,7 @@ impl DiffTabView {
         match self.scope {
             _ if !self.changes_can_be_used_alone => &[],
             Some(GitDiffScope::Staged) => &[BlockAction::Unstage],
-            Some(GitDiffScope::Commit(_)) => &[],
+            Some(GitDiffScope::Commit(_) | GitDiffScope::SinceBase { .. }) => &[],
             Some(GitDiffScope::Unstaged) | None => &[BlockAction::Undo, BlockAction::Stage],
         }
     }

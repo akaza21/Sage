@@ -223,7 +223,7 @@ pub(super) fn render_diff_path_line(
         .child(div().flex_1())
         .child(
             words(1.0)
-                .when(view.commit().is_none(), |line| {
+                .when(!view.is_committed(), |line| {
                     line.child(scope_button("diff-sc-all", "All", None))
                         .child(scope_button(
                             "diff-sc-stg",

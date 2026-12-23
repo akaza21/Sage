@@ -92,10 +92,12 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                 place: tab.place,
             },
             EditorTabKind::Diff {
-                resource, commit, ..
+                resource,
+                committed,
+                ..
             } => SavedEditorTab::Diff {
                 resource: resource.clone(),
-                commit: commit.clone(),
+                committed: committed.clone(),
             },
             EditorTabKind::Settings | EditorTabKind::Review { .. } => continue,
         };
@@ -207,11 +209,14 @@ impl WorkbenchState {
                         place,
                     }
                 }
-                SavedEditorTab::Diff { resource, commit } => {
+                SavedEditorTab::Diff {
+                    resource,
+                    committed,
+                } => {
                     if !self.is_root_of_active_project(&resource) {
                         continue;
                     }
-                    self.changes_tab(project_id.to_owned(), resource, commit)
+                    self.changes_tab(project_id.to_owned(), resource, committed)
                 }
             };
             if active == Some(index) {
