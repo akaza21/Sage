@@ -150,6 +150,9 @@ impl Render for EditorView {
             panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
 
         let (sides, active_meta) = self.render_sides(palette, window, cx);
+        let (code, document) = (self.active_code_view(cx), self.active_document(cx));
+        self.rail
+            .update(cx, |rail, cx| rail.follow_file(code, document, cx));
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
         let file_menu = render_file_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);

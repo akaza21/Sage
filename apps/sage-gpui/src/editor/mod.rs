@@ -55,6 +55,7 @@ mod rail_search_replace;
 pub mod rail_search_results;
 mod rail_search_rows;
 mod rail_search_view;
+mod rail_timeline;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;

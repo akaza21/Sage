@@ -18,6 +18,7 @@ pub mod conflict;
 pub mod diff;
 mod diff_parse;
 pub mod discovery;
+pub mod file_history;
 mod filters;
 mod history;
 mod identity;

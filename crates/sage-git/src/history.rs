@@ -89,7 +89,7 @@ fn admit_sha(value: &[u8]) -> AppResult<String> {
     ))
 }
 
-fn admit_subject(value: &[u8]) -> String {
+pub(crate) fn admit_subject(value: &[u8]) -> String {
     let decoded = String::from_utf8_lossy(value);
     let mut subject = String::new();
     for ch in decoded.chars() {
