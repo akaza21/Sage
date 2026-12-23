@@ -936,6 +936,44 @@ fn text_typed_and_saved_while_its_file_moves_goes_along(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn text_outlasts_a_deleted_file_and_a_save_during_a_save(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    let on_disk = || fs::read_to_string(api.path.join("one.txt")).unwrap_or_default();
+    let is_unsaved =
+        |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.unsaved_files().count) == 1;
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("home a", &mut vcx);
+    vcx.update(|window, cx| {
+        let save: &str = format!("{MOD}-s").leak();
+        for key in [save, "b", save] {
+            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    wait_until(&mut vcx, "the second save", |vcx| {
+        on_disk().contains("ab") && !is_unsaved(vcx)
+    });
+
+    type_text("c", &mut vcx);
+    fs::remove_file(api.path.join("one.txt")).unwrap();
+    press("shift-f", &mut vcx);
+    press("s", &mut vcx);
+    let reload = "code-reload-disk";
+    wait_until(&mut vcx, reload, |vcx| vcx.debug_bounds(reload).is_some());
+    vcx.simulate_resize(size(px(720.0), px(800.0)));
+    settle(&mut vcx);
+    let [reload, body] =
+        [reload, "code-tab-editor-body"].map(|part| vcx.debug_bounds(part).unwrap());
+    assert!(reload.bottom() < px(200.0) && body.size.height > px(300.0));
+    vcx.simulate_click(reload.center(), Modifiers::default());
+    settle(&mut vcx);
+    assert!(is_unsaved(&vcx));
+    click("code-overwrite-disk", &mut vcx);
+    wait_until(&mut vcx, "the file with its text", |vcx| {
+        on_disk().contains("abc") && !is_unsaved(vcx)
+    });
+}
+
+#[gpui::test]
 fn an_open_folder_lists_its_files_when_a_refresh_follows_at_once(cx: &mut TestAppContext) {
     let (_base, _rt, _api, web, state, mut vcx) = two_folders(cx);
     fs::create_dir_all(web.path.join("docs")).unwrap();

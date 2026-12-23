@@ -234,7 +234,10 @@ impl WorkbenchState {
             .is_some_and(|p| p.roots.iter().any(|r| r.id == resource.root_id))
     }
 
-    pub(crate) fn editor_tabs_with_live_views(&self) -> HashSet<(EditorSideAt, String)> {
+    pub(crate) fn editor_tabs_with_live_views(
+        &self,
+        unfinished: &HashSet<String>,
+    ) -> HashSet<(EditorSideAt, String)> {
         let parked = &self.editor_folders.parked;
         let first_recent = parked.len().saturating_sub(FOLDERS_WITH_LIVE_VIEWS);
         let asleep: HashSet<&str> = parked[..first_recent]
@@ -242,6 +245,7 @@ impl WorkbenchState {
             .flat_map(|(_, tabs)| tabs.tabs())
             .filter(|tab| !tab.is_unsaved() && !matches!(tab.kind, EditorTabKind::Settings))
             .map(|tab| tab.id.as_str())
+            .filter(|tab_id| !unfinished.contains(*tab_id))
             .collect();
         self.every_editor_tab_by_side()
             .filter(|(_, tab)| !asleep.contains(tab.id.as_str()))

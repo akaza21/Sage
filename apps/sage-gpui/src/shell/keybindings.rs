@@ -12,7 +12,7 @@ use crate::editor::diff_tab::{DIFF_EDITOR_KEY_CONTEXT, NextChange, PreviousChang
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
 const WORKBENCH_NON_INPUT_CONTEXT: &str =
     "Workbench && !Input && !Terminal && !CodeEditor && !BrowserPage";
-const WORKBENCH_NON_TERMINAL_CONTEXT: &str = "Workbench && !BrowserPage && !Terminal";
+pub(crate) const WORKBENCH_NON_TERMINAL_CONTEXT: &str = "Workbench && !BrowserPage && !Terminal";
 const WORKBENCH_NON_BROWSER_PAGE_CONTEXT: &str = "Workbench && !BrowserPage";
 
 actions!(

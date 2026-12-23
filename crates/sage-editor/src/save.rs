@@ -16,8 +16,8 @@ use crate::{
         temporary_contract_path,
     },
     persistence::{EditorPersistence, validate_stored_buffer},
-    projection::{ABSENT_FINGERPRINT, clean_document, conflict_result},
-    resource::normalized_resource,
+    projection::{ABSENT_FINGERPRINT, conflict_result},
+    resource::{normalized_resource, opened_document},
 };
 
 pub fn save_document_with_options(
@@ -31,7 +31,7 @@ pub fn save_document_with_options(
     let Some(mut buffer) = store.editor_buffer(workspace.project_id(), &resource)? else {
         return Ok(EditorSaveResult {
             outcome: "unchanged".into(),
-            document: clean_document(resource, read_disk_document(workspace, &path)?),
+            document: opened_document(workspace, resource, read_disk_document(workspace, &path)?),
         });
     };
     validate_stored_buffer(&buffer)?;
@@ -53,7 +53,7 @@ pub fn save_document_with_options(
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
         return Ok(EditorSaveResult {
             outcome: "unchanged".into(),
-            document: clean_document(resource, disk),
+            document: opened_document(workspace, resource, disk),
         });
     }
 
@@ -136,7 +136,7 @@ pub fn save_document_with_options(
 
     Ok(EditorSaveResult {
         outcome: "saved".into(),
-        document: clean_document(resource, saved),
+        document: opened_document(workspace, resource, saved),
     })
 }
 
@@ -189,7 +189,7 @@ fn create_in_folder(
     store.delete_editor_buffer(workspace.project_id(), &resource)?;
     Ok(EditorSaveResult {
         outcome: "saved".into(),
-        document: clean_document(resource, saved),
+        document: opened_document(workspace, resource, saved),
     })
 }
 

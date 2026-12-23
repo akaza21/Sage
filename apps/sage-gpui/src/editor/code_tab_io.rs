@@ -11,11 +11,6 @@ use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_tab_bar::file_basename;
 use crate::ui::toast;
 
-const CONFLICT_OPEN_MSG: &str =
-    "File changed on disk while local edits were buffered. Overwrite or Reload from disk.";
-const CONFLICT_SAVE_MSG: &str =
-    "File changed on disk since opened. Overwrite disk with your edits or Reload.";
-
 /// Computes whether the editor buffer must remain dirty after an async save completes.
 ///
 /// If the user edited the buffer while the save was in flight (`current_edit_seq != saved_edit_seq`
@@ -58,8 +53,10 @@ impl CodeDocument {
                 view.load_task = None;
                 match result {
                     Ok((doc, baseline)) => {
-                        view.conflict_disk = doc.conflict.as_ref().map(|_| doc.disk.clone());
-                        view.conflict_message = doc.conflict.map(|_| CONFLICT_OPEN_MSG.to_owned());
+                        (view.conflict_disk, view.conflict_message) = (None, None);
+                        if doc.conflict.is_some() {
+                            view.show_conflict(&doc);
+                        }
                         view.saved_content = baseline;
                         view.doc_base = Some(doc.base);
                         view.doc_line_ending = doc.line_ending;
@@ -111,7 +108,12 @@ impl CodeDocument {
     }
 
     pub(super) fn save(&mut self, close_after: bool, cx: &mut Context<Self>) {
-        if self.load_error.is_some() || self.saving {
+        if self.load_error.is_some() {
+            return;
+        }
+        if self.saving {
+            let closes = self.next_save_closes.unwrap_or_default();
+            self.next_save_closes = Some(closes || close_after);
             return;
         }
         let Some(base) = self.doc_base.clone() else {
@@ -174,13 +176,19 @@ impl CodeDocument {
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
+                let next_save_closes = view.next_save_closes.take();
                 let is_saved = matches!(&outcome, Ok(saved) if saved.outcome != "conflict");
                 if view.resource != saved_to && !is_saved {
                     view.forget_stored_text(saved_to, cx);
-                    view.save(close_after, cx);
+                    view.save(close_after || next_save_closes == Some(true), cx);
                     return;
                 }
                 view.apply_save_outcome(outcome, saved_edit_seq, close_after, cx);
+                if let Some(closes) = next_save_closes.filter(|_| is_saved)
+                    && (view.dirty || closes && !close_after)
+                {
+                    view.save(closes, cx);
+                }
                 cx.notify();
             });
         }));
@@ -207,11 +215,10 @@ impl CodeDocument {
     ) {
         match outcome {
             Ok(saved) if saved.outcome == "conflict" => {
-                self.conflict_disk = Some(saved.document.disk);
-                self.conflict_message = Some(CONFLICT_SAVE_MSG.into());
+                self.show_conflict(&saved.document);
                 toast(
                     &self.state,
-                    "Save conflict: file modified externally on disk.",
+                    "Save conflict: the file changed or was deleted outside Sage.",
                     true,
                     cx,
                 );
@@ -249,6 +256,17 @@ impl CodeDocument {
         }
     }
 
+    fn show_conflict(&mut self, document: &EditorDocument) {
+        let conflict = document.conflict.as_ref();
+        let message = if conflict.is_some_and(|conflict| conflict.kind == "deleted") {
+            "This file was deleted outside Sage. Your text is still here. Choose Keep mine to write the file again."
+        } else {
+            "File changed on disk since opened. Overwrite disk with your edits or Reload."
+        };
+        self.conflict_disk = Some(document.disk.clone());
+        self.conflict_message = Some(message.to_owned());
+    }
+
     pub(super) fn reload_from_disk(&mut self, cx: &mut Context<Self>) {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
@@ -265,6 +283,15 @@ impl CodeDocument {
             let _ = this.update(cx, |view, cx| {
                 view.load_task = None;
                 match result {
+                    Ok(doc) if doc.conflict.is_some() => {
+                        view.show_conflict(&doc);
+                        toast(
+                            &view.state,
+                            "This file was deleted outside Sage. Your text is still here.",
+                            true,
+                            cx,
+                        );
+                    }
                     Ok(doc) => {
                         view.saved_content = doc.buffer.content.clone();
                         view.doc_base = Some(doc.base);
