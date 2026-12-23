@@ -490,6 +490,24 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn numbers_answer_the_request_that_was_just_clicked(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION, QUESTION]);
+    now.settle(350);
+    now.click("now-next-1");
+    now.settle(350);
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held().len(), 1, "after a click under Up next");
+
+    now.click("now-undo");
+    now.settle(350);
+    assert!(now.held().is_empty());
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held().len(), 1, "after a click on Undo");
+}
+
+#[gpui::test]
 fn one_press_or_double_click_answers_one_request(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[QUESTION; 4]);
     now.settle(350);

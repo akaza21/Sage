@@ -99,7 +99,7 @@ impl NowPage {
             cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, window, cx));
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
-            cx.on_focus_lost(window, Self::take_lost_focus),
+            cx.on_focus_lost(window, Self::take_focus),
         ];
         subscriptions.extend(Self::watch_absence(window, cx));
         let mut page = Self {
@@ -193,6 +193,11 @@ impl NowPage {
             return;
         }
         let was_welcome = self.model.ready && !self.model.has_threads;
+        let front = self.front_card();
+        let typing = front.is_some_and(|card| card.read(cx).has_focus(window, cx));
+        if model.error.is_some() && typing {
+            self.set_numbers(false, cx);
+        }
         self.model = model;
         self.sync_deck(window, cx);
         if self.is_welcome() && !was_welcome && self.state.read(cx).overlay.is_none() {
