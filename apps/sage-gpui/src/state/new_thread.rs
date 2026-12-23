@@ -1,3 +1,5 @@
+mod carried_summary;
+
 use gpui::Context;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
@@ -9,10 +11,14 @@ use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
 use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
 
+pub use carried_summary::CarriedLoad;
+
 #[derive(Default)]
 pub(super) struct NewThreadDraft {
     chosen_project: Option<Option<String>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
+    pub(super) carrying: Option<CarriedLoad>,
+    pub(super) wants_focus: bool,
 }
 
 pub struct UnsentPrompt {
@@ -73,8 +79,15 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         self.last_send_errors.remove(NEW_THREAD_KEY);
-        if self.pending_send_turns.len() >= MAX_PENDING_SENDS {
-            let message = "Too many threads are starting. Wait a moment and send again.".to_owned();
+        let refusal = if self.pending_send_turns.len() >= MAX_PENDING_SENDS {
+            Some("Too many threads are starting. Wait a moment and send again.")
+        } else if self.carried_load().is_some_and(CarriedLoad::is_loading) {
+            Some("The summary is still being put together. Send again in a moment.")
+        } else {
+            None
+        };
+        if let Some(message) = refusal {
+            let message = message.to_owned();
             self.push_toast(message.clone(), true);
             cx.notify();
             return Err(message);
@@ -87,7 +100,15 @@ impl WorkbenchState {
         } else {
             DraftArrival::StayInSurface
         };
-        self.dispatch_unsent(unsent, project_id, arrival, cx)
+        let continues = unsent.snapshot.chips.iter().any(|chip| chip.is_carried());
+        let started = self.dispatch_unsent(unsent, project_id, arrival, cx);
+        if started.is_ok() {
+            self.new_thread.carrying = None;
+            if continues {
+                self.chat_selections.remove(NEW_THREAD_KEY);
+            }
+        }
+        started
     }
 
     pub(super) fn dispatch_unsent(

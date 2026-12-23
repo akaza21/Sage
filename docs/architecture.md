@@ -8,7 +8,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 
 - **Surface**
   - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings. Open, it also lists pinned threads and pinned apps.
-  - Now: open requests and unread results one at a time, running threads, recent results, and a composer with its own draft and project. An answer is held for four seconds so it can be undone. `settings.db` (`last_seen`) keeps when the window was last active, for "Since you left".
+  - Now: open requests and unread results one at a time, running threads, recent results, and a composer with its own draft and project. An answer is held for four seconds so it can be undone. `settings.db` (`last_seen`) keeps when the window was last active, for "Since you left". "Continue in Surface" puts a summary of a chat into this composer. Sage writes it from stored rows without a model call, and only reads the old chat. The new thread takes over the old chat's agent and model. In the prompt the summary comes after the person's message, so the thread is named after the message.
   - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
   - Settings is a Surface page with its own search and page list. `Ctrl/Cmd+,` opens it from Surface and Agent; Escape returns to where you were.
 - **Agent Mode**

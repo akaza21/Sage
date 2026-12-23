@@ -126,9 +126,9 @@ pub(super) fn render_popover(
                 232.0
             };
             let menu_h = match submenu {
-                ChatSubmenu::Enrichment if !ctx.narrow => 448.0,
+                ChatSubmenu::Enrichment if !ctx.narrow => 480.0,
                 ChatSubmenu::Move if !ctx.narrow => 404.0,
-                _ => 348.0,
+                _ => 380.0,
             };
             let min_left = if ctx.narrow { 48.0 } else { 54.0 };
             let placed = clamp_popover_rect(PopoverPlacement {
@@ -266,6 +266,7 @@ pub(super) enum ChatOp {
     CopyTitle,
     Unread,
     Enrichment,
+    Continue,
     Archive,
 }
 
@@ -323,6 +324,9 @@ pub(super) fn run_chat_op(
         ChatOp::Unread => {
             mark_chat_unread_action(state, &target.chat_id, cx);
             sidebar.update(cx, |sb, cx| sb.refresh_chat_statuses(cx));
+        }
+        ChatOp::Continue => {
+            state.update(cx, |s, cx| s.continue_in_surface(&target.chat_id, cx));
         }
         ChatOp::Archive => {
             archive_chat_with_undo(

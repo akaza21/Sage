@@ -80,6 +80,8 @@ const NEWEST_TURNS: &str = concat!(
     " ORDER BY s.ordinal DESC,t.ordinal DESC,t.id DESC LIMIT ?4"
 );
 
+const VISIBLE_ITEM: &str = super::turn_undo::visible_turn!("i.session_id", "i.turn_id");
+
 const RESULT_ITEMS: &str = "origin='primary' AND kind IN ('text','error') ORDER BY ordinal DESC";
 
 const WORK_ITEMS: &str = "(kind IN ('fileChangeDiff','collaboration') OR (kind='toolCall'
@@ -247,6 +249,32 @@ type MemberRow = (
     Option<String>,
 );
 
+pub fn load_first_and_latest_prompt(
+    database: &Database,
+    project_id: &SageProjectId,
+    chat_id: &SageChatId,
+) -> Result<[Option<String>; 2], StoreError> {
+    let connection = database.read_connection();
+    let roots = load_project_roots(&connection, project_id)?;
+    let prompt = |direction: &str| -> Result<Option<String>, StoreError> {
+        let sql = format!(
+            "SELECT {} FROM items i JOIN turns t ON t.id=i.turn_id
+             JOIN agent_sessions s ON s.id=i.session_id
+             WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary'
+               AND i.kind='text'
+               AND (json_extract(i.payload_json,'$.kind')='userPrompt'
+                 OR json_extract(i.payload_json,'$.payload.role')='user') AND {VISIBLE_ITEM}
+             ORDER BY s.ordinal {direction},t.ordinal {direction},i.ordinal {direction}",
+            item_rows::item_columns_sql(Some("i"))
+        );
+        let mut items = connection.prepare_cached(&sql)?;
+        let rows = items.query([project_id.as_str(), chat_id.as_str()])?;
+        let item = readable_items(rows, &roots, |item| prompt_text(item).is_some(), 1)?.pop();
+        Ok(item.as_ref().and_then(prompt_text).map(str::to_owned))
+    };
+    Ok([prompt("ASC")?, prompt("DESC")?])
+}
+
 type Outcome = (Option<ItemProjection>, Vec<Vec<ItemProjection>>);
 
 fn load_outcome(
@@ -313,6 +341,19 @@ fn readable_items(
         }
     }
     Ok(items)
+}
+
+fn prompt_text(item: &ItemProjection) -> Option<&str> {
+    let (ItemContent::UserPrompt { text }
+    | ItemContent::Text {
+        role: TextRole::User,
+        text,
+        ..
+    }) = &item.content
+    else {
+        return None;
+    };
+    Some(text.as_str().trim()).filter(|text| !text.is_empty())
 }
 
 fn is_result(item: &ItemProjection) -> bool {

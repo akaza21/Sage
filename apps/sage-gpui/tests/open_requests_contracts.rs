@@ -570,6 +570,214 @@ fn undo_brings_back_a_form_as_it_was_filled_in(cx: &mut TestAppContext) {
     assert_eq!(now.held(), sent);
 }
 
+fn install_every_agent(now: &mut NowBench) {
+    now.state.update(now.cx, |s, _| {
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+        }
+    });
+}
+
+fn only_chat(rt: &BackendRuntime) -> String {
+    let database = rt.database().connection();
+    database
+        .query_row("SELECT id FROM chats", [], |row| row.get(0))
+        .unwrap()
+}
+
+fn sent_prompt(now: &mut NowBench) -> Option<String> {
+    now.state.read_with(now.cx, |s, _| {
+        let mut sends = s.pending_send_turns.values();
+        sends.next().map(|send| send.prompt_text.clone())
+    })
+}
+
+#[gpui::test]
+fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let old = only_chat(&rt);
+    let ids = seed_turn(&rt, &project, &old, "completed", 10);
+    let folder: String = rt
+        .database()
+        .connection()
+        .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
+        .unwrap();
+    let asked =
+        |text: &str| format!(r#"{{"kind":"text","payload":{{"role":"user","text":"{text}"}}}}"#);
+    let answer = |text: &str| format!(r#"{{"kind":"text","payload":{{"text":"{text}"}}}}"#);
+    let long_answer = format!(
+        "I read /a first. {}The test passes",
+        "More work. ".repeat(600)
+    );
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
+    );
+    for (at, payload) in (11..).zip([
+        asked("Fix the login"),
+        answer("Looking at it"),
+        edit,
+        asked("Now add a test"),
+        answer(&long_answer),
+    ]) {
+        seed_item(&rt, &old, &ids, "completed", &payload, at);
+    }
+    let stored = || -> String {
+        let chat = "SELECT (SELECT group_concat(id||payload_json||revision) FROM items
+             WHERE chat_id=?1)||projection_revision||'/'||updated_at FROM chats WHERE id=?1";
+        let database = rt.database().connection();
+        database.query_row(chat, [&old], |row| row.get(0)).unwrap()
+    };
+    let before = stored();
+
+    now.state.update(now.cx, |s, cx| {
+        s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+        s.continue_in_surface(&old, cx);
+        let unsent = UnsentPrompt {
+            prompt: "Too early".into(),
+            plan_mode: false,
+            images: Vec::new(),
+            snapshot: PendingSendSnapshot {
+                raw_draft: String::new(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            },
+        };
+        assert!(s.start_thread(unsent, false, cx).is_err(), "still loading");
+    });
+    now.settle(0);
+    let agent = |s: &WorkbenchState| s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+    let chosen = now.state.read_with(now.cx, |s, _| agent(s));
+    assert_eq!(chosen.as_deref(), Some("antigravity"), "the old agent");
+    assert!(!now.shows("carried-goes-to"));
+    now.state.update(now.cx, |s, cx| {
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+    });
+    now.settle(0);
+    assert!(now.shows("carried-goes-to"), "another agent is named");
+    now.click("carried-summary");
+    now.settle(0);
+    now.cx.simulate_input("Mind the timeout. ");
+    now.cx.simulate_keystrokes("escape");
+    now.settle(0);
+    assert!(now.cx.debug_bounds("carried-editor").is_none());
+    now.cx.simulate_input("Go on");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+
+    let prompt = sent_prompt(&mut now).expect("sent");
+    let parts = [
+        "Go on",
+        "Mind the timeout. This is a summary of an earlier Sage thread",
+        "First request:\nFix the login",
+        "Latest request:\nNow add a test",
+        "Last answer:\nI read [redacted] first.",
+        "[…]",
+        "The test passes",
+        "src/login.rs",
+    ];
+    let found: Vec<_> = parts.iter().map(|part| prompt.find(part)).collect();
+    assert!(
+        found.iter().all(Option::is_some) && found.is_sorted(),
+        "{prompt}"
+    );
+    assert!(now.cx.debug_bounds("carried-summary").is_none());
+    assert_eq!(stored(), before, "the old thread is unchanged");
+}
+
+#[gpui::test]
+fn a_summary_changed_after_a_failed_send_is_the_one_sent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    now.state.update(now.cx, |s, cx| {
+        let old = only_chat(&s.runtime);
+        s.continue_in_surface(&old, cx);
+    });
+    now.settle(0);
+    now.click("carried-by-hand");
+    now.settle(0);
+    now.cx.simulate_input("private line");
+    now.cx.simulate_keystrokes("escape");
+    now.settle(0);
+    now.cx.simulate_input("Go on");
+    now.cx.simulate_keystrokes("ctrl-enter");
+    now.settle(0);
+    let chat = now.state.update(now.cx, |s, cx| {
+        let chat = s.active_chat_id.clone().unwrap();
+        s.handle_backend_event(
+            BackendEvent::SendFailed {
+                chat_id: chat.clone(),
+                prompt: "Go on".into(),
+                error: "offline".into(),
+            },
+            cx,
+        );
+        chat
+    });
+    now.settle(0);
+    now.click("carried-summary");
+    now.settle(0);
+    now.cx.simulate_keystrokes("ctrl-a backspace");
+    now.cx.simulate_input("The login is done");
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.context_chips_for(&chat)[0].payload, "The login is done");
+    });
+}
+
+#[gpui::test]
+fn a_thread_without_a_summary_can_be_continued_by_hand(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    now.state.update(now.cx, |s, cx| {
+        let empty = only_chat(&s.runtime);
+        s.continue_in_surface(&empty, cx);
+    });
+    now.settle(0);
+    now.click("carried-retry");
+    now.settle(0);
+    assert!(now.cx.debug_bounds("carried-summary").is_none());
+    let reopened = |now: &mut NowBench| {
+        now.settle(1_500);
+        let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+        WorkbenchState::new(runtime)
+    };
+    let after = reopened(&mut now);
+    assert!(after.context_chips_for(NEW_THREAD_KEY).is_empty());
+    assert!(
+        after.carried_load().is_none(),
+        "a failed summary is dropped"
+    );
+    now.click("carried-by-hand");
+    now.settle(0);
+    now.cx.simulate_input("The login is done");
+    now.cx.simulate_keystrokes("escape");
+    now.settle(0);
+    assert!(now.cx.debug_bounds("carried-load").is_none());
+    let after = reopened(&mut now);
+    let [summary] = after.context_chips_for(NEW_THREAD_KEY) else {
+        panic!("the written summary is back once");
+    };
+    assert!(summary.is_carried() && summary.label.ends_with("Your summary"));
+    assert_eq!(summary.payload, "The login is done");
+    now.cx.simulate_input("Go on");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    let prompt = sent_prompt(&mut now).expect("sent");
+    assert!(prompt.contains("The login is done"), "{prompt}");
+    let after = reopened(&mut now);
+    let kept: Vec<_> = after.composer_context_chips.values().flatten().collect();
+    assert_eq!(
+        kept.len(),
+        1,
+        "the agent does not have it, so it is back once"
+    );
+}
+
 #[gpui::test]
 fn a_reply_to_a_finished_thread_keeps_its_access_mode(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
