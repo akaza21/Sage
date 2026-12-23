@@ -94,13 +94,24 @@ pub(super) struct NowPage {
 }
 
 impl NowPage {
+    pub(super) fn composer_focus(&self, cx: &App) -> FocusHandle {
+        self.composer.read(cx).textarea_focus_handle(cx)
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer =
-            cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, WeakEntity::new_invalid(), window, cx));
+        let composer = cx.new(|cx| {
+            ComposerView::new(
+                state.clone(),
+                ChatSlot::NewThread,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
             cx.on_focus_lost(window, Self::take_focus),

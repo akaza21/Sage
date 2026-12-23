@@ -1,30 +1,18 @@
-//! Editor Mode bounded, dismissible single-chat `ReviewPopover` companion.
-//!
-//! Renders only as a Floating card, Right-edge docked drawer, or Minimized pill —
-//! never a center tab or chat list per `AGENTS.md`. Follow-up prompts route strictly
-//! through `WorkbenchState::dispatch_prompt_to_chat` or `WorkbenchState::queue_prompt`.
+use gpui::{App, Context, Entity, FocusHandle, Subscription, Window, div, prelude::*, px};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_ui_model::{EditorChatPopoverMode, HarnessMark};
 
-use gpui::{Context, Entity, Subscription, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
-use sage_ui_model::EditorChatPopoverMode;
-
+use super::review_parts::{render_pill, set_popover_mode};
+use crate::agent::{ChatPane, ChatSlot, EDITOR_CHAT_WIDTH};
 use crate::state::WorkbenchState;
-
-use super::review_bar::scope_resources;
-use super::review_parts::{
-    compose_with_chips, render_chip_strip, render_pill, resolve_chat_title,
-    resolve_latest_turn_summary, set_popover_mode,
-};
-use crate::ui::Labeled as _;
+use crate::theme::harness_mark;
 use crate::ui::ghost_icon_button;
 
 pub(super) struct ReviewPopover {
     state: Entity<WorkbenchState>,
-    followup_input: Entity<InputState>,
-    _subs: Vec<Subscription>,
+    chat: Entity<ChatPane>,
+    _state_sub: Subscription,
 }
 
 impl ReviewPopover {
@@ -33,239 +21,119 @@ impl ReviewPopover {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let followup_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Ask a follow-up…"));
-        let input_sub = cx.subscribe_in(
-            &followup_input,
-            window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.send_followup(window, cx);
-                }
-            },
-        );
+        let chat = cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Editor, window, cx));
         let state_sub = cx.observe(&state, |_, _, cx| cx.notify());
         Self {
             state,
-            followup_input,
-            _subs: vec![input_sub, state_sub],
+            chat,
+            _state_sub: state_sub,
         }
     }
 
-    fn send_followup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.followup_input.read(cx).value().trim().to_owned();
-        let sent = self.state.update(cx, |st, cx| {
-            let Some(chat_id) = st.editor_review.session.as_ref().map(|s| s.chat_id.clone()) else {
-                return false;
-            };
-            let composed = compose_with_chips(&raw, st.context_chips_for(&chat_id));
-            if composed.trim().is_empty() {
-                return false;
-            }
-            let is_running = st
-                .chat_pages
-                .get(&chat_id)
-                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-            let ok = if is_running {
-                let queued = st.queue_prompt(&chat_id, composed, cx);
-                if queued {
-                    st.push_toast("Queued follow-up for review chat.", false);
-                    cx.notify();
-                }
-                queued
-            } else {
-                st.dispatch_prompt_to_chat(Some(chat_id.clone()), composed, false, cx)
-                    .is_ok()
-            };
-            if ok {
-                st.clear_context_chips(&chat_id, cx);
-            }
-            ok
-        });
-        if sent {
-            self.followup_input
-                .update(cx, |inp, cx| inp.set_value("", window, cx));
-            cx.notify();
-        }
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.chat.read(cx).has_keyboard(window, cx)
+    }
+
+    pub(super) fn composer_focus(&self, cx: &App) -> FocusHandle {
+        let composer = self.chat.read(cx).composer.read(cx);
+        composer.textarea_focus_handle(cx)
     }
 }
 
 impl Render for ReviewPopover {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (palette, mode, title, summary, file_count, chat_id, chips) = {
-            let st = self.state.read(cx);
-            let palette = st.palette();
-            let Some(session) = st.editor_review.session.as_ref() else {
-                return div().into_any_element();
-            };
-            if session.popover_mode == EditorChatPopoverMode::Closed {
-                return div().into_any_element();
-            }
-            (
-                palette,
-                session.popover_mode,
-                resolve_chat_title(st, &session.chat_id),
-                resolve_latest_turn_summary(st, &session.chat_id),
-                scope_resources(st, session).len(),
-                session.chat_id.clone(),
-                st.context_chips_for(&session.chat_id).to_vec(),
-            )
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = self.state.read(cx);
+        let palette = st.palette();
+        let Some((chat_id, mode)) = st.editor_chat() else {
+            return div().into_any_element();
         };
-
-        if mode == EditorChatPopoverMode::Pill {
-            return render_pill(&self.state, title, palette);
-        }
-
-        let is_docked = mode == EditorChatPopoverMode::Docked;
-        let swap_mode = if is_docked {
-            EditorChatPopoverMode::Floating
-        } else {
-            EditorChatPopoverMode::Docked
+        let title = st.shown_chat_title(chat_id);
+        let mark = st.harness_for_chat(chat_id).map_or_else(
+            || HarnessMark::from_harness(None, &title, None),
+            |harness| HarnessMark::from_harness(harness.brand, &harness.name, Some(&harness.id)),
+        );
+        let mark = harness_mark(&mark, 14.0, &palette);
+        let (other_mode, other_icon, other_label) = match mode {
+            EditorChatPopoverMode::Closed => return div().into_any_element(),
+            EditorChatPopoverMode::Pill => return render_pill(&self.state, mark, title, palette),
+            EditorChatPopoverMode::Docked => (
+                EditorChatPopoverMode::Floating,
+                IconName::WindowRestore,
+                "Float",
+            ),
+            EditorChatPopoverMode::Floating => (
+                EditorChatPopoverMode::Docked,
+                IconName::PanelRight,
+                "Dock right",
+            ),
         };
-        let (st_swap, st_pill, st_close) =
-            (self.state.clone(), self.state.clone(), self.state.clone());
-
+        let mode_button = |id, icon, label, mode| {
+            let state = self.state.clone();
+            ghost_icon_button(id, icon, label)
+                .on_click(move |_, _, cx| set_popover_mode(&state, mode, cx))
+        };
+        let state = self.state.clone();
         let header = h_flex()
-            .h(px(36.0))
-            .px_3()
-            .justify_between()
-            .gap_2()
+            .h(px(35.0))
+            .flex_shrink_0()
+            .pl(px(12.0))
+            .pr(px(6.0))
+            .gap(px(8.0))
             .border_b_1()
             .border_color(palette.hairline)
+            .child(mark)
             .child(
-                h_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .gap_1p5()
-                    .child(
-                        Icon::new(IconName::Bot)
-                            .xsmall()
-                            .text_color(palette.accent_text),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(palette.text_primary)
-                            .truncate()
-                            .child(title),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_0p5()
-                    .flex_shrink_0()
-                    .child(
-                        ghost_icon_button(
-                            "rev-pop-swap",
-                            if is_docked {
-                                IconName::WindowRestore
-                            } else {
-                                IconName::PanelRight
-                            },
-                            if is_docked { "Float" } else { "Dock right" },
-                        )
-                        .on_click(move |_, _, cx| set_popover_mode(&st_swap, swap_mode, cx)),
-                    )
-                    .child(
-                        ghost_icon_button("rev-pop-pill", IconName::Minimize, "Minimize to pill")
-                            .on_click(move |_, _, cx| {
-                                set_popover_mode(&st_pill, EditorChatPopoverMode::Pill, cx);
-                            }),
-                    )
-                    .child(
-                        ghost_icon_button("rev-pop-close", IconName::Close, "Hide review chat")
-                            .on_click(move |_, _, cx| {
-                                set_popover_mode(&st_close, EditorChatPopoverMode::Closed, cx);
-                            }),
-                    ),
-            );
-
-        let body = v_flex()
-            .flex_1()
-            .min_h_0()
-            .p_3()
-            .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette.text_muted)
-                    .child(format!("Reviewing {file_count} file(s) from this chat")),
-            )
-            .when_some(summary.prompt, |this, prompt| {
-                this.child(
-                    div()
-                        .p_2()
-                        .rounded(px(8.0))
-                        .bg(palette.subcard)
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .child(prompt),
-                )
-            })
-            .child(
-                div()
-                    .text_xs()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .font_medium()
                     .text_color(palette.text_primary)
-                    .child(summary.reply),
+                    .child(title),
             )
-            .overflow_y_scrollbar()
-            .id("rev-popover-body");
-
-        let chip_strip = render_chip_strip(&self.state, &chat_id, chips, palette);
-        let footer = v_flex()
-            .border_t_1()
-            .border_color(palette.hairline)
-            .when_some(chip_strip, |this, strip| this.child(strip))
             .child(
-                h_flex()
-                    .p_2()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.followup_input).small()),
-                    )
-                    .child(
-                        Button::new("rev-pop-send")
-                            .small()
-                            .primary()
-                            .icon(IconName::ArrowUp)
-                            .labeled("Send follow-up")
-                            .on_click(cx.listener(|this, _, win, cx| {
-                                this.send_followup(win, cx);
-                            })),
-                    ),
-            );
-
-        let container = v_flex()
+                ghost_icon_button("rev-pop-open", AssetIcon::ArrowUpRight, "Open in Agent")
+                    .on_click(move |_, _, cx| {
+                        state.update(cx, |state, cx| state.open_editor_chat_in_agent(cx));
+                    }),
+            )
+            .child(mode_button(
+                "rev-pop-swap",
+                other_icon,
+                other_label,
+                other_mode,
+            ))
+            .child(mode_button(
+                "rev-pop-pill",
+                IconName::Minimize,
+                "Minimize to pill",
+                EditorChatPopoverMode::Pill,
+            ))
+            .child(mode_button(
+                "rev-pop-close",
+                IconName::Close,
+                "Hide chat",
+                EditorChatPopoverMode::Closed,
+            ));
+        let card = v_flex()
+            .debug_selector(|| "editor-chat".to_owned())
             .occlude()
             .overflow_hidden()
+            .border_1()
             .child(header)
-            .child(body)
-            .child(footer);
-
-        if is_docked {
-            container
-                .w(px(340.0))
-                .h_full()
-                .flex_shrink_0()
-                .rounded(px(10.0))
+            .child(div().flex_1().min_h_0().child(self.chat.clone()));
+        if mode == EditorChatPopoverMode::Docked {
+            card.size_full()
+                .rounded(px(8.0))
                 .bg(palette.card)
-                .border_1()
                 .border_color(palette.hairline)
                 .into_any_element()
         } else {
-            container
-                .w(px(360.0))
-                .h(px(380.0))
+            card.w(px(EDITOR_CHAT_WIDTH))
+                .h(px(420.0))
                 .rounded(px(10.0))
                 .bg(palette.popover)
-                .border_1()
                 .border_color(palette.hairline_strong)
                 .shadow_lg()
                 .into_any_element()

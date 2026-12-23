@@ -6,15 +6,14 @@
 //!    when >15 changes or grouped folders exist, collapsing 297 `dist/` files into 1 collapsed
 //!    folder row while auto-expanding matching folders when filtering.
 //! 2. `filter_change_refs` performs case-insensitive, multi-token path filtering across 300+ files.
-//! 3. `format_scm_header_title`, `format_group_count`, and
-//!    `format_right_pane_changes_count` display honest `300+` labels when truncated.
+//! 3. `format_group_count` and `format_right_pane_changes_count` display honest `300+` labels when truncated.
 
-use sage_domain::repository::{FileChange, RootRepositoryStatus};
+use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::rail_git_tree::{
     ScmViewMode, build_folder_groups, effective_folder_collapsed, filter_change_refs,
-    format_group_count, format_right_pane_changes_count, format_scm_header_title,
-    resolve_scm_view_mode, truncated_cap_banner_text, truncated_group_flags,
+    format_group_count, format_right_pane_changes_count, resolve_scm_view_mode,
+    truncated_cap_banner_text,
 };
 use sage_gpui::runtime::MAX_GIT_CHANGES;
 
@@ -31,16 +30,6 @@ fn untracked_change(path: &str) -> FileChange {
         deletions: None,
         blob_hash: None,
     }
-}
-
-fn make_root(changes: Vec<FileChange>, truncated: bool, overflowed: bool) -> RootRepositoryStatus {
-    let mut root = RootRepositoryStatus::not_repository("root-1", 5);
-    root.state = "repository".into();
-    root.branch = Some("main".into());
-    root.changes = changes;
-    root.truncated = truncated;
-    root.changes_overflowed = overflowed;
-    root
 }
 
 fn make_300_changes_fixture() -> Vec<FileChange> {
@@ -154,34 +143,9 @@ fn scm_filter_matches_case_insensitive_and_multi_token_paths() {
 
 #[test]
 fn truncated_300_plus_formatting_is_honest_across_all_surfaces() {
-    let fixture = make_300_changes_fixture();
-    let trunc_root = make_root(fixture.clone(), true, false);
-    let exact_root = make_root(fixture[..12].to_vec(), false, false);
-
-    assert_eq!(
-        format_scm_header_title(std::slice::from_ref(&trunc_root), false, MAX_GIT_CHANGES),
-        "SOURCE CONTROL (300+)"
-    );
-    assert_eq!(
-        format_scm_header_title(std::slice::from_ref(&exact_root), false, MAX_GIT_CHANGES),
-        "SOURCE CONTROL (12)"
-    );
     assert_eq!(
         truncated_cap_banner_text(MAX_GIT_CHANGES),
         "Showing first 300 changes · collapse folders or filter"
-    );
-
-    assert_eq!(
-        truncated_group_flags(true, 0, 0, 0, 300),
-        (false, false, false, true)
-    );
-    assert_eq!(
-        truncated_group_flags(true, 0, 2, 10, 0),
-        (false, false, true, false)
-    );
-    assert_eq!(
-        truncated_group_flags(false, 0, 2, 10, 20),
-        (false, false, false, false)
     );
 
     assert_eq!(format_group_count(300, 300, true, false), "300+");

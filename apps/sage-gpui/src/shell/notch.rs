@@ -2,7 +2,9 @@ mod answers;
 mod arrivals;
 mod arrived;
 mod content;
+mod held_enter;
 mod opened;
+mod quick_open;
 mod search;
 mod shape;
 
@@ -13,17 +15,19 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, Render, ScrollHandle, SpringAnimation,
-    SpringConfig, SpringPlayback, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle,
+    SpringAnimation, SpringConfig, SpringPlayback, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sage_acp_store::OpenRequest;
 
 use self::arrivals::Seen;
+use self::quick_open::QuickOpen;
 use self::search::Search;
 pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
+use crate::editor::EditorView;
 use crate::popover::BoundsCell;
 use crate::requests::RequestCard;
 use crate::state::{ActiveOverlay, WorkbenchState};
@@ -39,6 +43,7 @@ enum Mode {
     Arrived,
     Open,
     Search,
+    QuickOpen,
     Answered,
 }
 
@@ -79,6 +84,7 @@ pub(crate) struct Notch {
     overdue: bool,
     shrink_task: Option<Task<()>>,
     search: Search,
+    quick_open: Entity<QuickOpen>,
     reply: Entity<InputState>,
     reply_error: Option<String>,
     kept_replies: HashMap<String, KeptReply>,
@@ -90,21 +96,25 @@ pub(crate) struct Notch {
     room: Option<NotchRoom>,
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
-    _subscriptions: [Subscription; 4],
+    enter_held_until: Option<Instant>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl Notch {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
+        editor: Entity<EditorView>,
         buttons: BoundsCell,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let reply = cx.new(|cx| InputState::new(window, cx));
         let search = Search::new(window, cx);
+        let quick_open = cx.new(|cx| QuickOpen::new(state.clone(), editor, window, cx));
         let search_focus = search.input.focus_handle(cx);
         let subscriptions =
             [
+                Self::watch_keys(cx),
                 cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
                 cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
@@ -153,6 +163,7 @@ impl Notch {
             overdue: false,
             shrink_task: None,
             search,
+            quick_open,
             reply,
             reply_error: None,
             kept_replies: HashMap::new(),
@@ -164,6 +175,7 @@ impl Notch {
             room: None,
             springs: (GROW_WIDTH, GROW_HEIGHT),
             measured: Rc::default(),
+            enter_held_until: None,
             _subscriptions: subscriptions,
         };
         notch.sync(window, cx);
@@ -188,7 +200,9 @@ impl Notch {
         let widest = if self.seen.is_editor { 600.0 } else { 632.0 };
         let target = match self.layer.mode {
             Mode::Rest => room.rest(self.count()),
-            Mode::Arrived | Mode::Open | Mode::Search => room.grown(widest, height),
+            Mode::Arrived | Mode::Open | Mode::Search | Mode::QuickOpen => {
+                room.grown(widest, height)
+            }
             Mode::Answered => room.grown(430.0, height),
         };
         if target != self.target {
@@ -255,12 +269,6 @@ impl Render for Notch {
                     cx.stop_propagation();
                 })
             })
-            .when(mode == Mode::Search, |frame| {
-                frame.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.end_search(cx);
-                }))
-            })
             .when(mode == Mode::Open, |frame| {
                 frame
                     .track_focus(&self.focus)
@@ -275,7 +283,7 @@ impl Render for Notch {
         };
         let (width_drawn, height_drawn, center_drawn) =
             (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
-        frame
+        let frame = frame
             .with_spring(
                 "notch-width",
                 spring(self.springs.0, target.width),
@@ -309,6 +317,20 @@ impl Render for Notch {
                     });
                     frame
                 },
-            )
+            );
+        let is_searching = matches!(mode, Mode::Search | Mode::QuickOpen);
+        let behind = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.end_search(cx);
+            }));
+        div()
+            .absolute()
+            .inset_0()
+            .when(is_searching, |notch| notch.child(behind))
+            .child(frame)
     }
 }

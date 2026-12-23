@@ -7,19 +7,33 @@ use crate::{
     RepositoryBoundary,
     cli::run_git_user,
     diff_parse::{added_file_diff, parse_unified_diff},
-    ensure_success, repository_boundary, run_git, status_cache,
+    ensure_success,
+    oid::admit_oid,
+    repository_boundary, run_git, status_cache,
 };
 use sage_domain::{editor::FileDiff, resource::ResourceRef};
 use sage_workspace::{Workspace, open_workspace_text_file};
 
-const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const ONE_COMMIT: [&str; 8] = [
+    "-m",
+    "--first-parent",
+    "--root",
+    "--no-show-signature",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--format=",
+];
+const DEFAULT_CONTEXT_LINES: usize = 3;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GitDiffScope {
     Staged,
     Unstaged,
+    Commit(String),
 }
 
 enum RawDiff {
@@ -72,7 +86,8 @@ fn read_untracked_diff_prefix(
 async fn load_raw_diff(
     workspace: &Workspace,
     resource: &ResourceRef,
-    scope: Option<GitDiffScope>,
+    scope: Option<&GitDiffScope>,
+    context_lines: usize,
 ) -> AppResult<RawDiff> {
     let ref_stamp = status_cache::current_ref_stamp(workspace.root());
     if !status_cache::is_cached_exact_boundary(workspace.root(), ref_stamp)
@@ -84,6 +99,20 @@ async fn load_raw_diff(
         return Err(AppError::InvalidRequest(
             "diffs require a selected root that equals the Git top level".into(),
         ));
+    }
+    let context = format!("--unified={context_lines}");
+    if let Some(GitDiffScope::Commit(oid)) = scope {
+        admit_oid(oid)?;
+        let mut args = vec!["log", "--max-count=1", "--follow", "--patch", &context];
+        args.extend(ONE_COMMIT);
+        args.extend([oid, "--", &resource.relative_path]);
+        let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
+        ensure_success(&output)?;
+        return Ok(RawDiff::Unified {
+            resource: resource.clone(),
+            stdout: output.stdout,
+            truncated: output.stdout_truncated,
+        });
     }
     let admitted = workspace.git_resource_identity(resource)?;
     if admitted.relative_path != resource.relative_path {
@@ -105,7 +134,7 @@ async fn load_raw_diff(
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
-        "--unified=3",
+        &context,
     ];
     if matches!(scope, Some(GitDiffScope::Staged)) {
         args.push("--cached");
@@ -146,7 +175,29 @@ pub async fn scoped_file_diff(
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
 ) -> AppResult<FileDiff> {
-    match load_raw_diff(workspace, resource, scope).await? {
+    diff_with_context(workspace, resource, scope.as_ref(), DEFAULT_CONTEXT_LINES).await
+}
+
+/// One hunk with every line of the file, or the usual hunks when the file is too long for that.
+pub async fn whole_file_diff(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+) -> AppResult<FileDiff> {
+    let whole = diff_with_context(workspace, resource, scope.as_ref(), MAX_DIFF_LINES).await?;
+    if whole.truncated {
+        return scoped_file_diff(workspace, resource, scope).await;
+    }
+    Ok(whole)
+}
+
+async fn diff_with_context(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    scope: Option<&GitDiffScope>,
+    context_lines: usize,
+) -> AppResult<FileDiff> {
+    match load_raw_diff(workspace, resource, scope, context_lines).await? {
         RawDiff::Untracked {
             resource,
             content,

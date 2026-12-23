@@ -3,9 +3,14 @@
 //! Shared by Editor `DiffTabView`, the Agent right-pane Changes diff, and Artifact draft diffs
 //! so `render()` performs zero `TextDiff` allocations and virtualizes visible rows.
 
+use std::collections::BTreeSet;
+use std::ops::Range;
+
 use gpui::SharedString;
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use similar::{ChangeTag, TextDiff};
+
+use super::diff_runs::{build_split_pairs, build_unified_pairs, folded_part, split_runs};
 
 const MAX_WORD_DIFF_BYTES: usize = 512;
 
@@ -22,6 +27,14 @@ impl DiffLineKind {
             "added" => Self::Added,
             "removed" => Self::Removed,
             _ => Self::Context,
+        }
+    }
+
+    pub(super) fn is_added(self) -> Option<bool> {
+        match self {
+            Self::Added => Some(true),
+            Self::Removed => Some(false),
+            Self::Context => None,
         }
     }
 }
@@ -49,9 +62,12 @@ pub enum PreparedDiffRow {
     HunkHeader {
         header: SharedString,
     },
+    Fold {
+        first_line: u32,
+        hidden: usize,
+    },
     Unified {
         row_key: usize,
-        line_no: u32,
         old_line: Option<u32>,
         new_line: Option<u32>,
         kind: DiffLineKind,
@@ -60,15 +76,24 @@ pub enum PreparedDiffRow {
     },
     Split {
         row_key: usize,
-        line_no: u32,
         left: Option<PreparedSplitCell>,
         right: Option<PreparedSplitCell>,
     },
 }
 
+/// One run of changed lines: the rows that show it, and its lines in the diff it came from.
+#[derive(Debug, Clone)]
+pub struct PreparedChange {
+    pub rows: Range<usize>,
+    pub hunk: usize,
+    pub lines: Range<usize>,
+    pub fully_shown: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct PreparedDiff {
     pub rows: Vec<PreparedDiffRow>,
+    pub changes: Vec<PreparedChange>,
     pub split: bool,
     pub max_chars: usize,
     pub additions: usize,
@@ -77,7 +102,24 @@ pub struct PreparedDiff {
 
 impl PreparedDiff {
     pub fn build(diff: &FileDiff, split_mode: bool, max_lines: usize) -> Self {
-        Self::build_hunks(&diff.hunks, diff.truncated, split_mode, max_lines)
+        Self::build_hunks(&diff.hunks, diff.truncated, split_mode, max_lines, None)
+    }
+
+    /// Folds the unchanged lines between changes, except the folds that start at a line in
+    /// `open_folds`. Opened lines do not count towards `max_lines`.
+    pub fn build_folded(
+        diff: &FileDiff,
+        split_mode: bool,
+        max_lines: usize,
+        open_folds: &BTreeSet<u32>,
+    ) -> Self {
+        Self::build_hunks(
+            &diff.hunks,
+            diff.truncated,
+            split_mode,
+            max_lines,
+            Some(open_folds),
+        )
     }
 
     /// Builds a single-hunk unified line diff between two texts (Artifact drafts); more than
@@ -102,7 +144,7 @@ impl PreparedDiff {
             header: String::new(),
             lines,
         };
-        Self::build_hunks(std::slice::from_ref(&hunk), false, false, max_lines)
+        Self::build_hunks(std::slice::from_ref(&hunk), false, false, max_lines, None)
     }
 
     fn build_hunks(
@@ -110,114 +152,80 @@ impl PreparedDiff {
         truncated: bool,
         split_mode: bool,
         max_lines: usize,
+        open_folds: Option<&BTreeSet<u32>>,
     ) -> Self {
         let (additions, deletions) = count_hunk_stats(hunks);
-        let mut rows = Vec::new();
-        let mut max_chars = 0usize;
+        let mut out = RowBuilder {
+            diff: Self {
+                rows: Vec::new(),
+                changes: Vec::new(),
+                split: split_mode,
+                max_chars: 0,
+                additions,
+                deletions,
+            },
+            next_key: 0,
+            lines_left: max_lines,
+            hit_cap: false,
+        };
         if truncated {
-            rows.push(PreparedDiffRow::Banner {
+            out.diff.rows.push(PreparedDiffRow::Banner {
                 message: SharedString::from("Diff output was truncated at the safety limit."),
             });
         }
-        let mut k = 0usize;
-        let mut hit_cap = false;
-        for hunk in hunks {
-            if k >= max_lines {
-                hit_cap = true;
+        let whole_file = open_folds.is_some()
+            && matches!(hunks, [hunk] if hunk.lines.first().is_some_and(|line| {
+                line.old_line.or(line.new_line) == Some(1)
+            }));
+        for (hunk_ix, hunk) in hunks.iter().enumerate() {
+            if out.lines_left == 0 {
+                out.hit_cap = true;
                 break;
             }
-            rows.push(PreparedDiffRow::HunkHeader {
-                header: SharedString::from(hunk.header.clone()),
-            });
-            if split_mode {
-                for (left, right) in build_split_pairs(&hunk.lines) {
-                    if k >= max_lines {
-                        hit_cap = true;
-                        break;
+            if !whole_file {
+                out.diff.rows.push(PreparedDiffRow::HunkHeader {
+                    header: SharedString::from(hunk.header.clone()),
+                });
+            }
+            for (changed, run) in split_runs(&hunk.lines) {
+                if changed {
+                    let first_row = out.diff.rows.len();
+                    out.push_lines(&hunk.lines[run.clone()]);
+                    if out.diff.rows.len() > first_row {
+                        out.diff.changes.push(PreparedChange {
+                            rows: first_row..out.diff.rows.len(),
+                            hunk: hunk_ix,
+                            lines: run,
+                            fully_shown: !out.hit_cap,
+                        });
                     }
-                    let line_no = right
-                        .and_then(|l| l.new_line)
-                        .or_else(|| left.and_then(|l| l.old_line))
-                        .unwrap_or(1);
-                    let left_peer = right.filter(|r| r.kind == "added").map(|r| r.text.as_str());
-                    let right_peer = left
-                        .filter(|l| l.kind == "removed")
-                        .map(|l| l.text.as_str());
-                    let left_cell = left.map(|l| {
-                        max_chars = max_chars.max(l.text.chars().count());
-                        let kind = DiffLineKind::from_str(&l.kind);
-                        let is_add = (kind == DiffLineKind::Removed).then_some(false);
-                        PreparedSplitCell {
-                            line_no: l.old_line,
-                            kind,
-                            spans: compute_word_spans(&l.text, left_peer, is_add),
-                            raw_text: SharedString::from(l.text.clone()),
-                        }
-                    });
-                    let right_cell = right.map(|r| {
-                        max_chars = max_chars.max(r.text.chars().count());
-                        let kind = DiffLineKind::from_str(&r.kind);
-                        let is_add = (kind == DiffLineKind::Added).then_some(true);
-                        PreparedSplitCell {
-                            line_no: r.new_line,
-                            kind,
-                            spans: compute_word_spans(&r.text, right_peer, is_add),
-                            raw_text: SharedString::from(r.text.clone()),
-                        }
-                    });
-                    rows.push(PreparedDiffRow::Split {
-                        row_key: k,
-                        line_no,
-                        left: left_cell,
-                        right: right_cell,
-                    });
-                    k += 1;
+                    continue;
                 }
-            } else {
-                for (line, peer) in build_unified_pairs(&hunk.lines) {
-                    if k >= max_lines {
-                        hit_cap = true;
-                        break;
+                let fold = open_folds.and_then(|open| folded_part(&hunk.lines, &run, open));
+                let Some((first_line, hidden)) = fold else {
+                    if open_folds.is_some() {
+                        out.lines_left = out.lines_left.saturating_add(run.len());
                     }
-                    max_chars = max_chars.max(line.text.chars().count());
-                    let kind = DiffLineKind::from_str(&line.kind);
-                    let is_add = match kind {
-                        DiffLineKind::Added => Some(true),
-                        DiffLineKind::Removed => Some(false),
-                        DiffLineKind::Context => None,
-                    };
-                    let line_no = line.new_line.or(line.old_line).unwrap_or(1);
-                    rows.push(PreparedDiffRow::Unified {
-                        row_key: k,
-                        line_no,
-                        old_line: line.old_line,
-                        new_line: line.new_line,
-                        kind,
-                        spans: compute_word_spans(
-                            &line.text,
-                            peer.map(|p| p.text.as_str()),
-                            is_add,
-                        ),
-                        raw_text: SharedString::from(line.text.clone()),
-                    });
-                    k += 1;
-                }
+                    out.push_lines(&hunk.lines[run]);
+                    continue;
+                };
+                out.push_lines(&hunk.lines[run.start..hidden.start]);
+                out.next_key += hidden.len();
+                out.diff.rows.push(PreparedDiffRow::Fold {
+                    first_line,
+                    hidden: hidden.len(),
+                });
+                out.push_lines(&hunk.lines[hidden.end..run.end]);
             }
         }
-        if hit_cap {
-            rows.push(PreparedDiffRow::Banner {
+        if out.hit_cap {
+            out.diff.rows.push(PreparedDiffRow::Banner {
                 message: SharedString::from(format!(
                     "Showing first {max_lines} diff lines (display cap reached)."
                 )),
             });
         }
-        Self {
-            rows,
-            split: split_mode,
-            max_chars,
-            additions,
-            deletions,
-        }
+        out.diff
     }
 
     pub fn row_raw_text(&self, idx: usize) -> Option<String> {
@@ -228,32 +236,92 @@ impl PreparedDiff {
                 .or(left.as_ref())
                 .map(|c| c.raw_text.to_string()),
             PreparedDiffRow::HunkHeader { header } => Some(header.to_string()),
-            PreparedDiffRow::Banner { .. } => None,
+            PreparedDiffRow::Banner { .. } | PreparedDiffRow::Fold { .. } => None,
+        }
+    }
+}
+
+struct RowBuilder {
+    diff: PreparedDiff,
+    next_key: usize,
+    lines_left: usize,
+    hit_cap: bool,
+}
+
+impl RowBuilder {
+    fn take_line(&mut self) -> Option<usize> {
+        if self.lines_left == 0 {
+            self.hit_cap = true;
+            return None;
+        }
+        self.lines_left -= 1;
+        self.next_key += 1;
+        Some(self.next_key - 1)
+    }
+
+    fn spans(
+        &mut self,
+        line: &DiffLine,
+        kind: DiffLineKind,
+        peer: Option<&DiffLine>,
+    ) -> Vec<(bool, SharedString)> {
+        self.diff.max_chars = self.diff.max_chars.max(line.text.chars().count());
+        compute_word_spans(&line.text, peer.map(|p| p.text.as_str()), kind.is_added())
+    }
+
+    fn split_cell(
+        &mut self,
+        line: &DiffLine,
+        line_no: Option<u32>,
+        peer: Option<&DiffLine>,
+    ) -> PreparedSplitCell {
+        let kind = DiffLineKind::from_str(&line.kind);
+        PreparedSplitCell {
+            line_no,
+            kind,
+            spans: self.spans(line, kind, peer),
+            raw_text: SharedString::from(line.text.clone()),
         }
     }
 
-    /// Maps a virtualized list index to either an underlying row index or an injected inline comment.
-    pub fn virtual_len(&self, comment_line: Option<(usize, u32)>) -> usize {
-        self.rows.len() + usize::from(self.comment_anchor_index(comment_line).is_some())
-    }
-
-    pub fn comment_anchor_index(&self, comment_line: Option<(usize, u32)>) -> Option<usize> {
-        let (target_key, target_ln) = comment_line?;
-        self.rows.iter().position(|r| match r {
-            PreparedDiffRow::Unified {
-                row_key, line_no, ..
+    fn push_lines(&mut self, lines: &[DiffLine]) {
+        if self.diff.split {
+            for (left, right) in build_split_pairs(lines) {
+                let Some(row_key) = self.take_line() else {
+                    return;
+                };
+                let left_peer = right.filter(|r| r.kind == "added");
+                let right_peer = left.filter(|l| l.kind == "removed");
+                let row = PreparedDiffRow::Split {
+                    row_key,
+                    left: left.map(|l| self.split_cell(l, l.old_line, left_peer)),
+                    right: right.map(|r| self.split_cell(r, r.new_line, right_peer)),
+                };
+                self.diff.rows.push(row);
             }
-            | PreparedDiffRow::Split {
-                row_key, line_no, ..
-            } => *row_key == target_key && *line_no == target_ln,
-            _ => false,
-        })
+        } else {
+            for (line, peer) in build_unified_pairs(lines) {
+                let Some(row_key) = self.take_line() else {
+                    return;
+                };
+                let kind = DiffLineKind::from_str(&line.kind);
+                let row = PreparedDiffRow::Unified {
+                    row_key,
+                    old_line: line.old_line,
+                    new_line: line.new_line,
+                    kind,
+                    spans: self.spans(line, kind, peer),
+                    raw_text: SharedString::from(line.text.clone()),
+                };
+                self.diff.rows.push(row);
+            }
+        }
     }
 }
 
 impl PreparedDiffRow {
-    /// `(side, 1-based line)` a line comment on this unified row targets: removed lines anchor
-    /// to the old side, every other line to the new side.
+    /// `(side, 1-based line)` a line comment on this row targets: removed lines anchor to the old
+    /// side, every other line to the new side.
     pub fn comment_target(&self) -> Option<(DiffSide, u32)> {
         match self {
             Self::Unified {
@@ -264,7 +332,46 @@ impl PreparedDiffRow {
             Self::Unified {
                 old_line, new_line, ..
             } => Some((DiffSide::New, new_line.or(*old_line).unwrap_or(1))),
+            Self::Split { left, right, .. } => {
+                let (side, cell) = match right {
+                    Some(right) => (DiffSide::New, right),
+                    None => (DiffSide::Old, left.as_ref()?),
+                };
+                Some((side, cell.line_no.unwrap_or(1)))
+            }
+            Self::Banner { .. } | Self::HunkHeader { .. } | Self::Fold { .. } => None,
+        }
+    }
+
+    pub(super) fn line_on(&self, side: DiffSide) -> Option<u32> {
+        match (self, side) {
+            (Self::Unified { old_line, .. }, DiffSide::Old) => *old_line,
+            (Self::Unified { new_line, .. }, DiffSide::New) => *new_line,
+            (Self::Split { left: cell, .. }, DiffSide::Old)
+            | (Self::Split { right: cell, .. }, DiffSide::New) => cell.as_ref()?.line_no,
             _ => None,
+        }
+    }
+
+    /// The code of this row as a diff shows it, the old side first.
+    pub(super) fn signed_lines(&self) -> Vec<(char, &SharedString)> {
+        let sign = |kind: DiffLineKind| match kind {
+            DiffLineKind::Added => '+',
+            DiffLineKind::Removed => '-',
+            DiffLineKind::Context => ' ',
+        };
+        match self {
+            Self::Unified { kind, raw_text, .. } => vec![(sign(*kind), raw_text)],
+            Self::Split { left, right, .. } => {
+                let old = left
+                    .iter()
+                    .filter(|cell| cell.kind != DiffLineKind::Context);
+                let cells = old.chain(right);
+                cells
+                    .map(|cell| (sign(cell.kind), &cell.raw_text))
+                    .collect()
+            }
+            _ => Vec::new(),
         }
     }
 }
@@ -323,60 +430,4 @@ fn compute_word_spans(
         .into_iter()
         .map(|(e, s)| (e, SharedString::from(s)))
         .collect()
-}
-
-fn build_split_pairs(lines: &[DiffLine]) -> Vec<(Option<&DiffLine>, Option<&DiffLine>)> {
-    let mut rows = Vec::new();
-    let mut idx = 0;
-    while idx < lines.len() {
-        if lines[idx].kind == "removed" {
-            let rem_start = idx;
-            while idx < lines.len() && lines[idx].kind == "removed" {
-                idx += 1;
-            }
-            let add_start = idx;
-            while idx < lines.len() && lines[idx].kind == "added" {
-                idx += 1;
-            }
-            let (rems, adds) = (&lines[rem_start..add_start], &lines[add_start..idx]);
-            for offset in 0..rems.len().max(adds.len()) {
-                rows.push((rems.get(offset), adds.get(offset)));
-            }
-        } else if lines[idx].kind == "added" {
-            rows.push((None, Some(&lines[idx])));
-            idx += 1;
-        } else {
-            rows.push((Some(&lines[idx]), Some(&lines[idx])));
-            idx += 1;
-        }
-    }
-    rows
-}
-
-fn build_unified_pairs(lines: &[DiffLine]) -> Vec<(&DiffLine, Option<&DiffLine>)> {
-    let mut out = Vec::with_capacity(lines.len());
-    let mut idx = 0;
-    while idx < lines.len() {
-        if lines[idx].kind == "removed" {
-            let rem_start = idx;
-            while idx < lines.len() && lines[idx].kind == "removed" {
-                idx += 1;
-            }
-            let add_start = idx;
-            while idx < lines.len() && lines[idx].kind == "added" {
-                idx += 1;
-            }
-            let (rems, adds) = (&lines[rem_start..add_start], &lines[add_start..idx]);
-            for (i, line) in rems.iter().enumerate() {
-                out.push((line, adds.get(i)));
-            }
-            for (i, line) in adds.iter().enumerate() {
-                out.push((line, rems.get(i)));
-            }
-        } else {
-            out.push((&lines[idx], None));
-            idx += 1;
-        }
-    }
-    out
 }

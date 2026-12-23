@@ -2,13 +2,31 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
-use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, UiTheme};
+use sage_workbench_store::{
+    EditorSettings, EditorValue, SidebarEnrichment, SurfacePreferences, UiTheme,
+};
 
-use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
+use crate::theme::{
+    DarkThemePreset, SagePalette, apply_sage_theme_preset, sync_active_line_highlight,
+};
 
-use super::{ActiveOverlay, PendingTerminalCommand, SettingsSection, WorkbenchState};
+use super::{
+    ActiveOverlay, EditorRailTab, PendingTerminalCommand, SettingsSection, WorkbenchState,
+};
+
+pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
+    !matches!(
+        settings.get("editor.statusBar"),
+        Some(EditorValue::Bool(false))
+    )
+}
 
 impl WorkbenchState {
+    pub fn sync_active_line_highlight(&self) -> bool {
+        let choice = self.editor_settings.get("editor.highlightActiveLine");
+        sync_active_line_highlight(choice != Some(&EditorValue::Bool(false)))
+    }
+
     pub(crate) fn request_composer_focus(&mut self) {
         self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
     }
@@ -281,13 +299,34 @@ impl WorkbenchState {
     }
 
     pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.show_editor_status_bar = show;
-        let mut map = std::collections::BTreeMap::new();
-        map.insert("editor.statusBar".to_owned(), serde_json::Value::Bool(show));
-        if let Ok(updated) = self.runtime.settings().set_editor_settings(&map) {
-            self.editor_settings = updated;
-            self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+        self.save_editor_setting("editor.statusBar", show.into(), cx);
+    }
+
+    pub fn save_editor_setting(
+        &mut self,
+        key: &str,
+        value: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let patch = std::collections::BTreeMap::from([(key.to_owned(), value)]);
+        match self.runtime.settings().set_editor_settings(&patch) {
+            Ok(updated) => {
+                self.editor_settings = updated;
+                self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+                self.show_editor_status_bar = status_bar_enabled(&self.editor_settings);
+                self.watch_repo_changes();
+                if self.sync_active_line_highlight() {
+                    apply_sage_theme_preset(self.theme, self.dark_preset, None, cx);
+                }
+            }
+            Err(err) => self.push_toast(format!("Editor setting failed: {err}"), true),
         }
+        cx.notify();
+    }
+
+    pub fn show_editor_side_bar(&mut self, tab: EditorRailTab, cx: &mut Context<Self>) {
+        self.editor_rail_tab = tab;
+        self.sidebar_collapsed = false;
         cx.notify();
     }
 

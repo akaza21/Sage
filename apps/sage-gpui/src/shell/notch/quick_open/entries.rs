@@ -1,0 +1,266 @@
+use std::collections::VecDeque;
+use std::ops::Range;
+
+use gpui::{Action, SharedString, Window};
+use gpui_component::RopeExt as _;
+use sage_domain::resource::ResourceRef;
+use sage_ui_model::HarnessMark;
+use sage_workspace::path_index::query::Ranked;
+
+use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
+use crate::editor::rail_search_results::group_search_hits;
+use crate::editor::symbols::DocumentSymbol;
+use crate::editor::{ActiveCode, GoToLine, GoToSymbol};
+use crate::runtime::SearchHit;
+use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
+use crate::shell::command_list::Command;
+use crate::shell::commands::{CommandPlaces, commands_for};
+use crate::shell::notch::search::Row;
+use crate::shell::{OpenCommandPalette, OpenQuickOpen, SearchAllText};
+use crate::state::WorkbenchState;
+use crate::ui::Status;
+
+pub(super) const MAX_ROWS: usize = 200;
+const MATCHES_PER_FILE: usize = 4;
+
+#[derive(Clone, Default)]
+pub(super) struct Entry {
+    pub(super) icon: Option<EntryIcon>,
+    pub(super) label: String,
+    pub(super) matches: Vec<Range<usize>>,
+    pub(super) detail: String,
+    pub(super) indent: usize,
+    pub(super) group: Option<SharedString>,
+    pub(super) mark: Option<HarnessMark>,
+    pub(super) shortcut: String,
+    pub(super) run: Option<Run>,
+}
+
+#[derive(Clone)]
+pub(super) enum EntryIcon {
+    File,
+    Status(Option<Status>),
+    Symbol { is_type: bool },
+}
+
+#[derive(Clone)]
+pub(super) enum Run {
+    OpenFile(ResourceRef, Option<usize>),
+    OpenMatch(ResourceRef, SearchJumpTarget),
+    OpenThread { project: String, chat: String },
+    Command(&'static Command),
+    GoToLine(usize),
+    Type(&'static str),
+}
+
+impl Entry {
+    pub(super) fn file(file: Ranked, line: Option<usize>, state: &WorkbenchState) -> Self {
+        let start = file.relative_path.rfind('/').map_or(0, |slash| slash + 1);
+        let mut at = 0;
+        let mut matches: Vec<Range<usize>> = Vec::new();
+        for (byte, letter) in file.relative_path.char_indices() {
+            if byte >= start && file.positions.binary_search(&at).is_ok() {
+                let found = byte - start..byte - start + letter.len_utf8();
+                match matches.last_mut() {
+                    Some(last) if last.end == found.start => last.end = found.end,
+                    _ => matches.push(found),
+                }
+            }
+            at += letter.len_utf16() as u32;
+        }
+        let resource = ResourceRef {
+            root_id: file.root_id,
+            relative_path: file.relative_path,
+        };
+        let shown = state.disambiguated_resource_path(&resource);
+        let folder = shown.rsplit_once('/').map_or("", |(folder, _)| folder);
+        Self {
+            icon: Some(EntryIcon::File),
+            label: resource.relative_path[start..].to_owned(),
+            matches,
+            detail: folder.to_owned(),
+            run: Some(Run::OpenFile(resource, line)),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn thread(thread: Row) -> Self {
+        Self {
+            icon: Some(EntryIcon::Status(thread.status)),
+            matches: thread.title_matches,
+            detail: thread.hit.project_name,
+            mark: thread.mark,
+            run: Some(Run::OpenThread {
+                project: thread.hit.project_id,
+                chat: thread.hit.chat_id,
+            }),
+            label: thread.hit.title,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn commands(
+        query: &str,
+        recent: &VecDeque<&'static str>,
+        places: &CommandPlaces,
+        state: &WorkbenchState,
+        window: &Window,
+    ) -> Vec<Self> {
+        let words = query.to_lowercase();
+        let place = |label| recent.iter().position(|it| *it == label);
+        let mut found: Vec<_> = commands_for(state)
+            .filter_map(|command| {
+                places.place_of(command.action, window)?;
+                let keys = places.shortcut_of(command.action, window);
+                let label = command.label.to_lowercase();
+                let joined = label.replace(' ', "");
+                let fits = |word| label.contains(word) || joined.contains(word);
+                (words.split_whitespace().all(fits) || keys.to_lowercase().contains(&words))
+                    .then_some((command, keys))
+            })
+            .collect();
+        found.sort_by_key(|(command, _)| {
+            (place(command.label).unwrap_or(usize::MAX), command.label)
+        });
+        let known = found.iter().filter(|(it, _)| place(it.label).is_some());
+        let known = known.count();
+        let mut entries: Vec<_> = found
+            .into_iter()
+            .map(|(command, shortcut)| Self {
+                label: command.label.to_owned(),
+                matches: find_case_insensitive_match_ranges(command.label, query),
+                shortcut,
+                run: Some(Run::Command(command)),
+                ..Default::default()
+            })
+            .collect();
+        if query.is_empty() && known > 0 {
+            entries[0].group = Some("recently used".into());
+            if let Some(other) = entries.get_mut(known) {
+                other.group = Some("other commands".into());
+            }
+        }
+        entries
+    }
+
+    pub(super) fn line(typed: &str, code: Option<ActiveCode>) -> Self {
+        let Some(code) = code else {
+            return Self {
+                label: "Open a file in the Editor first to go to a line.".to_owned(),
+                ..Default::default()
+            };
+        };
+        let last = code.text.lines_len();
+        let line = typed.parse().ok().filter(|line| *line > 0);
+        let line = line.map(|line: usize| line.min(last));
+        let (at, column) = code.cursor;
+        Self {
+            label: line.map_or_else(
+                || {
+                    format!(
+                        "Current Line: {at}, Character: {column}. Type a line number between 1 and {last} to navigate to."
+                    )
+                },
+                |line| format!("Go to line {line}."),
+            ),
+            run: line.map(Run::GoToLine),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn symbols(symbols: Vec<DocumentSymbol>, query: &str) -> Vec<Self> {
+        let group = format!("symbols ({})", symbols.len());
+        let wanted = query.to_lowercase();
+        let mut entries: Vec<_> = symbols
+            .into_iter()
+            .filter(|symbol| symbol.name.to_lowercase().contains(&wanted))
+            .take(MAX_ROWS)
+            .map(|symbol| Self {
+                icon: Some(EntryIcon::Symbol {
+                    is_type: symbol.is_type(),
+                }),
+                matches: find_case_insensitive_match_ranges(&symbol.name, query),
+                detail: symbol.kind.to_owned(),
+                indent: if query.is_empty() { symbol.depth } else { 0 },
+                run: Some(Run::GoToLine(symbol.line)),
+                label: symbol.name,
+                ..Default::default()
+            })
+            .collect();
+        if let Some(first) = entries.first_mut() {
+            first.group = Some(group.into());
+        }
+        entries
+    }
+
+    pub(super) fn text_matches(hits: Vec<SearchHit>, query: &str) -> Vec<Self> {
+        let query = SearchQueryOptions {
+            query: query.to_owned(),
+            case_sensitive: false,
+            whole_word: false,
+            use_regex: false,
+        };
+        let row = |hit: SearchHit| {
+            let label = hit.preview.trim();
+            Self {
+                matches: find_case_insensitive_match_ranges(label, &query.query),
+                label: label.to_owned(),
+                run: Some(Run::OpenMatch(
+                    hit.resource,
+                    SearchJumpTarget {
+                        line: hit.line_number as usize,
+                        found: Some((query.clone(), hit.column_number)),
+                    },
+                )),
+                ..Default::default()
+            }
+        };
+        let mut entries = Vec::new();
+        for mut file in group_search_hits(hits) {
+            let first = entries.len();
+            file.matches.dedup_by_key(|found| found.hit.line_number);
+            entries.extend(
+                file.matches
+                    .into_iter()
+                    .take(MATCHES_PER_FILE)
+                    .map(|found| row(found.hit)),
+            );
+            entries[first].group = Some(file.resource.relative_path.into());
+            if entries.len() >= MAX_ROWS {
+                break;
+            }
+        }
+        entries
+    }
+
+    pub(super) fn help(places: &CommandPlaces, window: &Window) -> Vec<Self> {
+        let rows: [(_, _, _, &dyn Action); 5] = [
+            ("…", "Go to file", "", &OpenQuickOpen),
+            (">", "Show and run commands", ">", &OpenCommandPalette),
+            (":", "Go to line", ":", &GoToLine),
+            ("@", "Go to symbol", "@", &GoToSymbol),
+            ("%", "Search the text of all files", "%", &SearchAllText),
+        ];
+        rows.map(|(typed, detail, prefix, action)| Self {
+            label: typed.to_owned(),
+            detail: detail.to_owned(),
+            shortcut: places.shortcut_of(action, window),
+            run: Some(Run::Type(prefix)),
+            ..Default::default()
+        })
+        .into()
+    }
+}
+
+pub(super) fn split_line(text: &str) -> (&str, Option<usize>) {
+    let Some((name, place)) = text.split_once(':') else {
+        return (text, None);
+    };
+    match place.split(':').next().map(str::trim) {
+        Some("") => (name, None),
+        line => match line.and_then(|line| line.parse().ok()) {
+            Some(line) => (name, Some(line)),
+            None => (text, None),
+        },
+    }
+}

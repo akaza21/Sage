@@ -9,14 +9,21 @@ use std::{
 
 use super::{
     IGNORED_BELOW_NOTIFY_ACTION, OVERFLOW_NOTIFY_ACTION, WorkspaceNotifyError,
-    WorkspaceNotifyNotice,
+    WorkspaceNotifyNotice, apply_unwatch_if_generation,
     batch::{NoticeSink, WorkspaceNotifyBatch, spawn_notice_emitter},
     bounded_identifier, registry, reject, relative_path,
-    relevance::{NoticeRelevance, Relevance},
+    relevance::{NoticeRelevance, Relevance, repository_state},
 };
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use super::unix::spawn_folder_watch;
 #[cfg(windows)]
-use super::windows;
+use super::windows::spawn_folder_watch;
+
+pub(super) enum WatchedFolder {
+    Checkout,
+    Git,
+}
 
 pub fn relative_from_notify_name(name: &str) -> Result<String, WorkspaceNotifyError> {
     let normalized = name.replace('\\', "/");
@@ -118,6 +125,42 @@ pub(super) fn root_delivery(
     }
 }
 
+fn git_delivery(
+    project_id: String,
+    generation: u32,
+    root_id: String,
+    sink: Arc<NoticeSink>,
+) -> impl FnMut(String, u32) + Send + 'static {
+    move |relative, action| {
+        if (action == OVERFLOW_NOTIFY_ACTION || repository_state(&relative))
+            && let Ok(Some(notice)) = deliver_workspace_notify_action(
+                &project_id,
+                generation,
+                &root_id,
+                ".git",
+                GIT_FOLDER_CHANGED,
+            )
+        {
+            sink.push_record(notice, ".git", true, false);
+        }
+    }
+}
+
+fn git_folders(root: &Path) -> BTreeSet<PathBuf> {
+    let covered_by_checkout = |folder: &PathBuf| {
+        cfg!(windows)
+            && root
+                .canonicalize()
+                .is_ok_and(|root| folder.starts_with(root))
+    };
+    sage_git::change_stamp::git_dirs(root)
+        .into_iter()
+        .flat_map(|(checkout, common)| [checkout, common])
+        .filter_map(|folder| folder.canonicalize().ok())
+        .filter(|folder| !covered_by_checkout(folder))
+        .collect()
+}
+
 pub(super) fn workspace_notify_bound_roots(project_id: &str) -> Option<BTreeSet<String>> {
     registry()
         .watches
@@ -150,62 +193,49 @@ pub(super) fn start_workspace_notify_watchers(
     )
     .map_err(|_| reject("notify-substituted"))?;
     for (root_id, path) in paths {
-        spawn_workspace_root_watch(
-            Arc::clone(&sink),
+        for folder in git_folders(&path) {
+            let _ = spawn_folder_watch(
+                WatchedFolder::Git,
+                folder,
+                Arc::clone(&cancelled),
+                git_delivery(
+                    project_id.to_string(),
+                    generation,
+                    root_id.clone(),
+                    Arc::clone(&sink),
+                ),
+                || {},
+            );
+        }
+        let deliver = root_delivery(
             project_id.to_string(),
             generation,
             root_id,
+            &path,
+            Arc::clone(&cancelled),
+            Arc::clone(&sink),
+        );
+        let project_id = project_id.to_string();
+        spawn_folder_watch(
+            WatchedFolder::Checkout,
             path,
             Arc::clone(&cancelled),
+            deliver,
+            move || {
+                let _ = apply_unwatch_if_generation(&project_id, generation);
+            },
         )?;
     }
     Ok(())
 }
 
-#[cfg(windows)]
-fn spawn_workspace_root_watch(
-    sink: Arc<NoticeSink>,
-    project_id: String,
-    generation: u32,
-    root_id: String,
-    path: PathBuf,
-    cancelled: Arc<AtomicBool>,
-) -> Result<(), WorkspaceNotifyError> {
-    windows::spawn_workspace_root_watch(sink, project_id, generation, root_id, path, cancelled)
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn spawn_workspace_root_watch(
-    sink: Arc<NoticeSink>,
-    project_id: String,
-    generation: u32,
-    root_id: String,
-    path: PathBuf,
-    cancelled: Arc<AtomicBool>,
-) -> Result<(), WorkspaceNotifyError> {
-    super::unix::spawn_workspace_root_watch(sink, project_id, generation, root_id, path, cancelled)
-}
-
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
-fn spawn_workspace_root_watch(
-    _sink: Arc<NoticeSink>,
-    _project_id: String,
-    _generation: u32,
-    _root_id: String,
+fn spawn_folder_watch(
+    _folder: WatchedFolder,
     _path: PathBuf,
     _cancelled: Arc<AtomicBool>,
-) -> Result<(), WorkspaceNotifyError> {
-    Err(reject("notify-unavailable"))
-}
-
-#[cfg(not(any(windows, unix)))]
-fn spawn_workspace_root_watch(
-    _sink: Arc<NoticeSink>,
-    _project_id: String,
-    _generation: u32,
-    _root_id: String,
-    _path: PathBuf,
-    _cancelled: Arc<AtomicBool>,
+    _deliver: impl FnMut(String, u32) + Send + 'static,
+    _failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
     Err(reject("notify-unavailable"))
 }

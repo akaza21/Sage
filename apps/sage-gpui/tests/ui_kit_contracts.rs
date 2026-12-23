@@ -83,6 +83,7 @@ fn quit_question_takes_focus_and_closes_without_quitting(cx: &mut TestAppContext
 
     for escape in [true, false] {
         state.update(vcx, |s, cx| {
+            s.confirm_quit_active_turns = 1;
             s.overlay = Some(ActiveOverlay::ConfirmQuit);
             cx.notify();
         });

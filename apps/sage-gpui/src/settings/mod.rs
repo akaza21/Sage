@@ -17,8 +17,9 @@ mod data_ops;
 mod data_page;
 mod dismiss;
 mod editor_choices;
+mod editor_option_row;
 mod editor_options;
-mod editor_tab;
+mod editor_options_tab;
 mod harness_actions;
 mod harness_card;
 mod harness_drawer;
@@ -46,7 +47,8 @@ pub use self::actions::should_poll_resources;
 pub use self::curated_themes::{
     CURATED_THEMES, CuratedTheme, active_curated_theme_id, curated_theme_by_id,
 };
-pub use self::editor_tab::EditorSettingsTab;
+pub(crate) use self::editor_choices::TERMINAL_SHELLS;
+pub use self::editor_options::EditorOptions;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
     HarnessAuthDisplay, HarnessCardState, HarnessReadinessGroup, HarnessSummaryCounts,
@@ -59,9 +61,6 @@ pub use self::harness_readiness::{
 pub use self::onboarding_flow::OnboardingStep;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
-pub use self::shortcuts::{
-    BROWSER_SHORTCUTS, EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS,
-};
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
@@ -84,9 +83,9 @@ use sage_workbench_store::{
 };
 
 use self::actions::HarnessSignatureKey;
-use self::editor_options::EditorOptions;
 use self::init::{InitialSettingsSnapshot, SettingsInputs, render_section_body};
 use self::nav::{SettingsSection, render_settings_nav_rail};
+use self::shortcuts::ShortcutsPage;
 use self::voice::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
 use crate::state::WorkbenchState;
@@ -136,6 +135,7 @@ pub struct SettingsView {
     pub(super) ui_appearance: UiAppearance,
     pub(super) theme_grid_cols: u16,
     editor_options: Entity<EditorOptions>,
+    shortcuts: Entity<ShortcutsPage>,
     pub(super) title_prefs: TitlePreferences,
     pub(super) title_model_harness_id: Option<String>,
     pub(super) notification_pref: NotificationPreference,
@@ -225,7 +225,8 @@ impl SettingsView {
             custom_acp_env_input,
         } = inputs;
 
-        let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), cx));
+        let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), window, cx));
+        let shortcuts = cx.new(|cx| ShortcutsPage::new(state.clone(), window, cx));
         let mut view = Self {
             state,
             active_section: snap.section,
@@ -271,6 +272,7 @@ impl SettingsView {
             ui_appearance: snap.ui_appearance,
             theme_grid_cols: 3,
             editor_options,
+            shortcuts,
             title_prefs: snap.title_prefs,
             title_model_harness_id: None,
             notification_pref: snap.notification_pref,

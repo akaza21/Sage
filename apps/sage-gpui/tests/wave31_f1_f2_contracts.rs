@@ -3,7 +3,7 @@
 //!    nested Collaboration rows non-clickable, Escape / Alt+Left keystrokes popping one level,
 //!    and physically clicking the chat crumb restoring real rendered scroll position.
 //! 2. F1 + U4/U7: File link opens Editor File tab with aligned BackButton, Editor File tab and
-//!    Agent Files-tree right-click menus expose Open externally + Reveal in folder, and clicking
+//!    Agent Files-tree right-click menus expose Open Externally + Reveal in Folder, and clicking
 //!    BackButton or pressing Alt+Left restores Agent mode, split slot, and real scroll offset.
 //! 3. U5/U6/U7: Narrow 360px breadcrumb clips before header buttons & collapses project to icon,
 //!    `is_safe_external_open_path` rejects executables/scripts/UNC, and Rule 8 deletions hold.
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AppContext as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
-    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px, size,
 };
 use sage_acp_protocol::codex_protocol::{
     ChildItem, ChildTextRole, ChildTranscriptSnapshot, ChildTurn,
@@ -33,9 +33,9 @@ use sage_gpui::file_actions::is_safe_external_open_path;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
+    EditorTab, EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
 };
-use sage_ui_model::ChatViewModelCache;
+use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode};
 use uuid::Uuid;
 
 struct Wave31Host {
@@ -578,7 +578,7 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
     assert!((f32::from(icon_b.center().y) - f32::from(label_b.center().y)).abs() <= 0.5);
 
     // U7: right-click Editor File tab opens context menu with Open externally & Reveal in folder.
-    right_click_selector(vcx, "editor-tab-shell-0");
+    right_click_selector(vcx, "editor-tab-left-0");
     assert!(
         vcx.debug_bounds("file-ctx-open-external").is_some(),
         "U7: Editor File tab context menu must offer Open externally"
@@ -739,9 +739,27 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
             .editor_tabs
             .iter()
             .find(|t| s.active_editor_tab_id.as_deref() == Some(t.id.as_str()))
-            .expect("active Diff tab");
-        assert!(matches!(tab.kind, EditorTabKind::Diff { .. }));
+            .expect("active Review tab");
+        assert!(matches!(tab.kind, EditorTabKind::Review { .. }));
     });
+    draw_settle(vcx);
+    let active_kind = |vcx: &mut gpui::VisualTestContext| {
+        ws.state.read_with(vcx, |s, _| {
+            let mut tabs = s.editor_tabs.iter();
+            let tab = tabs.find(|t| s.active_editor_tab_id.as_ref() == Some(&t.id));
+            tab.map(|tab| tab.kind.clone())
+        })
+    };
+    click_selector(vcx, "review-open-file");
+    draw_settle(vcx);
+    assert!(matches!(active_kind(vcx), Some(EditorTabKind::File { .. })));
+    assert!(vcx.debug_bounds("review-bar").is_none(), "only on its tab");
+    click_selector(vcx, "editor-tab-left-1");
+    draw_settle(vcx);
+    click_selector(vcx, "review-done");
+    draw_settle(vcx);
+    assert!(matches!(active_kind(vcx), Some(EditorTabKind::File { .. })));
+    assert!(vcx.debug_bounds("review-bar").is_none());
     click_selector(vcx, "editor-back-to-chat");
 
     // Entering Editor mode directly shows NO Back-to-chat control.
@@ -750,6 +768,121 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
     });
     draw_settle(vcx);
     assert!(vcx.debug_bounds("editor-back-to-chat").is_none());
+    let _ = std::fs::remove_dir_all(&ws.base);
+}
+
+#[gpui::test]
+fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAppContext) {
+    let ws = setup_workspace(cx);
+    let roots = |s: &WorkbenchState, _: &_| s.active_project.as_ref().unwrap().roots.clone();
+    let file = sage_domain::resource::ResourceRef {
+        root_id: ws.state.read_with(cx, roots)[0].id.clone(),
+        relative_path: "src/sample.rs".into(),
+    };
+    ws.state.update(cx, |s, cx| {
+        let chat = Some(ws.chat_a.clone());
+        s.enter_editor_review_for_file_in_chat(chat, None, file.clone(), cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(ws.chat_b.clone(), cx);
+    });
+    let state = ws.state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
+        view: cx.new(|cx| WorkbenchView::new(state, w, cx)),
+        width: 1280.0,
+    });
+    draw_settle(vcx);
+    vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs", &ws.state, cx));
+    draw_settle(vcx);
+    let draft = |vcx: &VisualTestContext| {
+        ws.state
+            .read_with(vcx, |s, _| s.composer_drafts.get(&ws.chat_b).cloned())
+    };
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+
+    vcx.simulate_keystrokes("ctrl-alt-b");
+    draw_settle(vcx);
+    let chat = vcx.debug_bounds("editor-chat").expect("docked chat");
+    assert!(vcx.debug_bounds("chat-scope-editor").is_some() && chat.size.width == px(340.0));
+    vcx.simulate_input("why this");
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this"));
+
+    ws.state.update(vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+    });
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+    click_selector(vcx, "rev-pill-expand");
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+
+    ws.state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
+    });
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("chat-pane-primary").is_some());
+    vcx.simulate_keystrokes("alt-left");
+    draw_settle(vcx);
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+
+    vcx.simulate_keystrokes("ctrl-alt-b");
+    draw_settle(vcx);
+    vcx.simulate_input("x");
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this"));
+
+    vcx.simulate_resize(size(px(800.0), px(720.0)));
+    vcx.simulate_keystrokes("ctrl-alt-b");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_some());
+    assert!(ws.state.read_with(vcx, |s, _| s.sidebar_collapsed));
+    vcx.simulate_keystrokes("ctrl-b");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+    vcx.simulate_resize(size(px(1280.0), px(720.0)));
+    draw_settle(vcx);
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+    vcx.simulate_resize(size(px(900.0), px(720.0)));
+    draw_settle(vcx);
+    assert!(
+        vcx.debug_bounds("editor-chat").is_none(),
+        "room for the code"
+    );
+
+    vcx.simulate_resize(size(px(1280.0), px(720.0)));
+    draw_settle(vcx);
+    vcx.simulate_keystrokes("ctrl-alt-b ctrl-alt-b");
+    draw_settle(vcx);
+    vcx.simulate_resize(size(px(800.0), px(720.0)));
+    draw_settle(vcx);
+    vcx.simulate_input("?");
+    draw_settle(vcx);
+    assert_eq!(draft(vcx).as_deref(), Some("why this?"), "still writing");
+    vcx.simulate_keystrokes("ctrl-j");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none(), "the panel shows");
+    vcx.simulate_keystrokes("ctrl-j ctrl-alt-b");
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_some());
+    vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs", &ws.state, cx));
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none(), "the file shows");
+    vcx.simulate_resize(size(px(1280.0), px(720.0)));
+    draw_settle(vcx);
+    assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+    assert!(!ws.state.read_with(vcx, |s, _| s.sidebar_collapsed));
+
+    vcx.simulate_resize(size(px(800.0), px(720.0)));
+    ws.state.update(vcx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(ws.chat_b.clone()), None, file.clone(), cx);
+        s.set_editor_chat_mode(EditorChatPopoverMode::Docked, cx);
+        s.close_editor_tab(EditorTab::REVIEW_ID, cx);
+    });
+    draw_settle(vcx);
+    vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs", &ws.state, cx));
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("editor-chat").is_none());
+    let is_in_review = |s: &WorkbenchState, _: &_| s.editor_review.session.is_some();
+    assert!(ws.state.read_with(vcx, is_in_review), "only stepped aside");
     let _ = std::fs::remove_dir_all(&ws.base);
 }
 
@@ -947,7 +1080,7 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "back_button.rs",
         "agent/chat_pane/header.rs",
         "browser/toolbar.rs",
-        "shell/titlebar.rs",
+        "shell/titlebar_parts.rs",
         "editor/code_tab_find.rs",
         "editor/review_bar.rs",
         "settings/data_ops.rs",

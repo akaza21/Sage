@@ -88,7 +88,7 @@ fn spec(key: &str) -> Option<&'static SettingSpec> {
     EDITOR_SETTINGS.iter().find(|spec| spec.key == key)
 }
 
-fn defaults() -> EditorSettings {
+pub fn default_editor_settings() -> EditorSettings {
     EDITOR_SETTINGS
         .iter()
         .map(|spec| (spec.key, spec.default.into()))
@@ -218,7 +218,7 @@ fn upsert(connection: &Connection, key: &str, value: &Value) -> AppResult<()> {
 }
 
 fn read(connection: &Connection) -> AppResult<EditorSettings> {
-    let mut settings = defaults();
+    let mut settings = default_editor_settings();
     let mut statement = connection
         .prepare("SELECT key, value FROM editor_settings")
         .db()?;
@@ -267,7 +267,12 @@ impl SettingsStore {
                 continue;
             };
             let value = admit(spec, value).ok_or_else(|| {
-                AppError::InvalidRequest(format!("editor setting {key} has the wrong type"))
+                let patterns = value.as_array().into_iter().flatten();
+                let mut patterns = patterns.filter_map(Value::as_str);
+                AppError::InvalidRequest(match patterns.find(|glob| !valid_path_glob(glob)) {
+                    Some(glob) => format!("“{glob}” is not a pattern for files or folders"),
+                    None => format!("editor setting {key} has the wrong type"),
+                })
             })?;
             admitted.push((spec.key, value));
         }

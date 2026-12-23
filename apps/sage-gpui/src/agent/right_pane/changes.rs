@@ -96,6 +96,7 @@ pub(super) fn apply_pending_diff_focus(
         }) {
             pane.scope = scope;
             pane.selected_change_idx = idx;
+            pane.unsent.picked_file = true;
             pane.last_change_count = list.len();
             pane.clear_diff_cache();
             if scope != ChangeScope::ThisTurn {
@@ -169,6 +170,7 @@ pub(super) fn render_changes_view(
         .min_h_0()
         .overflow_hidden()
         .child(toolbar)
+        .children(pane.render_unsent_comments(changes, p, cx))
         .child(body)
         .into_any_element()
 }
@@ -326,11 +328,14 @@ fn step_file_btn(
 ) -> Stateful<Div> {
     let ent = cx.entity();
     let icon = Icon::new(icon).size(px(12.0));
-    let btn = icon_button(id, icon, label).text_color(p.text_secondary);
+    let btn = icon_button(id, icon, label)
+        .debug_selector(move || id.into())
+        .text_color(p.text_secondary);
     btn.hover(|h| h.bg(p.row_hover)).on_click(move |_, _, cx| {
         if count > 0 {
             ent.update(cx, |t, cx| {
                 t.selected_change_idx = (t.selected_change_idx + delta) % count;
+                t.unsent.picked_file = true;
                 t.diff_surface.reset_interaction();
                 cx.notify();
             });
