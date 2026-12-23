@@ -20,7 +20,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+I", "Answer what needs you"),
     ("Ctrl+F", "Find in chat (Agent mode)"),
     ("Ctrl+P", "Quick Open file"),
-    ("Ctrl+Shift+P", "Command Palette"),
+    ("Ctrl+Shift+P / F1", "Command Palette"),
     ("Ctrl+Alt+O", "Toggle chat Overview"),
     ("Ctrl+` / Ctrl+J", "Toggle integrated terminal"),
     ("Ctrl+Shift+D", "Toggle voice dictation"),

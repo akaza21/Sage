@@ -7,7 +7,7 @@
 pub mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;
-pub mod commands;
+mod commands;
 mod keybindings;
 mod lightbox;
 mod lightbox_thumbs;
@@ -44,7 +44,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
 use crate::editor::EditorView;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
 use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
@@ -53,17 +53,14 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
-pub use self::commands::{
-    COMMANDS, CommandId, CommandSpec, filter_commands, filter_commands_for_mode,
-};
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
-    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
-    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
-    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
-    workbench_bindings_for,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenProjectFolder, OpenQuickOpen,
+    OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, ShowQuickAccess, SwitchToAgentMode,
+    SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane, ToggleSidebar,
+    ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings, workbench_bindings_for,
 };
 use self::notch::Notch;
 use self::overlays::OverlayHost;
@@ -348,6 +345,20 @@ impl Render for WorkbenchView {
             }))
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
                 this.open_overlay(ActiveOverlay::ChatSearch, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SearchAllText, _, cx| {
+                this.open_overlay(ActiveOverlay::QuickSearch, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowQuickAccess, _, cx| {
+                this.open_overlay(ActiveOverlay::QuickAccess, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenProjectFolder, _, cx| {
+                prompt_open_project_folder(this.state.clone(), cx)
+            }))
+            .on_action(cx.listener(|this, _: &RediscoverHarnesses, _, cx| {
+                this.state.update(cx, |s, cx| {
+                    s.start_harness_refresh_with_toast("Refreshing harnesses…", cx)
+                });
             }))
             .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
                 this.notch

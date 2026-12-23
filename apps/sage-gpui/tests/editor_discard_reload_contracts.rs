@@ -23,7 +23,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{EditorRailTab, EditorTabKind, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -757,6 +757,49 @@ fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &m
     vcx.simulate_input("Z");
     assert_eq!(read_active_editor_text(&mut vcx), "one\nZtwo\nYthree\n");
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppContext) {
+    let (base, repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "commands", &[("notes.txt", "one\n")]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let run = |vcx: &mut VisualTestContext, typed: &str| {
+        vcx.simulate_keystrokes("f1");
+        settle(vcx);
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
+    run(&mut vcx, "file: save");
+    assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::CommandPalette));
+    vcx.simulate_keystrokes("escape");
+
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == "one\n"
+    });
+    vcx.simulate_input("two");
+    run(&mut vcx, "save file");
+    wait_until(&mut vcx, "the file is saved", |_| {
+        fs::read_to_string(repo.join("notes.txt")).is_ok_and(|text| text == "two")
+    });
+
+    let sidebar = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.sidebar_collapsed);
+    let before = sidebar(&mut vcx);
+    run(&mut vcx, "toggle sidebar");
+    assert_eq!(sidebar(&mut vcx), !before);
+    run(&mut vcx, "");
+    assert_eq!(sidebar(&mut vcx), before);
+
+    run(&mut vcx, "go to line");
+    assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::GoToLine));
     let _ = fs::remove_dir_all(&base);
 }
 

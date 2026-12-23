@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{App, Context, ScrollHandle, Window};
+use gpui::{App, Context, Focusable as _, ScrollHandle, Window};
 use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
@@ -97,8 +97,10 @@ impl Notch {
                     .update(cx, |quick, cx| quick.switch_to(overlay, window, cx)),
                 _ => {
                     self.show(Mode::QuickOpen, None, window, cx);
+                    let focused = window.focused(cx);
+                    let focused = focused.filter(|it| *it != self.search.input.focus_handle(cx));
                     self.quick_open
-                        .update(cx, |quick, cx| quick.open(overlay, window, cx));
+                        .update(cx, |quick, cx| quick.open(overlay, focused, window, cx));
                 }
             },
             Mode::Search | Mode::QuickOpen => {

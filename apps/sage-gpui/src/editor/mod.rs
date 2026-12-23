@@ -50,7 +50,10 @@ mod w8_editor_tests;
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{App, Context, DragMoveEvent, Entity, Subscription, Window, div, prelude::*};
+use gpui::{
+    App, Context, DragMoveEvent, Entity, FocusHandle, Focusable as _, Subscription, Window, div,
+    prelude::*,
+};
 use gpui_component::{Rope, h_flex, v_flex};
 use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
 use sage_git::diff::GitDiffScope;
@@ -65,6 +68,10 @@ use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
+pub(crate) use self::code_tab::{
+    FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
+    SaveFile,
+};
 pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
@@ -177,6 +184,12 @@ impl EditorView {
             path: code.resource.relative_path.clone(),
             cursor: code.cursor_line_col(),
         })
+    }
+
+    pub(crate) fn code_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let tab = self.state.read(cx).active_editor_tab_id.as_ref()?;
+        let code = self.code_tabs.get(tab)?.0.read(cx);
+        Some(code.editor.focus_handle(cx))
     }
 
     pub(crate) fn jump_to_match(&mut self, target: SearchJumpTarget, cx: &mut Context<Self>) {

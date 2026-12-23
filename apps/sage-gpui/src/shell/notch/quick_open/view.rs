@@ -127,7 +127,7 @@ impl QuickOpen {
                             .bg(palette.surface_elevated)
                             .text_size(px(11.0))
                             .text_color(palette.text_secondary)
-                            .child(key)
+                            .child(key.to_owned())
                     })),
             )
     }

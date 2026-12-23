@@ -366,7 +366,9 @@ impl Render for CodeTabView {
             .on_action(cx.listener(Self::on_replace_in_file))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
-            .on_action(cx.listener(Self::on_replace_all))
+            .when(self.find.read(cx).can_replace_all(cx), |tab| {
+                tab.on_action(cx.listener(Self::on_replace_all))
+            })
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_go_to_symbol))
             .on_action(cx.listener(Self::on_save_file))
