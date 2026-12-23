@@ -15,6 +15,8 @@ use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
 
+const MAX_UNFINISHED_REVIEWS: usize = 32;
+
 const fn shows_changes(kind: &EditorTabKind) -> bool {
     matches!(
         kind,
@@ -163,31 +165,47 @@ impl EditorView {
         window: &Window,
         cx: &App,
     ) -> bool {
-        let Some(view) = self.diff_tabs.get(key).cloned() else {
-            return false;
-        };
-        let left = view.read(cx);
-        if left.resource == *file {
-            return left.split_mode;
-        }
-        let side = &self.side_focus[key.0 as usize];
-        let stays_on_bar = window.last_input_was_keyboard()
-            && side.contains_focused(window, cx)
-            && !side.is_focused(window)
-            && !left.focus.contains_focused(window, cx);
-        if !stays_on_bar {
-            self.focused_diff_tab.take_if(|tab| tab == key);
-        }
-        self.diff_tabs.remove(key);
-        if left.is_unfinished(cx) {
-            self.unfinished_reviews.push(view.clone());
+        let mut split_mode = false;
+        if let Some(view) = self.diff_tabs.get(key).cloned() {
+            let left = view.read(cx);
+            split_mode = left.split_mode;
+            if left.resource == *file {
+                return split_mode;
+            }
+            let side = &self.side_focus[key.0 as usize];
+            let stays_on_bar = window.last_input_was_keyboard()
+                && side.contains_focused(window, cx)
+                && !side.is_focused(window)
+                && !left.focus.contains_focused(window, cx);
+            if !stays_on_bar {
+                self.focused_diff_tab.take_if(|tab| tab == key);
+            }
+            self.diff_tabs.remove(key);
+            self.keep_unfinished_review(view, cx);
         }
         let mut unfinished = self.unfinished_reviews.iter();
-        if let Some(index) = unfinished.position(|view| view.read(cx).resource == *file) {
-            let back = self.unfinished_reviews.swap_remove(index);
+        if key.1 == EditorTab::REVIEW_ID
+            && let Some(index) = unfinished.position(|(chat, view)| {
+                self.review_chat.as_ref() == Some(chat) && view.read(cx).resource == *file
+            })
+        {
+            let (_, back) = self.unfinished_reviews.remove(index);
             self.diff_tabs.insert(key.clone(), back);
         }
-        left.split_mode
+        split_mode
+    }
+
+    pub(super) fn keep_unfinished_review(&mut self, view: Entity<DiffTabView>, cx: &App) {
+        if let Some(chat) = &self.review_chat
+            && view.read(cx).is_unfinished(cx)
+        {
+            self.unfinished_reviews.push((chat.clone(), view));
+            let over = self
+                .unfinished_reviews
+                .len()
+                .saturating_sub(MAX_UNFINISHED_REVIEWS);
+            self.unfinished_reviews.drain(..over);
+        }
     }
 
     pub(super) fn side_body(
