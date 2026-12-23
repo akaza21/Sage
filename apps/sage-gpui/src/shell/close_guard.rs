@@ -294,7 +294,10 @@ pub(crate) fn render_confirm_quit_modal(
         quit_label,
         ButtonTone::Danger,
         move |window, cx| {
-            quit_state.update(cx, |s, _| s.overlay = None);
+            quit_state.update(cx, |s, _| {
+                s.overlay = None;
+                s.quit_without_saving();
+            });
             quit(window, cx);
         },
     )

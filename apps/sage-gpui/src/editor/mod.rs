@@ -85,6 +85,7 @@ mod status_bar;
 pub mod symbols;
 mod tab_drag;
 mod tab_strip;
+mod unsaved_copy;
 mod view_tabs;
 #[cfg(test)]
 mod w8_editor_tests;
