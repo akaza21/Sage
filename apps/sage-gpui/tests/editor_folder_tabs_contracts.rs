@@ -15,7 +15,8 @@ use sage_gpui::shell::close_guard::confirm_quit_text;
 use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
-    EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
+    EditorBufferStore as _, EditorPlace, EditorValue, SavedEditorSide, SavedEditorTab,
+    SavedEditorTabs,
 };
 use uuid::Uuid;
 
@@ -1059,4 +1060,62 @@ fn a_file_renamed_to_the_name_of_a_deleted_one_leaves_its_unsaved_text(cx: &mut 
     });
     assert!(!api.path.join("two.txt").exists());
     assert!(copied_text(&mut vcx).contains('q'));
+}
+
+#[gpui::test]
+fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
+    let (_base, _rt, api, web, state, mut vcx) = two_folders(cx);
+    let click = |selector, vcx: &mut VisualTestContext| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    let final_newline = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            s.is_editor_option_on("files.insertFinalNewline")
+        })
+    };
+    press(",", &mut vcx);
+    vcx.simulate_input("final newline");
+    settle(&mut vcx);
+    click("editor-options-workspace", &mut vcx);
+    click("option-toggle-files.insertFinalNewline", &mut vcx);
+    assert!(final_newline(&vcx));
+    click("editor-options-user", &mut vcx);
+    assert!(
+        vcx.debug_bounds("option-files.insertFinalNewline-false")
+            .is_some()
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.save_project_editor_setting("files.autoSave", Some(&"afterDelay".into()), cx);
+        s.save_user_editor_setting("files.exclude", Vec::<String>::new().into(), cx);
+        s.save_project_editor_setting("files.exclude", Some(&vec!["src"].into()), cx);
+    });
+    for layer in [
+        "editor-options-workspace",
+        "editor-options-user",
+        "editor-options-workspace",
+    ] {
+        settle(&mut vcx);
+        click(layer, &mut vcx);
+    }
+
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("x", &mut vcx);
+    switch(&state, &web, &mut vcx);
+    assert!(!final_newline(&vcx));
+    let excluded = state.read_with(&vcx, |s, _| s.editor_settings["files.exclude"].clone());
+    assert_eq!(excluded, EditorValue::Globs(Vec::new()));
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    wait_until(&mut vcx, "the file of the other project is saved", |_| {
+        fs::read_to_string(api.path.join("one.txt")).unwrap() != "one\n"
+    });
+    open(&state, web.file("one.txt"), &mut vcx);
+    type_text("x", &mut vcx);
+    switch(&state, &api, &mut vcx);
+    assert!(final_newline(&vcx));
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    settle(&mut vcx);
+    let untouched = fs::read_to_string(web.path.join("one.txt")).unwrap();
+    assert_eq!(untouched, "one\n");
 }

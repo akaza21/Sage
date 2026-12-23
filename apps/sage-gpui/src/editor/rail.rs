@@ -216,6 +216,8 @@ impl EditorRail {
             self.explorer.read_changes(self.state.read(cx));
         }
         if settings_changed {
+            self.state
+                .update(cx, |state, cx| state.show_active_line_highlight(cx));
             let view_mode = self.state.read(cx).editor_settings.get(VIEW_MODE).cloned();
             if self.git.default_view_mode != view_mode {
                 self.git.default_view_mode = view_mode;

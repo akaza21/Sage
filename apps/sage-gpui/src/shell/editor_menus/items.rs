@@ -228,7 +228,6 @@ impl Contents<'_> {
 
     fn view(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
-        let shows_status = state.show_editor_status_bar;
         let shows_numbers =
             state.editor_settings.get("editor.lineNumbers") != Some(&EditorValue::Text("off"));
         let theme = match state.theme {
@@ -243,10 +242,7 @@ impl Contents<'_> {
             self.action("Chat", ToggleRightPane)
                 .check(state.shows_editor_chat())
                 .only_if(state.editor_chat().is_some()),
-            self.change_state("Status Bar", move |state, cx| {
-                state.set_show_editor_status_bar(!shows_status, cx);
-            })
-            .check(shows_status),
+            self.setting("Status Bar", "editor.statusBar"),
             self.setting("Compact Activity Bar", "workbench.activityBar.compact"),
             MenuItem::Separator,
             self.change_state(move_side_bar_label(state), |state, cx| {
