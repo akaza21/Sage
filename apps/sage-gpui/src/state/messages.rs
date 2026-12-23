@@ -58,8 +58,6 @@ impl WorkbenchState {
         }
         messages.push(toast.clone());
         if !self.message_list.is_open {
-            self.toasts
-                .retain(|shown| shown.in_progress || shown.message != toast.message);
             if self.toasts.len() >= MAX_TOASTS {
                 self.toasts.remove(0);
             }

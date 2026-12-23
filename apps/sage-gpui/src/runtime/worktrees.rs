@@ -204,7 +204,7 @@ fn refuse<T>(why: String) -> AppResult<T> {
     Err(AppError::InvalidRequest(why))
 }
 
-fn folder_key(folder: &Path) -> PathBuf {
+pub(super) fn folder_key(folder: &Path) -> PathBuf {
     let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
     conservative_overlap_key(&folder).into()
 }

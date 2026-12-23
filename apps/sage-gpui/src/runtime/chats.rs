@@ -17,6 +17,7 @@ use sage_workbench_store::{
 };
 
 use super::BackendRuntime;
+use super::worktrees::folder_key;
 
 impl BackendRuntime {
     pub(crate) fn load_rail_statuses(
@@ -69,9 +70,29 @@ impl BackendRuntime {
     }
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
+        if let Some(project_id) = self.project_of_folder(folder)? {
+            return self.switch_project(&project_id);
+        }
         let _summary = self.inner.database.create_project_from_root(folder)?;
         self.sync_active_project_to_acp();
         self.bootstrap()
+    }
+
+    fn project_of_folder(&self, folder: &Path) -> AppResult<Option<String>> {
+        let folder = folder_key(folder);
+        let mut projects = self.database().project_list()?;
+        projects.retain(|project| project.root_count == 1);
+        projects.sort_by_key(|project| std::cmp::Reverse(project.last_opened_at));
+        for project in projects {
+            let roots = self.database().root_records(&project.id)?;
+            if roots
+                .iter()
+                .any(|root| folder_key(&root.absolute_path) == folder)
+            {
+                return Ok(Some(project.id));
+            }
+        }
+        Ok(None)
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {

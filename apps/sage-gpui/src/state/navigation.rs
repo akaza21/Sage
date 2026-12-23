@@ -180,6 +180,7 @@ impl WorkbenchState {
                     .is_none_or(|l| l.page.sessions.as_slice().is_empty())
             });
         cx.notify();
+        let shown = self.active_project.as_ref().map(|p| p.id.clone());
         let snap = match self.runtime.create_project(folder) {
             Ok(snap) => snap,
             Err(err) => {
@@ -191,7 +192,7 @@ impl WorkbenchState {
         if let (Some(cid), Some(pid)) = (attach_private, new_pid.as_deref()) {
             let _ = self.runtime.set_private_chat_project(&cid, Some(pid));
             self.reload_bootstrap_selecting(Some(cid));
-        } else {
+        } else if new_pid != shown {
             self.active_chat_id = None;
             self.reload_bootstrap();
         }

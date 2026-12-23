@@ -73,6 +73,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Open Folder on a folder that is already a project opens that project with its tabs, and no longer adds a second one.
+- A choice in the Editor's Settings opens its list under the field, also with a click at its edge.
+- Killing a terminal while you edit its name gives the keyboard to the next terminal, and a terminal command brings the Terminal tab forward when Output is shown.
 - Text you typed in the Editor and did not save is still there when Sage crashes or is stopped from outside. The file opens with it, marked as not saved.
 - The cursor stays in the open file when you come back to Editor from Surface or Agent, and `Ctrl/Cmd+S` saves the open file from anywhere in Editor.
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
