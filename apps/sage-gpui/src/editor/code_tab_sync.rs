@@ -94,11 +94,14 @@ impl CodeDocument {
                 });
                 let changed = !base_eq
                     || self.saved_content != doc.buffer.content
-                    || self.doc_line_ending != doc.line_ending;
+                    || (doc.line_ending != "none" && self.doc_line_ending != doc.line_ending);
                 self.doc_base = Some(doc.base);
                 if changed {
                     self.saved_content = doc.buffer.content.clone();
-                    self.doc_line_ending = doc.line_ending;
+                    self.is_saved_with_crlf = doc.line_ending == "crlf";
+                    if doc.line_ending != "none" {
+                        self.doc_line_ending = doc.line_ending;
+                    }
                     self.doc_revision = doc.buffer.revision;
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;

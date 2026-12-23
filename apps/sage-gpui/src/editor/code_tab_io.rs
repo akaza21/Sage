@@ -31,34 +31,35 @@ impl CodeDocument {
         let resource = self.resource.clone();
         self.loading = true;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result: Result<(EditorDocument, String), String> = cx
+            let result: Result<(EditorDocument, String, bool), String> = cx
                 .background_executor()
                 .spawn(async move {
                     let doc = runtime
                         .open_editor_document(&pid, &resource)
                         .map_err(|e| e.to_string())?;
-                    let baseline = if doc.dirty {
+                    let (baseline, line_ending) = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)
-                            .map(|f| f.content)
+                            .map(|f| (f.content, f.line_ending))
                             .unwrap_or_default()
                     } else {
-                        doc.buffer.content.clone()
+                        (doc.buffer.content.clone(), doc.line_ending.clone())
                     };
-                    Ok((doc, baseline))
+                    Ok((doc, baseline, line_ending == "crlf"))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 view.load_task = None;
                 match result {
-                    Ok((doc, baseline)) => {
+                    Ok((doc, baseline, has_crlf)) => {
                         (view.conflict_disk, view.conflict_message) = (None, None);
                         if doc.conflict.is_some() {
                             view.show_conflict(&doc);
                         }
                         view.saved_content = baseline;
                         view.doc_base = Some(doc.base);
+                        view.is_saved_with_crlf = has_crlf;
                         view.doc_line_ending = doc.line_ending;
                         view.doc_revision = doc.buffer.revision;
                         view.dirty = doc.dirty;
@@ -241,7 +242,12 @@ impl CodeDocument {
                     resolve_post_save_dirty(&saved_text, &self.text, saved_edit_seq, self.edit_seq);
                 self.saved_content = saved_text;
                 self.doc_base = Some(saved.document.base);
-                self.doc_line_ending = saved.document.line_ending;
+                let line_ending = saved.document.line_ending;
+                self.is_saved_with_crlf = line_ending == "crlf";
+                if saved_edit_seq == self.edit_seq && line_ending != "none" {
+                    self.doc_line_ending = line_ending;
+                }
+                let still_dirty = still_dirty || self.has_other_line_ending();
                 self.doc_revision = saved.document.buffer.revision;
                 self.conflict_disk = None;
                 self.conflict_message = None;
@@ -317,6 +323,7 @@ impl CodeDocument {
                     Ok(doc) => {
                         view.saved_content = doc.buffer.content.clone();
                         view.doc_base = Some(doc.base);
+                        view.is_saved_with_crlf = doc.line_ending == "crlf";
                         view.doc_line_ending = doc.line_ending;
                         view.doc_revision = doc.buffer.revision;
                         view.conflict_disk = None;

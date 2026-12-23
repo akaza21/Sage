@@ -12,7 +12,7 @@ use super::branches::BranchStep;
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
-use crate::editor::{ActiveCode, BranchAction, GoToLine, GoToSymbol};
+use crate::editor::{ActiveCode, BranchAction, FileChange, GoToLine, GoToSymbol};
 use crate::runtime::SearchHit;
 use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::shell::command_list::Command;
@@ -56,6 +56,7 @@ pub(super) enum Run {
     Type(&'static str),
     BranchStep(BranchStep),
     Branch(BranchAction),
+    ChangeFile(FileChange),
 }
 
 impl Entry {

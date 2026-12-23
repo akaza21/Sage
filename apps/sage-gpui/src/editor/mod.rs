@@ -31,6 +31,7 @@ pub(crate) mod diff_syntax;
 pub(crate) mod diff_tab;
 pub mod dir_tree;
 mod file_menu;
+mod file_options;
 mod frame;
 pub mod git_rules;
 pub mod image_tab;
@@ -114,6 +115,8 @@ pub(crate) use self::code_tab_keys::{
 };
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
+pub(crate) use self::file_options::FileChange;
+pub use self::file_options::PickFileOption;
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};

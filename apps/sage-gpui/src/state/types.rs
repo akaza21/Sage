@@ -8,6 +8,8 @@ use sage_workbench_store::EditorPlace;
 
 use crate::runtime::VoiceProgressDto;
 
+pub use super::editor_options::FileOption;
+
 #[path = "subagent_types.rs"]
 mod subagent_types;
 pub use subagent_types::*;
@@ -297,6 +299,7 @@ pub enum ActiveOverlay {
     QuickSearch,
     QuickAccess,
     Branches,
+    FileOption(FileOption),
     ChatSearch,
     Onboarding,
     ConfirmQuit,

@@ -187,24 +187,27 @@ pub(super) fn infer_language(relative_path: &str) -> &'static str {
     }
 }
 
+pub(super) const LANGUAGES: [(&str, &str); 15] = [
+    ("css", "CSS"),
+    ("go", "Go"),
+    ("html", "HTML"),
+    ("javascript", "JavaScript"),
+    ("json", "JSON"),
+    ("markdown", "Markdown"),
+    ("text", "Plain Text"),
+    ("python", "Python"),
+    ("rust", "Rust"),
+    ("bash", "Shell Script"),
+    ("sql", "SQL"),
+    ("toml", "TOML"),
+    ("tsx", "TypeScript JSX"),
+    ("typescript", "TypeScript"),
+    ("yaml", "YAML"),
+];
+
 pub(super) fn language_name(language: &str) -> &'static str {
-    match language {
-        "rust" => "Rust",
-        "typescript" => "TypeScript",
-        "tsx" => "TypeScript JSX",
-        "javascript" => "JavaScript",
-        "json" => "JSON",
-        "toml" => "TOML",
-        "markdown" => "Markdown",
-        "css" => "CSS",
-        "html" => "HTML",
-        "python" => "Python",
-        "bash" => "Shell Script",
-        "yaml" => "YAML",
-        "go" => "Go",
-        "sql" => "SQL",
-        _ => "Plain Text",
-    }
+    let known = LANGUAGES.iter().find(|(known, _)| *known == language);
+    known.map_or("Plain Text", |(_, name)| name)
 }
 
 pub(super) fn file_basename(path: &str) -> &str {
@@ -235,13 +238,23 @@ pub(super) fn sync_editor_settings_and_line(
                 .update(cx, |editor, cx| editor.focus(window, cx)),
         }
     }
-    let settings_rev = view.state.read(cx).editor_settings_revision;
-    if view.applied_settings_rev == settings_rev {
+    let document = view.document.read(cx);
+    let revisions = (
+        view.state.read(cx).editor_settings_revision,
+        document.chosen.revision,
+    );
+    if view.applied_revisions == revisions {
         return;
     }
-    view.applied_settings_rev = settings_rev;
+    view.applied_revisions = revisions;
+    let language = document.language();
+    let indent = document.chosen.indent;
+    view.language = language;
     view.options = CodeOptions::read(&view.state.read(cx).editor_settings, cx);
-    let (options, language) = (view.options.clone(), view.language);
+    if let Some((size, spaces)) = indent {
+        (view.options.tab_size, view.options.insert_spaces) = (size, spaces);
+    }
+    let options = view.options.clone();
     view.editor.update(cx, |editor, cx| {
         options.apply(editor, window, cx);
         editor.set_highlighter(language, cx);

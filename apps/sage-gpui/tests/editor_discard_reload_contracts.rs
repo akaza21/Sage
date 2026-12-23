@@ -1908,6 +1908,70 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     let _ = fs::remove_dir_all(&base);
 }
 
+#[gpui::test]
+fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppContext) {
+    let (base, repo, _, _, root_id, state, mut vcx) = setup_repo_workbench(
+        cx,
+        "file-options",
+        &[("notes", "one\ntwo\n"), ("single", "a")],
+    );
+    let pick = |vcx: &mut VisualTestContext, option: &'static str, typed: &str| {
+        click(vcx, option);
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    let on_disk = || fs::read_to_string(repo.join("notes")).unwrap();
+    let file = |name: &str| ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: name.into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("notes"), cx));
+    focus_code_editor(&mut vcx);
+
+    for (ending, is_dirty) in [("crlf", true), ("lf", false), ("crlf", true)] {
+        pick(&mut vcx, "editor-status-eol", ending);
+        assert_eq!(tab_is_dirty(&state, &mut vcx, "notes"), is_dirty);
+    }
+    assert_eq!(on_disk(), "one\ntwo\n");
+    pick(&mut vcx, "editor-status-indent", "spaces: 4");
+    pick(&mut vcx, "editor-status-language", "python");
+    vcx.simulate_keystrokes(&format!("{} pageup tab", CHORDS.0));
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "saved with the new line ending", |_| {
+        on_disk() == "    one\r\ntwo\r\n"
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes"));
+
+    pick(&mut vcx, "editor-status-eol", "lf");
+    fs::write(repo.join("notes"), "written elsewhere\n").unwrap();
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "told about the conflict", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains("conflict"))
+        })
+    });
+    assert_eq!(on_disk(), "written elsewhere\n");
+
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("single"), cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    pick(&mut vcx, "editor-status-eol", "crlf");
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    vcx.simulate_input("b");
+    vcx.simulate_keystrokes(&format!("enter {}", CHORDS.2));
+    wait_until(&mut vcx, "saved with the line ending chosen before", |_| {
+        fs::read_to_string(repo.join("single"))
+            .unwrap()
+            .contains("\r\n")
+    });
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn a_bracket_finds_its_partner_and_a_word_its_other_uses() {
     let text = "f(a[1], (b)) é a ab a";
