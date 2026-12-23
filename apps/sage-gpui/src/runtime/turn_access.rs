@@ -179,6 +179,10 @@ pub(super) fn resolve_delegated_turn_access_mode(
         .unwrap_or(SessionAccessMode::ReadOnly),
     };
     let native_modes = sage_acp_core::native_access_modes(binding_id);
+    if base == SessionAccessMode::Plan && native_modes.is_empty() && !plans_in_read_only(binding_id)
+    {
+        return SessionAccessMode::ReadOnly;
+    }
     if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
         return base;
     }

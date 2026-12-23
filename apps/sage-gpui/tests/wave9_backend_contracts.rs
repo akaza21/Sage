@@ -454,6 +454,21 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             Some(SessionAccessMode::ReadOnly),
             SessionAccessMode::ReadOnly,
         ),
+        (
+            "codex-app-server",
+            Some(SessionAccessMode::Plan),
+            SessionAccessMode::Plan,
+        ),
+        (
+            "pi-rpc",
+            Some(SessionAccessMode::Plan),
+            SessionAccessMode::ReadOnly,
+        ),
+        (
+            "opencode-acp",
+            Some(SessionAccessMode::Plan),
+            SessionAccessMode::ReadOnly,
+        ),
     ] {
         assert_eq!(
             rt2.resolve_delegated_access_mode(&project_id, &child_id, binding, req_mode),
