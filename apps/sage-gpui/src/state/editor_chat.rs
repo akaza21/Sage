@@ -13,12 +13,14 @@ pub(crate) enum EditorPart {
 pub(super) struct EditorChatPlace {
     mode: EditorChatPopoverMode,
     steps_aside: bool,
+    part_asked: Option<EditorPart>,
 }
 
 impl EditorChatPlace {
     pub(super) const HIDDEN: Self = Self {
         mode: EditorChatPopoverMode::Closed,
         steps_aside: false,
+        part_asked: None,
     };
 }
 
@@ -91,10 +93,8 @@ impl WorkbenchState {
     }
 
     fn place_editor_chat(&mut self, mode: EditorChatPopoverMode, cx: &mut Context<Self>) {
-        self.editor_chat_place = EditorChatPlace {
-            mode,
-            steps_aside: false,
-        };
+        self.editor_chat_place.mode = mode;
+        self.editor_chat_place.steps_aside = false;
         self.dispatch_review_intent(
             EditorReviewIntent::SetPopoverMode { popover_mode: mode },
             cx,
@@ -119,14 +119,18 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) const fn take_editor_part_asked(&mut self) -> Option<EditorPart> {
+        self.editor_chat_place.part_asked.take()
+    }
+
     pub(crate) fn show_editor_code(&mut self) {
         self.editor_panel_fills_center = false;
-        self.editor_part_asked = Some(EditorPart::Code);
+        self.editor_chat_place.part_asked = Some(EditorPart::Code);
     }
 
     pub(crate) fn show_editor_panel(&mut self, cx: &mut Context<Self>) {
         self.terminal_open = true;
-        self.editor_part_asked = Some(EditorPart::Panel);
+        self.editor_chat_place.part_asked = Some(EditorPart::Panel);
         cx.notify();
     }
 

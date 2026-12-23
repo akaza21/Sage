@@ -15,7 +15,7 @@ use super::diff_blocks::{
 };
 use super::diff_inline::{change_sign, copy_line_chip, render_prepared_spans};
 use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
-use super::diff_surface::{DiffHost, render_inline_comment_box};
+use super::diff_surface::{DiffHost, render_inline_comment_box, with_open_comment};
 use super::diff_syntax::DiffSyntax;
 
 pub(super) const MONO_CHAR_WIDTH: f32 = 0.617;
@@ -54,13 +54,19 @@ pub(crate) fn render_diff_body<V: DiffHost>(
                 .into_any_element();
         }
         Some(Err(err)) => {
-            return empty_notice(format!("Unable to load diff: {err}"), palette, true);
+            let notice = empty_notice(format!("Unable to load diff: {err}"), palette, true);
+            return with_open_comment(host, &ent, notice, palette);
         }
         Some(Ok(d)) if d.binary => "Binary file — inline diff unavailable.",
         Some(Ok(d)) if d.hunks.is_empty() => empty_msg,
         Some(Ok(_)) => return render_diff_list(host, ent, chrome, palette, mono),
     };
-    empty_notice(msg.into(), palette, false)
+    with_open_comment(
+        host,
+        &ent,
+        empty_notice(msg.into(), palette, false),
+        palette,
+    )
 }
 
 fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyElement {
@@ -167,12 +173,11 @@ fn render_diff_row<V: DiffHost>(
     let Some(prepared) = &surface.prepared else {
         return div().into_any_element();
     };
-    let anchor = prepared.comment_anchor_index(surface.comment_line);
+    let anchor = surface.comment.as_ref().map(|comment| comment.row);
     if let Some(anchor_idx) = anchor
         && virtual_idx == anchor_idx + 1
     {
-        let line_no = surface.comment_line.map_or(1, |(_, ln)| ln);
-        return render_inline_comment_box(host, ent, line_no, palette);
+        return render_inline_comment_box(host, ent, palette);
     }
     let row_idx = match anchor {
         Some(anchor_idx) if virtual_idx > anchor_idx + 1 => virtual_idx - 1,
@@ -181,7 +186,7 @@ fn render_diff_row<V: DiffHost>(
     let Some(row) = prepared.rows.get(row_idx) else {
         return div().into_any_element();
     };
-    let (row_key, line_no) = match row {
+    let row_key = match row {
         PreparedDiffRow::Banner { message } => {
             return section_row(message, palette.warning, None, palette);
         }
@@ -191,15 +196,12 @@ fn render_diff_row<V: DiffHost>(
         PreparedDiffRow::Fold { first_line, hidden } => {
             return render_fold_row(ent, *first_line, *hidden, palette);
         }
-        PreparedDiffRow::Unified {
-            row_key, line_no, ..
+        PreparedDiffRow::Unified { row_key, .. } | PreparedDiffRow::Split { row_key, .. } => {
+            *row_key
         }
-        | PreparedDiffRow::Split {
-            row_key, line_no, ..
-        } => (*row_key, *line_no),
     };
     let selected = surface.selected_row == Some(row_idx);
-    let commented = surface.comment_line == Some((row_key, line_no));
+    let commented = anchor == Some(row_idx);
     let row_grp = SharedString::from(format!("diff-row-grp-{row_idx}"));
     let (id_tag, body): (&'static str, Vec<AnyElement>) = match row {
         PreparedDiffRow::Split { left, right, .. } => (
@@ -252,7 +254,7 @@ fn render_diff_row<V: DiffHost>(
             });
         })
         .child(comment_gutter_btn(
-            row_key, line_no, commented, row_grp, ent, palette,
+            row_key, row_idx, commented, row_grp, ent, palette,
         ))
         .children(body)
         .when_some(copy, |row, chip| row.child(chip))
@@ -371,7 +373,7 @@ fn render_split_cell(
 
 fn comment_gutter_btn<V: DiffHost>(
     row_key: usize,
-    line_no: u32,
+    row_idx: usize,
     commented: bool,
     row_grp: SharedString,
     ent: &Entity<V>,
@@ -399,7 +401,7 @@ fn comment_gutter_btn<V: DiffHost>(
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             ent.update(cx, |v, cx| {
-                v.diff_surface_mut().toggle_comment(row_key, line_no);
+                v.diff_surface_mut().toggle_comment(row_idx, cx);
                 cx.notify();
             });
         })

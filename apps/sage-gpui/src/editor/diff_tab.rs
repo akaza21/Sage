@@ -160,19 +160,22 @@ impl DiffTabView {
     }
 
     pub(super) fn rebuild_prepared(&mut self) {
-        let prepared = self
-            .diff
-            .as_ref()
-            .and_then(|r| r.as_ref().ok())
-            .filter(|d| !d.binary && !d.hunks.is_empty())
-            .map(|d| {
-                PreparedDiff::build_folded(
-                    d,
-                    self.split_mode,
-                    MAX_DIFF_LINES,
-                    &self.surface.open_folds,
-                )
-            });
+        let diff = self.diff.as_ref().and_then(|diff| diff.as_ref().ok());
+        let diff = diff.filter(|diff| !diff.binary && !diff.hunks.is_empty());
+        let build = |open_folds: &BTreeSet<u32>| {
+            diff.map(|diff| {
+                PreparedDiff::build_folded(diff, self.split_mode, MAX_DIFF_LINES, open_folds)
+            })
+        };
+        let mut prepared = build(&self.surface.open_folds);
+        let comment = self.surface.comment.as_ref();
+        if let Some(fold) = comment
+            .zip(prepared.as_ref())
+            .and_then(|(c, p)| c.hidden_in(p))
+        {
+            self.surface.open_folds.insert(fold);
+            prepared = build(&self.surface.open_folds);
+        }
         self.surface.set_prepared(prepared);
     }
 
@@ -210,6 +213,8 @@ impl DiffTabView {
 
     fn show_diff(&mut self, (diff, syntax): LoadedDiff, cx: &App) {
         self.diff_task = None;
+        let old = self.diff.take().and_then(Result::ok);
+        self.surface.follow_comment(old, diff.as_ref().ok());
         self.diff = Some(diff);
         self.surface.syntax = syntax;
         let change = self

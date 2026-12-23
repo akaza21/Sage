@@ -583,3 +583,114 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
     assert!(vcx.debug_bounds("Revert Block-0").is_none());
     let _ = fs::remove_dir_all(&fx.base);
 }
+
+#[gpui::test]
+fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext) {
+    for mode in [WorkbenchWindowMode::Editor, WorkbenchWindowMode::Agent] {
+        let fx = fixture(cx, mode);
+        let path = fx.repo_a.join("src/lib.rs");
+        let saved = fs::read_to_string(&path).unwrap();
+        let chat = fx
+            .state
+            .read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
+        fs::write(&path, format!("{saved}one\ntwo\nthree\n")).unwrap();
+        let resource = ResourceRef {
+            root_id: fx.proj_a.roots[0].id.clone(),
+            relative_path: "src/lib.rs".into(),
+        };
+        let first = saved.lines().count();
+        let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+        refresh_repo(&fx, vcx);
+        fx.state.update(vcx, |s, cx| match mode {
+            WorkbenchWindowMode::Editor => s.open_diff_tab(resource, cx),
+            _ => {
+                s.set_overview_open(false, cx);
+                s.open_diff_in_right_pane(resource, cx);
+            }
+        });
+        draw_settle(vcx);
+        let comment_on_two = |vcx: &mut VisualTestContext| {
+            click(vcx, format!("diff-cmt-{}", first + 1).leak());
+            vcx.simulate_keystrokes("n o");
+        };
+        let change = |text: String, vcx: &mut VisualTestContext| {
+            fs::write(&path, text).unwrap();
+            refresh_repo(&fx, vcx);
+            draw_settle(vcx);
+        };
+        let send = |vcx: &mut VisualTestContext| {
+            click(vcx, "diff-comment-submit");
+            fx.state.read_with(vcx, |s, _| {
+                s.context_chips_for(&chat).last().unwrap().payload.clone()
+            })
+        };
+
+        comment_on_two(vcx);
+        fs::write(fx.repo_a.join("a_new_file.rs"), "new\n").unwrap();
+        change(format!("top\n{saved}zero\none\ntwo\nthree\n"), vcx);
+        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
+        vcx.simulate_keystrokes("t e");
+        assert_eq!(send(vcx), format!("src/lib.rs:{}\nnote", first + 4));
+
+        change(format!("{saved}one\ntwo\nthree\n"), vcx);
+        comment_on_two(vcx);
+        change(format!("{saved}one\nother\nthree\n"), vcx);
+        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_some());
+        change(format!("{saved}one\ntwo\nthree\n"), vcx);
+        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
+        change(saved.clone(), vcx);
+        if mode == WorkbenchWindowMode::Editor {
+            let sent = send(vcx);
+            assert!(sent.contains("  +one\n> +two\n  +three\n"), "{sent}");
+            assert!(sent.ends_with("\nno"), "{sent}");
+        } else {
+            assert!(vcx.debug_bounds("rp-unsent-comment-1").is_some());
+            click(vcx, "diff-cmt-0");
+            vcx.simulate_keystrokes("x");
+            assert_eq!(send(vcx), "a_new_file.rs:1\nx", "a new box starts empty");
+            change(format!("{saved}zero\none\ntwo\nthree\n"), vcx);
+            assert!(vcx.debug_bounds("rp-unsent-comment-1").is_none());
+            click(vcx, "rp-next-file");
+            assert_eq!(send(vcx), format!("src/lib.rs:{}\nno", first + 3));
+        }
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+}
+
+#[gpui::test]
+fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    fs::write(fx.repo_a.join("src/lib.rs"), "pub fn b() {}\n").unwrap();
+    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    refresh_repo(&fx, vcx);
+    fx.state.update(vcx, |s, cx| {
+        s.active_chat_id = None;
+        let harness = s.harnesses.first_mut().unwrap();
+        harness.install_state = "available".into();
+        harness.binding_id = Some("test-binding".into());
+        s.selected_harness_id = Some(harness.id.clone());
+        s.set_overview_open(false, cx);
+        let resource = ResourceRef {
+            root_id: fx.proj_a.roots[0].id.clone(),
+            relative_path: "src/lib.rs".into(),
+        };
+        s.open_diff_in_right_pane(resource, cx);
+    });
+    draw_settle(vcx);
+    click(vcx, "diff-cmt-1");
+    vcx.simulate_keystrokes("n o");
+    draw_settle(vcx);
+    fx.state.update(vcx, |s, cx| {
+        s.dispatch_prompt_to_chat(None, "hello".into(), false, cx)
+            .unwrap();
+    });
+    draw_settle(vcx);
+    let chat = fx.state.read_with(vcx, |s, _| s.active_chat_id.clone());
+    let chat = chat.expect("the first message creates the chat");
+    click(vcx, "diff-comment-submit");
+    let sent = fx.state.read_with(vcx, |s, _| {
+        s.context_chips_for(&chat).last().unwrap().payload.clone()
+    });
+    assert_eq!(sent, "src/lib.rs:1\nno");
+    let _ = fs::remove_dir_all(&fx.base);
+}

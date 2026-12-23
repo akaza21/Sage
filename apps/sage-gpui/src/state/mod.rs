@@ -184,6 +184,7 @@ pub struct WorkbenchState {
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
+    pub(crate) chat_of_draft: Option<String>,
     /// True when `pending_right_pane_diff` came from a turn card row so `ThisTurn` is checked first.
     pub pending_right_pane_prefer_turn: bool,
     /// Optional `(chat_id, turn_id)` pinned only when viewing an older turn in right-pane `ThisTurn`.
@@ -211,7 +212,6 @@ pub struct WorkbenchState {
     pub(super) nav_replaying: bool,
     pub terminal_open: bool,
     pub editor_panel_fills_center: bool,
-    pub(crate) editor_part_asked: Option<editor_chat::EditorPart>,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
     pub confirm_quit_active_turns: usize,
@@ -353,6 +353,7 @@ impl WorkbenchState {
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,
+            chat_of_draft: None,
             pending_right_pane_prefer_turn: false,
             right_pane_diff_turn_id: None,
             chat_find_open: false,
@@ -376,7 +377,6 @@ impl WorkbenchState {
             nav_replaying: false,
             terminal_open: false,
             editor_panel_fills_center: false,
-            editor_part_asked: None,
             pending_terminal_command: None,
             overlay: None,
             confirm_quit_active_turns: 0,

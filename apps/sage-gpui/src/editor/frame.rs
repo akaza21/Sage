@@ -75,7 +75,7 @@ impl EditorView {
         let chat_has_keyboard = self.review_popover.read(cx).has_keyboard(window, cx);
         let asked = self
             .state
-            .update(cx, |state, _| std::mem::take(&mut state.editor_part_asked));
+            .update(cx, |state, _| state.take_editor_part_asked());
         self.side_bar_steps_aside &= !open.side_bar;
         if !fits_one {
             let side_bar_returns = std::mem::take(&mut self.side_bar_steps_aside);

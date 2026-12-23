@@ -68,7 +68,6 @@ pub enum PreparedDiffRow {
     },
     Unified {
         row_key: usize,
-        line_no: u32,
         old_line: Option<u32>,
         new_line: Option<u32>,
         kind: DiffLineKind,
@@ -77,7 +76,6 @@ pub enum PreparedDiffRow {
     },
     Split {
         row_key: usize,
-        line_no: u32,
         left: Option<PreparedSplitCell>,
         right: Option<PreparedSplitCell>,
     },
@@ -241,24 +239,6 @@ impl PreparedDiff {
             PreparedDiffRow::Banner { .. } | PreparedDiffRow::Fold { .. } => None,
         }
     }
-
-    /// Maps a virtualized list index to either an underlying row index or an injected inline comment.
-    pub fn virtual_len(&self, comment_line: Option<(usize, u32)>) -> usize {
-        self.rows.len() + usize::from(self.comment_anchor_index(comment_line).is_some())
-    }
-
-    pub fn comment_anchor_index(&self, comment_line: Option<(usize, u32)>) -> Option<usize> {
-        let (target_key, target_ln) = comment_line?;
-        self.rows.iter().position(|r| match r {
-            PreparedDiffRow::Unified {
-                row_key, line_no, ..
-            }
-            | PreparedDiffRow::Split {
-                row_key, line_no, ..
-            } => *row_key == target_key && *line_no == target_ln,
-            _ => false,
-        })
-    }
 }
 
 struct RowBuilder {
@@ -310,15 +290,10 @@ impl RowBuilder {
                 let Some(row_key) = self.take_line() else {
                     return;
                 };
-                let line_no = right
-                    .and_then(|l| l.new_line)
-                    .or_else(|| left.and_then(|l| l.old_line))
-                    .unwrap_or(1);
                 let left_peer = right.filter(|r| r.kind == "added");
                 let right_peer = left.filter(|l| l.kind == "removed");
                 let row = PreparedDiffRow::Split {
                     row_key,
-                    line_no,
                     left: left.map(|l| self.split_cell(l, l.old_line, left_peer)),
                     right: right.map(|r| self.split_cell(r, r.new_line, right_peer)),
                 };
@@ -332,7 +307,6 @@ impl RowBuilder {
                 let kind = DiffLineKind::from_str(&line.kind);
                 let row = PreparedDiffRow::Unified {
                     row_key,
-                    line_no: line.new_line.or(line.old_line).unwrap_or(1),
                     old_line: line.old_line,
                     new_line: line.new_line,
                     kind,
@@ -346,8 +320,8 @@ impl RowBuilder {
 }
 
 impl PreparedDiffRow {
-    /// `(side, 1-based line)` a line comment on this unified row targets: removed lines anchor
-    /// to the old side, every other line to the new side.
+    /// `(side, 1-based line)` a line comment on this row targets: removed lines anchor to the old
+    /// side, every other line to the new side.
     pub fn comment_target(&self) -> Option<(DiffSide, u32)> {
         match self {
             Self::Unified {
@@ -358,7 +332,46 @@ impl PreparedDiffRow {
             Self::Unified {
                 old_line, new_line, ..
             } => Some((DiffSide::New, new_line.or(*old_line).unwrap_or(1))),
+            Self::Split { left, right, .. } => {
+                let (side, cell) = match right {
+                    Some(right) => (DiffSide::New, right),
+                    None => (DiffSide::Old, left.as_ref()?),
+                };
+                Some((side, cell.line_no.unwrap_or(1)))
+            }
+            Self::Banner { .. } | Self::HunkHeader { .. } | Self::Fold { .. } => None,
+        }
+    }
+
+    pub(super) fn line_on(&self, side: DiffSide) -> Option<u32> {
+        match (self, side) {
+            (Self::Unified { old_line, .. }, DiffSide::Old) => *old_line,
+            (Self::Unified { new_line, .. }, DiffSide::New) => *new_line,
+            (Self::Split { left: cell, .. }, DiffSide::Old)
+            | (Self::Split { right: cell, .. }, DiffSide::New) => cell.as_ref()?.line_no,
             _ => None,
+        }
+    }
+
+    /// The code of this row as a diff shows it, the old side first.
+    pub(super) fn signed_lines(&self) -> Vec<(char, &SharedString)> {
+        let sign = |kind: DiffLineKind| match kind {
+            DiffLineKind::Added => '+',
+            DiffLineKind::Removed => '-',
+            DiffLineKind::Context => ' ',
+        };
+        match self {
+            Self::Unified { kind, raw_text, .. } => vec![(sign(*kind), raw_text)],
+            Self::Split { left, right, .. } => {
+                let old = left
+                    .iter()
+                    .filter(|cell| cell.kind != DiffLineKind::Context);
+                let cells = old.chain(right);
+                cells
+                    .map(|cell| (sign(cell.kind), &cell.raw_text))
+                    .collect()
+            }
+            _ => Vec::new(),
         }
     }
 }
