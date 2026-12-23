@@ -8,7 +8,6 @@ use gpui::SvgRenderer;
 use super::LiveFrame;
 use super::cdp_input::{ScrollPending, dispatch_key, insert_text};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
-use super::frame_decoder::FrameDecoder;
 use super::preview_fallback::BrowserNavError;
 use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
 
@@ -91,7 +90,6 @@ fn is_pointer_move(cmd: &WorkerCommand) -> bool {
 }
 
 pub(super) struct WorkerCtx {
-    pub decoder: FrameDecoder,
     pub svg: SvgRenderer,
     pub out: WorkerOutbox,
     pub is_sandbox: bool,
@@ -137,12 +135,25 @@ impl WorkerCtx {
         res: Result<FrameSnapshot, CdpError>,
         is_navigation: bool,
     ) -> bool {
-        match res {
-            Ok(snap) => {
-                let decoded = LiveFrame::decode(snap, self.is_sandbox, &self.svg);
-                self.decoder.discard_pending();
-                self.ok(|b| b.put_frame(seq, decoded, is_navigation))
-            }
+        match res.map(|snap| LiveFrame::decode(snap, self.is_sandbox, &self.svg)) {
+            // The batch holds one frame. A screencast tick (seq 0) must never overwrite a pending
+            // navigation/command frame: the pane drops seq-0 frames until that frame made the
+            // surface live, so a static page would stay blank until its next repaint.
+            Ok(Ok(frame)) => self.ok(|b| {
+                if seq != 0 || b.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
+                    b.nav_meta = None;
+                    b.frame = Some((seq, frame));
+                } else {
+                    b.nav_meta = Some((
+                        frame.title,
+                        frame.url,
+                        frame.can_go_back,
+                        frame.can_go_forward,
+                        frame.is_error_page,
+                    ));
+                }
+            }),
+            Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
             Err(err) => self.err(seq, err, is_navigation),
         }
     }
@@ -266,7 +277,6 @@ impl WorkerCtx {
                     // one outbox batch so the count and page highlights always update together.
                     match LiveFrame::decode(snap, self.is_sandbox, &self.svg) {
                         Ok(frame) => {
-                            self.decoder.discard_pending();
                             return self.ok(|b| {
                                 b.find = Some((seq, res));
                                 b.nav_meta = None;
@@ -334,7 +344,6 @@ impl WorkerCtx {
                 let res = if enable {
                     s.start_screencast()
                 } else {
-                    self.decoder.discard_pending();
                     s.stop_screencast()
                 };
                 return self.unit(seq, res);
@@ -343,7 +352,6 @@ impl WorkerCtx {
                 self.frozen = next_frozen;
                 if next_frozen {
                     self.screencast_enabled = false;
-                    self.decoder.discard_pending();
                 } else {
                     (self.screencast_failures, self.screencast_retry_at) = (0, None);
                 }

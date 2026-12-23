@@ -21,8 +21,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::cdp_wire::{
-    PIPE_CLOSED_ERR, SessionInterceptor, SessionSlot, drain_to_nul, extract_top_level_cdp_id, lock,
-    wipe_bytes, wipe_string,
+    PIPE_CLOSED_ERR, SessionInterceptor, SessionSlot, extract_top_level_cdp_id, lock, wipe_bytes,
+    wipe_string,
 };
 
 #[derive(Debug, Clone)]
@@ -48,9 +48,7 @@ pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
-type CommandResult = Result<Value, CdpError>;
-pub(super) type CommandReply = mpsc::Receiver<CommandResult>;
-type PendingMap = HashMap<u64, mpsc::SyncSender<CommandResult>>;
+type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
 type BrowserEventHandler = Box<dyn FnMut(Value) + Send>;
 
 pub(super) struct CdpPipeBus {
@@ -178,16 +176,6 @@ impl CdpPipeBus {
         self.send_and_wait_inner(id, method, payload.as_bytes(), timeout, false)
     }
 
-    pub(super) fn send_command_deferred(
-        &self,
-        session_id: Option<&str>,
-        method: &str,
-        params: Value,
-    ) -> Result<CommandReply, CdpError> {
-        let (id, payload) = self.encode_command(session_id, method, params);
-        self.send_tracked(id, payload.as_bytes(), false)
-    }
-
     fn encode_command(
         &self,
         session_id: Option<&str>,
@@ -213,12 +201,14 @@ impl CdpPipeBus {
         res
     }
 
-    fn send_tracked(
+    fn send_and_wait_inner(
         &self,
         id: u64,
+        method: &str,
         payload: &[u8],
+        timeout: Duration,
         unbuffered: bool,
-    ) -> Result<CommandReply, CdpError> {
+    ) -> Result<Value, CdpError> {
         if self.is_closed() {
             return Err(CdpError::Transport(PIPE_CLOSED_ERR.into()));
         }
@@ -233,18 +223,6 @@ impl CdpPipeBus {
             lock(&self.pending).remove(&id);
             return Err(err);
         }
-        Ok(rx)
-    }
-
-    fn send_and_wait_inner(
-        &self,
-        id: u64,
-        method: &str,
-        payload: &[u8],
-        timeout: Duration,
-        unbuffered: bool,
-    ) -> Result<Value, CdpError> {
-        let rx = self.send_tracked(id, payload, unbuffered)?;
         match rx.recv_timeout(timeout) {
             Ok(Ok(val)) => Ok(val),
             Ok(Err(CdpError::Command(t))) => Err(CdpError::Command(format!("CDP {method}: {t}"))),
@@ -444,4 +422,21 @@ fn run_reader(bus: Arc<CdpPipeBus>, from_child: File) {
         }
     }
     bus.mark_all_closed();
+}
+
+fn drain_to_nul(reader: &mut BufReader<File>) -> bool {
+    loop {
+        let Ok(avail) = reader.fill_buf() else {
+            return false;
+        };
+        if avail.is_empty() {
+            return false;
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == 0) {
+            reader.consume(pos + 1);
+            return true;
+        }
+        let n = avail.len();
+        reader.consume(n);
+    }
 }

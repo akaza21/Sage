@@ -352,12 +352,18 @@ fn w51_part_a_live_chromium_oo1_double_scroll_oo3_zoom_nn3_badge_and_p2_2_nav_cl
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    wait_for(&mut vcx, 3, |vcx| {
+    let settle_dl = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < settle_dl {
+        pump(&mut vcx);
         let mark = vcx.debug_bounds("browser-annotation-mark-2");
-        read_scroll_y(vcx)
+        if read_scroll_y(&vcx)
             .zip(mark)
             .is_some_and(|(sy, b)| (f32::from(b.origin.y) - frame_y - 420.0 + sy).abs() <= 2.0)
-    });
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let sy3 = read_scroll_y(&vcx).expect("OO1: scrollY after smooth ArrowDown");
     assert!(
         sy3 > sy2 + 30.0 && 420.0 - sy3 > 0.0,

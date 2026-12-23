@@ -24,12 +24,10 @@ mod downloads_ui;
 mod favicons;
 mod fetch;
 mod find_in_page;
-mod frame_decoder;
 mod ime_input;
 mod init;
 pub mod keys;
 pub mod lifecycle;
-mod live_frame;
 mod media_guard;
 mod menu;
 mod ntp;
@@ -143,7 +141,7 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::runtime::OriginCredential;
 use crate::state::WorkbenchState;
-use live_frame::LiveFrame;
+use cdp_input::LiveFrame;
 use warm_start::{DeviceViewport, EngineSurface};
 use worker::SessionWorker;
 

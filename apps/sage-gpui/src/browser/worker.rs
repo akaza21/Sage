@@ -13,7 +13,6 @@ use super::cdp_input::ScrollPending;
 use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::cdp_wire::lock;
 use super::chromium::ChromiumSession;
-use super::frame_decoder::FrameDecoder;
 use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
@@ -58,14 +57,10 @@ impl SessionWorker {
         let ts = shared.clone();
         let bs = bus_slot.clone();
         let id = launch.id;
-        let is_sandbox = launch.sandbox.is_some();
-        let decoder = FrameDecoder::spawn(launch.svg.clone(), out.clone(), is_sandbox)
-            .map_err(|e| format!("Failed to spawn browser frame thread: {e}"))?;
         let ctx = WorkerCtx {
-            decoder,
             svg: launch.svg.clone(),
             out: out.clone(),
-            is_sandbox,
+            is_sandbox: launch.sandbox.is_some(),
             screencast_enabled: launch.visible,
             frozen: false,
             screencast_failures: 0,
@@ -312,10 +307,7 @@ fn run_worker(
             ctx.ensure_screencast(&mut session);
             let poll_wait = clamp_title_wait(&session, Duration::from_millis(SCREENCAST_POLL_MS));
             match session.poll_screencast_frame(poll_wait) {
-                Ok(Some(snap)) => {
-                    ctx.decoder.submit(snap);
-                    true
-                }
+                Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
                 _ => true,
             }
@@ -334,7 +326,6 @@ fn run_worker(
         if !ctx.frozen
             && let Some(meta) = session.take_nav_meta_update()
         {
-            ctx.decoder.update_meta(meta.clone());
             ctx.out.push(|b| b.nav_meta = Some(meta));
         }
         if !ctx.is_sandbox && !ctx.frozen {
