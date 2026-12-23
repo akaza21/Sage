@@ -42,7 +42,7 @@ impl CodeDocument {
                     let (baseline, line_ending) = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)
-                            .map(|f| (f.content, f.line_ending))
+                            .map(|f| (f.content.replace("\r\n", "\n"), f.line_ending))
                             .unwrap_or_default()
                     } else {
                         (doc.buffer.content.clone(), doc.line_ending.clone())
@@ -65,6 +65,7 @@ impl CodeDocument {
                         view.doc_line_ending = doc.line_ending;
                         view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;
+                        view.copy.loaded(doc.buffer.revision, doc.dirty);
                         view.dirty = doc.dirty;
                         view.load_error = None;
                         view.replace_text(doc.buffer.content, cx);
@@ -147,7 +148,7 @@ impl CodeDocument {
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
         let encoding = self.next_encoding.take().unwrap_or(self.encoding);
-        let revision = self.doc_revision + 1;
+        let revision = self.copy.next_revision();
         let resource = self.resource.clone();
         let saved_to = resource.clone();
         self.saving = true;
@@ -198,7 +199,9 @@ impl CodeDocument {
                 } else {
                     view.next_encoding = None;
                 }
+                view.copy.exists = !is_saved;
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
+                view.keep_copy_soon(cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
                     && (view.dirty || next > reason || view.next_encoding.is_some())
                 {
@@ -210,7 +213,8 @@ impl CodeDocument {
         cx.notify();
     }
 
-    pub(super) fn forget_stored_text(&self, resource: ResourceRef, cx: &mut Context<Self>) {
+    pub(super) fn forget_stored_text(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.copy.next_revision();
         let (pid, runtime) = self.project_and_runtime(cx);
         cx.background_executor()
             .spawn(async move {
@@ -259,7 +263,6 @@ impl CodeDocument {
                 self.conflict_message = None;
                 self.confirm_revert = false;
                 self.auto_save_failed = false;
-                self.keeps_refused_text = false;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
@@ -282,8 +285,6 @@ impl CodeDocument {
                 }
             }
             Err(err) => {
-                self.keeps_refused_text = self.dirty;
-                self.doc_revision += 1;
                 let told_before =
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
@@ -308,6 +309,7 @@ impl CodeDocument {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.confirm_revert = false;
+        self.copy.next_revision();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -339,6 +341,7 @@ impl CodeDocument {
                         view.conflict_disk = None;
                         view.conflict_message = None;
                         view.dirty = false;
+                        view.copy.exists = false;
                         view.sync_tab_dirty(false, cx);
                         view.replace_text(doc.buffer.content, cx);
                         view.refresh_git_gutter(cx);
@@ -352,6 +355,7 @@ impl CodeDocument {
 
     pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.auto_save_task = None;
+        self.copy.next_revision();
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -374,7 +378,10 @@ impl CodeDocument {
         }));
     }
 
-    fn project_and_runtime(&self, cx: &Context<Self>) -> (String, crate::runtime::BackendRuntime) {
+    pub(super) fn project_and_runtime(
+        &self,
+        cx: &Context<Self>,
+    ) -> (String, crate::runtime::BackendRuntime) {
         (self.project_id.clone(), self.state.read(cx).runtime.clone())
     }
 }

@@ -12,7 +12,9 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::close_guard::confirm_quit_text;
 use sage_gpui::shell::{ShowWelcome, WorkbenchView};
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, SettingsSection, SurfacePage, UnsavedFiles, WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, EditorValue, SavedEditorSide, SavedEditorTab,
@@ -540,6 +542,107 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     });
     remove_project(&state, &api, &mut vcx);
     assert!(!is_listed(&vcx));
+}
+
+#[gpui::test]
+fn the_keyboard_is_back_in_the_file_after_other_levels_menus_and_the_status_bar(
+    cx: &mut TestAppContext,
+) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    vcx.update(|window, _| window.activate_window());
+    type_text(&format!("{MOD}-home a"), &mut vcx);
+    let on_disk = || fs::read_to_string(api.path.join("one.txt")).unwrap();
+    let mut typed = String::from("a");
+    let mut types_on = |why: &str, key: &str, vcx: &mut VisualTestContext| {
+        settle(vcx);
+        vcx.simulate_keystrokes(key);
+        press("s", vcx);
+        typed.push_str(key);
+        wait_until(vcx, why, |_| on_disk() == format!("{typed}one\n"));
+    };
+    for (level, key) in [("1", "b"), ("2", "c")] {
+        press(level, &mut vcx);
+        press("3", &mut vcx);
+        types_on(level, key, &mut vcx);
+    }
+    press("p", &mut vcx);
+    vcx.simulate_keystrokes("escape");
+    types_on("search", "d", &mut vcx);
+    vcx.simulate_keystrokes("f10 escape");
+    types_on("menus", "e", &mut vcx);
+    state.update(&mut vcx, |state, cx| {
+        state.open_settings_section(SettingsSection::Appearance, cx);
+    });
+    settle(&mut vcx);
+    press("3", &mut vcx);
+    types_on("settings", "f", &mut vcx);
+    vcx.simulate_click(point(px(600.0), px(788.0)), Modifiers::default());
+    types_on("the status bar", "g", &mut vcx);
+
+    click("explorer-entry-two.txt", &mut vcx);
+    vcx.simulate_keystrokes("up");
+    press("2", &mut vcx);
+    press("3", &mut vcx);
+    vcx.simulate_keystrokes("x");
+    press("s", &mut vcx);
+    assert!(!on_disk().contains('x'));
+}
+
+#[gpui::test]
+fn typed_text_outlasts_a_crash_until_it_is_saved_undone_or_given_up(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    let stored = |name| {
+        let document = rt.open_editor_document(&api.project_id, &api.file(name));
+        document.unwrap().buffer.content
+    };
+    let is_stored = || {
+        let files = rt.database().unsaved_editor_files(&api.project_id);
+        !files.unwrap().is_empty()
+    };
+    let pass = |vcx: &mut VisualTestContext, millis| {
+        vcx.executor().advance_clock(Duration::from_millis(millis));
+        settle(vcx);
+    };
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("home a", &mut vcx);
+    pass(&mut vcx, 900);
+    assert!(!is_stored());
+    pass(&mut vcx, 200);
+    wait_until(&mut vcx, "a copy", |_| stored("one.txt") == "one\na");
+    vcx.simulate_keystrokes("backspace");
+    wait_until(&mut vcx, "no copy of saved text", |_| !is_stored());
+    for _ in 0..6 {
+        vcx.simulate_keystrokes("b");
+        pass(&mut vcx, 900);
+    }
+    wait_until(&mut vcx, "a copy while typing", |_| is_stored());
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the save", |_| !is_stored());
+    vcx.simulate_keystrokes("c");
+    fs::write(api.path.join("one.txt"), "changed\n").unwrap();
+    pass(&mut vcx, 1000);
+    wait_until(&mut vcx, "the last copy", |_| is_stored());
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    let settings = rt.settings();
+    settings.clear_editor_open_tabs(&api.project_id).unwrap();
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    let conflict = "code-overwrite-disk";
+    wait_until(&mut vcx, conflict, |vcx| {
+        vcx.debug_bounds(conflict).is_some()
+    });
+    assert_eq!(copied_text(&mut vcx), "one\nbbbbbbc");
+    assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
+    vcx.simulate_keystrokes("d");
+    vcx.update(|window, cx| {
+        sage_gpui::shell::close_guard::handle_explicit_quit(&state, window, cx);
+    });
+    settle(&mut vcx);
+    click("confirm-quit-stop", &mut vcx);
+    pass(&mut vcx, 5000);
+    assert!(!is_stored());
 }
 
 #[gpui::test]

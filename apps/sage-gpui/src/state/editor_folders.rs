@@ -162,35 +162,65 @@ impl WorkbenchState {
         let Some(project_id) = project_id else {
             return FolderTabs::default();
         };
-        match self.runtime.settings().editor_open_tabs(project_id) {
-            Ok(saved) => saved.map_or_else(FolderTabs::default, |saved| {
-                let mut tabs = FolderTabs {
-                    active_side: self.restored_side(project_id, saved.active_side),
-                    other_side: saved
-                        .other_side
-                        .map(|side| self.restored_side(project_id, side)),
-                    right_is_active: saved.right_is_active,
-                };
-                tabs.drop_empty_side();
-                tabs
-            }),
-            Err(err) => {
-                tracing::warn!(%err, "failed to read the open editor tabs");
-                FolderTabs::default()
-            }
+        let saved = self.runtime.settings().editor_open_tabs(project_id);
+        let saved = saved.unwrap_or_else(|err| {
+            tracing::warn!(%err, "failed to read the open editor tabs");
+            None
+        });
+        let saved = saved.unwrap_or_default();
+        let unsaved = self.runtime.database().unsaved_editor_files(project_id);
+        let unsaved = unsaved.unwrap_or_else(|err| {
+            tracing::warn!(%err, "failed to read the unsaved files");
+            Vec::new()
+        });
+        let mut tabs = FolderTabs {
+            active_side: self.restored_side(project_id, saved.active_side, &unsaved),
+            other_side: saved
+                .other_side
+                .map(|side| self.restored_side(project_id, side, &unsaved)),
+            right_is_active: saved.right_is_active,
+        };
+        let lost: Vec<_> = unsaved
+            .into_iter()
+            .filter(|file| self.is_root_of_active_project(file))
+            .map(|file| self.restored_file(project_id, file, EditorPlace::default(), true))
+            .filter(|lost| tabs.tabs().all(|tab| tab.id != lost.id))
+            .collect();
+        let side = &mut tabs.active_side;
+        side.tabs.extend(lost);
+        if side.active_tab_id.is_none() {
+            side.active_tab_id = side.tabs.first().map(|tab| tab.id.clone());
+        }
+        tabs.drop_empty_side();
+        tabs
+    }
+
+    fn restored_file(
+        &self,
+        project_id: &str,
+        resource: ResourceRef,
+        place: EditorPlace,
+        dirty: bool,
+    ) -> EditorTab {
+        EditorTab {
+            id: editor_tab_id("file", project_id, &resource).0,
+            title: self.disambiguated_tab_title(&resource, false),
+            kind: EditorTabKind::File {
+                project_id: project_id.to_owned(),
+                resource,
+                dirty,
+            },
+            place,
         }
     }
 
-    fn restored_side(&self, project_id: &str, saved: SavedEditorSide) -> EditorSide {
+    fn restored_side(
+        &self,
+        project_id: &str,
+        saved: SavedEditorSide,
+        unsaved: &[ResourceRef],
+    ) -> EditorSide {
         let active = saved.active;
-        let unsaved = self
-            .runtime
-            .database()
-            .unsaved_editor_files(project_id)
-            .unwrap_or_else(|err| {
-                tracing::warn!(%err, "failed to read the unsaved files");
-                Vec::new()
-            });
         let mut side = EditorSide::default();
         for (index, tab) in saved.tabs.into_iter().take(MAX_EDITOR_TABS).enumerate() {
             let tab = match tab {
@@ -198,16 +228,8 @@ impl WorkbenchState {
                     if !self.is_root_of_active_project(&resource) {
                         continue;
                     }
-                    EditorTab {
-                        id: editor_tab_id("file", project_id, &resource).0,
-                        title: self.disambiguated_tab_title(&resource, false),
-                        kind: EditorTabKind::File {
-                            project_id: project_id.to_owned(),
-                            dirty: unsaved.contains(&resource),
-                            resource,
-                        },
-                        place,
-                    }
+                    let dirty = unsaved.contains(&resource);
+                    self.restored_file(project_id, resource, place, dirty)
                 }
                 SavedEditorTab::Diff { resource, commit } => {
                     if !self.is_root_of_active_project(&resource) {

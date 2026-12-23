@@ -18,6 +18,13 @@ impl EditorView {
             .is_some_and(|code| code.read(cx).document.read(cx).can_save())
     }
 
+    pub(crate) fn save_shown_file(&self, cx: &mut Context<Self>) {
+        if let Some(code) = self.active_code_view(cx) {
+            let document = code.read(cx).document.clone();
+            document.update(cx, |document, cx| document.save_now(cx));
+        }
+    }
+
     pub(crate) fn revert_active_file(&self, cx: &mut Context<Self>) {
         if let Some(code) = self.active_code_view(cx) {
             self.show_center(cx);

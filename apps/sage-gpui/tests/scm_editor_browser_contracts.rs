@@ -296,7 +296,7 @@ fn in_flight_edit_preserves_dirty_and_conflict_overwrite_rebases_disk() {
             &project.id,
             BufferRebaseRequest {
                 resource: res.clone(),
-                expected_disk: conflict.document.base,
+                expected_disk: conflict.document.disk,
                 line_ending: opened.line_ending,
                 encoding: opened.encoding,
                 content: "fn v() -> u32 { 3 /* mine */ }\n".into(),

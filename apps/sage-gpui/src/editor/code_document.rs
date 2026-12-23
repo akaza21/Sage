@@ -11,6 +11,7 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use super::code_tab::CodeTabView;
 use super::file_options::ChosenForFile;
 use super::symbols::{DocumentSymbol, document_symbols};
+use super::unsaved_copy::UnsavedCopy;
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
@@ -57,7 +58,7 @@ pub(super) struct CodeDocument {
     pub(super) disk_sync_task: Option<Task<()>>,
     pub(super) auto_save_task: Option<Task<()>>,
     pub(super) auto_save_failed: bool,
-    pub(super) keeps_refused_text: bool,
+    pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
     _state_sub: Subscription,
@@ -137,7 +138,7 @@ impl CodeDocument {
             disk_sync_task: None,
             auto_save_task: None,
             auto_save_failed: false,
-            keeps_refused_text: false,
+            copy: UnsavedCopy::default(),
             asked_to_close: false,
             auto_save_rules: seen_rules,
             _state_sub: state_sub,
@@ -199,11 +200,9 @@ impl CodeDocument {
         if self.dirty != dirty {
             self.dirty = dirty;
             self.sync_tab_dirty(dirty, cx);
-            if !dirty && std::mem::take(&mut self.keeps_refused_text) {
-                self.forget_stored_text(self.resource.clone(), cx);
-            }
         }
         self.auto_save_soon(cx);
+        self.keep_copy_soon(cx);
     }
 
     pub(super) fn follow_moved_file(
@@ -225,6 +224,7 @@ impl CodeDocument {
             return;
         }
         self.forget_stored_text(old, cx);
+        self.keep_copy_soon(cx);
         if self.conflict_message.take().is_some() {
             self.conflict_disk = None;
             self.save(SaveReason::Asked, cx);

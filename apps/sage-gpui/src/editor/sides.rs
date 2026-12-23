@@ -79,7 +79,7 @@ impl EditorView {
             }
         } else if let Some(settings) = self.settings_tab.clone().filter(|_| shows_settings) {
             settings.update(cx, |settings, cx| settings.focus_search(window, cx));
-        } else {
+        } else if self.shows_center(window, cx) {
             window.focus(&self.side_focus[at as usize], cx);
         }
     }
