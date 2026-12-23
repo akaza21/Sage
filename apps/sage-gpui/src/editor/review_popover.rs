@@ -254,7 +254,7 @@ impl Render for ReviewPopover {
                 .w(px(340.0))
                 .h_full()
                 .flex_shrink_0()
-                .rounded(px(10.0))
+                .rounded(px(8.0))
                 .bg(palette.card)
                 .border_1()
                 .border_color(palette.hairline)

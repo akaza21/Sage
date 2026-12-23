@@ -16,9 +16,10 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
   - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
 - **Editor Mode**
-  - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
+  - Left bar and side bar: Explorer (files, with the Outline of the open file below), Search & Replace, and Source Control. A click on the open view hides the side bar.
   - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted).
-  - Bottom dock: integrated PTY terminal.
+  - Bottom panel: integrated PTY terminal. It can fill the center until a file is opened.
+  - Status bar: branch, cursor position, indentation, encoding, line ending, and language.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**
   - Files, per-file diffs, and previews opened from Agent mode are the exact same workbench resources used in Editor mode.

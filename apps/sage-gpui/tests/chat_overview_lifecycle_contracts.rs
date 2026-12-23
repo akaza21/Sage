@@ -530,7 +530,7 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
             && docked_cards.iter().all(|&(cw, _)| (cw - dw0).abs() <= 1.0)
             && (docked_cards[1].1 - docked_cards[0].1).abs() <= 1.0
             && docked_cards[2].1 > docked_cards[0].1 + 10.0,
-        "editor Settings tab beside 272px rail + 340px review drawer must wrap to 2 equal cols >= 120px: {docked_cards:?}"
+        "editor Settings tab beside the side bar + 340px review drawer must wrap to 2 equal cols >= 120px: {docked_cards:?}"
     );
 
     bench.state.update(bench.vcx, |s, cx| {

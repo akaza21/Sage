@@ -99,7 +99,7 @@ use super::TerminalDock;
 use super::registry::TerminalCapacityError;
 use crate::ui::ghost_icon_button;
 
-pub(super) const HEADER_HEIGHT: f32 = 36.0;
+pub(super) const HEADER_HEIGHT: f32 = 32.0;
 
 pub(super) fn render_header(
     dock: &TerminalDock,
@@ -107,6 +107,8 @@ pub(super) fn render_header(
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
     let state = dock.state.clone();
+    let size_state = dock.state.clone();
+    let fills_center = dock.state.read(cx).editor_panel_fills_center;
     let active_project = dock.active_project_key();
     let spawn_capacity = dock.registry.can_spawn_for(&active_project);
 
@@ -117,9 +119,6 @@ pub(super) fn render_header(
         .justify_between()
         .gap_2()
         .px(px(8.0))
-        .bg(palette.card)
-        .border_b_1()
-        .border_color(palette.hairline)
         .child(render_tab_strip(
             dock,
             &active_project,
@@ -127,6 +126,28 @@ pub(super) fn render_header(
             spawn_capacity,
             cx,
         ))
+        .child(
+            ghost_icon_button(
+                "term-fill-center",
+                if fills_center {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronUp
+                },
+                if fills_center {
+                    "Restore panel size"
+                } else {
+                    "Fill the center"
+                },
+            )
+            .debug_selector(|| "term-fill-center".to_owned())
+            .on_click(move |_, _, cx| {
+                size_state.update(cx, |s, cx| {
+                    s.editor_panel_fills_center = !s.editor_panel_fills_center;
+                    cx.notify();
+                });
+            }),
+        )
         .child(
             ghost_icon_button(
                 "term-close-dock",
@@ -199,9 +220,9 @@ fn render_tab_strip(
                 })
                 .items_center()
                 .gap(px(5.0))
-                .h(px(28.0))
+                .h(px(24.0))
                 .px(px(7.0))
-                .rounded(px(7.0))
+                .rounded(px(5.0))
                 .text_size(px(12.0))
                 .cursor_pointer()
                 .flex_shrink_0()

@@ -366,7 +366,6 @@ pub(crate) fn render_titlebar(
 ) -> impl IntoElement {
     let snap = state.read(cx);
     let palette = snap.palette();
-    let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
     let title_right = notch_room(buttons, window).title_right(notch.read(cx).count());
     let chrome = titlebar_chrome(TargetPlatform::CURRENT);
     h_flex()
@@ -377,9 +376,6 @@ pub(crate) fn render_titlebar(
         .items_center()
         .bg(palette.window)
         .pl(px(chrome.left_inset_px))
-        .when(is_editor, |bar| {
-            bar.border_b_1().border_color(palette.hairline)
-        })
         .child(
             h_flex()
                 .id("sage-title-drag-area")

@@ -52,7 +52,7 @@ use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
     AgentPanelPreferences, AgentRailOrdering, AgentRailOrganize, DevicePreferences, EditorSettings,
-    EditorValue, PullRequestRecord, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
+    PullRequestRecord, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
 use crate::runtime::BackendRuntime;
@@ -86,6 +86,7 @@ pub use subagent_ops::SubagentTranscriptRequest;
 pub use threads::*;
 pub use types::*;
 pub use voice_ops::*;
+use workbench_extras::status_bar_enabled;
 pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
 
 /// Root reactive workbench state shared across all GPUI seams.
@@ -201,6 +202,7 @@ pub struct WorkbenchState {
     pub nav_cursor: usize,
     pub(super) nav_replaying: bool,
     pub terminal_open: bool,
+    pub editor_panel_fills_center: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
     pub confirm_quit_active_turns: usize,
@@ -250,10 +252,6 @@ impl WorkbenchState {
         let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
-        let show_editor_status_bar = !matches!(
-            editor_settings.get("editor.statusBar"),
-            Some(EditorValue::Bool(false))
-        );
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let onboarding_completed = settings.onboarding_completed().unwrap_or(false);
         let keep_in_tray = runtime.keep_in_tray();
@@ -367,15 +365,16 @@ impl WorkbenchState {
             rail_revision: 0,
             git_revision: 0,
             editor_save_revision: 0,
+            show_editor_status_bar: status_bar_enabled(&editor_settings),
             editor_settings,
             browser_prefs,
             editor_settings_revision: 0,
-            show_editor_status_bar,
             active_file_line_col: (1, 1),
             nav_history: Vec::new(),
             nav_cursor: 0,
             nav_replaying: false,
             terminal_open: false,
+            editor_panel_fills_center: false,
             pending_terminal_command: None,
             overlay: None,
             confirm_quit_active_turns: 0,

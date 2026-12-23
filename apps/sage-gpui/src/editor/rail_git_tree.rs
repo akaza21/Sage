@@ -264,7 +264,7 @@ pub fn format_scm_header_title(
     let total: usize = roots.iter().map(|r| r.changes.len()).sum();
     let truncated = project_truncated || total > cap || roots.iter().any(is_root_truncated);
     format!(
-        "SOURCE CONTROL ({})",
+        "Source Control ({})",
         format_capped_count(total, cap, truncated)
     )
 }

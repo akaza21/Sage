@@ -277,7 +277,6 @@ pub enum EditorRailTab {
     Explorer,
     Search,
     Git,
-    Outline,
 }
 
 /// Strict Editor tab kinds (`File | Diff | Settings` — zero `review` tab kind per `AGENTS.md`).

@@ -74,6 +74,7 @@ impl WorkbenchState {
 
     fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
+        self.editor_panel_fills_center = false;
         if self.window_mode == WorkbenchWindowMode::Editor {
             self.ensure_nav_history_seeded();
             self.record_current_nav_entry();
@@ -138,6 +139,7 @@ impl WorkbenchState {
                     });
                 }
                 self.active_editor_tab_id = Some(id);
+                self.editor_panel_fills_center = false;
             }
         }
         cx.notify();

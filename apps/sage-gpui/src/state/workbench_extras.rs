@@ -2,7 +2,7 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
-use sage_workbench_store::{SidebarEnrichment, UiTheme};
+use sage_workbench_store::{EditorSettings, EditorValue, SidebarEnrichment, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
@@ -11,6 +11,13 @@ use super::{ActiveOverlay, PendingTerminalCommand, SettingsSection, WorkbenchSta
 pub const DONE_TRAY_MIN_HEIGHT: f32 = 96.0;
 pub const DONE_TRAY_DEFAULT_HEIGHT: f32 = 148.0;
 pub const DONE_TRAY_MAX_HEIGHT: f32 = 340.0;
+
+pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
+    !matches!(
+        settings.get("editor.statusBar"),
+        Some(EditorValue::Bool(false))
+    )
+}
 
 impl WorkbenchState {
     pub(crate) fn request_composer_focus(&mut self) {

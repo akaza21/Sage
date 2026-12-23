@@ -1,7 +1,8 @@
 //! Row renderers for the Explorer rail panel.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, Role, SharedString, Stateful, div,
+    prelude::*, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -13,7 +14,6 @@ use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
 use super::rail::EditorRail;
-use crate::ui::Labeled as _;
 use crate::ui::ghost_icon_button;
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
@@ -25,46 +25,69 @@ pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn section_header(
-    title: &str,
-    btn_id: &'static str,
-    tip: &'static str,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+/// `35px` title row at the top of every side bar view. Callers add the view's buttons.
+pub(super) fn side_bar_title(title: impl Into<SharedString>) -> Div {
     h_flex()
-        .h(px(44.0))
-        .px_3()
-        .items_center()
+        .h(px(35.0))
+        .flex_shrink_0()
+        .pl(px(14.0))
+        .pr(px(8.0))
+        .gap(px(4.0))
         .justify_between()
-        .border_b_1()
-        .border_color(palette.hairline)
         .child(
             div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_muted)
+                .min_w_0()
                 .truncate()
-                .child(title.to_owned()),
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+}
+
+/// `28px` header that opens and closes one section of a side bar view.
+pub(super) fn pane_header(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    open: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    let title = title.into();
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .aria_expanded(open)
+        .h(px(28.0))
+        .flex_shrink_0()
+        .mx(px(4.0))
+        .px(px(3.0))
+        .gap(px(4.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus_visible(move |header| header.border_color(palette.accent))
+        .cursor_pointer()
+        .hover(move |header| header.bg(palette.row_hover))
+        .child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(px(14.0))
+            .text_color(palette.text_secondary),
         )
         .child(
-            h_flex()
-                .id(btn_id)
-                .size(px(26.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .labeled(tip)
-                .child(
-                    Icon::new(AssetIcon::RefreshCw)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .on_click(on_click),
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
         )
-        .into_any_element()
 }
 
 pub(super) fn render_no_folder_empty_state(
@@ -74,13 +97,6 @@ pub(super) fn render_no_folder_empty_state(
     v_flex()
         .p_3()
         .gap_2p5()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_secondary)
-                .child("No Folder Opened"),
-        )
         .child(
             div()
                 .text_xs()

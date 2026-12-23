@@ -7,12 +7,14 @@
 use gpui::{AnyElement, Context, Entity, Task, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_project_resource};
-use super::rail_rows::section_header;
+use super::rail_rows::pane_header;
+use crate::ui::ghost_icon_button;
 
 const MAX_OUTLINE_SYMBOLS: usize = 300;
 
@@ -23,6 +25,7 @@ struct OutlineSymbol {
 }
 
 pub(super) struct OutlineState {
+    open: bool,
     outline_key: Option<(String, String, String, u64)>,
     symbols: Vec<OutlineSymbol>,
     loading: bool,
@@ -32,6 +35,7 @@ pub(super) struct OutlineState {
 impl OutlineState {
     pub(super) fn new() -> Self {
         Self {
+            open: false,
             outline_key: None,
             symbols: Vec::new(),
             loading: false,
@@ -52,6 +56,9 @@ impl OutlineState {
         force: bool,
         cx: &mut Context<EditorRail>,
     ) {
+        if !self.open {
+            return;
+        }
         let (active_tab, save_rev, runtime) = {
             let st = state.read(cx);
             (
@@ -108,16 +115,32 @@ impl OutlineState {
     }
 
     pub(super) fn render(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> AnyElement {
-        let header = section_header(
-            &format!("OUTLINE ({})", self.symbols.len()),
-            "rail-outline-refresh",
-            "Refresh outline",
-            palette,
-            cx.listener(|this, _, _, cx| {
-                this.outline.refresh_if_needed(&this.state, true, cx);
-                cx.notify();
-            }),
-        );
+        let open = self.open;
+        let header = h_flex()
+            .child(
+                pane_header("rail-pane-outline", "Outline", open, palette)
+                    .mx_0()
+                    .flex_1()
+                    .min_w_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.outline.open = !this.outline.open;
+                        this.outline.refresh_if_needed(&this.state, false, cx);
+                        cx.notify();
+                    })),
+            )
+            .when(open, |header| {
+                header.child(
+                    ghost_icon_button(
+                        "rail-outline-refresh",
+                        AssetIcon::RefreshCw,
+                        "Refresh outline",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.outline.refresh_if_needed(&this.state, true, cx);
+                        cx.notify();
+                    })),
+                )
+            });
         let body: AnyElement = if self.loading && self.symbols.is_empty() {
             div()
                 .p_3()
@@ -193,10 +216,14 @@ impl OutlineState {
                 .into_any_element()
         };
         v_flex()
-            .flex_1()
             .min_h_0()
+            .mx(px(4.0))
+            .pt(px(2.0))
+            .border_t_1()
+            .border_color(palette.hairline)
+            .when(open, |pane| pane.flex_1())
             .child(header)
-            .child(body)
+            .when(open, |pane| pane.child(body))
             .into_any_element()
     }
 }

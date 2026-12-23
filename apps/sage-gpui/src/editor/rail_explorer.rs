@@ -18,6 +18,7 @@ pub(super) enum ExplorerCrudMode {
 
 pub(super) struct ExplorerState {
     pub(super) tree: DirTreeCache,
+    pub(super) files_open: bool,
     pub(super) selected_resource: Option<ResourceRef>,
     pub(super) crud_input: Entity<InputState>,
     pub(super) crud_mode: Option<ExplorerCrudMode>,
@@ -37,6 +38,7 @@ impl ExplorerState {
         let crud_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name…"));
         Self {
             tree: DirTreeCache::new(RootErrorPolicy::ClearOnAnyListing),
+            files_open: true,
             selected_resource: None,
             crud_input,
             crud_mode: None,

@@ -1,0 +1,261 @@
+//! Editor frame: the left card, the center with the panel below it, the docked chat, and the
+//! status bar. Drag widths stay local to the view and are saved once, on drop.
+
+use gpui::{Context, Div, DragMoveEvent, Pixels, Window, div, prelude::*, px};
+use gpui_component::{h_flex, v_flex};
+use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
+use sage_ui_model::EditorChatPopoverMode;
+
+use crate::shell::splitter::{
+    SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_horizontal_splitter,
+    render_vertical_splitter_with_click,
+};
+use crate::theme::SagePalette;
+
+use super::EditorView;
+use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
+use super::review_bar::render_review_bar;
+use super::status_bar::render_status_bar;
+use super::tab_strip::{render_close_confirm_banner, render_tab_context_menu, render_tab_strip};
+
+pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
+const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
+const PANEL_MAX_VIEWPORT_SHARE: f32 = 0.6;
+const CARD_GAP_PX: f32 = 4.0;
+const SPLITTER_OVERLAP: Pixels = px((CARD_GAP_PX - SPLITTER_WIDTH_PX) / 2.0);
+
+fn frame_card(palette: SagePalette) -> Div {
+    v_flex()
+        .w_full()
+        .min_h_0()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(palette.hairline)
+        .bg(palette.card)
+        .overflow_hidden()
+}
+
+fn clamp_panel_height(height: f32, window: &Window) -> f32 {
+    let max = f32::from(window.viewport_size().height) * PANEL_MAX_VIEWPORT_SHARE;
+    height
+        .round()
+        .clamp(PANEL_MIN_HEIGHT_PX, max.max(PANEL_MIN_HEIGHT_PX))
+}
+
+impl EditorView {
+    fn finish_side_bar_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(width) = self.drag_rail_width.take() else {
+            return;
+        };
+        self.rail
+            .update(cx, |rail, cx| rail.set_live_width(None, cx));
+        self.state.update(cx, |s, cx| {
+            s.set_editor_tool_rail_width(width, cx);
+            s.persist_layout();
+        });
+        cx.notify();
+    }
+
+    fn drag_side_bar(&mut self, event: &DragMoveEvent<SplitterDrag>, cx: &mut Context<Self>) {
+        if event.drag(cx).kind != SplitterKind::EditorToolRail {
+            return;
+        }
+        let from_left = f32::from(event.event.position.x - event.bounds.origin.x);
+        let width = (from_left - CARD_GAP_PX * 1.5 - ACTIVITY_BAR_WIDTH_PX)
+            .round()
+            .clamp(
+                f32::from(EDITOR_TOOL_RAIL_BOUNDS.0),
+                f32::from(EDITOR_TOOL_RAIL_BOUNDS.2),
+            );
+        if self.drag_rail_width != Some(width) {
+            self.drag_rail_width = Some(width);
+            self.rail
+                .update(cx, |rail, cx| rail.set_live_width(Some(width), cx));
+            cx.notify();
+        }
+    }
+
+    fn drag_panel(
+        &mut self,
+        event: &DragMoveEvent<SplitterDrag>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.drag(cx).kind != SplitterKind::EditorPanel {
+            return;
+        }
+        let from_bottom = f32::from(event.bounds.bottom() - event.event.position.y);
+        let height = clamp_panel_height(from_bottom - CARD_GAP_PX * 0.5, window);
+        if self.panel_height != height {
+            self.panel_height = height;
+            cx.notify();
+        }
+    }
+
+    fn render_side_bar_edge(&self, palette: SagePalette) -> impl IntoElement {
+        let state = self.state.clone();
+        div().h_full().flex_shrink_0().mx(SPLITTER_OVERLAP).child(
+            render_vertical_splitter_with_click(
+                "splitter-editor-tool-rail",
+                SplitterKind::EditorToolRail,
+                self.drag_rail_width.is_some(),
+                palette,
+                Some(
+                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        state.update(cx, |s, cx| {
+                            s.sidebar_collapsed = !s.sidebar_collapsed;
+                            cx.notify();
+                        });
+                    },
+                ),
+            ),
+        )
+    }
+
+    fn render_panel_edge(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("editor-panel-edge")
+            .debug_selector(|| "editor-panel-edge".to_owned())
+            .w_full()
+            .flex_shrink_0()
+            .my(SPLITTER_OVERLAP)
+            .on_click(cx.listener(|this, click: &gpui::ClickEvent, _, cx| {
+                if click.click_count() == 2 {
+                    this.panel_height = PANEL_DEFAULT_HEIGHT_PX;
+                    cx.notify();
+                }
+            }))
+            .child(render_horizontal_splitter(
+                "splitter-editor-panel",
+                SplitterKind::EditorPanel,
+                false,
+                palette,
+            ))
+    }
+}
+
+impl Render for EditorView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.drag_rail_width.is_some() && !cx.has_active_drag() {
+            self.finish_side_bar_drag(cx);
+        }
+        let st = self.state.read(cx);
+        let palette = st.palette();
+        let tabs = st.editor_tabs.clone();
+        let active_id = st.active_editor_tab_id.clone();
+        let editor_origin = st.editor_origin.clone();
+        let popover_mode = st
+            .editor_review
+            .session
+            .as_ref()
+            .map_or(EditorChatPopoverMode::Closed, |s| s.popover_mode);
+        let show_status = st.show_editor_status_bar;
+        let panel_open = st.terminal_open;
+        let panel_fills_center =
+            panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
+
+        let active_tab = active_id
+            .as_deref()
+            .and_then(|id| tabs.iter().find(|t| t.id == id).cloned());
+        let review_bar = render_review_bar(&self.state, palette, cx);
+        let tab_strip = render_tab_strip(
+            &tabs,
+            active_id.as_deref(),
+            self.hovered_tab.as_deref(),
+            editor_origin.as_ref(),
+            &self.state,
+            palette,
+            cx,
+        );
+        let confirm_banner = self.confirm_close_tab.clone().and_then(|pending_id| {
+            tabs.iter()
+                .find(|t| t.id == pending_id)
+                .map(|t| render_close_confirm_banner(pending_id, t.title.clone(), palette, cx))
+        });
+        let (body, mut active_meta) = self.active_tab_element(active_tab, palette, window, cx);
+        active_meta.line_col.get_or_insert(self.active_line_col);
+        let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
+        let tab_menu = render_tab_context_menu(self, window, cx);
+        let panel_height = clamp_panel_height(self.panel_height, window);
+
+        let editor_card = frame_card(palette)
+            .flex_1()
+            .children(review_bar)
+            .child(tab_strip)
+            .children(confirm_banner)
+            .child(div().flex_1().min_h_0().w_full().child(body));
+        let panel_card = frame_card(palette)
+            .debug_selector(|| "editor-panel".to_owned())
+            .child(self.terminal_dock.clone());
+        let center = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .on_drag_move::<SplitterDrag>(cx.listener(|this, event, window, cx| {
+                this.drag_panel(event, window, cx);
+            }))
+            .when(!panel_fills_center, |center| center.child(editor_card))
+            .when(panel_open && !panel_fills_center, |center| {
+                center.child(self.render_panel_edge(palette, cx))
+            })
+            .when(panel_open, |center| {
+                center.child(if panel_fills_center {
+                    panel_card.flex_1()
+                } else {
+                    panel_card.h(px(panel_height)).flex_shrink_0()
+                })
+            });
+
+        v_flex()
+            .id("editor-view-root")
+            .size_full()
+            .relative()
+            .bg(palette.window)
+            .text_color(palette.text_primary)
+            .overflow_hidden()
+            .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
+            .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
+                this.drag_side_bar(event, cx);
+            }))
+            .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
+                this.finish_side_bar_drag(cx);
+            }))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(CARD_GAP_PX))
+                    .when(!show_status, |row| row.pb(px(CARD_GAP_PX)))
+                    .child(self.rail.clone())
+                    .child(self.render_side_bar_edge(palette))
+                    .child(center)
+                    .when(popover_mode == EditorChatPopoverMode::Docked, |row| {
+                        row.child(
+                            div()
+                                .h_full()
+                                .flex_shrink_0()
+                                .pl(px(CARD_GAP_PX))
+                                .child(self.review_popover.clone()),
+                        )
+                    }),
+            )
+            .children(status)
+            .when(
+                matches!(
+                    popover_mode,
+                    EditorChatPopoverMode::Floating | EditorChatPopoverMode::Pill
+                ),
+                |root| {
+                    root.child(
+                        div()
+                            .absolute()
+                            .bottom(px(44.0))
+                            .right_4()
+                            .child(self.review_popover.clone()),
+                    )
+                },
+            )
+            .children(tab_menu)
+    }
+}

@@ -261,6 +261,7 @@ impl WorkbenchState {
                     && self.editor_tabs.iter().any(|t| t.id == tid)
                 {
                     self.active_editor_tab_id = Some(tid);
+                    self.editor_panel_fills_center = false;
                 }
                 if self.window_mode != WorkbenchWindowMode::Editor {
                     self.set_window_mode(WorkbenchWindowMode::Editor, cx);

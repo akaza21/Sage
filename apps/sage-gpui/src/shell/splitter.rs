@@ -21,6 +21,7 @@ pub(crate) enum SplitterKind {
     AgentRightPane,
     AgentSplitChats,
     EditorToolRail,
+    EditorPanel,
     DoneTray,
 }
 

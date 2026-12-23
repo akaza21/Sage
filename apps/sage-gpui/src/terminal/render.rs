@@ -74,17 +74,10 @@ pub(super) fn render_dock(
         .as_deref()
         .map(|text| render_paste_guard_bar(text, palette, cx));
 
-    let mut root = v_flex()
-        .relative()
-        .size_full()
-        .bg(palette.card)
-        .overflow_hidden();
+    let mut root = v_flex().relative().size_full().overflow_hidden();
 
     if !embedded {
-        root = root
-            .border_t_1()
-            .border_color(palette.hairline)
-            .child(render_header(dock, palette, cx));
+        root = root.child(render_header(dock, palette, cx));
     }
 
     root.when_some(paste_bar, |el, bar| el.child(bar))

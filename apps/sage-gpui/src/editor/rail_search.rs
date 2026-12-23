@@ -5,9 +5,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, Subscription, Task, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Entity, Subscription, Task, Window, div, prelude::*};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -19,6 +17,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::rail::EditorRail;
+use super::rail_rows::side_bar_title;
 use super::rail_search_filters::{SearchFilters, input_shell, status_label};
 use super::rail_search_model::{SearchFileGroup, SearchQueryOptions, group_search_hits};
 use super::rail_search_rows::{render_file_group_header, render_match_row};
@@ -290,21 +289,7 @@ impl SearchState {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(
-                h_flex()
-                    .h(px(44.0))
-                    .px_3()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(palette.hairline)
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text_muted)
-                            .child("SEARCH"),
-                    ),
-            )
+            .child(side_bar_title("Search"))
             .child(
                 v_flex()
                     .p_2()

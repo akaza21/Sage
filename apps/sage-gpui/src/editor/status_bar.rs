@@ -1,7 +1,7 @@
-//! Slim `22px` Editor status bar and unboxed centered Editor welcome screen.
+//! `24px` Editor status bar under the cards, and unboxed centered Editor welcome screen.
 
 use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px, svg};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
@@ -9,6 +9,7 @@ use sage_workbench_store::EditorValue;
 
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 use super::EditorView;
 use super::git_rules::{is_conflicted, is_staged, is_unstaged_tracked};
@@ -37,7 +38,7 @@ pub(super) fn render_status_bar(
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
-    let (branch, dirty_count, overflowed, fallback_line_col, terminal_open, indent_label) = {
+    let (branch, dirty_count, overflowed, fallback_line_col, indent_label) = {
         let st = state.read(cx);
         let branch = st
             .repositories
@@ -65,46 +66,50 @@ pub(super) fn render_status_bar(
         } else {
             format!("Tab Size: {tab_size}")
         };
-        (
-            branch,
-            dirty,
-            overflowed,
-            st.active_file_line_col,
-            st.terminal_open,
-            indent,
-        )
+        (branch, dirty, overflowed, st.active_file_line_col, indent)
     };
     let line_col = meta.line_col.unwrap_or(fallback_line_col);
-    let (git_label, git_color) = match (dirty_count, overflowed) {
-        (0, _) => ("Clean".to_owned(), palette.success),
-        (n, true) => (format!("{n}+ dirty"), palette.warning),
-        (n, false) => (format!("{n} dirty"), palette.warning),
+    let branch_label = if dirty_count > 0 {
+        format!("{branch}*")
+    } else {
+        branch.clone()
     };
-    let hover = palette.row_hover;
+    let branch_tip = match (dirty_count, overflowed) {
+        (0, _) => format!("{branch}, no changes"),
+        (1, false) => format!("{branch}, 1 changed file"),
+        (n, more) => format!("{branch}, {n}{} changed files", if more { "+" } else { "" }),
+    };
+    let item = move |id: &'static str| {
+        h_flex()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .h(px(20.0))
+            .min_w_0()
+            .px(px(5.0))
+            .gap(px(5.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .tab_index(0)
+            .focus_visible(move |s| s.border_color(palette.accent))
+            .cursor_pointer()
+            .hover(move |s| s.bg(palette.row_selected).text_color(palette.text_primary))
+    };
 
     h_flex()
-        .h(px(22.0))
+        .h(px(28.0))
         .w_full()
-        .px_2()
+        .px(px(6.0))
+        .pb(px(4.0))
         .flex_shrink_0()
         .items_center()
         .justify_between()
         .gap_3()
-        .bg(palette.window)
-        .border_t_1()
-        .border_color(palette.hairline)
-        .text_size(px(11.0))
-        .text_color(palette.text_muted)
+        .text_size(px(12.0))
+        .text_color(palette.text_secondary)
         .child(
-            h_flex()
-                .id("editor-status-branch")
-                .h_full()
-                .px_1p5()
-                .gap_1p5()
-                .items_center()
-                .rounded(px(3.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+            item("editor-status-branch")
+                .labeled(branch_tip)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.state.update(cx, |st, cx| {
                         st.editor_rail_tab = EditorRailTab::Git;
@@ -114,67 +119,31 @@ pub(super) fn render_status_bar(
                 }))
                 .child(
                     Icon::new(AssetIcon::GitBranch)
-                        .size(px(12.0))
-                        .text_color(palette.text_secondary),
+                        .size(px(13.0))
+                        .flex_shrink_0(),
                 )
-                .child(div().text_color(palette.text_secondary).child(branch))
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(div().size(px(6.0)).rounded_full().bg(git_color))
-                        .child(div().text_color(git_color).child(git_label)),
-                ),
+                .child(div().min_w_0().truncate().child(branch_label)),
         )
         .child(
             h_flex()
-                .h_full()
-                .gap_2p5()
-                .items_center()
-                .child(
-                    h_flex()
-                        .id("editor-status-terminal")
-                        .h_full()
-                        .px_1p5()
-                        .gap_1()
-                        .items_center()
-                        .rounded(px(3.0))
-                        .cursor_pointer()
-                        .text_color(if terminal_open {
-                            palette.accent_text
-                        } else {
-                            palette.text_muted
-                        })
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |st, cx| {
-                                st.terminal_open = !st.terminal_open;
-                                cx.notify();
-                            });
-                        }))
-                        .child(Icon::new(IconName::SquareTerminal).size(px(12.0)))
-                        .child("Terminal"),
-                )
+                .flex_shrink_0()
+                .gap(px(14.0))
+                .pr(px(6.0))
                 .when_some(meta.line_ending, |row, eol| {
-                    row.child(div().child(format!("Ln {}, Col {}", line_col.0, line_col.1)))
+                    row.child(format!("Ln {}, Col {}", line_col.0, line_col.1))
                         .child(
-                            div()
-                                .id("editor-status-indent")
-                                .px_1()
-                                .rounded(px(3.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
+                            item("editor-status-indent")
+                                .mx(px(-6.0))
+                                .labeled("Change indentation in Settings")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.state.update(cx, |st, cx| st.open_settings(cx));
                                 }))
                                 .child(indent_label),
                         )
-                        .child(div().child("UTF-8"))
-                        .child(div().child(eol))
+                        .child("UTF-8")
+                        .child(eol)
                 })
-                .when_some(meta.language, |row, lang| {
-                    row.child(div().text_color(palette.text_secondary).child(lang))
-                }),
+                .children(meta.language),
         )
         .into_any_element()
 }
