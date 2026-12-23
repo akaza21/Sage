@@ -8,8 +8,10 @@ use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use sage_git::blocks::BlockAction;
 use sage_git::diff::GitDiffScope;
 
+use crate::popover::PopoverDismissRegistry;
 use crate::ui::toast;
 
+use super::change_marks::MarkedChange;
 use super::code_tab::CodeTabView;
 use super::code_tab_bar::file_basename;
 use super::diff_model::{PreparedDiff, PreparedDiffRow};
@@ -23,7 +25,12 @@ pub(super) struct ChangePeek {
     pub(super) max_chars: usize,
     pub(super) syntax: DiffSyntax,
     pub(super) unstaged: Option<Vec<DiffLine>>,
+    pub(super) is_new_file: bool,
     pub(super) asks_undo: bool,
+}
+
+pub(super) fn peek_id(change: usize) -> String {
+    format!("change-peek-{change}")
 }
 
 /// The same change in the unstaged diff. `None` once it is staged, in full or in part.
@@ -51,10 +58,11 @@ impl CodeTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.peek.as_ref().is_some_and(|peek| peek.change == change) {
-            self.close_peek(window, cx);
-        } else {
+        let is_open = self.peek.as_ref().is_some_and(|peek| peek.change == change);
+        if PopoverDismissRegistry::should_open_on_toggle(&peek_id(change), is_open, window, cx) {
             self.open_change(change, window, cx);
+        } else {
+            self.close_peek(window, cx);
         }
     }
 
@@ -78,21 +86,28 @@ impl CodeTabView {
         if count == 0 || self.change_action.is_some() {
             return;
         }
-        let cursor = self.last_cursor.0 as u32;
+        let bars = self.gutter_decorations.get_ranges(cx);
+        let line_now = |change: &MarkedChange| self.change_line_now(change, &bars, cx);
+        let cursor = (self.last_cursor.0 as u32).saturating_sub(1);
         let next = match (&self.peek, forward) {
             (Some(peek), true) => (peek.change + 1) % count,
             (Some(peek), false) => (peek.change + count - 1) % count,
             (None, true) => {
-                let after = self.changes.iter().position(|change| change.line > cursor);
+                let after = self
+                    .changes
+                    .iter()
+                    .position(|change| line_now(change).is_some_and(|line| line > cursor));
                 after.unwrap_or(0)
             }
             (None, false) => {
-                let before = self.changes.iter().rposition(|change| change.line < cursor);
+                let before = self
+                    .changes
+                    .iter()
+                    .rposition(|change| line_now(change).is_some_and(|line| line < cursor));
                 before.unwrap_or(count - 1)
             }
         };
-        let bars = self.gutter_decorations.get_ranges(cx);
-        if let Some(line) = self.change_line_now(next, &bars, cx) {
+        if let Some(line) = line_now(&self.changes[next]) {
             self.editor.update(cx, |editor, cx| {
                 editor.set_cursor_position(Position::new(line, 0), window, cx);
             });
@@ -113,13 +128,25 @@ impl CodeTabView {
         let (line, run) = (marked.line, marked.lines.clone());
         let document = self.document.read(cx);
         let (project_id, resource) = (document.project_id.clone(), document.resource.clone());
-        let runtime = self.state.read(cx).runtime.clone();
+        let state = self.state.read(cx);
+        let runtime = state.runtime.clone();
+        let mut files = state
+            .repositories
+            .roots
+            .iter()
+            .flat_map(|root| &root.changes);
+        let status = files
+            .find(|file| file.resource == resource)
+            .map(|file| file.worktree_status.as_str());
+        let is_new_file = status == Some("untracked");
+        let can_be_used = !is_new_file && status != Some("conflicted");
         let theme = cx.theme().highlight_theme.clone();
         let load = cx.background_spawn(async move {
             let shown = hunk.lines[run].to_vec();
             let unstaged = runtime
                 .git_scoped_file_diff(&project_id, &resource, Some(GitDiffScope::Unstaged))
                 .ok()
+                .filter(|_| can_be_used)
                 .and_then(|diff| unstaged_change(&diff, line, &shown));
             let path = resource.relative_path.clone();
             let one_hunk = |lines| FileDiff {
@@ -142,6 +169,7 @@ impl CodeTabView {
                 max_chars: prepared.max_chars,
                 syntax: DiffSyntax::of(&one_hunk(hunk.lines), &path, &theme),
                 unstaged,
+                is_new_file,
                 asks_undo: false,
             }
         });
