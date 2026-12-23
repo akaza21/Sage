@@ -85,6 +85,12 @@ async fn a_clone_is_whole_or_leaves_nothing_and_never_touches_an_existing_folder
     assert!(!cloned.exists());
     let missing = clone_repository(&format!("{address}-gone"), outer, running(), |_| {}).await;
     assert!(missing.unwrap_err().to_string().contains("not"));
+    let refused = clone_repository("ssh://git@127.0.0.1:1/app", outer, running(), |_| {}).await;
+    let reason = refused.unwrap_err().to_string();
+    assert!(
+        reason.contains("port 1") || reason.contains("cannot run ssh"),
+        "{reason}"
+    );
     assert!(git_stdout(outer, &["status", "--porcelain"]).is_empty());
 
     let empty = outer.join("empty.git");

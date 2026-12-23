@@ -72,7 +72,7 @@ pub(super) async fn read_bounded<R: AsyncRead + Unpin>(
 }
 
 /// Git ends a line it is going to overwrite with a carriage return. Those go to `progress`,
-/// the others are kept.
+/// the others are kept. ssh ends a finished line with a carriage return and a line feed.
 pub(super) async fn read_progress<R: AsyncRead + Unpin>(
     mut reader: R,
     limit: usize,
@@ -83,14 +83,20 @@ pub(super) async fn read_progress<R: AsyncRead + Unpin>(
         truncated: false,
     };
     let mut line = Vec::new();
+    let mut overwrites = false;
     let mut buffer = [0_u8; 8 * 1024];
     loop {
         let read = reader.read(&mut buffer).await?;
         for byte in &buffer[..read] {
             if *byte == b'\r' {
                 progress(String::from_utf8_lossy(&line).trim());
+                overwrites = true;
+                continue;
+            }
+            if std::mem::take(&mut overwrites) && *byte != b'\n' {
                 line.clear();
-            } else if kept.bytes.len() + line.len() < limit {
+            }
+            if kept.bytes.len() + line.len() < limit {
                 line.push(*byte);
             } else {
                 kept.truncated = true;
@@ -100,7 +106,9 @@ pub(super) async fn read_progress<R: AsyncRead + Unpin>(
             }
         }
         if read == 0 {
-            kept.bytes.append(&mut line);
+            if !overwrites {
+                kept.bytes.append(&mut line);
+            }
             return Ok(kept);
         }
     }
