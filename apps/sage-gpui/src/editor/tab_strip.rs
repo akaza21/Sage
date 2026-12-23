@@ -349,6 +349,7 @@ pub(super) fn render_close_confirm_banner(
                 )
                 .child(
                     Button::new("editor-close-confirm-discard")
+                        .debug_selector(|| "editor-close-discard".to_owned())
                         .xsmall()
                         .danger()
                         .label("Discard")

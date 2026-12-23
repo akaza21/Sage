@@ -204,7 +204,7 @@ pub(super) fn render_conflict_banner(
                 .ghost()
                 .disabled(saving)
                 .label("Reload from disk")
-                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(cx))),
         )
         .into_any_element();
     render_calm_banner_strip(
@@ -229,7 +229,7 @@ pub(super) fn render_revert_confirm_banner(
                 .xsmall()
                 .danger()
                 .label("Discard & Revert")
-                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(cx))),
         )
         .child(
             Button::new(("code-revert-cancel", eid))

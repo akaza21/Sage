@@ -313,10 +313,6 @@ impl CodeTabView {
         self.save(true, cx);
     }
 
-    pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
-        self.reload_from_disk(true, cx);
-    }
-
     pub(super) fn open_diff(&mut self, cx: &mut Context<Self>) {
         open_tab_for_project(
             &self.state,
