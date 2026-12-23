@@ -1,0 +1,230 @@
+use gpui::{
+    AnyElement, Div, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::input::{Input, InputState};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Sizable as _, StyledExt as _, h_flex, v_flex};
+
+use super::ChatPane;
+use super::request_answers::Offer;
+use super::return_banner::centered_turn_slot;
+use crate::loading::render_sending_pill;
+use crate::requests::{choice_surface, confirm_badge, tick};
+use crate::theme::SagePalette;
+use crate::ui::{Status, status_label};
+
+pub(super) struct RequestFrame<'a> {
+    pub id: String,
+    pub selector: &'static str,
+    pub question: String,
+    pub note: String,
+    pub pending_count: usize,
+    pub pane: &'a Entity<ChatPane>,
+    pub pane_ref: &'a ChatPane,
+}
+
+impl RequestFrame<'_> {
+    pub(super) fn render(
+        self,
+        body: impl IntoIterator<Item = AnyElement>,
+        palette: &SagePalette,
+    ) -> AnyElement {
+        let Self {
+            id,
+            selector,
+            question,
+            note,
+            pending_count,
+            pane,
+            pane_ref,
+        } = self;
+        let focus = &pane_ref.approval_focus;
+        let (click_focus, key_focus, pane) = (focus.clone(), focus.clone(), pane.clone());
+        let card = v_flex()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || selector.into())
+            .role(Role::Group)
+            .aria_label(question.clone())
+            .min_h_0()
+            .p(px(14.0))
+            .gap(px(10.0))
+            .rounded(px(12.0))
+            .bg(palette.composer)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .track_focus(focus)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&click_focus, cx);
+            })
+            .on_key_down(move |event, window, cx| {
+                if key_focus.is_focused(window)
+                    && pane.update(cx, |pane, cx| pane.request_card_key(event, window, cx))
+                {
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(palette.text_muted)
+                    .child(status_label("request-status", Status::NeedsInput, palette))
+                    .child(div().flex_1().min_w_0().truncate().child(note))
+                    .when(pending_count > 1, |row| {
+                        row.child(format!("1 of {pending_count}"))
+                    }),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id}-text")))
+                    .min_h(px(22.0))
+                    .max_h(px(220.0))
+                    .overflow_y_scroll()
+                    .text_size(px(15.0))
+                    .line_height(px(22.0))
+                    .font_semibold()
+                    .text_color(palette.text_primary)
+                    .child(question),
+            )
+            .children(body);
+        centered_turn_slot(card)
+            .flex()
+            .flex_col()
+            .flex_shrink(1.0)
+            .min_h_0()
+            .pb(px(4.0))
+            .into_any_element()
+    }
+}
+
+pub(super) fn answer_button(
+    id: String,
+    label: &str,
+    detail: &str,
+    primary: bool,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let id = SharedString::from(id);
+    choice_surface(h_flex().id(id.clone()), label, primary, palette)
+        .debug_selector(move || id.to_string())
+        .flex_shrink_0()
+        .max_w_full()
+        .min_h(px(32.0))
+        .px(px(13.0))
+        .py(px(4.0))
+        .gap(px(7.0))
+        .rounded(px(8.0))
+        .text_size(px(13.0))
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(label.to_owned())
+                .when(!detail.is_empty(), |text| {
+                    let line = div().text_size(px(12.0)).opacity(0.7);
+                    text.child(line.child(detail.to_owned()))
+                }),
+        )
+        .when(!detail.is_empty(), |button| {
+            button.w_full().aria_description(detail.to_owned())
+        })
+}
+
+pub(super) fn answer_row() -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .gap(px(8.0))
+}
+
+pub(super) fn offered_answers(
+    offer: &Offer,
+    pane: &Entity<ChatPane>,
+    pane_ref: &ChatPane,
+    replying: bool,
+    sending: bool,
+    palette: &SagePalette,
+) -> Div {
+    let last = offer.choices.len().saturating_sub(1);
+    let selected = pane_ref.selected_approval_idx.min(last);
+    let picking = pane_ref.picked_answer.is_some();
+    let text_is_cut = pane_ref.approval_summary.hides_text();
+    let slot_tag = pane_ref.slot.tag();
+    let buttons = offer.choices.iter().enumerate().map(|(index, choice)| {
+        let selected = !replying && index == selected;
+        let selector = format!(
+            "perm-opt-{}-{}",
+            choice.name,
+            if selected { "selected" } else { "idle" }
+        );
+        let (number, pane) = (index + 1, pane.clone());
+        let id = format!("perm-{slot_tag}-{}", choice.name);
+        answer_button(id, &choice.label, &choice.detail, selected, palette)
+            .debug_selector(move || selector.clone())
+            .aria_keyshortcuts(number.to_string())
+            .tooltip(move |window, cx| Tooltip::new(format!("Press {number}")).build(window, cx))
+            .when(selected && picking, |button| {
+                button.child(tick(true, palette))
+            })
+            .when(
+                selected && offer.waits_for_enter(&choice.decision, text_is_cut),
+                |button| button.child(confirm_badge()),
+            )
+            .map(|button| {
+                if sending {
+                    return button.opacity(0.45);
+                }
+                button.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    pane.update(cx, |pane, cx| pane.choose(index, false, window, cx));
+                })
+            })
+    });
+    answer_row().children(buttons)
+}
+
+pub(super) fn text_field(input: &Entity<InputState>, secret: bool, palette: &SagePalette) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .h(px(32.0))
+        .px(px(2.0))
+        .rounded(px(8.0))
+        .bg(palette.card)
+        .border_1()
+        .border_color(palette.hairline)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Input::new(input)
+                .appearance(false)
+                .bordered(false)
+                .small()
+                .when(secret, Input::mask_toggle),
+        )
+}
+
+pub(super) fn action_row(
+    leading: Option<Div>,
+    dismiss: Stateful<Div>,
+    submit: Option<Stateful<Div>>,
+    sending: bool,
+    palette: &SagePalette,
+) -> AnyElement {
+    h_flex()
+        .debug_selector(|| "perm-actions".into())
+        .flex_shrink_0()
+        .gap(px(8.0))
+        .child(leading.unwrap_or_else(div).flex_1().min_w_0())
+        .when(!sending, |row| row.child(dismiss).children(submit))
+        .when(sending, |row| {
+            row.child(render_sending_pill(
+                "request-sending",
+                "perm-submit-sending",
+                "Sending…",
+                palette,
+            ))
+        })
+        .into_any_element()
+}

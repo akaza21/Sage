@@ -35,6 +35,8 @@ mod pinned_request;
 mod plan_card;
 mod proposed_plan;
 mod question_card;
+mod request_answers;
+mod request_frame;
 mod resize_anchor;
 mod resize_reveal;
 mod resize_target;
@@ -150,6 +152,7 @@ pub(crate) struct ChatPane {
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
     pub(super) selected_approval_idx: usize,
+    pub(super) picked_answer: Option<Task<()>>,
     pub(super) approval_summary: SummaryBox,
     pub(super) question_choices: HashMap<String, Vec<String>>,
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
@@ -253,6 +256,7 @@ impl ChatPane {
             approval_focus: cx.focus_handle(),
             approval_input,
             selected_approval_idx: 0,
+            picked_answer: None,
             approval_summary: SummaryBox::default(),
             question_choices: HashMap::new(),
             question_inputs: HashMap::new(),

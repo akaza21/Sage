@@ -290,10 +290,13 @@ impl ChatPane {
     }
 }
 
+const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
+
 pub(super) fn wrap_chat_scroll_with_selection_scope(
     pane_ref: &ChatPane,
     chat_id: Option<&str>,
     scroll_area: AnyElement,
+    ends_with_request: bool,
     p: &SagePalette,
     cx: &Context<ChatPane>,
 ) -> AnyElement {
@@ -353,7 +356,13 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
     .child(scroll_area);
     div()
         .relative()
-        .flex_1()
+        .map(|area| {
+            if ends_with_request {
+                area.flex_shrink(SHRINKS_BEFORE_THE_REQUEST)
+            } else {
+                area.flex_1()
+            }
+        })
         .min_h_0()
         .w_full()
         .child(tracker)

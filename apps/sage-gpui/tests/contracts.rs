@@ -1918,11 +1918,8 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     let none_opts = build_approval_options(None);
     assert_eq!(none_opts.len(), 3);
     assert_eq!(none_opts[0].decision, PermissionDecision::AllowOnce);
-    assert_eq!(none_opts[0].num, "1");
     assert_eq!(none_opts[1].decision, PermissionDecision::ALLOW_ALWAYS);
-    assert_eq!(none_opts[1].num, "2");
     assert_eq!(none_opts[2].decision, PermissionDecision::DENY);
-    assert_eq!(none_opts[2].num, "3");
 
     let once_opts = build_approval_options(Some(&[PermissionOptionKind::AllowOnce]));
     assert_eq!(once_opts.len(), 2);
@@ -1934,7 +1931,6 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
         PermissionOptionKind::AllowAlways,
     ]));
     assert_eq!(all_opts.len(), 3);
-    assert_eq!(all_opts[2].num, "3");
 
     // 6. Session reuse planning (hot same-binding, legacy Claude alias, binding switch, cold next_runtime_epoch).
     use sage_acp_protocol::contract::ProjectionRevision;

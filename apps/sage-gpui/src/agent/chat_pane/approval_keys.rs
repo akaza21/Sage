@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Focusable as _, KeyDownEvent, Keystroke, Window};
-use gpui_component::input::Paste;
+use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::input::{InputState, Paste};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
@@ -33,6 +33,7 @@ impl ChatPane {
         };
         let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
         if self.last_approval_request_id != pending_approval_id {
+            self.picked_answer = None;
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
             let still_unanswered = chat_id
@@ -85,6 +86,7 @@ impl ChatPane {
 
     pub(super) fn write_refusal(
         &mut self,
+        field: &Entity<InputState>,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -95,7 +97,7 @@ impl ChatPane {
         if words.is_none() && !pasted {
             return false;
         }
-        self.approval_input.update(cx, |input, cx| {
+        field.update(cx, |input, cx| {
             input.focus(window, cx);
             if let Some(words) = words {
                 input.insert(words.to_owned(), window, cx);

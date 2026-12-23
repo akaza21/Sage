@@ -3221,16 +3221,17 @@ fn ask_in_a_new_turn(turns: &mut Vec<TurnProjection>, command: &str) {
     turns.insert(0, next);
 }
 
-fn open_chat_with_a_request(
-    cx: &mut TestAppContext,
-) -> (Entity<WorkbenchState>, String, &mut VisualTestContext) {
+fn open_chat_with_a_request<'a>(
+    cx: &'a mut TestAppContext,
+    payload: &str,
+) -> (Entity<WorkbenchState>, String, &'a mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (profile, repo) = (temp_dir("profile"), temp_dir("asked-again"));
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&project.id).unwrap();
-    seed_request(&rt, &project.id, &chat, PERMISSION, 10);
+    seed_request(&rt, &project.id, &chat, payload, 10);
     let state = cx.new(|cx| {
         let mut s = WorkbenchState::new(rt);
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
@@ -3254,7 +3255,7 @@ fn open_chat_with_a_request(
 fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_composer_alone(
     cx: &mut TestAppContext,
 ) {
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
 
     let refusal = vcx
         .debug_bounds("perm-writein-idle")
@@ -3297,7 +3298,7 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
 
 #[gpui::test]
 fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     let next_card = |vcx: &mut VisualTestContext, closed, command: &str| {
         change_turns(&state, &chat, vcx, |turns| {
             close_request(turns, closed);
@@ -3360,9 +3361,48 @@ fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut TestAppContext) {
+    let (state, _, vcx) = open_chat_with_a_request(cx, LASTING);
+    let tries = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+        state.read_with(vcx, |s, _| s.toasts.len())
+    };
+    assert_eq!(tries(vcx), 0);
+    vcx.simulate_keystrokes("2");
+    assert_eq!(tries(vcx), 0, "a lasting choice waits for Enter");
+    assert!(vcx.debug_bounds("perm-opt-always-selected").is_some());
+    assert!(vcx.debug_bounds("confirm-with-enter").is_some());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(tries(vcx), 1);
+    vcx.simulate_keystrokes("1");
+    assert_eq!(tries(vcx), 2, "a number answers");
+    vcx.simulate_keystrokes("1");
+    vcx.simulate_input("x");
+    assert_eq!(tries(vcx), 2, "typing on after a number takes it back");
+    let deny = vcx.debug_bounds("perm-opt-deny-idle").expect("deny");
+    vcx.simulate_click(deny.center(), Modifiers::none());
+    assert_eq!(tries(vcx), 3, "a click answers");
+}
+
+#[gpui::test]
+fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
+    let (state, _, vcx) = open_chat_with_a_request(cx, QUESTION);
+    let second = vcx.debug_bounds("perm-opt-answer-1-idle").expect("B");
+    vcx.simulate_click(second.center(), Modifiers::none());
+    settle(vcx);
+    let tries = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.toasts.len());
+    assert_eq!(tries(vcx), 0, "a click as the card appears is ignored");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.simulate_click(second.center(), Modifiers::none());
+    settle(vcx);
+    assert_eq!(tries(vcx), 1);
+}
+
+#[gpui::test]
 fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     vcx.simulate_keystrokes("2 ctrl-j");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !vcx.update(|w, _| w.context_stack().iter().any(|c| c.contains("Terminal"))) {

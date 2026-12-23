@@ -2416,7 +2416,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     let actions = vcx.debug_bounds("perm-actions").unwrap();
     assert!(always.size.height > px(32.0), "a long choice wraps");
     assert!(always.right() <= px(720.0) && always.bottom() <= deny.top());
-    assert!(deny.bottom() <= write_in.top() && write_in.bottom() <= actions.top());
+    assert!(deny.bottom() <= write_in.top() && write_in.bottom() <= actions.bottom());
     assert!(actions.bottom() <= px(600.0), "Submit stays in the window");
     vcx.simulate_window_resize(wh, gpui::size(px(1280.0), px(960.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
@@ -2430,7 +2430,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         vcx.debug_bounds("perm-writein-selected").is_some()
             && vcx.debug_bounds("perm-opt-allow-idle").is_some()
             && vcx.debug_bounds("perm-opt-deny-idle").is_some(),
-        "L-S2: typing in approval write-in must deselect all radio options and select write-in"
+        "L-S2: typing in approval write-in must deselect every answer and select write-in"
     );
     // R9/L-S2: Enter submits write-in through the real approval dispatch path (observed via toast).
     vcx.simulate_keystrokes("enter");
