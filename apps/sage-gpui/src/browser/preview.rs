@@ -168,6 +168,7 @@ fn render_live_frame(
                             this.dispatch_open_link_at(x, y, cx);
                         } else {
                             this.pointer_selecting = true;
+                            this.pointer_presses += 1;
                             this.last_pointer_css = Some((x, y));
                             this.last_pointer_move = None;
                             let count = ev.click_count.max(1) as u32;
@@ -225,7 +226,10 @@ fn render_live_frame(
                                 let count = ev.click_count.max(1) as u32;
                                 this.dispatch_pointer("mouseReleased", x, y, count, true, cx);
                             }
-                            this.request_sandbox_selection(SelectionIntent::Annotate(ev.position));
+                            this.request_sandbox_selection(SelectionIntent::Annotate {
+                                anchor: ev.position,
+                                press: this.pointer_presses,
+                            });
                         }
                     }),
                 )
