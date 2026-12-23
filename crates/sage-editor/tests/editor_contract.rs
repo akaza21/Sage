@@ -3,7 +3,7 @@ mod support;
 use std::fs;
 
 use sage_core::error::AppError;
-use sage_domain::editor::BufferRebaseRequest;
+use sage_domain::editor::{BufferRebaseRequest, TextEncoding};
 use sage_editor::{
     DiskReplace, EditorPersistence, SaveFormatOptions, discard_document, open_document,
     read_for_replace, rebase_buffer, recover_pending_saves, recovered_buffers, replace_on_disk,
@@ -18,7 +18,7 @@ fn editable_text_is_utf8_and_bounded_on_disk_and_after_encoding() {
     let fixture = Fixture::new();
     let path = fixture.root.join("text");
     for (contents, message) in [
-        (b"\xff".as_slice(), "valid UTF-8"),
+        (b"\xff\x01".as_slice(), "valid UTF-8"),
         (b"a\0b", "binary"),
         (b"a\r\nb\n", "mixed"),
     ] {
@@ -59,7 +59,7 @@ fn formatted_save_round_trips_unicode_and_crlf_then_settles_recovery() {
         trim_trailing_whitespace: true,
         insert_final_newline: true,
     };
-    let mut snapshot = fixture.snapshot_request("text", "\u{feff}caf\u{e9} \n\u{7d42}\t");
+    let mut snapshot = fixture.snapshot_request("text", "caf\u{e9} \n\u{7d42}\t");
     snapshot.content = format.format(&snapshot.content);
     snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
     let saved = fixture.save("text").unwrap();
@@ -67,12 +67,61 @@ fn formatted_save_round_trips_unicode_and_crlf_then_settles_recovery() {
         fs::read_to_string(path).unwrap(),
         "\u{feff}caf\u{e9}\r\n\u{7d42}\r\n"
     );
-    assert_eq!(
-        saved.document.buffer.content,
-        "\u{feff}caf\u{e9}\n\u{7d42}\n"
-    );
+    assert_eq!(saved.document.buffer.content, "caf\u{e9}\n\u{7d42}\n");
     assert!(!saved.document.dirty);
     assert_eq!(fixture.save("text").unwrap().outcome, "unchanged");
+    fixture.assert_no_temps();
+}
+
+#[test]
+fn every_encoding_keeps_the_text_or_refuses_to_write_it() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    let write = |text: &str, encoding| {
+        let mut snapshot = fixture.snapshot_request("text", text);
+        snapshot.encoding = encoding;
+        snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
+        fixture.save_with("text", encoding)
+    };
+    fs::write(&path, "caf\u{e9} \u{20ac}\r\n").unwrap();
+    for (encoding, bytes) in [
+        (TextEncoding::Windows1252, b"caf\xe9 \x80\r\n".as_slice()),
+        (
+            TextEncoding::Utf16Le,
+            b"\xff\xfec\0a\0f\0\xe9\0 \0\xac\x20\r\0\n\0",
+        ),
+        (
+            TextEncoding::Utf8WithBom,
+            b"\xef\xbb\xbfcaf\xc3\xa9 \xe2\x82\xac\r\n",
+        ),
+        (TextEncoding::Utf8, b"caf\xc3\xa9 \xe2\x82\xac\r\n"),
+    ] {
+        assert_eq!(
+            write("caf\u{e9} \u{20ac}\n", encoding).unwrap().outcome,
+            "saved"
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let opened = fixture.open("text").unwrap();
+        assert_eq!(opened.encoding, encoding);
+        assert_eq!(opened.buffer.content, "caf\u{e9} \u{20ac}\n");
+        assert!(!opened.dirty);
+    }
+    let before = fs::read(&path).unwrap();
+    for (text, reason) in [
+        ("\u{7d42}\n", "can't be written"),
+        ("\u{c3}\u{a9}\n", "read as UTF-8"),
+    ] {
+        let refused = write(text, TextEncoding::Windows1252).unwrap_err();
+        assert!(refused.to_string().contains(reason), "{refused}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(fixture.open("text").unwrap().buffer.content, text);
+    }
+    write("\u{7d42}\n", TextEncoding::Utf8).unwrap();
+    let mut snapshot = fixture.snapshot_request("text", "\u{7d42}\n");
+    snapshot.encoding = TextEncoding::Windows1252;
+    assert!(snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).is_err());
+    let unsaved = recovered_buffers(&fixture.store, fixture.workspace.project_id()).unwrap();
+    assert!(unsaved.is_empty());
     fixture.assert_no_temps();
 }
 
@@ -93,6 +142,7 @@ fn external_changes_are_preserved_until_the_current_version_is_rebased() {
         resource: fixture.resource("text"),
         expected_disk: conflict.document.disk,
         line_ending: "lf".into(),
+        encoding: TextEncoding::Utf8,
         content: "mine\n".into(),
         revision: 2,
     };
@@ -129,6 +179,7 @@ fn deleted_file_retains_edits_and_only_an_opened_resource_can_be_recreated() {
         resource,
         expected_disk: deleted.disk,
         line_ending: "lf".into(),
+        encoding: TextEncoding::Utf8,
         content: "mine\n".into(),
         revision: 2,
     };

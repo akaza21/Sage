@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
 };
-use sage_domain::editor::{DocumentVersion, FileDiff};
+use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{ActiveOverlay, WorkbenchState};
@@ -33,6 +33,8 @@ pub(super) struct CodeDocument {
     pub(super) doc_base: Option<DocumentVersion>,
     pub(super) conflict_disk: Option<DocumentVersion>,
     pub(super) doc_line_ending: String,
+    pub(super) encoding: TextEncoding,
+    pub(super) next_encoding: Option<TextEncoding>,
     pub(super) is_saved_with_crlf: bool,
     pub(super) chosen: ChosenForFile,
     pub(super) doc_revision: u64,
@@ -110,6 +112,8 @@ impl CodeDocument {
             doc_base: None,
             conflict_disk: None,
             doc_line_ending: "none".into(),
+            encoding: TextEncoding::default(),
+            next_encoding: None,
             is_saved_with_crlf: false,
             chosen: ChosenForFile::default(),
             doc_revision: 0,

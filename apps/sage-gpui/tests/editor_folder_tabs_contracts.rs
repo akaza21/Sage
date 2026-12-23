@@ -483,6 +483,7 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
         resource: api.file("one.txt"),
         base: on_disk("one.txt").base,
         line_ending: "lf".into(),
+        encoding: Default::default(),
         content: "two\n".into(),
         revision: 1,
     };

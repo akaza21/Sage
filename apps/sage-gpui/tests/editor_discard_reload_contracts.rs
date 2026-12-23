@@ -1900,7 +1900,7 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
 }
 
 #[gpui::test]
-fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppContext) {
+fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut TestAppContext) {
     let (base, repo, _, _, root_id, state, mut vcx) = setup_repo_workbench(
         cx,
         "file-options",
@@ -1960,6 +1960,23 @@ fn the_status_bar_changes_line_ending_indentation_and_language(cx: &mut TestAppC
             .unwrap()
             .contains("\r\n")
     });
+
+    vcx.simulate_input("é");
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let western = fs::read(repo.join("single")).unwrap();
+    assert!(western.contains(&0xe9) && !western.contains(&0xc3));
+    vcx.simulate_input("終");
+    pick(&mut vcx, "editor-status-encoding", "utf-16");
+    assert!(
+        fs::read(repo.join("single"))
+            .unwrap()
+            .starts_with(b"\xff\xfe")
+    );
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let is_told = state.read_with(&vcx, |s, _| {
+        s.toasts.iter().any(|t| t.message.contains("終"))
+    });
+    assert!(is_told);
     let _ = fs::remove_dir_all(&base);
 }
 

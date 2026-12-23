@@ -22,6 +22,7 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, PlanEntry, PlanEntryState, TextRole, TurnProjection,
 };
+use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest};
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_gpui::agent::artifact_surface::merge_chat_artifacts;
@@ -273,11 +274,14 @@ fn in_flight_edit_preserves_dirty_and_conflict_overwrite_rebases_disk() {
     let conflict = runtime
         .save_editor_document(
             &project.id,
-            &res,
-            opened.base,
-            opened.line_ending.clone(),
-            opened.buffer.revision + 1,
-            "fn v() -> u32 { 3 /* mine */ }\n".into(),
+            BufferSnapshotRequest {
+                resource: res.clone(),
+                base: opened.base,
+                line_ending: opened.line_ending.clone(),
+                encoding: opened.encoding,
+                content: "fn v() -> u32 { 3 /* mine */ }\n".into(),
+                revision: opened.buffer.revision + 1,
+            },
         )
         .expect("save detects conflict");
     assert_eq!(conflict.outcome, "conflict");
@@ -290,11 +294,14 @@ fn in_flight_edit_preserves_dirty_and_conflict_overwrite_rebases_disk() {
     let overwritten = runtime
         .rebase_and_save_editor_document(
             &project.id,
-            &res,
-            conflict.document.base,
-            opened.line_ending,
-            conflict.document.buffer.revision + 1,
-            "fn v() -> u32 { 3 /* mine */ }\n".into(),
+            BufferRebaseRequest {
+                resource: res.clone(),
+                expected_disk: conflict.document.base,
+                line_ending: opened.line_ending,
+                encoding: opened.encoding,
+                content: "fn v() -> u32 { 3 /* mine */ }\n".into(),
+                revision: conflict.document.buffer.revision + 1,
+            },
         )
         .expect("rebase and overwrite");
     assert_eq!(overwritten.outcome, "saved");
