@@ -467,6 +467,35 @@ impl sage_acp_core::EgressTransport for Written {
     }
 }
 
+async fn prompted_claude(
+    handle: &JournalHandle,
+    intent: &PumpIntent,
+    owner: &RuntimeOwner,
+) -> AdapterPump<
+    impl sage_acp_core::LaunchableRuntime + use<>,
+    SqliteAdapterBatchJournal,
+    sage_acp_core::NoResources,
+> {
+    let session_id = owner.session_id.clone();
+    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
+    let mut pump = AdapterPump::new(
+        claude.await.unwrap(),
+        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
+        sage_acp_core::NoResources,
+        Arc::new(NoopPublisher),
+        intent.clone(),
+    )
+    .unwrap();
+    pump.queue_prompt(
+        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
+        &intent.active_turn.client_message_id,
+        SessionAccessMode::Ask,
+    )
+    .unwrap();
+    pump.flush_one(&mut Written::default()).unwrap();
+    pump
+}
+
 fn subagent_asks(name: &str, tool: &str, input: Value) -> [Value; 3] {
     let agent = format!("agent-{name}");
     [
@@ -495,24 +524,8 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         handle.clone(),
         Arc::new(NoopPublisher),
     );
-    let session_id = owner.session_id.clone();
-    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
     let now = sage_core::time::now_millis();
-    let mut pump = AdapterPump::new(
-        claude.await.unwrap(),
-        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
-        sage_acp_core::NoResources,
-        Arc::new(NoopPublisher),
-        intent.clone(),
-    )
-    .unwrap();
-    pump.queue_prompt(
-        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
-        &intent.active_turn.client_message_id,
-        SessionAccessMode::Ask,
-    )
-    .unwrap();
-    pump.flush_one(&mut Written::default()).unwrap();
+    let mut pump = prompted_claude(&handle, &intent, &owner).await;
     let edit = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
     let mut frames = subagent_asks("one", "Bash", json!({"command":"ls"})).to_vec();
     frames.extend(subagent_asks("two", "Edit", edit));
@@ -627,25 +640,9 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
     let (db, intent, owner, _) = setup_running_turn();
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
     let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
-    let session_id = owner.session_id.clone();
-    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
     let now = sage_core::time::now_millis();
-    let mut pump = AdapterPump::new(
-        claude.await.unwrap(),
-        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
-        sage_acp_core::NoResources,
-        Arc::new(NoopPublisher),
-        intent.clone(),
-    )
-    .unwrap();
+    let mut pump = prompted_claude(&handle, &intent, &owner).await;
     let prompt = |text| sage_acp_core::Prompt::new("prompt", text).unwrap();
-    pump.queue_prompt(
-        prompt("explain architecture"),
-        &intent.active_turn.client_message_id,
-        SessionAccessMode::Ask,
-    )
-    .unwrap();
-    pump.flush_one(&mut Written::default()).unwrap();
     for (text, last_state) in [("was read", "started"), ("was not read", "queued")] {
         let id = RequiredText::new("clientMessageId", text).unwrap();
         let (_, request) = pump.queue_steer(prompt(text), id).unwrap();

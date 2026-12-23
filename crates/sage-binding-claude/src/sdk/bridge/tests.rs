@@ -451,18 +451,11 @@ fn quitting_sends_the_whole_stop_without_waiting_for_answers() {
     let mut bridge = prompted();
     bridge.steer("one").unwrap();
     bridge.steer("two").unwrap();
-    let mut steps = vec![bridge.outbound(BridgeCommand::Cancel).unwrap()];
-    while bridge.stop_unfinished() {
-        steps.push(bridge.outbound(BridgeCommand::Cancel).unwrap());
+    for step in ["cancel_async_message", "cancel_async_message", "interrupt"] {
+        let sent = bridge.outbound(BridgeCommand::Cancel).unwrap();
+        assert_eq!(sent["request"]["subtype"], step);
+        assert_eq!(bridge.stop_unfinished(), step != "interrupt");
     }
-    let steps: Vec<_> = steps
-        .iter()
-        .map(|step| &step["request"]["subtype"])
-        .collect();
-    assert_eq!(
-        steps,
-        ["cancel_async_message", "cancel_async_message", "interrupt"]
-    );
 }
 
 #[test]
