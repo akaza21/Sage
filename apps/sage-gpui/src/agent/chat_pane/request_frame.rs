@@ -8,8 +8,8 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::ChatPane;
+use super::finished_work::centered_turn_slot;
 use super::request_answers::Offer;
-use super::return_banner::centered_turn_slot;
 use crate::loading::render_sending_pill;
 use crate::requests::{choice_surface, confirm_badge, tick};
 use crate::theme::SagePalette;
@@ -133,10 +133,7 @@ pub(super) fn answer_button(
 }
 
 pub(super) fn answer_row() -> Div {
-    h_flex()
-        .flex_shrink_0()
-        .flex_wrap()
-        .gap(px(8.0))
+    h_flex().flex_shrink_0().flex_wrap().gap(px(8.0))
 }
 
 pub(super) fn offered_answers(
@@ -148,9 +145,9 @@ pub(super) fn offered_answers(
     palette: &SagePalette,
 ) -> Div {
     let last = offer.choices.len().saturating_sub(1);
-    let selected = pane_ref.selected_approval_idx.min(last);
-    let picking = pane_ref.picked_answer.is_some();
-    let text_is_cut = pane_ref.approval_summary.hides_text();
+    let selected = pane_ref.answering.selected.min(last);
+    let picking = pane_ref.answering.picked.is_some();
+    let text_is_cut = pane_ref.answering.summary.hides_text();
     let slot_tag = pane_ref.slot.tag();
     let buttons = offer.choices.iter().enumerate().map(|(index, choice)| {
         let selected = !replying && index == selected;

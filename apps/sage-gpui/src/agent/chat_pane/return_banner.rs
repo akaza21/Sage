@@ -18,7 +18,7 @@ use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
-use super::finished_work::render_finished_work;
+use super::finished_work::{centered_turn_slot, render_finished_work};
 use super::image_cache::resolve_chronological_turn_media;
 use super::pending_turn::{
     chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
@@ -34,15 +34,7 @@ use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
-pub(super) fn centered_turn_slot(child: impl IntoElement) -> gpui::Div {
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
-        .child(child)
-}
+const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
 pub(super) struct RenderLifecycleSync<'a> {
     pub(super) chat_id: Option<&'a str>,
@@ -331,14 +323,22 @@ pub(super) fn render_loaded_chat_body(
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(wrap_chat_scroll_with_selection_scope(
-            pane_ref,
-            chat_id,
-            scroll_area,
-            pending_approval.is_some(),
-            palette,
-            cx,
-        ))
+        .child(
+            div()
+                .min_h_0()
+                .w_full()
+                .map(|transcript| match pending_approval {
+                    Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
+                    None => transcript.flex_1(),
+                })
+                .child(wrap_chat_scroll_with_selection_scope(
+                    pane_ref,
+                    chat_id,
+                    scroll_area,
+                    palette,
+                    cx,
+                )),
+        )
         .when(!visible_notices.is_empty(), |col| {
             col.child(render_session_notices_strip(&visible_notices, palette))
         })

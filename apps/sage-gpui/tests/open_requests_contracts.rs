@@ -3424,3 +3424,37 @@ fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAp
         assert!(s.toasts.is_empty(), "the new card was answered");
     });
 }
+
+#[gpui::test]
+fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    now.cx.simulate_input("Fix the login");
+    now.cx.simulate_keystrokes("enter");
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let chat = now.state.update(now.cx, |s, cx| {
+        let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        let failed = sage_gpui::runtime::BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: "Fix the login".into(),
+            error: "Send failed: Codex stopped".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        chat
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let listed = now.state.read_with(now.cx, |s, _| {
+        let mut rows = s.thread_list().rows().iter();
+        rows.any(|row| row.thread.thread_id == chat)
+    });
+    assert!(listed);
+    now.settle(350);
+    now.click("now-card-open");
+    now.settle(0);
+    let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
+    assert_eq!(open, Some(chat));
+}

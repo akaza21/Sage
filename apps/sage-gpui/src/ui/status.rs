@@ -47,6 +47,7 @@ impl Status {
             }
             SubagentUiState::Cancelled
             | SubagentUiState::Interrupted
+            | SubagentUiState::NotStarted
             | SubagentUiState::Unknown => Self::Interrupted,
         }
     }

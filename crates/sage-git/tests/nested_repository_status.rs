@@ -9,8 +9,7 @@
 
 use std::{fs, path::Path};
 
-use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
-use sage_git::{batch::mutate_paths, status};
+use sage_git::status;
 use sage_test_support::{
     factories::{init_fixture_git_repo, run_fixture_git},
     temp_dir::TestTempDir as TempDir,
@@ -105,6 +104,9 @@ fn parent_and_nested_repositories_both_report_status() {
 #[cfg(unix)]
 #[test]
 fn a_folder_link_to_another_place_leaves_the_other_changes_listed() {
+    use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
+    use sage_git::batch::mutate_paths;
+
     let fixture = TempDir::new("sage-git-outside-link");
     let (root, outside) = (fixture.path().join("root"), fixture.path().join("outside"));
     fs::create_dir_all(root.join("docs")).expect("create folder");

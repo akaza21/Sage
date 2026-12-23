@@ -93,6 +93,7 @@ fn render_interrupted_row(
                         .text_color(palette.text_muted)
                         .child(props.formatted.title.clone()),
                 )
+                .children(retry_el)
                 .child(
                     div()
                         .flex_1()
@@ -100,16 +101,7 @@ fn render_interrupted_row(
                         .h(px(1.0))
                         .bg(palette.hairline),
                 )
-                .when(details_el.is_some() || retry_el.is_some(), |row| {
-                    row.child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .flex_shrink_0()
-                            .when_some(details_el, |r, el| r.child(el))
-                            .when_some(retry_el, |r, el| r.child(el)),
-                    )
-                }),
+                .children(details_el),
         )
         .when(props.details_expanded, |col| {
             col.when_some(details, |c, raw| {

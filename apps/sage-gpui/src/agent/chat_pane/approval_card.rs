@@ -81,7 +81,7 @@ pub(super) fn render_request_card(
         let (pane, view) = (pane.clone(), pane.entity_id());
         let show_all = move |_: &mut Window, cx: &mut App| {
             pane.update(cx, |pane, cx| {
-                pane.approval_summary.show_all();
+                pane.answering.summary.show_all();
                 cx.notify();
             });
         };
@@ -93,7 +93,8 @@ pub(super) fn render_request_card(
             opened_height: Some(OPENED_SUMMARY_HEIGHT),
         };
         pane_ref
-            .approval_summary
+            .answering
+            .summary
             .render(&summary, view, palette, show_all)
     });
     let reason = reason.as_ref().filter(|_| !is_plan).map(|reason| {

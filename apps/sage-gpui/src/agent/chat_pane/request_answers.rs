@@ -1,4 +1,4 @@
-use gpui::{App, Context, Entity, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, KeyDownEvent, Task, Window};
 use gpui_component::input::InputState;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -9,11 +9,19 @@ use super::approval::{
     build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
     latest_pending_permission_item, resolve_permission,
 };
+use super::summary_box::SummaryBox;
 use crate::agent::resolve_slot_chat_id;
 use crate::requests::{
     RequestChoice, allows, answer_tick, lasts, question_choices, single_question,
 };
 use crate::state::PermissionTarget;
+
+#[derive(Default)]
+pub(super) struct Answering {
+    pub(super) selected: usize,
+    pub(super) picked: Option<Task<()>>,
+    pub(super) summary: SummaryBox,
+}
 
 pub(super) struct Offer {
     pub(super) target: PermissionTarget,
@@ -98,7 +106,7 @@ impl ChatPane {
             return;
         };
         let typing = by_number && !self.state.read(cx).open_requests.numbers.counts();
-        if self.picked_answer.is_some() || typing || self.too_soon_to_answer(cx) {
+        if self.answering.picked.is_some() || typing || self.too_soon_to_answer(cx) {
             return;
         }
         self.select(index, &offer, window, cx);
@@ -106,14 +114,14 @@ impl ChatPane {
         if !by_number {
             return resolve_permission(&self.state, &offer.target, decision, cx);
         }
-        if offer.waits_for_enter(&decision, self.approval_summary.hides_text()) {
+        if offer.waits_for_enter(&decision, self.answering.summary.hides_text()) {
             return;
         }
         let tick = answer_tick(by_number, cx);
-        self.picked_answer = Some(cx.spawn(async move |pane, cx| {
+        self.answering.picked = Some(cx.spawn(async move |pane, cx| {
             cx.background_executor().timer(tick).await;
             let _ = pane.update(cx, |pane, cx| {
-                pane.picked_answer = None;
+                pane.answering.picked = None;
                 cx.notify();
                 if !pane.state.read(cx).open_requests.numbers.typed_over() {
                     resolve_permission(&pane.state, &offer.target, decision, cx);
@@ -123,7 +131,7 @@ impl ChatPane {
     }
 
     fn select(&mut self, index: usize, offer: &Offer, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected_approval_idx = index;
+        self.answering.selected = index;
         if let Some(field) = self.reply_field(offer.asks_question).cloned() {
             field.update(cx, |field, cx| {
                 if !field.value().is_empty() {
@@ -154,7 +162,7 @@ impl ChatPane {
             return false;
         }
         let last = offer.choices.len().saturating_sub(1);
-        let selected = self.selected_approval_idx.min(last);
+        let selected = self.answering.selected.min(last);
         let number = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
         match (key, number) {
             (_, Some(index)) if index < offer.choices.len() => {
@@ -169,7 +177,7 @@ impl ChatPane {
                 };
                 field.update(cx, |field, cx| field.focus(window, cx));
             }
-            _ if self.picked_answer.is_some() || self.too_soon_to_answer(cx) => return false,
+            _ if self.answering.picked.is_some() || self.too_soon_to_answer(cx) => return false,
             ("up" | "left", _) => self.select(selected.saturating_sub(1), &offer, window, cx),
             ("down" | "right", _) => {
                 self.select((selected + 1).min(last), &offer, window, cx);

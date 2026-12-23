@@ -128,8 +128,8 @@ impl ChatPane {
         self.question_choices.clear();
         self.question_inputs.clear();
         self.question_input_subs.clear();
-        self.selected_approval_idx = 0;
-        self.picked_answer = None;
+        self.answering.selected = 0;
+        self.answering.picked = None;
         self.last_approval_request_id = None;
         self.selection.clear();
         self.follow_bottom.reset();

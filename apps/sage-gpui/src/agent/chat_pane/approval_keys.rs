@@ -33,7 +33,7 @@ impl ChatPane {
         };
         let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
         if self.last_approval_request_id != pending_approval_id {
-            self.picked_answer = None;
+            self.answering.picked = None;
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
             let still_unanswered = chat_id
@@ -48,8 +48,8 @@ impl ChatPane {
             let own_field_is_empty = self.own_field_is_empty(window, cx);
             self.last_approval_request_id = pending_approval_id;
             self.approval_focus = cx.focus_handle();
-            self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
-            self.approval_summary = Default::default();
+            self.answering.selected = pending_info.map_or(0, |(_, idx)| idx);
+            self.answering.summary = Default::default();
             self.question_choices.clear();
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));

@@ -689,7 +689,33 @@ fn a_sage_subagent_without_its_own_row_shows_what_its_start_says() {
         shown(TS::WaitingForApproval, None),
         SubagentUiState::WaitingApproval
     );
-    assert_eq!(shown(TS::Failed, None), SubagentUiState::Failed);
     assert_eq!(shown(TS::Completed, None), SubagentUiState::Unknown);
     assert_eq!(shown(TS::InProgress, Some("r")), SubagentUiState::Unknown);
+}
+
+#[test]
+fn a_child_agent_that_never_started_is_not_listed() {
+    for (state, listed) in [
+        (TS::Failed, false),
+        (TS::Declined, false),
+        (TS::Completed, true),
+        (TS::InProgress, true),
+    ] {
+        let spawn = tool(
+            "spawn",
+            1,
+            L::Completed,
+            state,
+            TP::Subagent {
+                label: lbl("Count the files"),
+                activity_id: None,
+                task_lifecycle: None,
+                origin: sage_acp_store::SubagentPresentationOrigin::SageRun,
+            },
+        );
+        let row = SubagentUiState::of_sage_run_call(None, &spawn).label();
+        assert_eq!(row != "Not started", listed, "{state:?}");
+        let found = transcript_subagents([&[spawn][..]], Default::default());
+        assert_eq!(found.len(), usize::from(listed), "{state:?}");
+    }
 }

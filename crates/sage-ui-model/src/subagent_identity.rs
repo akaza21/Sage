@@ -87,6 +87,7 @@ pub enum SubagentUiState {
     Interrupted,
     TimedOut,
     Orphaned,
+    NotStarted,
     Unknown,
 }
 
@@ -154,6 +155,7 @@ impl SubagentUiState {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::NotStarted => "Not started",
             Self::Queued => "Queued",
             Self::Starting => "Starting",
             Self::Running => "Running",
@@ -171,9 +173,15 @@ impl SubagentUiState {
     }
 
     pub fn of_sage_run_call(child: Option<&str>, call: &ItemProjection) -> Self {
-        match Self::from_native(None, call.tool_state, Some(call.lifecycle)) {
-            state if child.is_none() && state != Self::Completed => state,
-            _ => Self::Unknown,
+        use ToolState::{Cancelled, Declined, Failed};
+        match (
+            Self::from_native(None, call.tool_state, Some(call.lifecycle)),
+            call.tool_state,
+        ) {
+            _ if child.is_some() => Self::Unknown,
+            (_, Some(Failed | Declined | Cancelled)) => Self::NotStarted,
+            (Self::Completed, _) => Self::Unknown,
+            (state, _) => state,
         }
     }
 

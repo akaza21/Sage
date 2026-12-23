@@ -4949,3 +4949,50 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
     assert!(show(M::WorkspaceWrite, refuses, false));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks_question");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let turn = &page.turns.as_slice()[0];
+    let asked = (turn.items.as_slice().iter())
+        .find(|item| matches!(item.content, ItemContent::PermissionRequest { .. }))
+        .unwrap();
+    let submit = "q-submit-primary";
+    let retry: &'static str = format!("err-retry-primary-{}", turn.id.as_str()).leak();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    let bounds_at_each_width = |vcx: &mut gpui::VisualTestContext, selector| {
+        [1440.0, 1000.0, 720.0].map(|width| {
+            vcx.simulate_resize(gpui::size(px(width), px(900.0)));
+            settle(vcx);
+            vcx.debug_bounds(selector).expect(selector)
+        })
+    };
+    let submits = bounds_at_each_width(vcx, submit);
+
+    state.update(vcx, |s, cx| s.cancel_active_send_or_turn(&chat, cx));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let page = loop {
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        if page.turns.as_slice()[0].state.is_terminal() {
+            break page;
+        }
+        assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    state.update(vcx, |s, cx| {
+        let mut cache = ChatViewModelCache::new();
+        let view = cache.apply_page(&page).clone();
+        let stopped = LoadedChat { page, cache, view };
+        s.chat_pages.insert(chat.clone(), stopped);
+        s.projection_revision += 1;
+        cx.notify();
+    });
+    for (submit, retry) in submits.iter().zip(bounds_at_each_width(vcx, retry)) {
+        assert!(retry.right() < submit.left(), "{retry:?} under {submit:?}");
+    }
+    let _ = std::fs::remove_dir_all(&codex.base);
+}

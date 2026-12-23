@@ -170,6 +170,7 @@ impl WorkbenchState {
 
     fn list_unsent_drafts(&mut self, cx: &mut Context<Self>) {
         let chats = (self.composer_drafts.keys())
+            .chain(self.restored_drafts.keys())
             .chain(self.composer_attachments.keys())
             .chain(self.composer_context_chips.keys())
             .filter(|chat| !is_unsent_key(chat) && self.holds_unsent_content(chat));
@@ -363,7 +364,7 @@ impl WorkbenchState {
         parts
     }
 
-    fn typed_text(&self, chat_key: &str) -> Cow<'_, str> {
+    pub(crate) fn typed_text(&self, chat_key: &str) -> Cow<'_, str> {
         let draft = self.composer_drafts.get(chat_key).map(String::as_str);
         let restored = self.restored_drafts.get(chat_key).map(String::as_str);
         match (restored, draft.filter(|draft| !draft.trim().is_empty())) {
