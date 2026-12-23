@@ -2,6 +2,7 @@
 
 use std::{fs, process::Command};
 
+use sage_core::win32_path::simplified;
 use sage_domain::resource::ResourceRef;
 use sage_git::{
     branch_diff::files_since_base,
@@ -170,9 +171,9 @@ fn worktrees_name_their_branch_and_state() {
     let base = TestTempDir::new("sage-git-worktrees");
     let repository = committed_repository("sage-git-worktrees-main");
     let root = repository.path().to_path_buf();
-    let agent = base.path().join("agent größe 日本");
+    let agent = simplified(&base.path().join("agent größe 日本"));
     let path = agent.to_str().unwrap();
-    let gone = base.path().join("gone");
+    let gone = simplified(&base.path().join("gone"));
     let gone_path = gone.to_str().unwrap();
     git(&root, &["worktree", "add", "-q", "-b", "agent/work", path]);
     git(&root, &["worktree", "add", "-q", "--detach", gone_path]);
@@ -218,9 +219,10 @@ fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
     let root = repository.path().to_path_buf();
     let workspace = Workspace::open("project", "root", &root).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let folder = base.path().join("größe 日本").join("work");
+    let resolved = base.path().join("größe 日本").join("work");
+    let folder = simplified(&resolved);
     let add = |branch: &str| {
-        let folder = folder.to_str().unwrap();
+        let folder = resolved.to_str().unwrap();
         runtime.block_on(add_worktree(&workspace, branch, folder))
     };
     let listed = || {

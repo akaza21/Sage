@@ -27,7 +27,7 @@ pub use branch_hint::{BranchHint, branch_hint, remote_url};
 pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };
-pub use git_state::{ProjectRepoSnapshot, RefreshReason};
+pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
 
 /// One verified project root.
 #[derive(Debug, Clone, PartialEq, Eq)]

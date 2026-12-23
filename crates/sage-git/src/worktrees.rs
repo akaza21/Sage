@@ -86,7 +86,8 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
     if !valid_branch_name(branch) {
         return refuse(format!("“{branch}” can't be the name of a branch."));
     }
-    let path = Path::new(folder);
+    let path = sage_core::win32_path::simplified(Path::new(folder));
+    let folder = path.to_string_lossy();
     if !path.is_absolute() {
         return refuse("Give the whole path of the new folder.");
     }
@@ -107,7 +108,7 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
     if run_git(workspace, &find, 1).await?.status.success() {
         return refuse(format!("Branch “{branch}” already exists."));
     }
-    let add = ["worktree", "add", "--quiet", "-b", branch, "--", folder];
+    let add = ["worktree", "add", "--quiet", "-b", branch, "--", &folder];
     let added = run_mutation(workspace, &add).await;
     if matches!(added, Err(AppError::Git(_))) {
         let commit = String::from_utf8_lossy(&head.stdout);

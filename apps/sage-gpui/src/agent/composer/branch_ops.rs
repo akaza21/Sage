@@ -91,7 +91,8 @@ impl ComposerView {
                         cx.notify();
                     }
                     Err(err) => {
-                        s.push_toast(format!("Checkout failed: {err}"), true);
+                        let reason = sage_git::public_error::checkout(&err);
+                        s.push_toast(format!("Checkout failed: {reason}"), true);
                         cx.notify();
                     }
                 });
@@ -136,7 +137,8 @@ impl ComposerView {
                         cx.notify();
                     }
                     Err(err) => {
-                        s.push_toast(format!("Create branch failed: {err}"), true);
+                        let reason = sage_git::public_error::create_branch(&err);
+                        s.push_toast(format!("Create branch failed: {reason}"), true);
                         cx.notify();
                     }
                 });

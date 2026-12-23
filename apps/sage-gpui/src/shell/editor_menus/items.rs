@@ -16,7 +16,7 @@ use crate::shell::keybindings::{
     OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane,
     ToggleSidebar, ToggleTerminal, ToggleTheme, keys_of,
 };
-use crate::state::{EditorRailTab, SettingsSection, WorkbenchState};
+use crate::state::{SettingsSection, WorkbenchState};
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [

@@ -28,6 +28,7 @@ mod root_authority;
 mod submodule_isolation;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
+mod turns;
 use execution::run_admitted;
 pub(crate) use policy::CloneProgress;
 use readers::{ReaderTasks, read_bounded};

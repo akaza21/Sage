@@ -59,6 +59,10 @@ pub(super) async fn run_admitted(
     if policy.mutation {
         containment::await_mutation_admission(&registry, policy.admission_timeout).await?;
     }
+    let _turn = tokio::select! {
+        turn = super::turns::turn(root, args, &policy) => turn,
+        () = cancellation::cancelled() => return Err(cancellation::error()),
+    };
     let reaper_lease = tokio::select! {
         result = containment::reserve_reaper_owner_with_priority(Arc::clone(&registry), policy.admission_timeout, policy.high_priority) => result?,
         () = cancellation::cancelled() => return Err(cancellation::error()),
