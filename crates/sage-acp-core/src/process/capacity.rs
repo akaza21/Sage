@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use sage_core::limits::LIMITS;
 
@@ -9,7 +9,7 @@ struct CapacityState {
     descendants: u32,
 }
 
-/// Shared native capacity authority. Only this pool can mint a launch lease.
+/// The live agent trees one Sage may run. Only a pool can mint a launch lease.
 pub struct TreeCapacityPool {
     live_tree_limit: u32,
     descendant_limit: u32,
@@ -17,26 +17,23 @@ pub struct TreeCapacityPool {
 }
 
 impl TreeCapacityPool {
-    pub fn global() -> Arc<Self> {
-        static GLOBAL: OnceLock<Arc<TreeCapacityPool>> = OnceLock::new();
-        Arc::clone(GLOBAL.get_or_init(Self::new_ade_0006a))
+    pub fn live() -> Arc<Self> {
+        Self::with_trees(u32::try_from(LIMITS.process.operational_live_trees).unwrap_or(u32::MAX))
     }
 
-    fn new_ade_0006a() -> Arc<Self> {
+    pub fn single() -> Arc<Self> {
+        Self::with_trees(1)
+    }
+
+    fn with_trees(live_tree_limit: u32) -> Arc<Self> {
         Arc::new(Self {
-            live_tree_limit: u32::try_from(LIMITS.process.operational_live_trees)
-                .unwrap_or(u32::MAX),
+            live_tree_limit,
             descendant_limit: u32::try_from(LIMITS.process.descendants_global).unwrap_or(u32::MAX),
             state: Mutex::new(CapacityState {
                 live_trees: 0,
                 descendants: 0,
             }),
         })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn isolated_ade_0006a() -> Arc<Self> {
-        Self::new_ade_0006a()
     }
 
     pub fn try_acquire(

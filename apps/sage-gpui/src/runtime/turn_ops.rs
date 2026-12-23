@@ -159,6 +159,7 @@ impl BackendRuntime {
         turn_id: &str,
         binding_id: &str,
     ) -> AppResult<()> {
+        let _held = self.hold_sends(chat_id);
         let project_id = SageProjectId::parse(project_id).map_err(bad_req)?;
         let chat_id = SageChatId::parse(chat_id).map_err(bad_req)?;
         let session_id = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
@@ -205,6 +206,7 @@ impl BackendRuntime {
     ) {
         let rt = self.clone();
         let emit_rt = self.clone();
+        let held = self.hold_sends(&chat_id);
         self.inner.tokio.spawn(async move {
             let pid = project_id.clone();
             let cid = chat_id.clone();
@@ -212,6 +214,7 @@ impl BackendRuntime {
                 rt.cancel_turn(&pid, &cid, &session_id, &turn_id, &binding_id)
             })
             .await;
+            drop(held);
             // F7: stopping the parent stops its non-settled delegated descendants.
             let _ = emit_rt
                 .inner

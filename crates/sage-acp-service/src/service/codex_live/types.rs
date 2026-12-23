@@ -35,6 +35,13 @@ impl ProjectIntentAuthority for DatabaseAuthority {
         self.1.as_ref().and_then(|access| access(owner)?.1)
     }
 
+    fn access_chosen_since_message(&self, owner: &RuntimeOwner) -> bool {
+        self.1
+            .as_ref()
+            .and_then(|access| access(owner))
+            .is_none_or(|grant| grant.2)
+    }
+
     fn harness_turn_access(
         &self,
         owner: &RuntimeOwner,

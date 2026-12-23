@@ -16,8 +16,8 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{
-        BoundedVec, ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SafeText,
-        SageChatId, SageProjectId,
+        BoundedVec, ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText,
+        RuntimeEpoch, SafeText, SageChatId, SageProjectId,
     },
     intent::{
         BindingId, CapabilitySnapshotV1, ExternalId, NormalizedPayload, NormalizedPlanEntry,
@@ -37,8 +37,8 @@ use sage_acp_store::{
     PENDING_CAPABILITIES_JSON, PrepareTurnCommand, RequestStateCommand, SendObservation,
     StartSessionCommand, StoreMutation, TurnMutationCommand, activate_session, begin_send,
     complete_activation, hex_digest, insert_chat_records, insert_project_row, load_chat_page,
-    open_migrated_database, prepare_turn, record_send_observation, recover_after_restart,
-    seed_empty_project, start_session,
+    load_cut_off_turn_texts, open_migrated_database, prepare_turn, record_send_observation,
+    recover_after_restart, seed_empty_project, start_session,
 };
 use sage_binding_claude::sdk::test_support::ready_for;
 use serde_json::{Value, json};
@@ -79,6 +79,14 @@ impl ProjectIntentAuthority for RegistryAuthority {
                 owner.chat_id.as_str(),
             )?
             .1
+    }
+
+    fn access_chosen_since_message(&self, owner: &RuntimeOwner) -> bool {
+        self.registry.chosen_since_message(
+            self.runtime_key,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        )
     }
 
     fn harness_turn_access(&self, owner: &RuntimeOwner) -> Option<SessionAccessMode> {
@@ -417,13 +425,26 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
         Err(ref failure) if matches!(failure.error, CoordinatorError::Intent)
     ));
 
-    registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Auto);
+    let approved = Some(HarnessTurnAuthority::ApprovedChangeFrom("plan"));
+    registry.update_mode(
+        42,
+        "p1",
+        "c1",
+        Some("claude-code-sdk"),
+        SessionAccessMode::Plan,
+    );
+    for _ in ["chosen", "chosen, and the next message is on its way"] {
+        let chose_plan_again = coordinator.open_harness_turn(&tree, approved, now).await;
+        assert!(matches!(
+            chose_plan_again,
+            Err(ref failure) if matches!(failure.error, CoordinatorError::Intent)
+        ));
+        registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Plan);
+    }
+
+    registry.message_delivered(42, "p1", "c1");
     let opened = coordinator
-        .open_harness_turn(
-            &tree,
-            Some(HarnessTurnAuthority::SessionMode("auto")),
-            now + 1,
-        )
+        .open_harness_turn(&tree, approved, now + 1)
         .await
         .expect("harness-started follow-up turn must open");
     assert_ne!(opened.turn_id(), &intent.active_turn.turn_id);
@@ -436,12 +457,43 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
     let _ = runner_task.await;
 }
 
-struct Written;
+#[derive(Default)]
+struct Written(Value);
 
 impl sage_acp_core::EgressTransport for Written {
-    fn write(&mut self, _: &sage_acp_core::OutboundFrame) -> sage_acp_core::FrameWriteOutcome {
+    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> sage_acp_core::FrameWriteOutcome {
+        self.0 = serde_json::from_slice(frame.payload()).unwrap();
         sage_acp_core::FrameWriteOutcome::Complete
     }
+}
+
+async fn prompted_claude(
+    handle: &JournalHandle,
+    intent: &PumpIntent,
+    owner: &RuntimeOwner,
+) -> AdapterPump<
+    impl sage_acp_core::LaunchableRuntime + use<>,
+    SqliteAdapterBatchJournal,
+    sage_acp_core::NoResources,
+> {
+    let session_id = owner.session_id.clone();
+    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
+    let mut pump = AdapterPump::new(
+        claude.await.unwrap(),
+        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
+        sage_acp_core::NoResources,
+        Arc::new(NoopPublisher),
+        intent.clone(),
+    )
+    .unwrap();
+    pump.queue_prompt(
+        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
+        &intent.active_turn.client_message_id,
+        SessionAccessMode::Ask,
+    )
+    .unwrap();
+    pump.flush_one(&mut Written::default()).unwrap();
+    pump
 }
 
 fn subagent_asks(name: &str, tool: &str, input: Value) -> [Value; 3] {
@@ -472,24 +524,8 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         handle.clone(),
         Arc::new(NoopPublisher),
     );
-    let session_id = owner.session_id.clone();
-    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
     let now = sage_core::time::now_millis();
-    let mut pump = AdapterPump::new(
-        claude.await.unwrap(),
-        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
-        sage_acp_core::NoResources,
-        Arc::new(NoopPublisher),
-        intent.clone(),
-    )
-    .unwrap();
-    pump.queue_prompt(
-        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
-        &intent.active_turn.client_message_id,
-        SessionAccessMode::Ask,
-    )
-    .unwrap();
-    pump.flush_one(&mut Written).unwrap();
+    let mut pump = prompted_claude(&handle, &intent, &owner).await;
     let edit = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
     let mut frames = subagent_asks("one", "Bash", json!({"command":"ls"})).to_vec();
     frames.extend(subagent_asks("two", "Edit", edit));
@@ -575,7 +611,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
     pump.resolve_permission(&first, PermissionDecision::AllowOnce, now)
         .await
         .unwrap();
-    pump.flush_one(&mut Written).unwrap();
+    pump.flush_one(&mut Written::default()).unwrap();
     pump.settle_written_permission(now).await.unwrap();
     let stopped = json!({"type":"system","subtype":"task_notification","task_id":"agent-two",
         "tool_use_id":"two","status":"stopped","summary":"Stopped"});
@@ -597,4 +633,43 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         ServerRequestState::Cancelled,
         ServerRequestState::ResolvedDeclined,
     ]);
+}
+
+#[tokio::test]
+async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
+    let (db, intent, owner, _) = setup_running_turn();
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let now = sage_core::time::now_millis();
+    let mut pump = prompted_claude(&handle, &intent, &owner).await;
+    let prompt = |text| sage_acp_core::Prompt::new("prompt", text).unwrap();
+    for (text, last_state) in [("was read", "started"), ("was not read", "queued")] {
+        let id = RequiredText::new("clientMessageId", text).unwrap();
+        let (_, request) = pump.queue_steer(prompt(text), id).unwrap();
+        let mut sent = Written::default();
+        pump.flush_one(&mut sent).unwrap();
+        for state in ["queued", last_state] {
+            let frame = json!({"type":"command_lifecycle","command_uuid":sent.0["uuid"],
+                "state":state,"uuid":format!("{text}-{state}")});
+            pump.push_stdout_chunk(format!("{frame}\n").as_bytes(), now)
+                .await
+                .unwrap();
+        }
+        assert_eq!(pump.take_steer_response(request), Some(true));
+    }
+    drop(pump);
+    handle.shutdown();
+    let _ = runner_task.await;
+    recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
+
+    let next = RuntimeEpoch::new(owner.runtime_epoch.get() + 1).unwrap();
+    let carried = load_cut_off_turn_texts(&db, &owner.session_id, next).unwrap();
+    let user_messages: Vec<_> = carried
+        .iter()
+        .filter(|(_, payload)| payload.contains("userPrompt"))
+        .collect();
+    assert!(
+        matches!(user_messages[..], [(false, payload)] if payload.contains("was not read")),
+        "{carried:?}"
+    );
 }

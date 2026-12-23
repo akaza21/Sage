@@ -65,7 +65,7 @@ impl CodexRuntime {
         self.selected_model = None;
         self.session_config = None;
         self.selected_effort = None;
-        self.launch_effort.starting = None;
+        self.launch_effort.starting = self.launch_effort.bound.clone();
         self.model_catalog = ModelCatalog::default();
         self.model_list_requested = false;
         self.model_catalog_idle_only = false;
@@ -85,10 +85,6 @@ impl CodexRuntime {
             }
             _ => None,
         });
-    }
-
-    pub(super) fn begin_new_thread(&mut self) {
-        self.launch_effort.starting = self.launch_effort.bound.clone();
     }
 
     pub(super) fn adopt_ready_settings(
@@ -161,10 +157,15 @@ impl CodexRuntime {
             .as_ref()
             .filter(|model| self.reported_model_id.as_ref() == Some(&model.id));
         let effort = self.selected_effort.as_ref();
+        let runs = effort.or(model.and_then(|model| {
+            let default = model.default_effort.as_ref()?;
+            let offered = model.supported_efforts.iter();
+            offered.map(|level| &level.id).find(|id| *id == default)
+        }));
         let catalogue_read =
             self.model_pages_seen > 0 || (self.model_list_requested && !self.catalogue_pending());
         let options = model
-            .zip(effort)
+            .zip(runs)
             .and_then(|(model, effort)| effort_option(model, effort.as_str()))
             .into_iter()
             .chain(
@@ -194,7 +195,7 @@ impl CodexRuntime {
             (
                 EFFORT_CONFIG_ID,
                 unlisted
-                    || effort.is_none()
+                    || runs.is_none()
                         && model.is_some_and(|model| !model.supported_efforts.is_empty()),
             ),
         ]

@@ -15,6 +15,8 @@ use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::DirectProjectRoots;
 
+const MODEL_OPTIONS_POLLS: usize = 1_200;
+
 pub(super) enum ColdActivateError {
     Setup(AppError),
     Session(sage_acp_service::CodexSessionError),
@@ -183,7 +185,7 @@ pub(super) async fn apply_session_model(
         return Ok(());
     }
     let mut overlay = None;
-    for _ in 0..80 {
+    for _ in 0..MODEL_OPTIONS_POLLS {
         let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
         if let Some(o) = cur
             && select_model_option(&o.config, Some(target), existing_model_id)

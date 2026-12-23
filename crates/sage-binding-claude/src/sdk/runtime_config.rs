@@ -32,7 +32,6 @@ pub(in crate::sdk) struct ActiveTurn {
     pub(super) client_message_id: RequiredText<512>,
     pub(super) cancel_written: bool,
     pub(super) native_mode: &'static str,
-    pub(super) sanctioned_mode: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,6 +79,7 @@ impl ClaudeSdkRuntime {
                     .map_err(|_| AdapterRuntimeError::Operation)?;
                 let prev = self.selected_mode;
                 self.selected_mode = known_mode(mode.as_str());
+                self.sanctioned_mode = None;
                 (BridgeCommand::SetMode(mode.as_str()), prev)
             }
             ConfigMutation::Option { config_id, value } => {
@@ -187,16 +187,23 @@ impl ClaudeSdkRuntime {
     }
 
     pub(super) fn sanction_option(&mut self, option_id: &str) {
-        if let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut()) {
-            turn.sanctioned_mode = option_target_mode(option_id).or(turn.sanctioned_mode);
+        if self.has_open_turn() {
+            self.sanctioned_mode = option_target_mode(option_id).or(self.sanctioned_mode);
         }
+    }
+
+    pub(super) fn admitted_current_mode(&self) -> Option<&'static str> {
+        let config = &self.active.as_ref()?.config;
+        let current = known_mode(config.current_mode()?)?;
+        let widest = wider_mode(self.selected_mode?, self.sanctioned_mode);
+        (config.in_mode(current) && mode_change_admitted(widest, current)).then_some(current)
     }
 
     pub(super) fn mode_change_allowed(&self, next: &str) -> bool {
         let Some(turn) = self.active.as_ref().and_then(|active| active.turn.as_ref()) else {
             return true;
         };
-        mode_change_admitted(wider_mode(turn.native_mode, turn.sanctioned_mode), next)
+        mode_change_admitted(wider_mode(turn.native_mode, self.sanctioned_mode), next)
     }
 
     pub(super) fn push_mode_violation(

@@ -146,7 +146,7 @@ pub fn launch_shell_for_test(runtime_epoch: u64, script: &str) -> RunningTree {
         project_root,
         super::RequiredContainment::TrustedCooperativeTree,
     );
-    let pool = super::TreeCapacityPool::isolated_ade_0006a();
+    let pool = super::TreeCapacityPool::live();
     launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap()
 }
 
