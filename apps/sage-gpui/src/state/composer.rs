@@ -163,27 +163,20 @@ impl WorkbenchState {
             .find(|(_, c)| c.id == chat_id)?;
         let bid = chat.last_binding_id.as_deref()?;
         let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
-        let head = read_persisted
-            .then(|| {
-                sage_acp_store::chat_head_session(self.runtime.database(), project_id, chat_id)
-                    .ok()
-                    .flatten()
-            })
-            .flatten();
+        let session = if read_persisted {
+            sage_acp_store::current_or_last_session(self.runtime.database(), project_id, chat_id)
+        } else {
+            Ok(None)
+        };
         let access_mode = read_persisted
             .then(|| {
-                self.persisted_access_mode_for(
-                    head.as_ref().map(|head| head.session_id.as_str()),
-                    head.as_ref()
-                        .filter(|head| head.has_turns)
-                        .map(|head| head.binding_id.as_str()),
-                    chat_id,
-                )
+                self.persisted_access_mode_for(session.as_ref().map(Option::as_ref), bid, chat_id)
             })
             .flatten();
-        let config = head
+        let session = session.ok().flatten();
+        let config = session
             .as_ref()
-            .and_then(|head| SageAgentSessionId::parse(&head.session_id).ok())
+            .and_then(|session| SageAgentSessionId::parse(&session.session_id).ok())
             .and_then(|session| {
                 sage_acp_store::restored_session_config(self.runtime.database(), &session)
                     .ok()
@@ -192,7 +185,7 @@ impl WorkbenchState {
         let (model_id, effort) = self.model_and_effort(
             Some(&hid),
             config.as_ref(),
-            head.and_then(|head| head.model_id),
+            session.and_then(|session| session.model_id),
         );
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),

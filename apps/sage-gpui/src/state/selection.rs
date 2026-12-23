@@ -96,13 +96,14 @@ impl WorkbenchState {
         );
         let access_mode = read_persisted
             .then(|| {
+                let saved = sage_acp_store::current_or_last_session(
+                    self.runtime.database(),
+                    page.project_id.as_str(),
+                    page.chat_id.as_str(),
+                );
                 self.persisted_access_mode_for(
-                    Some(session.id.as_str()),
-                    page.turns
-                        .as_slice()
-                        .iter()
-                        .any(|turn| turn.session_id == session.id)
-                        .then_some(session.binding_id.as_str()),
+                    saved.as_ref().map(Option::as_ref),
+                    session.binding_id.as_str(),
                     page.chat_id.as_str(),
                 )
             })

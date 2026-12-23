@@ -696,6 +696,45 @@ fn a_used_chat_past_the_remembered_limit_asks_and_shows_it(cx: &mut TestAppConte
             "page loaded {page_loaded}"
         );
     }
+
+    let session = rt.load_chat_page(&pid, &used).unwrap().current_session_id;
+    let session = session.unwrap().as_str().to_owned();
+    let write = |sql: String| {
+        let connection = rt.database().write_connection().unwrap();
+        connection.execute_batch(&sql).unwrap();
+    };
+    write(format!(
+        "DELETE FROM chat_session_heads WHERE session_id='{session}';
+         UPDATE agent_sessions SET state='closing' WHERE id='{session}';
+         UPDATE agent_sessions SET state='failed',terminal_at=updated_at WHERE id='{session}'"
+    ));
+    let comes_back = |chat: &String, mode: SessionAccessMode, cx: &mut TestAppContext| {
+        for page_loaded in [false, true] {
+            assert_eq!(
+                shown_and_sent(chat, page_loaded, cx),
+                (mode, mode),
+                "page loaded {page_loaded}"
+            );
+        }
+    };
+    comes_back(&used, SessionAccessMode::Ask, cx);
+    for mode in [SessionAccessMode::Plan, SessionAccessMode::Auto] {
+        rt.settings().set_chat_access(&session, mode, 300).unwrap();
+        comes_back(&used, mode, cx);
+    }
+    rt.settings()
+        .set_chat_draft_access(&used, "claude-code-sdk", SessionAccessMode::Ask, 400)
+        .unwrap();
+    comes_back(&used, SessionAccessMode::Ask, cx);
+    rt.set_chat_access_mode(&pid, &used, None, SessionAccessMode::Plan)
+        .unwrap();
+    comes_back(&used, SessionAccessMode::Plan, cx);
+
+    write(format!(
+        "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+         VALUES('{pid}','{unused}','{pid}','{used}','{session}','turn-used','nativeFork',100)"
+    ));
+    comes_back(&unused, SessionAccessMode::Ask, cx);
 }
 
 #[gpui::test]

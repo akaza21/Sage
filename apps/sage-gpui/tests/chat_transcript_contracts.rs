@@ -3416,6 +3416,44 @@ fn a_level_a_resumed_chat_does_not_report_is_skipped_and_the_chat_says_so() {
 }
 
 #[test]
+fn sending_a_message_never_replaces_a_newer_access_choice() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let send = |mode, text| {
+        rt.send_prompt_async(SendPromptRequest {
+            access_mode: mode,
+            ..codex_prompt(&project, &chat, None, text)
+        });
+    };
+    let saved = || {
+        let session = current_session(&rt, &project, &chat).id;
+        rt.settings().chat_access(session.as_str()).unwrap()
+    };
+    send(M::FullAccess, "first");
+    rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::ReadOnly)
+        .unwrap();
+    codex.wait_turn_complete(&rt, &project, &chat, 1);
+    assert_eq!(saved(), Some(M::ReadOnly));
+
+    send(M::WorkspaceWrite, "second");
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(saved(), Some(M::ReadOnly));
+
+    let failed = current_session(&rt, &project, &chat).id;
+    codex.stop_agent(&rt, &project, &chat);
+    std::fs::write(codex.mode_file(), "gone").unwrap();
+    send(M::FullAccess, "third");
+    codex.wait_turn_complete(&rt, &project, &chat, 3);
+    assert_ne!(current_session(&rt, &project, &chat).id, failed);
+    assert_eq!(saved(), Some(M::ReadOnly));
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
 fn a_chat_whose_agent_failed_before_an_update_continues_the_same_conversation() {
     for gone in [false, true] {
         let codex = FakeCodex::install();

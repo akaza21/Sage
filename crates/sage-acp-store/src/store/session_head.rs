@@ -250,36 +250,47 @@ pub fn session_chat_and_binding(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatHeadSession {
+pub struct ChatSession {
     pub session_id: String,
     pub binding_id: String,
     pub model_id: Option<String>,
-    pub has_turns: bool,
+    pub chat_session_ids: Vec<String>,
+    pub chat_is_used: bool,
 }
 
-pub fn chat_head_session(
+pub fn current_or_last_session(
     database: &Database,
     project_id: &str,
     chat_id: &str,
-) -> Result<Option<ChatHeadSession>, StoreError> {
-    Ok(database
-        .connection()
+) -> Result<Option<ChatSession>, StoreError> {
+    let connection = database.connection();
+    let Some((session_id, binding_id, model_id, chat_is_used)) = connection
         .query_row(
-            "SELECT h.session_id, s.binding_id, s.model_id,
-                    EXISTS(SELECT 1 FROM turns t WHERE t.session_id = h.session_id)
-             FROM chat_session_heads h
-             JOIN agent_sessions s
-               ON s.id = h.session_id AND s.project_id = h.project_id AND s.chat_id = h.chat_id
-             WHERE h.project_id = ?1 AND h.chat_id = ?2",
+            "SELECT s.id, s.binding_id, s.model_id,
+                    EXISTS(SELECT 1 FROM turns t WHERE t.project_id=?1 AND t.chat_id=?2)
+                 OR EXISTS(SELECT 1 FROM chat_lineage l
+                           WHERE l.child_project_id=?1 AND l.child_chat_id=?2
+                             AND l.relation='nativeFork')
+             FROM agent_sessions s
+             LEFT JOIN chat_session_heads h ON h.session_id=s.id
+             WHERE s.project_id=?1 AND s.chat_id=?2
+             ORDER BY h.session_id IS NOT NULL DESC, s.ordinal DESC LIMIT 1",
             params![project_id, chat_id],
-            |row| {
-                Ok(ChatHeadSession {
-                    session_id: row.get(0)?,
-                    binding_id: row.get(1)?,
-                    model_id: row.get(2)?,
-                    has_turns: row.get(3)?,
-                })
-            },
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
-        .optional()?)
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let chat_session_ids = connection
+        .prepare_cached("SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2")?
+        .query_map(params![project_id, chat_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(ChatSession {
+        session_id,
+        binding_id,
+        model_id,
+        chat_session_ids,
+        chat_is_used,
+    }))
 }
