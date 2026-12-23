@@ -1,7 +1,7 @@
 //! Terminal tab operations: selection, close, reaping, clear, scroll, and command dispatch.
 
 use alacritty_terminal::grid::Scroll;
-use gpui::{Context, Window};
+use gpui::{Action, Context, Window};
 use sage_acp_protocol::contract::SageProjectId;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -9,10 +9,46 @@ use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
 
 use super::TerminalDock;
+use super::header_menu::HeaderMenu;
 use super::registry::TerminalCapacityError;
 use crate::ui::toast;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = sage_terminal, no_json)]
+pub enum TerminalCommand {
+    New,
+    Clear,
+    Kill,
+}
+
 impl TerminalDock {
+    pub(crate) fn run_terminal_command(
+        &mut self,
+        command: TerminalCommand,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if state.window_mode != WorkbenchWindowMode::Editor {
+            return;
+        }
+        match command {
+            TerminalCommand::New => {
+                self.spawn_session(None, true, cx);
+                self.state.update(cx, |state, cx| {
+                    state.terminal_open = true;
+                    cx.notify();
+                });
+            }
+            _ if !state.terminal_open => {}
+            TerminalCommand::Clear => self.clear_active(cx),
+            TerminalCommand::Kill => {
+                if let Some(tab_id) = self.active_tab_id() {
+                    self.close_tab(tab_id, cx);
+                }
+            }
+        }
+    }
+
     pub(crate) fn auto_start_session_for_active_project(
         &mut self,
         focus_after: bool,
@@ -43,7 +79,7 @@ impl TerminalDock {
                         && cap == TerminalCapacityError::GlobalLimit
                         && !self.registry.other_project_tabs(&active_key).is_empty()
                     {
-                        self.other_projects_menu_open = true;
+                        self.header_menu = Some(HeaderMenu::OtherProjects);
                     }
                     self.status = Some(super::TerminalStatus::Error(cap.message().to_owned()));
                 }
@@ -90,7 +126,7 @@ impl TerminalDock {
     ) {
         let project_key = self.active_project_key();
         if self.registry.select_tab(&project_key, tab_id) {
-            self.other_projects_menu_open = false;
+            self.header_menu = None;
             self.context_menu_pos = None;
             self.pending_paste = None;
             window.focus(&self.focus_handle, cx);
@@ -107,7 +143,7 @@ impl TerminalDock {
         }
         let active_key = self.active_project_key();
         if self.registry.other_project_tabs(&active_key).is_empty() {
-            self.other_projects_menu_open = false;
+            self.header_menu = None;
         }
         self.context_menu_pos = None;
         self.pending_paste = None;
@@ -139,7 +175,7 @@ impl TerminalDock {
                 tab.pty.close();
             }
         }
-        self.other_projects_menu_open = false;
+        self.header_menu = None;
         self.status = None;
         cx.notify();
     }

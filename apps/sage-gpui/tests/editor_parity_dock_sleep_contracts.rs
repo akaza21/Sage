@@ -286,3 +286,59 @@ fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mu
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "terminals");
+    cx.update(sage_gpui::shell::register_keybindings);
+    fs::create_dir_all(base.join("repo")).unwrap();
+    let project = rt.create_project(&base.join("repo")).unwrap().project;
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (project, Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
+    let wait_for = |vcx: &mut VisualTestContext, shells: usize, active: &'static str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.terminals().active_session_count().unwrap() != shells
+            || vcx.debug_bounds(active).is_none()
+        {
+            assert!(Instant::now() < deadline, "{shells} shells with {active}");
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(vcx.debug_bounds("term-tab-list").is_some(), shells > 1);
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    wait_for(vcx, 1, "term-tab-close-1");
+
+    vcx.update(|window, cx| window.focus(&terminal, cx));
+    vcx.simulate_keystrokes("secondary-shift-`");
+    wait_for(vcx, 2, "term-tab-close-2");
+    click(vcx, "term-shells");
+    click(vcx, "term-shell-auto");
+    wait_for(vcx, 3, "term-tab-close-3");
+
+    click(vcx, "term-row-1");
+    wait_for(vcx, 3, "term-tab-close-1");
+    let row = vcx.debug_bounds("term-row-2").unwrap().center();
+    vcx.simulate_mouse_move(row, None, Modifiers::default());
+    settle(vcx);
+    click(vcx, "term-row-kill-2");
+    wait_for(vcx, 2, "term-tab-close-1");
+    assert!(vcx.debug_bounds("term-row-2").is_none());
+    click(vcx, "term-tab-close-1");
+    wait_for(vcx, 1, "term-tab-close-3");
+    click(vcx, "term-tab-close-3");
+    assert!(!state.read_with(vcx, |s, _| s.terminal_open));
+
+    let _ = rt.terminals().shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

@@ -15,6 +15,7 @@ use crate::theme::SagePalette;
 use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
+use super::header_menu::HeaderMenu;
 use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
 
 pub(super) fn render_other_projects_popover(
@@ -22,7 +23,7 @@ pub(super) fn render_other_projects_popover(
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> Option<AnyElement> {
-    if !dock.other_projects_menu_open {
+    if dock.header_menu != Some(HeaderMenu::OtherProjects) {
         return None;
     }
     let active_project = dock.active_project_key();
@@ -122,21 +123,15 @@ pub(super) fn render_other_projects_popover(
         )
         .child(list)
         .into_any_element();
-    let dismiss_ent = cx.entity();
-    let anchor = div().absolute().top(px(HEADER_HEIGHT + 2.0)).left(px(8.0));
+    let this = cx.weak_entity();
+    let anchor = div().absolute().top(px(HEADER_HEIGHT + 2.0)).right(px(8.0));
     Some(render_anchored_popover(
-        "term-other-projects",
+        HeaderMenu::OtherProjects.id(),
         anchor,
         card,
         move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                if std::mem::take(&mut this.other_projects_menu_open) {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
+            this.update(cx, TerminalDock::close_header_menu)
+                .unwrap_or(false)
         },
         cx,
     ))

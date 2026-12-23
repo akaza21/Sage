@@ -60,7 +60,7 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
                 .iter()
                 .all(|b| b.keystrokes().iter().all(|ks| !ks.modifiers().control))
     );
-    let expected_mac = "Cmd+1|Cmd+2|Cmd+3|Cmd+Shift+E|Cmd+B|Cmd+N|Cmd+K|Cmd+I|Cmd+F|Cmd+P|Cmd+Shift+P / F1|Cmd+Alt+O|Cmd+` / Cmd+J|Cmd+Shift+D|Cmd+,|Cmd+Shift+L|Cmd+[|Cmd+]|Escape|Cmd+W|Cmd+\\|F6|Cmd+Enter|Cmd+Alt+Right|Cmd+Alt+Left|Cmd+Shift+PageDown|Cmd+Shift+PageUp|Cmd+F|Cmd+Alt+F|F3 / Shift+F3|Cmd+Alt+Enter|Cmd+G|Cmd+Shift+O|Cmd+S|Cmd+Shift+U|Alt+F5|Shift+Alt+F5|Escape|Cmd+C|Cmd+V|Cmd+T|Cmd+W|Cmd+L / F6|Cmd+F|Cmd+Shift+.|Cmd+Shift+J / F12";
+    let expected_mac = "Cmd+1|Cmd+2|Cmd+3|Cmd+Shift+E|Cmd+B|Cmd+N|Cmd+K|Cmd+I|Cmd+F|Cmd+P|Cmd+Shift+P / F1|Cmd+Alt+O|Cmd+` / Cmd+J|Cmd+Shift+D|Cmd+,|Cmd+Shift+L|Cmd+[|Cmd+]|Escape|Cmd+W|Cmd+\\|F6|Cmd+Enter|Cmd+Alt+Right|Cmd+Alt+Left|Cmd+Shift+PageDown|Cmd+Shift+PageUp|Cmd+F|Cmd+Alt+F|F3 / Shift+F3|Cmd+Alt+Enter|Cmd+G|Cmd+Shift+O|Cmd+S|Cmd+Shift+U|Alt+F5|Shift+Alt+F5|Escape|Cmd+Shift+`|Cmd+C|Cmd+V|Cmd+T|Cmd+W|Cmd+L / F6|Cmd+F|Cmd+Shift+.|Cmd+Shift+J / F12";
     let rows: Vec<&str> = WORKBENCH_SHORTCUTS
         .iter()
         .chain(EDITOR_SHORTCUTS)

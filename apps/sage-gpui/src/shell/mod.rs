@@ -48,7 +48,7 @@ use crate::agent::AgentView;
 use crate::editor::EditorView;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::surface::SurfaceView;
-use crate::terminal::{OutputCommand, TerminalDock};
+use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 use crate::theme::UI_FONT_FAMILY;
 
 pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
@@ -354,6 +354,10 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
+            }))
+            .on_action(cx.listener(|this, command: &TerminalCommand, _, cx| {
+                this.terminal_dock
+                    .update(cx, |dock, cx| dock.run_terminal_command(*command, cx));
             }))
             .on_action(cx.listener(|this, command: &OutputCommand, window, cx| {
                 this.terminal_dock

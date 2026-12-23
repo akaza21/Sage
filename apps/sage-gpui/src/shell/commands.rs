@@ -17,7 +17,7 @@ use crate::editor::{
     RunSideCommand, SaveFile,
 };
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
-use crate::terminal::OutputCommand;
+use crate::terminal::{OutputCommand, TerminalCommand};
 
 const EVERYWHERE: &[WorkbenchWindowMode] = &[Surface, Agent, Editor];
 
@@ -96,6 +96,17 @@ const COMMANDS: &[Command] = &[
     command("Sage: Show What Needs You", &OpenInbox, EVERYWHERE),
     command("Search: Quick Search", &SearchAllText, EVERYWHERE),
     command("Select All", &SelectAll, EVERYWHERE),
+    command("Terminal: Clear", &TerminalCommand::Clear, &[Editor]),
+    command(
+        "Terminal: Create New Terminal",
+        &TerminalCommand::New,
+        &[Editor],
+    ),
+    command(
+        "Terminal: Kill the Active Terminal",
+        &TerminalCommand::Kill,
+        &[Editor],
+    ),
     command("Undo", &Undo, EVERYWHERE),
     command("View: Close Editor", &CloseEditorTab, &[Editor]),
     command(
