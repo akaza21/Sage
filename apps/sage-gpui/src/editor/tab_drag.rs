@@ -94,7 +94,10 @@ impl EditorView {
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<EditorDrag>, _, cx| {
                     let pointer = event.event.position;
-                    if this.tab_landing.is_some() && event.bounds.contains(&pointer) {
+                    let shown = event
+                        .bounds
+                        .intersect(&this.tab_scroll[at as usize].bounds());
+                    if this.tab_landing.is_some() && shown.contains(&pointer) {
                         let index = index + usize::from(pointer.x > event.bounds.center().x);
                         this.show_tab_landing(Some(TabLanding::Strip { at, index }), cx);
                     }

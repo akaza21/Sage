@@ -681,3 +681,25 @@ fn a_file_opens_on_the_other_side_from_search_menu_and_tree(cx: &mut TestAppCont
         ]
     );
 }
+
+#[gpui::test]
+fn a_tab_of_a_scrolled_strip_lands_on_the_strip_under_the_pointer(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    vcx.simulate_keystrokes(&format!("{MOD}-\\"));
+    settle(&mut vcx);
+    for index in 0..8 {
+        let name = format!("a-rather-long-name-{index}.txt");
+        fs::write(api.path.join(&name), "text\n").unwrap();
+        open(&state, api.file(&name), &mut vcx);
+    }
+
+    let left = vcx.debug_bounds("editor-side-left").unwrap();
+    let free = point(left.right() - px(90.0), left.top() + px(16.0));
+    drag("editor-tab-right-8", free, &mut vcx);
+    drop_at(free, &mut vcx);
+    assert_eq!(
+        sides(&state, &vcx)[0],
+        side(&["one.txt", "a-rather-long-name-7.txt"], true)
+    );
+}
