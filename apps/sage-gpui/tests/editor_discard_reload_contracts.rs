@@ -1329,7 +1329,10 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
         read_active_editor_text(vcx) == text
     });
     click(&mut vcx, "rail-pane-outline");
-    click(&mut vcx, "rail-pane-timeline");
+    let row = vcx.debug_bounds("explorer-entry-notes.rs").unwrap();
+    vcx.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, "file-ctx-open-timeline");
     wait_until(&mut vcx, "the commit is listed", |vcx| {
         vcx.debug_bounds("timeline-initial commit").is_some()
     });
