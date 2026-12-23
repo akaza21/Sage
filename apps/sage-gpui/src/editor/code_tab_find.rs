@@ -1,423 +1,384 @@
-//! Floating Find & Replace (`Ctrl+F`) and Go-to-Line (`Ctrl+G`) for `CodeTabView`.
-
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState, Position, RangeDecoration, RangeDecorationStyle};
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui::{App, Context, Entity, Subscription, Task, Window, prelude::*};
+use gpui_component::input::{
+    EditorState, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
+    RangeDecorationStyle,
+};
+use sage_core::error::AppError;
+use sage_workspace::MAX_EDITABLE_BYTES;
+use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
-use crate::theme::SagePalette;
+use crate::state::WorkbenchState;
 
-use super::code_tab::CodeTabView;
-use crate::ui::ghost_icon_button;
+use super::code_tab::{
+    CodeTabView, FindInFile, FindNext, FindPrevious, ReplaceAllInFile, ReplaceInFile,
+};
 
-const MAX_FIND_MATCHES: usize = 5_000;
+pub(super) const MAX_FIND_MATCHES: usize = 5_000;
+const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
-impl CodeTabView {
-    pub(super) fn toggle_find(&mut self, cx: &mut Context<Self>) {
-        self.find_open = !self.find_open;
-        if self.find_open {
-            self.focus_find_pending = true;
-            self.recompute_matches(cx);
+pub(super) struct FindWidget {
+    pub(super) state: Entity<WorkbenchState>,
+    editor: Entity<EditorState>,
+    pub(super) query: Entity<InputState>,
+    pub(super) replacement: Entity<InputState>,
+    open: bool,
+    pub(super) replace_open: bool,
+    pub(super) modes: [bool; 3],
+    pub(super) matches: Vec<Range<usize>>,
+    pub(super) current: usize,
+    pub(super) error: Option<String>,
+    marks: RangeDecorationCollection,
+    pending_step: Option<bool>,
+    task: Option<Task<()>>,
+    _subs: [Subscription; 3],
+}
+
+impl FindWidget {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        editor: Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
+        let replacement = cx.new(|cx| InputState::new(window, cx).placeholder("Replace"));
+        let marks = editor.update(cx, |editor, cx| {
+            editor.create_range_decorations_collection(Vec::new(), cx)
+        });
+        let subs = [
+            cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.text_changed(cx);
+                }
+            }),
+            cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => this.search(Duration::ZERO, true, cx),
+                InputEvent::PressEnter { shift, .. } => this.step(!shift, cx),
+                _ => {}
+            }),
+            cx.subscribe_in(
+                &replacement,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.replace_current(window, cx);
+                    }
+                },
+            ),
+        ];
+        Self {
+            state,
+            editor,
+            query,
+            replacement,
+            open: false,
+            replace_open: false,
+            modes: [false; 3],
+            matches: Vec::new(),
+            current: 0,
+            error: None,
+            marks,
+            pending_step: None,
+            task: None,
+            _subs: subs,
+        }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(super) fn open(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.replace_open |= replace;
+        let selected = self.editor.read(cx).selected_text().to_string();
+        self.query.update(cx, |query, cx| {
+            if !selected.is_empty() && !selected.contains('\n') {
+                query.set_value(selected, window, cx);
+            }
+            query.focus(window, cx);
+            query.select_all(window, cx);
+        });
+        self.search(Duration::ZERO, false, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = false;
+        self.task = None;
+        self.pending_step = None;
+        self.matches.clear();
+        self.marks.set(Vec::new(), cx);
+        self.editor
+            .update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn text_changed(&mut self, cx: &mut Context<Self>) {
+        if self.open && self.task.is_none() {
+            self.search(TYPING_PAUSE, false, cx);
+        }
+    }
+
+    pub(super) fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            self.pending_step = Some(forward);
+            return;
+        }
+        let Some(last) = self.matches.len().checked_sub(1) else {
+            return;
+        };
+        let selected = self.editor.read(cx).selected_range();
+        self.current = if forward {
+            let next = self.matches.partition_point(|m| m.start < selected.end);
+            if next > last { 0 } else { next }
         } else {
-            self.find_matches.clear();
-            self.match_decorations.set(Vec::new(), cx);
+            let before = self.matches.partition_point(|m| m.end <= selected.start);
+            before.checked_sub(1).unwrap_or(last)
+        };
+        self.select_current(cx);
+    }
+
+    pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            self.search(Duration::ZERO, true, cx);
+            return;
         }
-        cx.notify();
-    }
-
-    pub(super) fn toggle_goto(&mut self, cx: &mut Context<Self>) {
-        self.goto_open = !self.goto_open;
-        if self.goto_open {
-            self.focus_goto_pending = true;
+        let Some(found) = self.matches.get(self.current).cloned() else {
+            return;
+        };
+        if self.editor.read(cx).selected_range() != found {
+            self.select_current(cx);
+            return;
         }
-        cx.notify();
+        let content = self.editor.read(cx).value();
+        let replaced = Replacer::keeping_spaces(&self.spec(cx))
+            .and_then(|replacer| replacer.replacement_at(&content, &found));
+        match replaced {
+            Ok(text) => {
+                self.editor
+                    .update(cx, |editor, cx| editor.replace(text, window, cx));
+                self.search(Duration::ZERO, true, cx);
+            }
+            Err(error) => self.show_error(plain_error(error), cx),
+        }
     }
 
-    pub(super) fn close_overlays(&mut self, cx: &mut Context<Self>) {
-        self.find_open = false;
-        self.goto_open = false;
-        self.find_debounce_task = None;
-        self.find_matches.clear();
-        self.match_decorations.set(Vec::new(), cx);
-        cx.notify();
-    }
-
-    pub(super) fn schedule_recompute_matches(&mut self, cx: &mut Context<Self>) {
-        self.find_debounce_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
+    pub(super) fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.replace_open || self.query.read(cx).value().is_empty() {
+            return;
+        }
+        let spec = self.spec(cx);
+        let text = self.editor.read(cx).text().clone();
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let before = text.clone();
+            let replaced = cx
+                .background_spawn(async move {
+                    Replacer::keeping_spaces(&spec)?.replace(
+                        &before.to_string(),
+                        None,
+                        0,
+                        MAX_EDITABLE_BYTES as usize,
+                    )
+                })
                 .await;
-            let _ = this.update(cx, |view, cx| {
-                view.find_debounce_task = None;
-                if view.find_open {
-                    view.recompute_matches(cx);
-                    cx.notify();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.task = None;
+                match replaced {
+                    Ok(replaced) if replaced.count > 0 => {
+                        this.editor.update(cx, |editor, cx| {
+                            if *editor.text() == text {
+                                let scroll = editor.scroll_offset();
+                                editor.replace_all(replaced.content, window, cx);
+                                editor.set_scroll_offset(scroll, cx);
+                            }
+                        });
+                        this.search(Duration::ZERO, false, cx);
+                    }
+                    Ok(_) => this.search(Duration::ZERO, false, cx),
+                    Err(error) => this.show_error(plain_error(error), cx),
                 }
             });
         }));
     }
 
-    pub(super) fn recompute_matches(&mut self, cx: &mut Context<Self>) {
-        let query = self.find_input.read(cx).value();
-        self.matched_text = self.editor.read(cx).text().clone();
-        self.find_matches = find_all_matches(&self.matched_text.to_string(), query.as_ref());
-        if self.find_matches.is_empty() || self.active_match_idx >= self.find_matches.len() {
-            self.active_match_idx = 0;
+    fn spec(&self, cx: &App) -> ReplaceSpec {
+        let [case_sensitive, whole_word, use_regex] = self.modes;
+        ReplaceSpec {
+            query: self.query.read(cx).value().to_string(),
+            replacement: self.replacement.read(cx).value().to_string(),
+            case_sensitive,
+            whole_word,
+            use_regex,
+            preserve_case: false,
+        }
+    }
+
+    fn search(&mut self, delay: Duration, select: bool, cx: &mut Context<Self>) {
+        self.task = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let Ok((text, spec)) = this.read_with(cx, |this, cx| {
+                let spec = ReplaceSpec {
+                    replacement: String::new(),
+                    ..this.spec(cx)
+                };
+                (this.editor.read(cx).text().clone(), spec)
+            }) else {
+                return;
+            };
+            let searched = text.clone();
+            let found = cx
+                .background_spawn(async move {
+                    if spec.query.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    Replacer::keeping_spaces(&spec)
+                        .map(|replacer| replacer.matches(&text.to_string(), MAX_FIND_MATCHES))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                if !this.open {
+                    return;
+                }
+                if *this.editor.read(cx).text() != searched {
+                    this.search(TYPING_PAUSE, select, cx);
+                    return;
+                }
+                (this.matches, this.error) = match found {
+                    Ok(matches) => (matches, None),
+                    Err(error) => (Vec::new(), Some(plain_error(error))),
+                };
+                let caret = this.editor.read(cx).selected_range().start;
+                let next = this.matches.partition_point(|m| m.start < caret);
+                this.current = if next < this.matches.len() { next } else { 0 };
+                if select {
+                    this.select_current(cx);
+                } else {
+                    this.mark_matches(cx);
+                }
+                if let Some(forward) = this.pending_step.take() {
+                    this.step(forward, cx);
+                }
+            });
+        }));
+    }
+
+    pub(super) fn toggle_replace(&mut self, cx: &mut Context<Self>) {
+        self.replace_open = !self.replace_open;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_mode(&mut self, mode: usize, cx: &mut Context<Self>) {
+        self.modes[mode] = !self.modes[mode];
+        self.search(Duration::ZERO, true, cx);
+        cx.notify();
+    }
+
+    fn show_error(&mut self, error: String, cx: &mut Context<Self>) {
+        self.error = Some(error);
+        cx.notify();
+    }
+
+    fn select_current(&mut self, cx: &mut Context<Self>) {
+        if let Some(found) = self.matches.get(self.current).cloned() {
+            self.editor
+                .update(cx, |editor, cx| editor.set_selected_range(found, cx));
         }
         self.mark_matches(cx);
     }
 
     fn mark_matches(&self, cx: &mut Context<Self>) {
-        let palette = self.state.read(cx).palette();
-        let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
-        self.match_decorations.set(decs, cx);
+        let color = self.state.read(cx).palette().warning;
+        let marks = self.matches.iter().enumerate().map(|(index, found)| {
+            let strength = if index == self.current { 0.6 } else { 0.28 };
+            RangeDecoration::new(found.clone())
+                .with_style(RangeDecorationStyle::Fill)
+                .with_color(color.opacity(strength))
+        });
+        self.marks.set(marks.collect(), cx);
+        cx.notify();
     }
+}
 
-    fn refresh_outdated_matches(&mut self, cx: &mut Context<Self>) -> bool {
-        let outdated = *self.editor.read(cx).text() != self.matched_text;
-        if outdated {
-            self.recompute_matches(cx);
-            cx.notify();
-        }
-        outdated
-    }
-
-    pub(super) fn step_match(
+impl CodeTabView {
+    pub(super) fn on_find_in_file(
         &mut self,
-        forward: bool,
+        _: &FindInFile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.refresh_outdated_matches(cx);
-        if self.find_matches.is_empty() {
-            return;
-        }
-        let len = self.find_matches.len();
-        self.active_match_idx = if forward {
-            (self.active_match_idx + 1) % len
+        self.open_find(false, window, cx);
+    }
+
+    pub(super) fn on_replace_in_file(
+        &mut self,
+        _: &ReplaceInFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_find(true, window, cx);
+    }
+
+    pub(super) fn on_find_next(
+        &mut self,
+        _: &FindNext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_find(true, window, cx);
+    }
+
+    pub(super) fn on_find_previous(
+        &mut self,
+        _: &FindPrevious,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_find(false, window, cx);
+    }
+
+    pub(super) fn on_replace_all(
+        &mut self,
+        _: &ReplaceAllInFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.find
+            .update(cx, |find, cx| find.replace_all(window, cx));
+    }
+
+    fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.match_decorations.set(Vec::new(), cx);
+        self.find
+            .update(cx, |find, cx| find.open(replace, window, cx));
+    }
+
+    pub(super) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.read(cx).is_open() {
+            self.find.update(cx, |find, cx| find.close(window, cx));
         } else {
-            (self.active_match_idx + len - 1) % len
-        };
-        let target_start = self.find_matches[self.active_match_idx].start;
-        let content = self.editor.read(cx).value().to_string();
-        let pos = byte_offset_to_position(&content, target_start);
-        self.editor
-            .update(cx, |ed, cx| ed.set_cursor_position(pos, window, cx));
-        self.mark_matches(cx);
-        cx.notify();
-    }
-
-    pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refresh_outdated_matches(cx) {
-            return;
-        }
-        let Some(range) = self.find_matches.get(self.active_match_idx).cloned() else {
-            return;
-        };
-        let replacement = self.replace_input.read(cx).value().to_string();
-        let mut content = self.editor.read(cx).value().to_string();
-        if range.end <= content.len()
-            && content.is_char_boundary(range.start)
-            && content.is_char_boundary(range.end)
-        {
-            let replaced_to = range.start + replacement.len();
-            content.replace_range(range, &replacement);
-            self.editor
-                .update(cx, |ed, cx| ed.replace_all(content, window, cx));
-            self.recompute_matches(cx);
-            let mut matches = self.find_matches.iter();
-            let next = matches.position(|found| found.start >= replaced_to);
-            self.active_match_idx = next.unwrap_or(0);
-            self.mark_matches(cx);
-            cx.notify();
+            self.open_find(false, window, cx);
         }
     }
 
-    pub(super) fn replace_all_matches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refresh_outdated_matches(cx) || self.find_matches.is_empty() {
-            return;
-        }
-        let replacement = self.replace_input.read(cx).value().to_string();
-        let mut content = self.editor.read(cx).value().to_string();
-        for range in self.find_matches.iter().rev() {
-            if range.end <= content.len()
-                && content.is_char_boundary(range.start)
-                && content.is_char_boundary(range.end)
-            {
-                content.replace_range(range.clone(), &replacement);
-            }
-        }
-        self.editor
-            .update(cx, |ed, cx| ed.replace_all(content, window, cx));
-        self.recompute_matches(cx);
-        cx.notify();
-    }
-
-    pub(super) fn submit_goto_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.goto_input.read(cx).value();
-        if let Ok(line) = raw.trim().parse::<usize>()
-            && line > 0
-        {
-            self.goto_open = false;
-            self.go_to_line(line, window, cx);
-        }
-    }
-}
-
-fn find_input_box(
-    input: &Entity<InputState>,
-    with_search_icon: bool,
-    cleanable: bool,
-    palette: SagePalette,
-) -> AnyElement {
-    h_flex()
-        .flex_1()
-        .min_w_0()
-        .h(px(34.0))
-        .px(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(8.0))
-        .bg(palette.composer)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .when(with_search_icon, |r| {
-            r.child(
-                Icon::new(IconName::Search)
-                    .size(px(14.0))
-                    .flex_shrink_0()
-                    .text_color(palette.text_muted),
-            )
-        })
-        .child(
-            div().flex_1().min_w_0().child(
-                Input::new(input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false)
-                    .cleanable(cleanable)
-                    .text_size(px(13.0))
-                    .p_0(),
-            ),
-        )
-        .into_any_element()
-}
-
-pub(super) fn render_floating_find(
-    view: &CodeTabView,
-    palette: SagePalette,
-    cx: &mut Context<CodeTabView>,
-) -> AnyElement {
-    let eid = cx.entity_id();
-    let has_matches = !view.find_matches.is_empty();
-    let count_text = if has_matches {
-        format!(
-            "{} / {}",
-            view.active_match_idx + 1,
-            view.find_matches.len()
-        )
-    } else if view.find_input.read(cx).value().is_empty() {
-        String::new()
-    } else {
-        "0 / 0".to_owned()
-    };
-
-    v_flex()
-        .occlude()
-        .w(px(380.0))
-        .max_w_full()
-        .p(px(8.0))
-        .gap(px(6.0))
-        .rounded(px(10.0))
-        .bg(palette.popover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .when(view.find_open, |this| {
-            this.child(
-                h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .child(find_input_box(&view.find_input, true, true, palette))
-                    .when(!count_text.is_empty(), |r| {
-                        r.child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.text_muted)
-                                .flex_shrink_0()
-                                .child(count_text),
-                        )
-                    })
-                    .child(
-                        ghost_icon_button(
-                            ("code-find-prev", eid),
-                            IconName::ChevronLeft,
-                            "Previous match",
-                        )
-                        .disabled(!has_matches)
-                        .on_click(cx.listener(|t, _, w, cx| t.step_match(false, w, cx))),
-                    )
-                    .child(
-                        ghost_icon_button(
-                            ("code-find-next", eid),
-                            IconName::ChevronRight,
-                            "Next match",
-                        )
-                        .disabled(!has_matches)
-                        .on_click(cx.listener(|t, _, w, cx| t.step_match(true, w, cx))),
-                    )
-                    .child(
-                        ghost_icon_button(("code-find-close", eid), IconName::Close, "Close find")
-                            .on_click(cx.listener(|t, _, _, cx| t.close_overlays(cx))),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .child(find_input_box(&view.replace_input, false, false, palette))
-                    .child(
-                        Button::new(("code-replace-one", eid))
-                            .debug_selector(|| "code-replace-one".into())
-                            .xsmall()
-                            .secondary()
-                            .disabled(!has_matches)
-                            .label("Replace")
-                            .on_click(cx.listener(|t, _, w, cx| t.replace_current(w, cx))),
-                    )
-                    .child(
-                        Button::new(("code-replace-all", eid))
-                            .debug_selector(|| "code-replace-all".into())
-                            .xsmall()
-                            .ghost()
-                            .disabled(!has_matches)
-                            .label("All")
-                            .on_click(cx.listener(|t, _, w, cx| t.replace_all_matches(w, cx))),
-                    ),
-            )
-        })
-        .when(view.goto_open, |this| {
-            this.child(
-                h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .child(find_input_box(&view.goto_input, false, false, palette))
-                    .child(
-                        Button::new(("code-goto-submit", eid))
-                            .xsmall()
-                            .primary()
-                            .label("Go")
-                            .on_click(cx.listener(|t, _, w, cx| t.submit_goto_line(w, cx))),
-                    )
-                    .when(!view.find_open, |r| {
-                        r.child(
-                            ghost_icon_button(
-                                ("code-goto-close", eid),
-                                IconName::Close,
-                                "Close go to line",
-                            )
-                            .on_click(cx.listener(|t, _, _, cx| t.close_overlays(cx))),
-                        )
-                    }),
-            )
-        })
-        .into_any_element()
-}
-
-fn find_all_matches(content: &str, query: &str) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    if query.is_ascii() {
-        let needle = query.as_bytes();
-        let hay = content.as_bytes();
-        let nlen = needle.len();
-        if nlen > hay.len() {
-            return Vec::new();
-        }
-        let first_lo = needle[0].to_ascii_lowercase();
-        let first_hi = needle[0].to_ascii_uppercase();
-        let mut matches = Vec::new();
-        let mut i = 0;
-        let limit = hay.len() - nlen;
-        while i <= limit && matches.len() < MAX_FIND_MATCHES {
-            let b = hay[i];
-            if (b == first_lo || b == first_hi)
-                && hay[i..i + nlen].eq_ignore_ascii_case(needle)
-                && content.is_char_boundary(i)
-                && content.is_char_boundary(i + nlen)
-            {
-                matches.push(i..i + nlen);
-                i += nlen;
-            } else {
-                i += 1;
-            }
-        }
-        return matches;
-    }
-    let needle = query.to_lowercase();
-    let mut matches = Vec::new();
-    let mut base = 0;
-    for line in content.split_inclusive('\n') {
-        if matches.len() >= MAX_FIND_MATCHES {
-            break;
-        }
-        let lower = line.to_lowercase();
-        if lower.len() == line.len() {
-            let mut offset = 0;
-            while offset < lower.len() && matches.len() < MAX_FIND_MATCHES {
-                let Some(pos) = lower[offset..].find(&needle) else {
-                    break;
-                };
-                let start = base + offset + pos;
-                let end = start + needle.len();
-                if content.is_char_boundary(start) && content.is_char_boundary(end) {
-                    matches.push(start..end);
-                }
-                offset += pos + needle.len();
-            }
+    fn step_find(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.read(cx).is_open() {
+            self.find.update(cx, |find, cx| find.step(forward, cx));
         } else {
-            for (pos, m) in line.match_indices(query) {
-                if matches.len() >= MAX_FIND_MATCHES {
-                    break;
-                }
-                matches.push(base + pos..base + pos + m.len());
-            }
+            self.open_find(false, window, cx);
         }
-        base += line.len();
     }
-    matches
 }
 
-fn build_match_decorations(
-    matches: &[Range<usize>],
-    active_idx: usize,
-    palette: SagePalette,
-) -> Vec<RangeDecoration> {
-    matches
-        .iter()
-        .enumerate()
-        .map(|(idx, range)| {
-            if idx == active_idx {
-                RangeDecoration::new(range.clone())
-                    .with_style(RangeDecorationStyle::Frame)
-                    .with_color(palette.accent)
-            } else {
-                RangeDecoration::new(range.clone())
-                    .with_style(RangeDecorationStyle::Fill)
-                    .with_color(palette.accent_surface)
-            }
-        })
-        .collect()
-}
-
-fn byte_offset_to_position(text: &str, byte_offset: usize) -> Position {
-    let clamped = byte_offset.min(text.len());
-    let prefix = &text[..clamped];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() as u32;
-    let col_slice = prefix.rsplit('\n').next().unwrap_or(prefix);
-    Position::new(line, col_slice.chars().count() as u32)
+fn plain_error(error: AppError) -> String {
+    match error {
+        AppError::InvalidRequest(reason) | AppError::ResourceLimit(reason) => reason,
+        error => error.to_string(),
+    }
 }

@@ -80,7 +80,7 @@ pub(super) fn render_toolbar(
                         IconName::Search,
                         crate::platform::label("Find & Replace (Cmd+F)", "Find & Replace (Ctrl+F)"),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_find(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_find(window, cx))),
                 )
                 .child(
                     Button::new(("code-goto", eid))
@@ -92,7 +92,7 @@ pub(super) fn render_toolbar(
                             "Go to Line (Cmd+G)",
                             "Go to Line (Ctrl+G)",
                         ))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_goto(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_goto(window, cx))),
                 )
                 .child({
                     let btn = Button::new(("code-save", eid))

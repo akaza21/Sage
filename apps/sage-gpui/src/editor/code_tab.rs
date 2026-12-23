@@ -4,16 +4,15 @@
 //! storm on cursor movement), preserves in-flight dirty edits across async saves, and supports
 //! save-conflict Overwrite (`Keep mine`) via `sage_editor::rebase_buffer`.
 
-use std::ops::Range;
-
 use gpui::{
     App, Context, Entity, EventEmitter, Global, KeyBinding, Subscription, Task, Window, actions,
-    div, prelude::*,
+    div, prelude::*, px,
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
-    Rope, TabSize,
+    TabSize,
 };
+use gpui_component::v_flex;
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
@@ -23,7 +22,7 @@ use super::code_tab_bar::{
     infer_language, read_editor_prefs, render_code_body, render_conflict_banner,
     render_revert_confirm_banner, render_toolbar, sync_editor_settings_and_line,
 };
-use super::code_tab_find::render_floating_find;
+use super::code_tab_find::FindWidget;
 use super::rail_search_model::SearchJumpTarget;
 use super::tab_strip::open_tab_for_project;
 
@@ -31,7 +30,16 @@ const CODE_EDITOR_KEY_CONTEXT: &str = "CodeEditor";
 
 actions!(
     sage_code_editor,
-    [FindInFile, GoToLine, SaveFile, CloseFindBar]
+    [
+        FindInFile,
+        ReplaceInFile,
+        FindNext,
+        FindPrevious,
+        ReplaceAllInFile,
+        GoToLine,
+        SaveFile,
+        CloseFindBar
+    ]
 );
 
 pub(super) enum CodeTabEvent {
@@ -52,6 +60,18 @@ fn ensure_code_editor_keybindings(cx: &mut App) {
         KeyBinding::new(
             crate::shell::platform_chord("cmd-f", "ctrl-f"),
             FindInFile,
+            ctx,
+        ),
+        KeyBinding::new(
+            crate::shell::platform_chord("cmd-alt-f", "ctrl-h"),
+            ReplaceInFile,
+            ctx,
+        ),
+        KeyBinding::new("f3", FindNext, ctx),
+        KeyBinding::new("shift-f3", FindPrevious, ctx),
+        KeyBinding::new(
+            crate::shell::platform_chord("cmd-alt-enter", "ctrl-alt-enter"),
+            ReplaceAllInFile,
             ctx,
         ),
         KeyBinding::new(
@@ -84,14 +104,9 @@ pub(super) struct CodeTabView {
     pub(super) editor: Entity<EditorState>,
     pub(super) gutter_decorations: GutterDecorationCollection,
     pub(super) match_decorations: RangeDecorationCollection,
-    pub(super) find_input: Entity<InputState>,
-    pub(super) replace_input: Entity<InputState>,
+    pub(super) find: Entity<FindWidget>,
     pub(super) goto_input: Entity<InputState>,
-    pub(super) find_open: bool,
     pub(super) goto_open: bool,
-    pub(super) find_matches: Vec<Range<usize>>,
-    pub(super) matched_text: Rope,
-    pub(super) active_match_idx: usize,
     pub(super) saved_content: String,
     pub(super) doc_base: Option<DocumentVersion>,
     pub(super) conflict_disk: Option<DocumentVersion>,
@@ -115,13 +130,10 @@ pub(super) struct CodeTabView {
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
     pub(super) pending_jump: Option<SearchJumpTarget>,
-    pub(super) focus_find_pending: bool,
-    pub(super) focus_goto_pending: bool,
     pub(super) load_task: Option<Task<()>>,
     pub(super) save_task: Option<Task<()>>,
     pub(super) gutter_task: Option<Task<()>>,
     pub(super) disk_sync_task: Option<Task<()>>,
-    pub(super) find_debounce_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -167,8 +179,7 @@ impl CodeTabView {
         let match_decorations = editor.update(cx, |ed, cx| {
             ed.create_range_decorations_collection(Vec::new(), cx)
         });
-        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find…"));
-        let replace_input = cx.new(|cx| InputState::new(window, cx).placeholder("Replace…"));
+        let find = cx.new(|cx| FindWidget::new(state.clone(), editor.clone(), window, cx));
         let goto_input = cx.new(|cx| InputState::new(window, cx).placeholder("Line number…"));
 
         let editor_sub = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
@@ -185,41 +196,13 @@ impl CodeTabView {
                     this.dirty = next_dirty;
                     this.sync_tab_dirty(next_dirty, cx);
                 }
-                if this.find_open {
-                    this.schedule_recompute_matches(cx);
-                } else {
-                    this.match_decorations.set(Vec::new(), cx);
-                }
+                this.match_decorations.set(Vec::new(), cx);
                 cx.notify();
             }
         });
         let cursor_sub = cx.observe(&editor, |this, editor, cx| {
             this.sync_cursor_position(&editor, cx);
         });
-        let find_sub =
-            cx.subscribe_in(
-                &find_input,
-                window,
-                |this, _, ev: &InputEvent, win, cx| match ev {
-                    InputEvent::Change => {
-                        this.recompute_matches(cx);
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { shift, .. } => {
-                        this.step_match(!shift, win, cx);
-                    }
-                    _ => {}
-                },
-            );
-        let replace_sub = cx.subscribe_in(
-            &replace_input,
-            window,
-            |this, _, ev: &InputEvent, win, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.replace_current(win, cx);
-                }
-            },
-        );
         let goto_sub = cx.subscribe_in(&goto_input, window, |this, _, ev: &InputEvent, win, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.submit_goto_line(win, cx);
@@ -242,14 +225,9 @@ impl CodeTabView {
             editor,
             gutter_decorations,
             match_decorations,
-            find_input,
-            replace_input,
+            find,
             goto_input,
-            find_open: false,
             goto_open: false,
-            find_matches: Vec::new(),
-            matched_text: Rope::new(),
-            active_match_idx: 0,
             saved_content: String::new(),
             doc_base: None,
             conflict_disk: None,
@@ -273,21 +251,11 @@ impl CodeTabView {
             editor_font_size: font_size,
             pending_editor_content: None,
             pending_jump: None,
-            focus_find_pending: false,
-            focus_goto_pending: false,
             load_task: None,
             save_task: None,
             gutter_task: None,
             disk_sync_task: None,
-            find_debounce_task: None,
-            _subs: vec![
-                editor_sub,
-                cursor_sub,
-                find_sub,
-                replace_sub,
-                goto_sub,
-                state_sub,
-            ],
+            _subs: vec![editor_sub, cursor_sub, goto_sub, state_sub],
         };
         view.spawn_load_document(cx);
         view.refresh_git_gutter(cx);
@@ -335,17 +303,8 @@ impl CodeTabView {
         cx.notify();
     }
 
-    fn on_find_in_file(&mut self, _: &FindInFile, _: &mut Window, cx: &mut Context<Self>) {
-        self.find_open = true;
-        self.focus_find_pending = true;
-        self.recompute_matches(cx);
-        cx.notify();
-    }
-
-    fn on_go_to_line(&mut self, _: &GoToLine, _: &mut Window, cx: &mut Context<Self>) {
-        self.goto_open = true;
-        self.focus_goto_pending = true;
-        cx.notify();
+    fn on_go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_goto(window, cx);
     }
 
     fn on_save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
@@ -354,10 +313,10 @@ impl CodeTabView {
     }
 
     fn on_close_find_bar(&mut self, _: &CloseFindBar, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find_open || self.goto_open || self.confirm_revert {
+        if self.find.read(cx).is_open() || self.goto_open || self.confirm_revert {
             self.confirm_revert = false;
-            self.close_overlays(cx);
-            self.editor.update(cx, |ed, cx| ed.focus(window, cx));
+            self.find.update(cx, |find, cx| find.close(window, cx));
+            self.close_goto(window, cx);
         } else {
             cx.propagate();
         }
@@ -372,23 +331,13 @@ impl Render for CodeTabView {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));
             self.apply_gutter_decorations(cx);
-            if self.find_open {
-                self.recompute_matches(cx);
-            }
+            self.find.update(cx, |find, cx| find.text_changed(cx));
         }
         if !self.loading
             && self.load_error.is_none()
             && let Some(target) = self.pending_jump.take()
         {
             self.apply_jump_to_match(target, window, cx);
-        }
-        if self.focus_find_pending {
-            self.focus_find_pending = false;
-            self.find_input.update(cx, |inp, cx| inp.focus(window, cx));
-        }
-        if self.focus_goto_pending {
-            self.focus_goto_pending = false;
-            self.goto_input.update(cx, |inp, cx| inp.focus(window, cx));
         }
 
         let palette = self.state.read(cx).palette();
@@ -399,8 +348,7 @@ impl Render for CodeTabView {
         let revert_confirm = self
             .confirm_revert
             .then(|| render_revert_confirm_banner(palette, cx));
-        let overlay =
-            (self.find_open || self.goto_open).then(|| render_floating_find(self, palette, cx));
+        let goto = self.goto_open.then(|| self.render_goto(palette, cx));
         let body = render_code_body(self, palette);
 
         div()
@@ -411,6 +359,10 @@ impl Render for CodeTabView {
             .overflow_hidden()
             .key_context(CODE_EDITOR_KEY_CONTEXT)
             .on_action(cx.listener(Self::on_find_in_file))
+            .on_action(cx.listener(Self::on_replace_in_file))
+            .on_action(cx.listener(Self::on_find_next))
+            .on_action(cx.listener(Self::on_find_previous))
+            .on_action(cx.listener(Self::on_replace_all))
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_save_file))
             .on_action(cx.listener(Self::on_close_find_bar))
@@ -426,9 +378,17 @@ impl Render for CodeTabView {
                     .flex()
                     .flex_col()
                     .child(body)
-                    .when_some(overlay, |this, panel| {
-                        this.child(div().absolute().top_2().right_3().child(panel))
-                    }),
+                    .child(
+                        v_flex()
+                            .absolute()
+                            .top_0()
+                            .right(px(28.0))
+                            .left(px(12.0))
+                            .items_end()
+                            .gap_1()
+                            .child(self.find.clone())
+                            .children(goto),
+                    ),
             )
     }
 }

@@ -178,11 +178,11 @@ const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
 #[cfg(not(target_os = "macos"))]
 const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 #[cfg(target_os = "macos")]
-const FIND: &str = "cmd-f";
+const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
 #[cfg(not(target_os = "macos"))]
-const FIND: &str = "ctrl-f";
+const REPLACE: &str = "ctrl-h";
 #[cfg(not(target_os = "macos"))]
 const UNDO: &str = "ctrl-z";
 
@@ -579,7 +579,7 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
     wait_until(&mut vcx, "pets loaded", |vcx| {
         read_active_editor_text(vcx) == "cat dog cat\n"
     });
-    vcx.simulate_keystrokes(FIND);
+    vcx.simulate_keystrokes(REPLACE);
     settle(&mut vcx);
     vcx.simulate_keystrokes("c a t");
     settle(&mut vcx);
@@ -604,10 +604,74 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
     let replacement = button.center() - point(button.size.width, px(0.0));
     vcx.simulate_click(replacement, Modifiers::default());
     vcx.simulate_keystrokes("c a t s");
-    for text in ["za cat, a cat\n", "za cats, a cat\n", "za cats, a cats\n"] {
+    for _ in ["shows the match", "replaces it", "replaces the next one"] {
         click(&mut vcx, "code-replace-one");
+    }
+    assert_eq!(read_active_editor_text(&mut vcx), "za cats, a cats\n");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestAppContext) {
+    let text = "Session session sessions\nsave(a) save(b)\n";
+    let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "find-modes", &[("session.txt", text)]);
+    let file = ResourceRef {
+        root_id,
+        relative_path: "session.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "session loaded", |vcx| {
+        read_active_editor_text(vcx) == text
+    });
+    vcx.simulate_keystrokes(REPLACE);
+    vcx.simulate_input("session");
+    settle(&mut vcx);
+    let button = vcx.debug_bounds("code-replace-one").unwrap();
+    let replacement = button.center() - point(button.size.width, px(0.0));
+    vcx.simulate_click(replacement, Modifiers::default());
+    vcx.simulate_input("X");
+
+    for (mode, replaced) in [
+        (None, "X X Xs\n"),
+        (Some("code-find-case"), "Session X Xs\n"),
+        (Some("code-find-word"), "Session X sessions\n"),
+    ] {
+        if let Some(mode) = mode {
+            click(&mut vcx, mode);
+        }
+        click(&mut vcx, "code-replace-all");
+        let line = read_active_editor_text(&mut vcx);
+        assert!(line.starts_with(replaced), "{mode:?}: {line}");
+        vcx.simulate_keystrokes(UNDO);
+        vcx.executor().advance_clock(Duration::from_millis(200));
         assert_eq!(read_active_editor_text(&mut vcx), text);
     }
+
+    click(&mut vcx, "code-find-regex");
+    vcx.simulate_keystrokes(REPLACE);
+    vcx.simulate_input("save\\(");
+    vcx.simulate_input("(");
+    settle(&mut vcx);
+    click(&mut vcx, "code-replace-all");
+    assert_eq!(read_active_editor_text(&mut vcx), text);
+    vcx.simulate_keystrokes(REPLACE);
+    vcx.simulate_keystrokes("end backspace");
+    vcx.simulate_input("(\\w)\\)");
+    vcx.simulate_click(replacement, Modifiers::default());
+    vcx.simulate_keystrokes("end backspace");
+    vcx.simulate_input("load($1)");
+    click(&mut vcx, "code-replace-one");
+    assert_eq!(
+        read_active_editor_text(&mut vcx),
+        "Session session sessions\nload(a) save(b)\n"
+    );
+
+    vcx.simulate_keystrokes(REPLACE);
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_input("!");
+    assert_eq!(read_active_editor_text(&mut vcx), "!");
 
     let _ = fs::remove_dir_all(&base);
 }

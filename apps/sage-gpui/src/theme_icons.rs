@@ -64,6 +64,8 @@ gpui_kit_assets::icon_assets!(
         PinOff,
         Plug,
         RefreshCw,
+        Regex,
+        ReplaceAll,
         RotateCcw,
         RotateCw,
         Search,
@@ -75,7 +77,9 @@ gpui_kit_assets::icon_assets!(
         Sparkles,
         SquarePen,
         Terminal,
-        Wrench
+        WholeWord,
+        Wrench,
+        X
     ]
 );
 

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use sage_domain::resource::ResourceRef;
-use sage_workspace::search::replace::{MatchPosition, ReplaceSpec, Replacer};
+use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::runtime::SearchHit;
 
@@ -70,130 +70,17 @@ pub fn group_search_hits(hits: &[SearchHit]) -> Vec<SearchFileGroup> {
     groups
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-fn satisfies_whole_word(text: &str, start: usize, end: usize) -> bool {
-    let before_ok = text[..start]
-        .chars()
-        .next_back()
-        .is_none_or(|c| !is_word_char(c));
-    let after_ok = text[end..].chars().next().is_none_or(|c| !is_word_char(c));
-    before_ok && after_ok
-}
-
 /// Finds the first matching UTF-8 byte range inside `line` according to `opts`.
 pub fn find_match_byte_range(line: &str, opts: &SearchQueryOptions) -> Option<Range<usize>> {
-    let query = opts.query.trim();
-    if query.is_empty() || line.is_empty() {
-        return None;
-    }
-    if opts.use_regex {
-        let marker = "\x1f";
-        if line.contains(marker) {
-            return None;
-        }
-        let mark_replacer = Replacer::new(&ReplaceSpec {
-            query: query.to_owned(),
-            replacement: marker.to_owned(),
-            case_sensitive: opts.case_sensitive,
-            whole_word: opts.whole_word,
-            use_regex: true,
-            preserve_case: false,
-        })
-        .ok()?;
-        let marked = mark_replacer.replace(line, None, 0, line.len() + 64).ok()?;
-        let start = marked.content.find(marker)?;
-        if !line.is_char_boundary(start) {
-            return None;
-        }
-        let col_one_based = line[..start].chars().count() as u32 + 1;
-        let del_replacer = Replacer::new(&ReplaceSpec {
-            query: query.to_owned(),
-            replacement: String::new(),
-            case_sensitive: opts.case_sensitive,
-            whole_word: opts.whole_word,
-            use_regex: true,
-            preserve_case: false,
-        })
-        .ok()?;
-        let only_first = del_replacer
-            .replace(
-                line,
-                Some(MatchPosition {
-                    line_number: 1,
-                    column_number: col_one_based,
-                }),
-                0,
-                line.len() + 64,
-            )
-            .ok()?;
-        let matched_len = line.len().saturating_sub(only_first.content.len());
-        let end = start.saturating_add(matched_len);
-        return (matched_len > 0 && end <= line.len() && line.is_char_boundary(end))
-            .then_some(start..end);
-    }
-
-    if opts.case_sensitive {
-        let mut offset = 0;
-        while let Some(pos) = line[offset..].find(query) {
-            let start = offset + pos;
-            let end = start + query.len();
-            if !opts.whole_word || satisfies_whole_word(line, start, end) {
-                return Some(start..end);
-            }
-            offset = start + line[start..].chars().next().map_or(1, char::len_utf8);
-        }
-        return None;
-    }
-
-    if query.is_ascii() {
-        let needle = query.as_bytes();
-        let hay = line.as_bytes();
-        let nlen = needle.len();
-        if nlen > hay.len() {
-            return None;
-        }
-        let first_lo = needle[0].to_ascii_lowercase();
-        let first_hi = needle[0].to_ascii_uppercase();
-        let limit = hay.len() - nlen;
-        let mut i = 0;
-        while i <= limit {
-            let b = hay[i];
-            if (b == first_lo || b == first_hi)
-                && hay[i..i + nlen].eq_ignore_ascii_case(needle)
-                && line.is_char_boundary(i)
-                && line.is_char_boundary(i + nlen)
-                && (!opts.whole_word || satisfies_whole_word(line, i, i + nlen))
-            {
-                return Some(i..i + nlen);
-            }
-            i += 1;
-        }
-        return None;
-    }
-
-    let lower_line = line.to_lowercase();
-    let lower_query = query.to_lowercase();
-    if lower_line.len() == line.len() {
-        let mut offset = 0;
-        while let Some(pos) = lower_line[offset..].find(&lower_query) {
-            let start = offset + pos;
-            let end = start + lower_query.len();
-            if line.is_char_boundary(start)
-                && line.is_char_boundary(end)
-                && (!opts.whole_word || satisfies_whole_word(line, start, end))
-            {
-                return Some(start..end);
-            }
-            offset = start + 1;
-            while offset < lower_line.len() && !lower_line.is_char_boundary(offset) {
-                offset += 1;
-            }
-        }
-    }
-    None
+    let spec = ReplaceSpec {
+        query: opts.query.clone(),
+        replacement: String::new(),
+        case_sensitive: opts.case_sensitive,
+        whole_word: opts.whole_word,
+        use_regex: opts.use_regex,
+        preserve_case: false,
+    };
+    Replacer::new(&spec).ok()?.matches(line, 1).pop()
 }
 
 /// Resolves a jump target inside full document `content` into `(zero_based_line, zero_based_col,
