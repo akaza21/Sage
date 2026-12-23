@@ -77,6 +77,7 @@ impl WorkbenchView {
                 .surface_view
                 .update(cx, |surface, cx| surface.close_open_settings_part(cx))
         {
+            window.focus(&self.focus_handle, cx);
             return;
         }
         let closed = self.state.update(cx, |s, cx| {

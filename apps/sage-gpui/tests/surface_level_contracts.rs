@@ -412,6 +412,9 @@ fn escape_closes_open_settings_parts_first_and_keeps_typed_text(cx: &mut TestApp
     bench.press("escape");
     assert!(bench.read(|s| s.settings_page_open()));
     assert!(bench.vcx.debug_bounds("custom-acp-save").is_none());
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    bench.press(label("cmd-,", "ctrl-,"));
     bench.click("custom-acp-open-form");
     bench.click("Display Name");
     bench.press(label("cmd-a", "ctrl-a"));
