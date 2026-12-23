@@ -24,6 +24,7 @@ use super::code_tab_bar::{
     render_revert_confirm_banner, render_toolbar, sync_editor_settings_and_line,
 };
 use super::code_tab_find::render_floating_find;
+use super::code_tab_place::PlaceMemory;
 use super::rail_search_model::SearchJumpTarget;
 use super::tab_strip::open_tab_for_project;
 
@@ -115,6 +116,7 @@ pub(super) struct CodeTabView {
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
     pub(super) pending_jump: Option<SearchJumpTarget>,
+    pub(super) place: PlaceMemory,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
     pub(super) load_task: Option<Task<()>>,
@@ -193,9 +195,7 @@ impl CodeTabView {
                 cx.notify();
             }
         });
-        let cursor_sub = cx.observe(&editor, |this, editor, cx| {
-            this.sync_cursor_position(&editor, cx);
-        });
+        let cursor_sub = cx.observe(&editor, Self::sync_cursor_position);
         let find_sub =
             cx.subscribe_in(
                 &find_input,
@@ -234,6 +234,7 @@ impl CodeTabView {
             }
         });
 
+        let place = PlaceMemory::of_tab(&tab_id, state.read(cx));
         let mut view = Self {
             state,
             tab_id,
@@ -273,6 +274,7 @@ impl CodeTabView {
             editor_font_size: font_size,
             pending_editor_content: None,
             pending_jump: None,
+            place,
             focus_find_pending: false,
             focus_goto_pending: false,
             load_task: None,
@@ -372,6 +374,7 @@ impl Render for CodeTabView {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));
             self.apply_gutter_decorations(cx);
+            self.restore_place(cx);
             if self.find_open {
                 self.recompute_matches(cx);
             }

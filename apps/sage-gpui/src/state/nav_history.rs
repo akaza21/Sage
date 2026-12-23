@@ -246,6 +246,7 @@ impl WorkbenchState {
                     && self.editor_tabs.iter().any(|t| t.id == tid)
                 {
                     self.active_editor_tab_id = Some(tid);
+                    self.save_editor_tabs_soon(cx);
                 }
                 if self.window_mode != WorkbenchWindowMode::Editor {
                     self.set_window_mode(WorkbenchWindowMode::Editor, cx);

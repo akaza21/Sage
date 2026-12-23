@@ -177,6 +177,25 @@ pub(crate) fn remove_project_with_cleanup(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
+        match s.unsaved_file_in(pid) {
+            Ok(None) => {}
+            Ok(Some(file)) => {
+                s.push_toast(
+                    format!(
+                        "{name} has unsaved changes in {}. Save or close that file first.",
+                        file.relative_path
+                    ),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
+            Err(err) => {
+                s.push_toast(format!("Remove failed: {err}"), true);
+                cx.notify();
+                return;
+            }
+        }
         match s.runtime.database().clean_up(pid, CleanupScope::Project) {
             Ok(out) => {
                 s.forget_deleted_chats(&out.deleted, cx);

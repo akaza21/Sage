@@ -112,6 +112,7 @@ impl WorkbenchState {
                 EditorTabKind::File { .. } | EditorTabKind::Settings => None,
             });
         self.active_editor_tab_id = Some(tab_id);
+        self.save_editor_tabs_soon(cx);
         if let Some(resource) = diff_resource
             && self.editor_review.session.is_some()
         {
@@ -236,17 +237,9 @@ impl WorkbenchState {
         );
     }
 
-    /// Whether the File tab for `resource` holds unsaved edits (rename and trash refuse then).
-    pub fn has_dirty_editor_tab(&self, project_id: &str, resource: &ResourceRef) -> bool {
-        self.editor_tabs.iter().any(|t| {
-            matches!(t.kind, EditorTabKind::File { dirty: true, .. })
-                && t.kind.project_resource() == Some((project_id, resource))
-        })
-    }
-
     /// Closes the File and Diff tabs of a resource that was renamed or moved to the Trash.
     pub fn close_resource_tabs(&mut self, pid: &str, gone: &ResourceRef, cx: &mut Context<Self>) {
-        let tabs = self.editor_tabs.iter();
+        let tabs = self.every_editor_tab();
         let gone_tabs = tabs.filter(|t| t.kind.project_resource() == Some((pid, gone)));
         let ids: Vec<String> = gone_tabs.map(|t| t.id.clone()).collect();
         ids.iter().for_each(|id| self.close_editor_tab(id, cx));
