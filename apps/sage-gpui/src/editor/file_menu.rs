@@ -146,7 +146,8 @@ impl EditorView {
         if !is_root {
             editing.push(in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
                 let is_dir = rail.explorer.tree.is_dir(entry);
-                rail.explorer.request_trash(entry.clone(), is_dir, cx);
+                rail.explorer
+                    .request_trash(&rail.state, entry.clone(), is_dir, cx);
             }));
         }
         Some(vec![

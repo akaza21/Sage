@@ -12,6 +12,7 @@ use windows::{
             FOFX_ADDUNDORECORD, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FileOperation,
             IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl,
             IShellItem, SHCreateItemFromIDList, SHParseDisplayName, SICHINT_CANONICAL,
+            TSF_DELETE_RECYCLE_IF_POSSIBLE,
         },
     },
     core::{HRESULT, PCWSTR, Ref, implement},
@@ -39,6 +40,7 @@ impl ProgressState {
         &mut self,
         item_matches: bool,
         visible_identity_valid: bool,
+        transfer_flags: u32,
     ) -> windows::core::Result<()> {
         if !item_matches {
             return self
@@ -49,6 +51,9 @@ impl ProgressState {
         }
         if !visible_identity_valid {
             return self.reject("Recycle Bin source identity changed before mutation");
+        }
+        if transfer_flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            return self.reject("it cannot go to the Recycle Bin here, so it was not deleted");
         }
         self.pre_delete_count = 1;
         Ok(())
@@ -99,7 +104,7 @@ impl IFileOperationProgressSink_Impl for TrashProgressSink_Impl {
 
     fn PreDeleteItem(
         &self,
-        _dwflags: u32,
+        transfer_flags: u32,
         psiitem: Ref<'_, IShellItem>,
     ) -> windows::core::Result<()> {
         let item_matches = self.item_matches(&psiitem);
@@ -108,7 +113,7 @@ impl IFileOperationProgressSink_Impl for TrashProgressSink_Impl {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.record_pre(item_matches, visible_identity_valid)
+        state.record_pre(item_matches, visible_identity_valid, transfer_flags)
     }
 
     fn PostDeleteItem(
@@ -298,19 +303,19 @@ where
     let aborted = unsafe { operation.GetAnyOperationsAborted() }.map_err(|error| {
         AppError::InvalidRequest(format!("Recycle Bin abort status failed: {error}"))
     })?;
-    performed.map_err(|error| {
-        AppError::InvalidRequest(format!("Recycle Bin operation failed: {error}"))
-    })?;
     let state = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(error) = &state.validation_error {
+        return Err(AppError::InvalidRequest(error.clone()));
+    }
+    performed.map_err(|error| {
+        AppError::InvalidRequest(format!("Recycle Bin operation failed: {error}"))
+    })?;
     validate_completion(aborted.as_bool(), &state)
 }
 
 fn validate_completion(aborted: bool, state: &ProgressState) -> AppResult<()> {
-    if let Some(error) = &state.validation_error {
-        return Err(AppError::InvalidRequest(error.clone()));
-    }
     if aborted {
         return Err(AppError::InvalidRequest(
             "Recycle Bin operation was aborted before completion".into(),
@@ -347,4 +352,21 @@ where
         .map_err(AppError::Io)?
         .join()
         .map_err(|_| AppError::InvalidRequest("Recycle Bin STA thread panicked".into()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_that_cannot_be_recycled_is_refused_before_it_is_deleted() {
+        let mut state = ProgressState::default();
+        assert!(state.record_pre(true, true, 0).is_err());
+        assert_eq!(state.pre_delete_count, 0);
+        assert!(state.validation_error.is_some());
+
+        let recycles = TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32;
+        let mut state = ProgressState::default();
+        assert!(state.record_pre(true, true, recycles).is_ok());
+    }
 }

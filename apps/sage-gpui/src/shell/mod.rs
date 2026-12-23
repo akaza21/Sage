@@ -7,7 +7,7 @@
 pub mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;
-pub mod commands;
+mod commands;
 mod editor_menus;
 mod keybindings;
 mod lightbox;
@@ -56,16 +56,15 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
-pub use self::commands::{
-    COMMANDS, CommandId, CommandSpec, filter_commands, filter_commands_for_mode,
-};
+pub(crate) use self::commands::{side_command_keys, side_commands};
 use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
-    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenQuickOpen,
-    OpenSettings, QuitApp, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
+    OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, ShowMessages,
+    ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview,
     ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
     register_keybindings, workbench_bindings_for,
 };
@@ -333,6 +332,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &SwitchToEditorMode, _, cx| {
                 this.switch_mode(WorkbenchWindowMode::Editor, cx)
             }))
+            .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
@@ -344,6 +344,11 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
                 this.open_overlay(ActiveOverlay::ChatSearch, cx)
             }))
+            .on_action(cx.listener(Self::on_search_all_text))
+            .on_action(cx.listener(Self::on_show_quick_access))
+            .on_action(cx.listener(Self::on_open_project_folder))
+            .on_action(cx.listener(Self::on_rediscover_harnesses))
+            .on_action(cx.listener(Self::on_show_messages))
             .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
                 this.notch
                     .update(cx, |notch, cx| notch.toggle_inbox(window, cx));

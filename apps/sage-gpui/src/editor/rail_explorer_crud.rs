@@ -69,13 +69,48 @@ impl ExplorerState {
 
     pub(super) fn request_trash(
         &mut self,
+        state: &Entity<WorkbenchState>,
         res: ResourceRef,
         is_dir: bool,
         cx: &mut Context<EditorRail>,
     ) {
+        let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        if self.crud_busy || refuse_if_dirty(state, &project_id, &res, "deleting it", cx) {
+            return;
+        }
         self.crud_mode = None;
-        self.confirm_trash = Some((res, is_dir));
-        cx.notify();
+        if !is_dir {
+            self.confirm_trash = Some((res, is_dir));
+            cx.notify();
+            return;
+        }
+        self.crud_task = Some(cx.spawn(async move |rail, cx| {
+            let (folder, project) = (res.clone(), project_id.clone());
+            let listing = cx
+                .background_executor()
+                .spawn(async move {
+                    runtime.list_directory(&project, &folder.root_id, &folder.relative_path)
+                })
+                .await;
+            let _ = rail.update(cx, |rail, cx| {
+                if rail.explorer.tree.project_id() != Some(project_id.as_str()) {
+                    return;
+                }
+                let path = &res.relative_path;
+                let refusal = match listing {
+                    Ok(listing) if listing.entries.is_empty() => {
+                        rail.explorer.confirm_trash = Some((res, is_dir));
+                        cx.notify();
+                        return;
+                    }
+                    Ok(_) => format!("{path} is not empty. Only empty folders can be deleted."),
+                    Err(error) => format!("Could not delete {path}: {}", error.public_message()),
+                };
+                toast(&rail.state, refusal, true, cx);
+            });
+        }));
     }
 
     pub(super) fn cancel_crud(&mut self, cx: &mut Context<EditorRail>) {
@@ -180,7 +215,7 @@ impl ExplorerState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
-        if refuse_if_dirty(state, &pid, &res, "moving it to Trash", cx) {
+        if refuse_if_dirty(state, &pid, &res, "deleting it", cx) {
             return;
         }
         self.crud_busy = true;
@@ -193,7 +228,7 @@ impl ExplorerState {
                 .spawn(async move {
                     runtime
                         .trash_workspace_resource(&pid, &res, is_dir)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.public_message())
                 })
                 .await;
             let _ = this.update(cx, |rail, cx| {
@@ -216,7 +251,12 @@ impl ExplorerState {
                             cx,
                         );
                     }
-                    Err(err) => toast(&rail.state, format!("Trash failed: {err}"), true, cx),
+                    Err(err) => toast(
+                        &rail.state,
+                        format!("Could not delete {label}: {err}"),
+                        true,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -297,7 +337,6 @@ impl ExplorerState {
     ) -> Option<AnyElement> {
         let (resource, is_dir) = self.confirm_trash.as_ref()?;
         let path = &resource.relative_path;
-        let name = path.rsplit('/').next().unwrap_or(path);
         let kind = if *is_dir { "folder" } else { "file" };
         let (deleting, cancelling) = (cx.weak_entity(), cx.weak_entity());
         let cancel = move |window: &mut Window, cx: &mut App| {
@@ -309,7 +348,7 @@ impl ExplorerState {
         let dialog = Dialog {
             id: "explorer-trash-question",
             icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
-            title: format!("Are you sure you want to delete \u{201c}{name}\u{201d}?").into(),
+            title: format!("Are you sure you want to delete \u{201c}{path}\u{201d}?").into(),
             detail: format!("You can restore this {kind} from the {TRASH_NAME}.").into(),
             buttons: Vec::new(),
             focus: self.question_focus.clone(),

@@ -70,7 +70,7 @@ pub(super) fn render_status_bar(
         };
         (branch, dirty, overflowed, st.active_file_line_col, indent)
     };
-    let bell = if state.read(cx).message_list.has_unread {
+    let bell = if state.read(cx).message_list.has_unread() {
         AssetIcon::BellDot
     } else {
         AssetIcon::Bell
