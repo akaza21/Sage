@@ -22,6 +22,7 @@ pub(super) struct PillTailProps<'a> {
     pub has_content: bool,
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
+    pub dictate_label: SharedString,
 }
 
 pub(super) fn render_composer_pill_tail(
@@ -60,7 +61,7 @@ pub(super) fn render_composer_pill_tail(
                     .cursor_pointer()
                     .text_color(palette.text_muted)
                     .hover(move |d| d.bg(hover).text_color(text_primary))
-                    .labeled("Dictate")
+                    .labeled(props.dictate_label.clone())
                     .on_click(move |_, win, cx| {
                         mic_c.update(cx, |c, cx| c.start_voice_dictation(win, cx));
                     })

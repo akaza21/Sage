@@ -52,6 +52,7 @@ mod rail_git_discard;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
+mod rail_git_questions;
 mod rail_git_row_actions;
 mod rail_git_rows;
 mod rail_git_sections;
@@ -97,8 +98,8 @@ use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
 pub use self::code_tab_io::resolve_post_save_dirty;
 pub(crate) use self::code_tab_keys::{
-    FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
-    SaveFile,
+    CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine,
+    GoToSymbol, ReplaceAllInFile, ReplaceInFile, SaveFile,
 };
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
@@ -106,6 +107,7 @@ use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_explorer::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
+pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;

@@ -4,7 +4,6 @@ use std::rc::Rc;
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
 use gpui_base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_component::kbd::Kbd;
 use sage_workbench_store::{EditorValue, UiTheme};
 
 use crate::editor::diff_tab::{NextChange, PreviousChange};
@@ -15,7 +14,7 @@ use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme,
+    ToggleTheme, keys_of,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
 use crate::terminal::{TerminalCommand, TerminalDock};
@@ -120,13 +119,7 @@ impl Contents<'_> {
         let target = targets
             .find(|target| self.window.is_action_available_in(&action, target))
             .cloned();
-        let keymap = self.cx.key_bindings();
-        let keys = keymap
-            .borrow()
-            .bindings_for_action(&action)
-            .next_back()
-            .and_then(|binding| binding.keystrokes().first())
-            .map(|key| Kbd::format(key.inner()));
+        let keys = Some(keys_of(&action, self.cx)).filter(|keys| !keys.is_empty());
         let enabled = target.is_some();
         let run = move |window: &mut Window, cx: &mut App| {
             if let Some(target) = &target {

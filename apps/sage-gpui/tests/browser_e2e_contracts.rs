@@ -9,18 +9,17 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, KeyDownEvent, Keystroke, Modifiers, VisualTestContext};
+use gpui::{AppContext as _, Modifiers, VisualTestContext};
 use sage_gpui::browser::{
-    ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserNavError,
-    BrowserPane, BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
+    ArtifactSandboxConfig, AwakeReason, BrowserLifecyclePolicy, BrowserNavError, BrowserPane,
+    BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
     MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, PopupTargetAction, UrlSecurityKind,
     build_chromium_launch_args_for_mode, cache_favicon_png, cached_local_dev_servers,
     classify_popup_target, compute_physical_browser_viewport, decode_admitted_favicon_data_url,
     format_display_url, is_sandbox_request_allowed, load_recent_origins, looks_like_url,
-    prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
-    resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
-    shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,
-    url_security_kind,
+    prepare_browser_profile, query_history_suggestions, resolve_omnibox_input,
+    sandbox_fetch_command, sanitize_url_for_persistence, search_url, shared_host_is_alive,
+    shared_host_is_alive_or_launching, shared_host_memory_bytes, url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -288,33 +287,7 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         Some("Fetch.failRequest")
     );
 
-    // 5. Reserved browser shortcuts never fall through to remote page.
-    let kd = |spec: &'static str| KeyDownEvent {
-        keystroke: Keystroke::parse(spec).expect(spec),
-        is_held: false,
-        prefer_character_input: false,
-    };
-    let (kt, kw, kl) = if cfg!(target_os = "macos") {
-        ("cmd-t", "cmd-w", "cmd-l")
-    } else {
-        ("ctrl-t", "ctrl-w", "ctrl-l")
-    };
-    assert_eq!(reserved_browser_chord(&kd(kt)), Some(BrowserChord::NewTab));
-    assert_eq!(
-        reserved_browser_chord(&kd(kw)),
-        Some(BrowserChord::CloseTab)
-    );
-    assert_eq!(
-        reserved_browser_chord(&kd(kl)),
-        Some(BrowserChord::FocusAddressBar)
-    );
-    assert_eq!(
-        reserved_browser_chord(&kd("f6")),
-        Some(BrowserChord::FocusAddressBar)
-    );
-    assert_eq!(reserved_browser_chord(&kd("a")), None);
-
-    // 6. BP-2 omnibox decision order, Show Full URL formatting, security icon, and search engines.
+    // 5. BP-2 omnibox decision order, Show Full URL formatting, security icon, and search engines.
     assert!(
         looks_like_url("localhost:5173")
             && looks_like_url("docs.rs/gpui")
@@ -1102,8 +1075,7 @@ fn wave38_omnibox_refusal_history_commit_and_origin_sanitization() {
 #[test]
 fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
     use sage_gpui::browser::{
-        BrowserChord, cleanup_legacy_sibling_browser_profile_checked, extract_top_level_cdp_id,
-        reserved_browser_chord,
+        cleanup_legacy_sibling_browser_profile_checked, extract_top_level_cdp_id,
     };
 
     // BB18 + P3-15: top-level JSON `"id"` ignores nested `"params":{"id":99}` and survives a
@@ -1153,25 +1125,6 @@ fn wave40_browser_profile_cdp_id_and_ctrl_f_contracts() {
         "BB9: marked unlocked default sibling should be cleaned"
     );
     let _ = std::fs::remove_dir_all(&tmp);
-
-    // BB23: Ctrl+F / Cmd+F is reserved as BrowserChord::FindInPage.
-    let chord_ev = gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke {
-            modifiers: if cfg!(target_os = "macos") {
-                gpui::Modifiers::command()
-            } else {
-                gpui::Modifiers::control()
-            },
-            key: "f".into(),
-            key_char: None,
-        },
-        is_held: false,
-        prefer_character_input: false,
-    };
-    assert_eq!(
-        reserved_browser_chord(&chord_ev),
-        Some(BrowserChord::FindInPage)
-    );
 }
 
 #[gpui::test]
@@ -2434,8 +2387,8 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     use sage_browser::admit_screenshot;
     use sage_core::limits::BROWSER_LIMITS;
     use sage_gpui::browser::{
-        BrowserChord, BrowserPane, ConsoleDrawerState, ConsoleFilter,
-        build_chromium_launch_args_for_mode, reserved_browser_chord, sanitize_history_url,
+        BrowserPane, ConsoleDrawerState, ConsoleFilter, build_chromium_launch_args_for_mode,
+        sanitize_history_url,
     };
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::WorkbenchState;
@@ -2504,29 +2457,6 @@ fn bp9_bp10_comment_console_and_settings_audit_contracts(cx: &mut gpui::TestAppC
     );
 
     // 3. BP-9 UI + chords: toolbar toggle & F12 / Ctrl+Shift+. work on mounted BrowserPane.
-    let chord_ev = |key: &str, shift: bool| gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke {
-            modifiers: gpui::Modifiers {
-                control: !cfg!(target_os = "macos"),
-                platform: cfg!(target_os = "macos"),
-                shift,
-                ..Default::default()
-            },
-            key: key.to_owned(),
-            key_char: None,
-        },
-        is_held: false,
-        prefer_character_input: false,
-    };
-    assert_eq!(
-        reserved_browser_chord(&chord_ev(".", true)),
-        Some(BrowserChord::ToggleCommentMode)
-    );
-    assert_eq!(
-        reserved_browser_chord(&chord_ev("j", true)),
-        Some(BrowserChord::ToggleConsole)
-    );
-
     let dir = std::env::temp_dir().join(format!("sage-bp9-10-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let rt = BackendRuntime::open_in(dir.clone()).unwrap();

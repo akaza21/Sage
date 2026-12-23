@@ -11,10 +11,12 @@ use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::git_rules::{
-    current_local_branch, has_conflicts, is_safe_discard, partition_root_changes, visible_remotes,
+    Transport, can_change_last_commit, current_local_branch, has_conflicts, is_safe_discard,
+    partition_root_changes, push_remote, visible_remotes,
 };
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
+use super::rail_git_questions::Question;
 use crate::ui::copy_and_toast;
 
 pub(super) fn render_more_drawer(
@@ -128,7 +130,7 @@ pub(super) fn render_more_drawer(
                                     &this.state,
                                     r_f.clone(),
                                     rem_f.clone(),
-                                    false,
+                                    Transport::Fetch,
                                     cx,
                                 );
                             })),
@@ -145,7 +147,7 @@ pub(super) fn render_more_drawer(
                                     &this.state,
                                     r_p.clone(),
                                     rem_p.clone(),
-                                    true,
+                                    Transport::Push,
                                     cx,
                                 );
                             })),
@@ -194,8 +196,46 @@ pub(super) fn render_more_drawer(
                     .label("Discard All Changes…")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.more_menu_root = None;
-                        this.git.confirm_discard_all_root = Some(rid_da.clone());
+                        this.git.question = Some((rid_da.clone(), Question::DiscardAll));
                         cx.notify();
+                    })),
+            );
+        }
+        let sync = push_remote(root).filter(|_| can_remote);
+        let sync_root = rid.clone();
+        panel = panel.child(
+            Button::new("scm-m-sync")
+                .xsmall()
+                .ghost()
+                .w_full()
+                .disabled(sync.is_none())
+                .label("Sync")
+                .on_click(cx.listener(move |rail, _, _, cx| {
+                    if let Some(remote) = sync.clone() {
+                        let root_id = sync_root.clone();
+                        rail.git.remote_transport(
+                            &rail.state,
+                            root_id,
+                            remote,
+                            Transport::Sync,
+                            cx,
+                        );
+                    }
+                })),
+        );
+        if let Some(last) = root.recent_commits.first() {
+            let (root_id, sha) = (rid.clone(), last.sha.clone());
+            panel = panel.child(
+                Button::new("scm-m-undo")
+                    .debug_selector(|| "scm-undo-commit".to_owned())
+                    .xsmall()
+                    .ghost()
+                    .w_full()
+                    .disabled(git.busy || !can_change_last_commit(root))
+                    .label("Undo Last Commit")
+                    .on_click(cx.listener(move |rail, _, _, cx| {
+                        let (root_id, sha) = (root_id.clone(), sha.clone());
+                        rail.git.undo_last_commit(&rail.state, root_id, sha, cx);
                     })),
             );
         }

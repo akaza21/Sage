@@ -13,6 +13,7 @@ use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::native_dialog::{FileFilter, pick_single_file};
+use crate::shell::DismissOverlay;
 use crate::state::MAX_ATTACHMENTS;
 use crate::ui::toast;
 use sage_workbench_store::ProjectRegistryStore as _;
@@ -335,6 +336,21 @@ impl ComposerView {
             self.textarea.focus_handle(cx)
         };
         win.focus(&focus, cx);
+    }
+
+    pub(super) fn on_dismiss(
+        &mut self,
+        _: &DismissOverlay,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_popover.is_some() {
+            self.close_popover(win, cx);
+        } else if self.is_dictating_slot(cx) {
+            self.cancel_voice_dictation(win, cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     pub(super) fn cancel_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
