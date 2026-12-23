@@ -121,7 +121,8 @@ impl DiffTabView {
         palette: SagePalette,
     ) -> Option<AnyElement> {
         let actions = self.change_actions();
-        if actions.is_empty() {
+        let shown = self.surface.prepared.as_ref()?.changes.get(change)?;
+        if actions.is_empty() || !shown.fully_shown {
             return None;
         }
         let width = CHANGE_BUTTON_PX * actions.len() as f32 + 2.0;
@@ -160,8 +161,11 @@ impl DiffTabView {
                     .size(px(18.0))
                     .tab_stop(is_current)
                     .disabled(self.busy)
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |click, window, cx| {
                         cx.stop_propagation();
+                        if click.click_count() > 1 {
+                            return;
+                        }
                         ent.update(cx, |view, cx| {
                             view.focus.focus(window, cx);
                             view.request_change(change, action, window, cx);
@@ -191,22 +195,28 @@ impl DiffTabView {
     }
 
     pub(super) fn ask_to_undo(&mut self, undo: Undo, window: &mut Window, cx: &mut Context<Self>) {
-        if self
+        if self.refuse_unsaved_edits(cx) {
+            return;
+        }
+        self.confirm_undo = Some(undo);
+        self.question_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn refuse_unsaved_edits(&self, cx: &mut Context<Self>) -> bool {
+        let unsaved = self
             .state
             .read(cx)
-            .has_dirty_editor_tab(&self.project_id, &self.resource)
-        {
+            .has_dirty_editor_tab(&self.project_id, &self.resource);
+        if unsaved {
             toast(
                 &self.state,
                 "This file has unsaved edits in a tab. Save or discard them first.",
                 true,
                 cx,
             );
-            return;
         }
-        self.confirm_undo = Some(undo);
-        self.question_focus.focus(window, cx);
-        cx.notify();
+        unsaved
     }
 
     fn change_lines(&self, change: usize) -> Option<Vec<DiffLine>> {
@@ -269,13 +279,17 @@ impl DiffTabView {
                     .label(answer)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
-                        match this.confirm_undo.take() {
-                            Some(Undo::Change(lines)) => {
-                                this.use_change(lines, BlockAction::Undo, cx);
+                        let undo = this.confirm_undo.take();
+                        if !this.refuse_unsaved_edits(cx) {
+                            match undo {
+                                Some(Undo::Change(lines)) => {
+                                    this.use_change(lines, BlockAction::Undo, cx);
+                                }
+                                Some(Undo::File) => this.discard_file(cx),
+                                None => {}
                             }
-                            Some(Undo::File) => this.discard_file(cx),
-                            None => {}
                         }
+                        cx.notify();
                     })),
             )
             .child(
