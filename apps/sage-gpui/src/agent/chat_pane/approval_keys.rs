@@ -46,6 +46,7 @@ impl ChatPane {
             }
             let own_field_is_empty = self.own_field_is_empty(window, cx);
             self.last_approval_request_id = pending_approval_id;
+            self.approval_focus = cx.focus_handle();
             self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
             self.question_choices.clear();
             self.approval_input

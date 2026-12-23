@@ -183,7 +183,19 @@ impl HarnessAdapter for StandardAcpRuntime {
         &mut self,
         _resources: &dyn SharedResourceMapper,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.flush_deferred_cancel()
+        let started = match self.active.as_mut() {
+            Some(active) => active
+                .translator
+                .start_allowed_tools()
+                .map_err(super::map_translation)?,
+            None => Vec::new(),
+        };
+        let cancel = self.flush_deferred_cancel()?;
+        if started.is_empty() {
+            return Ok(cancel);
+        }
+        let egress = cancel.map_or_else(Vec::new, |batch| batch.into_parts().1);
+        AdapterBatch::new(self.translate_events(started)?, egress).map(Some)
     }
     fn next_request_deadline(&self) -> Option<std::time::Instant> {
         if self.safety_alerted {

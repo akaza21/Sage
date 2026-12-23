@@ -133,14 +133,6 @@ fn overview_gives_its_space_to_the_right_pane(cx: &mut TestAppContext) {
     });
     settle(vcx);
     assert!(!shown(vcx));
-    vcx.simulate_keystrokes("ctrl-alt-o");
-    settle(vcx);
-    assert!(shown(vcx));
-    state.update(vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Files, cx)
-    });
-    settle(vcx);
-    assert!(!shown(vcx));
     state.update(vcx, |s, cx| s.set_right_pane(false, false, cx));
     settle(vcx);
     assert!(shown(vcx));

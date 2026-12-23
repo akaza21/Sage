@@ -16,6 +16,7 @@ pub(crate) struct Bridge {
     pub writes: u8,
     pub used: std::collections::BTreeSet<String>,
     pub approved_tool: Option<String>,
+    pub started_tool: Option<String>,
     pub declined: std::collections::BTreeSet<String>,
 }
 pub(crate) struct Pending {
@@ -34,8 +35,14 @@ impl Bridge {
             writes: 0,
             used: std::collections::BTreeSet::new(),
             approved_tool: None,
+            started_tool: None,
             declined: std::collections::BTreeSet::new(),
         }
+    }
+    pub(crate) fn start_tool(&mut self, tool_id: String) {
+        self.pending = None;
+        self.approved_tool = Some(tool_id.clone());
+        self.started_tool = Some(tool_id);
     }
     pub(crate) fn begin_turn(&mut self, mode: SessionAccessMode) {
         self.mode = mode;
@@ -43,6 +50,7 @@ impl Bridge {
         self.writes = 0;
         self.used.clear();
         self.approved_tool = None;
+        self.started_tool = None;
         self.declined.clear();
     }
 }

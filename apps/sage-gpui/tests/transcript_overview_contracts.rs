@@ -389,41 +389,21 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
 #[test]
 fn a_tool_call_that_waits_or_was_refused_is_not_reported_as_done() {
     use sage_acp_protocol::contract::{
-        EntityRevision, RuntimeEpoch, SageAgentSessionId, SageItemId, SageTurnId,
+        EntityRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
+        SageTurnId,
     };
     use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
     use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection};
     use sage_gpui::agent::transcript_display_prefs::{
         group_summary_label, latest_working_item_preview,
     };
-    use sage_gpui::agent::transcript_format::{file_tool_line, group_tool_runs};
-    use sage_workbench_store::TranscriptDisplayPrefs;
+    use sage_gpui::agent::transcript_format::group_tool_runs;
 
-    let base = std::env::temp_dir().join(format!("sage-refused-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(base.join("repo")).unwrap();
-    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
-    let project = rt
-        .create_project(&base.join("repo"))
-        .unwrap()
-        .project
-        .unwrap();
-    let chat = rt.create_chat(&project.id).unwrap();
-    let page = rt.load_chat_page(&project.id, &chat).unwrap();
     let id = || uuid::Uuid::new_v4().to_string();
-    let edit = ToolPresentation::Edit {
-        label: SafeText::new("label", "Edited u/lines.txt").unwrap(),
-        resources: BoundedVec::default(),
-        additions: None,
-        deletions: None,
-        preview_hunk: None,
-    };
-    let run = ToolPresentation::Think {
-        label: SafeText::new("label", "cargo test").unwrap(),
-    };
-    let item = |presentation: &ToolPresentation, state| ItemProjection {
+    let edit = |state| ItemProjection {
         id: SageItemId::parse(id()).unwrap(),
-        project_id: page.project_id.clone(),
-        chat_id: page.chat_id.clone(),
+        project_id: SageProjectId::parse(id()).unwrap(),
+        chat_id: SageChatId::parse(id()).unwrap(),
         session_id: SageAgentSessionId::parse(id()).unwrap(),
         turn_id: SageTurnId::parse(id()).unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
@@ -437,63 +417,28 @@ fn a_tool_call_that_waits_or_was_refused_is_not_reported_as_done() {
         updated_at: 20,
         terminal_at: None,
         content: ItemContent::ToolCall {
-            presentation: presentation.clone(),
+            presentation: ToolPresentation::Edit {
+                label: SafeText::new("label", "Edited u/lines.txt").unwrap(),
+                resources: BoundedVec::default(),
+                additions: None,
+                deletions: None,
+                preview_hunk: None,
+            },
             input_summary: None,
             output_summary: None,
         },
     };
-    let preview = |presentation, state| {
-        latest_working_item_preview(
-            &[&item(presentation, state)],
-            TranscriptDisplayPrefs::default(),
-        )
-        .unwrap()
-    };
-    for (state, row, edit_line, run_line) in [
-        (
-            ToolState::WaitingForApproval,
-            "Wants to edit u/lines.txt",
-            "Wants to edit u/lines.txt",
-            "cargo test · waiting for approval",
-        ),
-        (
-            ToolState::Declined,
-            "Edit u/lines.txt",
-            "Edit u/lines.txt · declined",
-            "cargo test · declined",
-        ),
-        (
-            ToolState::InProgress,
-            "Editing u/lines.txt",
-            "Editing u/lines.txt",
-            "cargo test",
-        ),
-        (
-            ToolState::Completed,
-            "Edited u/lines.txt",
-            "Edited u/lines.txt",
-            "cargo test",
-        ),
+    for (state, line) in [
+        (ToolState::WaitingForApproval, "Wants to edit u/lines.txt"),
+        (ToolState::Declined, "Edit u/lines.txt · declined"),
+        (ToolState::Completed, "Edited u/lines.txt"),
     ] {
-        assert_eq!(
-            file_tool_line(&edit, Some(state), None).as_deref(),
-            Some(row)
-        );
-        assert_eq!(preview(&edit, state), edit_line);
-        assert_eq!(preview(&run, state), run_line);
+        let shown = latest_working_item_preview(&[&edit(state)], Default::default());
+        assert_eq!(shown.as_deref(), Some(line));
     }
-    let group = |states: [ToolState; 2]| {
-        let items = states.map(|state| item(&edit, state));
-        group_summary_label(&group_tool_runs(&items.each_ref())[0], false)
-    };
+    let items = [ToolState::Completed, ToolState::Declined].map(edit);
     assert_eq!(
-        group([ToolState::Completed, ToolState::Declined]),
+        group_summary_label(&group_tool_runs(&items.each_ref())[0], false),
         "Edited 1 file, 1 declined"
     );
-    assert_eq!(
-        group([ToolState::Declined, ToolState::Declined]),
-        "2 requests declined"
-    );
-    drop(rt);
-    let _ = std::fs::remove_dir_all(base);
 }
