@@ -10,7 +10,7 @@ use sage_domain::chat::{
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, ChatMoveStore, ChatPinStore,
-    ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
+    ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, SideChatStore, WorkbenchStore,
 };
 
 use super::BackendRuntime;
@@ -182,6 +182,10 @@ impl BackendRuntime {
     }
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        if let Some(main_chat_id) = self.inner.database.main_chat_of(project_id, chat_id)? {
+            let settings = &self.inner.settings;
+            settings.remember_archived_side_thread(chat_id, &main_chat_id)?;
+        }
         let layout = self.current_layout_for(project_id);
         self.inner.database.archive_chat(&ChatLifecycleRequest {
             project_id: project_id.to_owned(),
@@ -200,6 +204,10 @@ impl BackendRuntime {
             current_layout: layout,
         })?;
         self.invalidate_layout_cache();
+        if let Some(main_chat_id) = self.inner.settings.take_archived_side_thread(chat_id)? {
+            let database = &self.inner.database;
+            database.link_side_thread(project_id, chat_id, &main_chat_id)?;
+        }
         Ok(())
     }
 
@@ -235,6 +243,7 @@ impl BackendRuntime {
                 project_id: project_id.to_owned(),
                 chat_id: chat_id.to_owned(),
             })?;
+        let _ = self.inner.settings.take_archived_side_thread(chat_id);
         let _ = self
             .inner
             .database

@@ -62,6 +62,8 @@ impl WorkbenchState {
                         if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
                             s.runtime.persist_active_chat_id(&pid, &child_id);
                         }
+                        let list = &mut s.async_refresh.threads.list;
+                        list.add_side_chat(&source_chat, &child_id);
                         s.reload_bootstrap_selecting(Some(child_id));
                         s.push_toast("Forked chat", false);
                     }

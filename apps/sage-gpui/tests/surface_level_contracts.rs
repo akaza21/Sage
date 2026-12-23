@@ -4,6 +4,7 @@ use gpui::{
     AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
     TestAppContext, VisualTestContext, point, px, size,
 };
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
 };
@@ -14,6 +15,7 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
+use sage_gpui::ui::Status;
 use sage_workbench_store::{SavedThreadView, SideChatStore as _};
 
 struct Bench<'a> {
@@ -812,6 +814,14 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
              INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,
                depth,lifecycle,created_at,updated_at)
              VALUES('t-4','{project_id}','t-1','t-1',1,'running',1,1);
+             INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               capabilities_json,state,residency,created_at,updated_at)
+             SELECT 's-'||id,project_id,id,0,'agent',printf('%064d',0),'{{}}','ready','cold',1,1
+             FROM chats WHERE id IN ('t-1','t-2');
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             VALUES('turn-1','{project_id}','t-1','s-t-1',1,0,'i-1','running','correlated',2,2,NULL),
+               ('turn-2','{project_id}','t-2','s-t-2',1,0,'i-2','completed','correlated',1,1,1);
              PRAGMA foreign_keys=ON;"
         ))
         .unwrap();
@@ -849,6 +859,10 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
         });
     }
 
+    bench.read(|s| {
+        assert_eq!(s.chat_status("t-1"), Some(Status::Running));
+        assert_eq!(s.chat_status("t-2"), Some(Status::Review));
+    });
     bench.click("thread-chat-t-3");
     assert_eq!(
         bench.read(|s| s.active_chat_id.clone()).as_deref(),
@@ -917,4 +931,128 @@ fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext
         bench.read(|s| s.active_chat_id.clone()).as_deref(),
         Some("t-1")
     );
+}
+
+#[gpui::test]
+fn a_new_side_thread_gets_no_more_access_than_its_main_chat(cx: &mut TestAppContext) {
+    use SessionAccessMode::{Auto, Plan, ReadOnly};
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 1);
+    let choose_claude = |bench: &mut Bench<'_>, chat_id: &str, access| {
+        bench.state.update(bench.vcx, |s, cx| {
+            let mut harnesses = s.runtime.harness_definitions();
+            let is_claude = |id: Option<&str>| id == Some("claude-code-sdk");
+            harnesses.retain(|h| is_claude(h.binding_id.as_deref()));
+            let claude = harnesses[0].id.clone();
+            s.harnesses = harnesses;
+            s.select_harness_for_chat(chat_id, claude, cx);
+            s.select_access_mode_for_chat(chat_id, access, cx);
+            s.select_chat(chat_id.to_owned(), cx);
+        });
+        bench.settle();
+    };
+    let start_side_thread = |bench: &mut Bench<'_>| {
+        bench.click("new-side-thread");
+        bench.read(|s| s.active_chat_id.clone().unwrap())
+    };
+    let access =
+        |bench: &mut Bench<'_>, id: &str| bench.read(|s| s.effective_access_mode_for(id, false));
+
+    choose_claude(&mut bench, "t-1", Some(Plan));
+    let first = start_side_thread(&mut bench);
+    assert_eq!(access(&mut bench, &first), Plan);
+    let saved = bench.rt.settings().chat_draft_access(&first).unwrap();
+    assert_eq!(saved.map(|choice| choice.mode), Some(Plan));
+
+    for (is_saved, expected) in [(true, Plan), (false, ReadOnly)] {
+        if !is_saved {
+            bench.rt.settings().clear_chat_draft_access("t-1").unwrap();
+        }
+        let state_rt = bench.rt.clone();
+        bench.state = bench.vcx.new(|_| WorkbenchState::new(state_rt));
+        let state = bench.state.clone();
+        bench.vcx.update(|w, cx| {
+            w.replace_root(cx, |w, cx| WorkbenchView::new(state, w, cx));
+        });
+        choose_claude(&mut bench, &first, Some(Auto));
+        bench.chat_changed(&project_id, "t-1");
+        let next = start_side_thread(&mut bench);
+        assert_eq!(access(&mut bench, &next), expected);
+    }
+}
+
+#[gpui::test]
+fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let main_chat = bench.rt.create_private_chat().unwrap();
+    let projects = bench.rt.bootstrap().unwrap().unscoped_chats;
+    let private = projects.iter().map(|p| p.id.clone()).next().unwrap();
+    let renamed = bench.rt.rename_chat(&private, &main_chat, "Plan a trip");
+    renamed.unwrap();
+    let side_thread = bench.rt.create_side_thread(&private, &main_chat).unwrap();
+    bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+    bench.chat_changed(&private, &main_chat);
+
+    for opened in [&side_thread, &main_chat] {
+        let new_chat = bench.state.update(bench.vcx, |s, cx| {
+            s.select_chat_in_project(&private, opened.clone(), cx);
+            s.create_projectless_new_chat(cx);
+            s.active_chat_id.clone().unwrap()
+        });
+        assert!(new_chat != side_thread && new_chat != main_chat);
+    }
+}
+
+#[gpui::test]
+fn a_restored_side_thread_returns_to_its_thread(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 1);
+    let side_thread = bench.rt.create_side_thread(&project_id, "t-1").unwrap();
+    let is_in_thread = |bench: &mut Bench<'_>| {
+        bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
+        bench.chat_changed(&project_id, "t-1");
+        let listed = bench.read(|s| Some(s.thread_of_chat(&side_thread)?.thread.thread_id.clone()));
+        listed.as_deref() == Some("t-1")
+    };
+    assert!(is_in_thread(&mut bench));
+
+    for archived in [vec![side_thread.as_str()], vec!["t-1", &side_thread]] {
+        for chat_id in &archived {
+            bench.rt.archive_chat(&project_id, chat_id).unwrap();
+        }
+        assert!(!is_in_thread(&mut bench));
+        for chat_id in archived.iter().rev() {
+            bench.rt.restore_chat(&project_id, chat_id).unwrap();
+        }
+        assert!(is_in_thread(&mut bench));
+    }
+}
+
+#[gpui::test]
+fn a_renamed_thread_stays_named_beside_a_long_project_name(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let (project_id, chat_id) = (bench.project_id.clone(), bench.chat_a.clone());
+    let turn = SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+    let session = SageAgentSessionId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+    bench.project_turn(&turn, &session, TurnState::Completed);
+    let renamed = bench
+        .rt
+        .rename_chat(&project_id, &chat_id, "Renamed thread");
+    renamed.unwrap();
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.chat_pages.contains_key(&chat_id));
+        s.reload_bootstrap();
+        s.sidebar_collapsed = true;
+        s.active_project.as_mut().unwrap().name = "A project with a long name".repeat(4);
+        cx.notify();
+    });
+    bench.read(|s| assert_eq!(s.thread_title(Some(&chat_id)), "Renamed thread"));
+
+    bench.vcx.simulate_resize(size(px(720.0), px(800.0)));
+    bench.settle();
+    let name = bench.vcx.debug_bounds("titlebar-thread-name").unwrap();
+    let row = bench.vcx.debug_bounds("titlebar-thread").unwrap();
+    assert!(name.size.width >= px(48.0) && name.right() <= row.right());
 }

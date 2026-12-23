@@ -2,7 +2,7 @@ use crate::chat::purge::ChatPurgeStore;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use sage_db::database::Database;
 
 pub(crate) fn validate_parent(
@@ -89,6 +89,22 @@ pub(crate) fn validate_layout(
     Ok(())
 }
 
+pub(crate) fn link_side_thread_in(
+    connection: &rusqlite::Connection,
+    project: &str,
+    chat: &str,
+    main_chat: &str,
+) -> AppResult<usize> {
+    connection
+        .execute(
+            "UPDATE workbench_tabs SET metadata_json=json_object('parentChatId',?3)
+             WHERE project_id=?1 AND id=?2
+               AND EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?3)",
+            params![project, chat, main_chat],
+        )
+        .db()
+}
+
 pub(crate) type SideChatRow = (String, String, Option<String>, bool);
 
 pub trait SideChatStore {
@@ -99,9 +115,32 @@ pub trait SideChatStore {
     fn chat_has_live_runtime_epoch(&self, project: &str, chat: &str) -> AppResult<bool>;
 
     fn list_side_chat_rows(&self) -> AppResult<Vec<SideChatRow>>;
+
+    fn main_chat_of(&self, project: &str, chat: &str) -> AppResult<Option<String>>;
+
+    fn link_side_thread(&self, project: &str, chat: &str, main_chat: &str) -> AppResult<()>;
 }
 
 impl SideChatStore for Database {
+    fn main_chat_of(&self, project: &str, chat: &str) -> AppResult<Option<String>> {
+        let main_chat = self
+            .connection()
+            .query_row(
+                "SELECT json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
+                 WHERE project_id=?1 AND id=?2",
+                params![project, chat],
+                |row| row.get(0),
+            )
+            .optional()
+            .db()?;
+        Ok(main_chat.flatten())
+    }
+
+    fn link_side_thread(&self, project: &str, chat: &str, main_chat: &str) -> AppResult<()> {
+        link_side_thread_in(&*self.write_connection()?, project, chat, main_chat)?;
+        Ok(())
+    }
+
     fn chat_has_live_runtime_epoch(&self, project: &str, chat: &str) -> AppResult<bool> {
         self.connection()
             .query_row(

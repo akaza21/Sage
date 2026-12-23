@@ -189,7 +189,10 @@ impl WorkbenchState {
         let mut best: Option<(i64, String, String)> = None;
         for proj in &self.unscoped_chats {
             for chat in &proj.rail_chats {
-                if self.done_chat_ids.contains(&chat.id) || !is_reusable_empty_rail_draft(chat) {
+                if self.done_chat_ids.contains(&chat.id)
+                    || !is_reusable_empty_rail_draft(chat)
+                    || self.is_side_chat(&chat.id)
+                {
                     continue;
                 }
                 if self.pending_sends.contains_key(&chat.id)
@@ -231,6 +234,7 @@ impl WorkbenchState {
         if self.is_active_project_private()
             && let Some(cid) = self.active_chat_id.clone()
             && self.is_unstarted_draft_chat(&cid)
+            && !self.is_side_chat(&cid)
         {
             self.subagent_stack.clear();
             self.return_thread = None;

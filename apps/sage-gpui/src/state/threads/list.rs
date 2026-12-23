@@ -26,6 +26,7 @@ pub struct ThreadRow {
     pub chat_ids: Vec<String>,
     pub side_chats: Vec<SideChat>,
     pub rail: Option<ChatRailStatusViewModel>,
+    pub main_chat_rail: Option<ChatRailStatusViewModel>,
     pub loaded: bool,
     settled_at: i64,
 }
@@ -34,6 +35,7 @@ pub struct ThreadRow {
 pub struct SideChat {
     pub chat_id: String,
     pub title: String,
+    pub rail: Option<ChatRailStatusViewModel>,
 }
 
 #[derive(Default)]
@@ -61,6 +63,7 @@ impl ThreadRow {
             chat_ids: vec![thread.thread_id.clone()],
             side_chats: Vec::new(),
             rail: None,
+            main_chat_rail: None,
             loaded: false,
             thread,
         }
@@ -91,6 +94,9 @@ impl ThreadRow {
             .filter(|member| !member.subagent && member.parent_chat_id.is_some())
             .collect();
         side_chats.sort_by_key(|member| (member.created_at, member.status.chat_id.as_str()));
+        let main_chat = members
+            .iter()
+            .filter(|member| member.status.chat_id.as_str() == member.thread_id);
         Self {
             thread: ListedThread {
                 updated_at: updated_at.max(Some(self.thread.updated_at)).unwrap_or(0),
@@ -105,9 +111,11 @@ impl ThreadRow {
                 .map(|member| SideChat {
                     chat_id: member.status.chat_id.as_str().to_owned(),
                     title: member.status.title.as_str().to_owned(),
+                    rail: thread_rail(std::iter::once(member)),
                 })
                 .collect(),
             rail: thread_rail(members.iter()),
+            main_chat_rail: thread_rail(main_chat),
             loaded: true,
             settled_at: settled_at.unwrap_or(self.settled_at),
         }
@@ -137,15 +145,16 @@ impl ThreadList {
             .find(|row| row.chat_ids.iter().any(|id| id == chat_id))
     }
 
-    pub(super) fn add_side_chat(&mut self, thread_id: &str, chat_id: &str) {
+    pub(in crate::state) fn add_side_chat(&mut self, opened_from: &str, chat_id: &str) {
         let mut rows = self.rows.clone();
         let mut threads = rows.iter_mut();
-        if let Some(row) = threads.find(|row| row.thread.thread_id == thread_id) {
+        if let Some(row) = threads.find(|row| row.chat_ids.iter().any(|id| id == opened_from)) {
             let row = Arc::make_mut(row);
             row.chat_ids.push(chat_id.to_owned());
             row.side_chats.push(SideChat {
                 chat_id: chat_id.to_owned(),
                 title: String::new(),
+                rail: None,
             });
             self.replace(rows);
         }

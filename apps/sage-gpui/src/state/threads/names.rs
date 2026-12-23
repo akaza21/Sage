@@ -3,10 +3,16 @@ use std::sync::Arc;
 use super::ThreadRow;
 use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
+use crate::ui::Status;
 
 impl WorkbenchState {
     pub fn thread_of_chat(&self, chat_id: &str) -> Option<&Arc<ThreadRow>> {
         self.thread_list().row_of_chat(chat_id)
+    }
+
+    pub(in crate::state) fn is_side_chat(&self, chat_id: &str) -> bool {
+        self.thread_of_chat(chat_id)
+            .is_some_and(|row| row.side_chats.iter().any(|side| side.chat_id == chat_id))
     }
 
     pub fn shown_chat_title(&self, chat_id: &str) -> String {
@@ -21,6 +27,17 @@ impl WorkbenchState {
             )
         };
         display_chat_title(self.chat_title(chat_id).or_else(listed).unwrap_or_default())
+    }
+
+    pub fn chat_status(&self, chat_id: &str) -> Option<Status> {
+        let row = self.thread_of_chat(chat_id)?;
+        let rail = if row.thread.thread_id == chat_id {
+            row.main_chat_rail
+        } else {
+            let mut side_chats = row.side_chats.iter();
+            side_chats.find(|chat| chat.chat_id == chat_id)?.rail
+        };
+        self.status_of_thread(&row.thread.thread_id, &[chat_id.to_owned()], rail)
     }
 
     pub fn thread_title(&self, chat_id: Option<&str>) -> String {
