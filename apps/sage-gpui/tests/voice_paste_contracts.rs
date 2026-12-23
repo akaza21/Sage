@@ -473,7 +473,7 @@ fn the_whole_draft_returns_when_a_send_fails_after_its_turn_appeared(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_first_turn(
+fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_component::init);
@@ -492,7 +492,11 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
         s.select_chat(chat.clone(), cx);
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
-        s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        for _ in 0..2 {
+            s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        }
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert_eq!(
             s.pending_send_turns[&chat].display_text,
             "Fix this\n\nComment on main.rs"
@@ -506,6 +510,9 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
             cx,
         );
         assert!(!s.restored_drafts.contains_key(&chat));
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Fix this".into(), false, cx)
+            .unwrap();
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert!(s.queue_prompt(&chat, "Next".into(), cx));
         cx.notify();
     });
