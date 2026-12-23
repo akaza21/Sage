@@ -19,7 +19,7 @@ use sage_git::diff::GitDiffScope;
 use crate::runtime::BackendRuntime;
 use crate::state::{EditorTab, WorkbenchState};
 
-use super::code_options::CodeOptions;
+use super::code_options::{CodeOptions, shows_side_by_side};
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_model::PreparedDiff;
@@ -55,6 +55,7 @@ pub(super) struct DiffTabView {
     pub(super) surface: DiffSurface,
     pub(super) busy: bool,
     pub(super) split_mode: bool,
+    side_by_side_setting: bool,
     last_git_rev: u64,
     last_save_rev: u64,
     code_theme: Arc<HighlightTheme>,
@@ -107,6 +108,12 @@ impl DiffTabView {
                 this.last_save_rev = next_save;
                 this.reload(cx);
             }
+            let side_by_side = shows_side_by_side(&state.read(cx).editor_settings);
+            if std::mem::replace(&mut this.side_by_side_setting, side_by_side) != side_by_side
+                && this.split_mode != side_by_side
+            {
+                this.toggle_side_by_side(cx);
+            }
             cx.notify();
         });
         let path_bar =
@@ -116,6 +123,7 @@ impl DiffTabView {
                 this.reload(cx);
             }
         });
+        let side_by_side_setting = shows_side_by_side(&state.read(cx).editor_settings);
         let mut this = Self {
             state,
             tab_id,
@@ -131,7 +139,8 @@ impl DiffTabView {
             confirm_undo: None,
             surface,
             busy: false,
-            split_mode: false,
+            split_mode: side_by_side_setting,
+            side_by_side_setting,
             last_git_rev: git_rev,
             last_save_rev: save_rev,
             code_theme: cx.theme().highlight_theme.clone(),

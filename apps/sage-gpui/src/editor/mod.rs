@@ -92,7 +92,7 @@ use gpui::{Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Win
 use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
-use crate::settings::EditorSettingsTab;
+use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -131,7 +131,7 @@ pub struct EditorView {
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
     review_chat: Option<String>,
-    settings_tab: Option<Entity<EditorSettingsTab>>,
+    settings_tab: Option<Entity<EditorOptions>>,
     closing_tabs: Option<ClosingTabs>,
     question_focus: FocusHandle,
     pub(super) hovered_tab: Option<SideTab>,

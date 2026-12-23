@@ -16,7 +16,7 @@ mod toast;
 
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
-    SegmentSize, action_button, confirm_buttons, divider, first_click, inline_pill,
+    SegmentSize, action_button, check_mark, confirm_buttons, divider, first_click, inline_pill,
     outlined_button, section_header, segment_pill, segmented_bar, status_badge, switch_control,
     switch_track, text_button,
 };

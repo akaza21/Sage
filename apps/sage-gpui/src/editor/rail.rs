@@ -23,6 +23,8 @@ use super::rail_search_model::SearchJumpTarget;
 use super::rail_timeline::Timeline;
 use crate::file_actions::FileMenu;
 
+const VIEW_MODE: &str = "scm.defaultViewMode";
+
 pub(super) enum EditorRailEvent {
     OpenFileMenu(FileMenu),
     FileMoved(MovedFile),
@@ -66,7 +68,8 @@ impl EditorRail {
     ) -> Self {
         let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
-        let git = GitRailState::new(window, cx);
+        let mut git = GitRailState::new(window, cx);
+        git.default_view_mode = state.read(cx).editor_settings.get(VIEW_MODE).cloned();
         let explorer_crud_sub = cx.subscribe_in(
             &explorer.crud_input,
             window,
@@ -212,6 +215,13 @@ impl EditorRail {
             std::mem::replace(&mut self.last_settings_rev, settings_rev) != settings_rev;
         if repo_changed || settings_changed {
             self.explorer.read_changes(self.state.read(cx));
+        }
+        if settings_changed {
+            let view_mode = self.state.read(cx).editor_settings.get(VIEW_MODE).cloned();
+            if self.git.default_view_mode != view_mode {
+                self.git.default_view_mode = view_mode;
+                self.git.view_mode_override = None;
+            }
         }
         let reveal = in_editor && active.is_some() && active != self.revealed_resource;
         if in_editor {

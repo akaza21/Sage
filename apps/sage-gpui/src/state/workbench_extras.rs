@@ -299,7 +299,6 @@ impl WorkbenchState {
     }
 
     pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.show_editor_status_bar = show;
         self.save_editor_setting("editor.statusBar", show.into(), cx);
     }
 
@@ -314,6 +313,7 @@ impl WorkbenchState {
             Ok(updated) => {
                 self.editor_settings = updated;
                 self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+                self.show_editor_status_bar = status_bar_enabled(&self.editor_settings);
                 self.watch_repo_changes();
                 if self.sync_active_line_highlight() {
                     apply_sage_theme_preset(self.theme, self.dark_preset, None, cx);

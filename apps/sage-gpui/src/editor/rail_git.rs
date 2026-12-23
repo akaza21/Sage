@@ -12,6 +12,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::EditorValue;
 
 use crate::state::WorkbenchState;
 use crate::ui::toast;
@@ -49,6 +50,7 @@ pub(super) struct GitRailState {
     pub(super) filter_open: bool,
     pub(super) filter_input: Entity<InputState>,
     _filter_sub: Subscription,
+    pub(super) default_view_mode: Option<EditorValue>,
     pub(super) view_mode_override: Option<ScmViewMode>,
     pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
     pub(super) branch_input: Entity<InputState>,
@@ -103,6 +105,7 @@ impl GitRailState {
             filter_open: false,
             filter_input,
             _filter_sub,
+            default_view_mode: None,
             view_mode_override: None,
             folder_collapse_overrides: HashMap::new(),
             branch_input,
