@@ -4,11 +4,13 @@
 
 use std::future::Future;
 
-use sage_core::error::AppResult;
+use sage_acp_store::FileEdit;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::FileDiff;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
+use sage_git::file_history::{FileCommit, file_history};
 use sage_workspace::Workspace;
 
 use super::BackendRuntime;
@@ -28,6 +30,31 @@ impl BackendRuntime {
         self.inner.tokio.block_on(sage_git::diff::scoped_file_diff(
             &workspace, resource, scope,
         ))
+    }
+
+    pub fn file_commits(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        count: usize,
+    ) -> AppResult<Vec<FileCommit>> {
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        let history = file_history(&workspace, &resource.relative_path, count);
+        self.inner.tokio.block_on(history)
+    }
+
+    pub fn file_edits(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        count: usize,
+    ) -> AppResult<Vec<FileEdit>> {
+        let ResourceRef {
+            root_id,
+            relative_path,
+        } = resource;
+        sage_acp_store::file_edits(self.database(), project_id, root_id, relative_path, count)
+            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))
     }
 
     /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
