@@ -25,6 +25,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Right-click menus on files, folders, and tabs. Closing one or many tabs asks about each file with unsaved text first, and a tab whose text changed while its file was renamed or deleted stays open.
   - Moving a file to another folder never replaces a file. Its tabs follow it on both sides, and a file with unsaved text is not moved.
   - Status bar: branch, cursor position, indentation, encoding, line ending, language, and a bell that opens the last 50 messages.
+  - Coming back to Editor from another level gives the keyboard back to where it was, or to the open file when another one is shown now. A click on an empty place, a closed menu, or a closed panel gives it to the open file too, and `Ctrl/Cmd+S` saves that file from anywhere in Editor except the terminal.
   - Every project keeps its own open tabs, their order, the active tab, and each file's cursor and scroll place, also after a restart. Unsaved text stays in memory when another project is shown. The tab strip then names the project that holds it, quitting asks first, and removing that project is refused.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**

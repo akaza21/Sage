@@ -1,6 +1,7 @@
 //! Editor File / Diff tab identity, kept in step with Explorer renames and trash.
 
 use gpui::Context;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
@@ -67,6 +68,16 @@ impl WorkbenchState {
         let active = self.active_editor_tab_id.as_ref()?;
         let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;
         tab.kind.project_resource()
+    }
+
+    pub(crate) fn shows_editor_file(&self) -> bool {
+        let is_shown = |tab: &EditorTab| Some(&tab.id) == self.active_editor_tab_id.as_ref();
+        let is_file = |tab: &EditorTab| matches!(tab.kind, EditorTabKind::File { .. });
+        self.window_mode == WorkbenchWindowMode::Editor
+            && self
+                .editor_tabs
+                .iter()
+                .any(|tab| is_shown(tab) && is_file(tab))
     }
 
     pub fn has_multiple_roots(&self) -> bool {

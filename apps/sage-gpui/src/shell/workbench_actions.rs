@@ -283,12 +283,6 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus_handle.contains_focused(window, cx) {
-            window.focus(&self.focus_handle, cx);
-        }
-    }
-
     fn defer_fallback_focus(
         &self,
         allow_composer_when_terminal_open: bool,
@@ -323,19 +317,6 @@ impl WorkbenchView {
                 }
             }
         });
-    }
-
-    fn restore_focus_before_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self
-            .focus_before_terminal
-            .take()
-            .filter(|handle| *handle != self.focus_handle && handle.is_rendered(window));
-        if let Some(handle) = before {
-            window.focus(&handle, cx);
-        } else {
-            window.blur(cx);
-            self.restore_focus_after_popover(window, cx);
-        }
     }
 
     pub(super) fn sync_focus_transitions(
@@ -386,9 +367,18 @@ impl WorkbenchView {
                     .map(|handle| (self.last_mode, handle));
                 None
             } else {
+                if self.last_mode == WorkbenchWindowMode::Editor {
+                    let keyboard = before.or_else(|| window.focused(cx));
+                    self.remember_editor_place(keyboard, cx);
+                }
                 self.focus_before_settings
                     .take()
                     .and_then(|(level, handle)| (level == mode).then_some(handle))
+                    .or_else(|| {
+                        (mode == WorkbenchWindowMode::Editor)
+                            .then(|| self.take_editor_place(cx))
+                            .flatten()
+                    })
             };
             if overlay.is_none() {
                 self.focus_saved_or_root(restored, terminal_open, window, cx);
@@ -408,6 +398,9 @@ impl WorkbenchView {
             if mode != WorkbenchWindowMode::Surface && overlay.is_none() && !lightbox_open {
                 self.schedule_focus_active_composer(window, cx);
             }
+        }
+        if self.was_lightbox_open && !lightbox_open {
+            self.give_keyboard_to_editor(window, cx);
         }
         self.was_terminal_open = terminal_open;
         self.was_chat_find_open = chat_find_open;

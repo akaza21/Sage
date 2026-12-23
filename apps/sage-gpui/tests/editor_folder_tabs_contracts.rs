@@ -12,7 +12,9 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::close_guard::confirm_quit_text;
 use sage_gpui::shell::{ShowWelcome, WorkbenchView};
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, SettingsSection, SurfacePage, UnsavedFiles, WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, EditorValue, SavedEditorSide, SavedEditorTab,
@@ -539,6 +541,51 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     });
     remove_project(&state, &api, &mut vcx);
     assert!(!is_listed(&vcx));
+}
+
+#[gpui::test]
+fn the_keyboard_is_back_in_the_file_after_other_levels_menus_and_the_status_bar(
+    cx: &mut TestAppContext,
+) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    vcx.update(|window, _| window.activate_window());
+    type_text(&format!("{MOD}-home a"), &mut vcx);
+    let on_disk = || fs::read_to_string(api.path.join("one.txt")).unwrap();
+    let mut typed = String::from("a");
+    let mut types_on = |why: &str, key: &str, vcx: &mut VisualTestContext| {
+        settle(vcx);
+        vcx.simulate_keystrokes(key);
+        press("s", vcx);
+        typed.push_str(key);
+        wait_until(vcx, why, |_| on_disk() == format!("{typed}one\n"));
+    };
+    for (level, key) in [("1", "b"), ("2", "c")] {
+        press(level, &mut vcx);
+        press("3", &mut vcx);
+        types_on(level, key, &mut vcx);
+    }
+    press("p", &mut vcx);
+    vcx.simulate_keystrokes("escape");
+    types_on("search", "d", &mut vcx);
+    vcx.simulate_keystrokes("f10 escape");
+    types_on("menus", "e", &mut vcx);
+    state.update(&mut vcx, |state, cx| {
+        state.open_settings_section(SettingsSection::Appearance, cx);
+    });
+    settle(&mut vcx);
+    press("3", &mut vcx);
+    types_on("settings", "f", &mut vcx);
+    vcx.simulate_click(point(px(600.0), px(788.0)), Modifiers::default());
+    types_on("the status bar", "g", &mut vcx);
+
+    click("explorer-entry-two.txt", &mut vcx);
+    vcx.simulate_keystrokes("up");
+    press("2", &mut vcx);
+    press("3", &mut vcx);
+    vcx.simulate_keystrokes("x");
+    press("s", &mut vcx);
+    assert!(!on_disk().contains('x'));
 }
 
 #[gpui::test]
