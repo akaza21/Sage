@@ -9,7 +9,7 @@ use sage_workspace::Workspace;
 pub async fn continue_revert(workspace: &Workspace) -> AppResult<()> {
     continue_revert_with_policy(
         workspace,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
+        crate::GitProcessPolicy::mutation(budget::UNTIL_DONE),
     )
     .await
 }

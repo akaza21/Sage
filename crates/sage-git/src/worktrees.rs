@@ -201,7 +201,7 @@ fn refuse<T>(why: impl Into<String>) -> AppResult<T> {
 }
 
 async fn run_mutation(workspace: &Workspace, arguments: &[&str]) -> AppResult<()> {
-    let policy = GitProcessPolicy::mutation(budget::WHOLE_WORKTREE);
+    let policy = GitProcessPolicy::mutation(budget::UNTIL_DONE);
     let output =
         run_git_with_policy(workspace, arguments, MAX_MUTATION_OUTPUT_BYTES, policy).await?;
     ensure_success(&output)

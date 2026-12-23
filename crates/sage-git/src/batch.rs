@@ -97,7 +97,7 @@ pub async fn mutate_paths(
         workspace.root(),
         &arguments,
         64 * 1024,
-        GitProcessPolicy::mutation(budget::MUTATION).with_stdin(input),
+        GitProcessPolicy::mutation(budget::mutation(action)).with_stdin(input),
     )
     .await?;
     crate::ensure_success(&output).map(|()| left_out.len())

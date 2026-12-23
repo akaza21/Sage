@@ -105,7 +105,7 @@ async fn run(
 pub async fn continue_rebase(workspace: &Workspace) -> AppResult<()> {
     continue_rebase_with_policy(
         workspace,
-        crate::GitProcessPolicy::mutation(crate::budget::MUTATION),
+        crate::GitProcessPolicy::mutation(crate::budget::UNTIL_DONE),
     )
     .await
 }
@@ -120,7 +120,7 @@ pub(crate) async fn continue_rebase_with_policy(
 pub async fn continue_cherry_pick(workspace: &Workspace) -> AppResult<()> {
     continue_cherry_pick_with_policy(
         workspace,
-        crate::GitProcessPolicy::mutation(crate::budget::MUTATION),
+        crate::GitProcessPolicy::mutation(crate::budget::UNTIL_DONE),
     )
     .await
 }

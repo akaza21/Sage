@@ -12,7 +12,7 @@ pub async fn checkout_listed_local_branch(workspace: &Workspace, requested: &str
     checkout_listed_local_branch_with_policy(
         workspace,
         requested,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
+        crate::GitProcessPolicy::mutation(budget::UNTIL_DONE),
     )
     .await
 }
