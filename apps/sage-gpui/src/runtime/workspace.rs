@@ -1,12 +1,12 @@
 //! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
 
+mod file_changes;
 mod replace;
 mod search;
 
 pub use self::search::{FileQuery, next_file_search};
 
 use std::path::Path;
-use std::sync::{Arc, atomic::AtomicBool};
 
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
@@ -14,7 +14,6 @@ use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
     EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
 };
-use sage_domain::file_operations::TrashResourceKind;
 use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
@@ -22,8 +21,6 @@ use sage_editor::{
     save_document_with_options, snapshot_buffer,
 };
 use sage_workbench_store::{EditorBufferStore, ProjectRegistryStore, ReplaceRecordStore};
-use sage_workspace::file_rename::FileRenameMarker;
-use sage_workspace::resource_trash::ResourceTrashMarker;
 
 use super::BackendRuntime;
 
@@ -159,80 +156,6 @@ impl BackendRuntime {
         Ok(listing)
     }
 
-    pub fn create_workspace_file(
-        &self,
-        project_id: &str,
-        parent: &ResourceRef,
-        basename: &str,
-    ) -> AppResult<ResourceRef> {
-        let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
-        let committed = Arc::new(AtomicBool::new(false));
-        let commit = workspace.create_empty_file_observed(parent, basename, committed);
-        self.after_workspace_edit(project_id, commit.map(|commit| commit.resource))
-    }
-
-    pub fn create_workspace_folder(
-        &self,
-        project_id: &str,
-        parent: &ResourceRef,
-        basename: &str,
-    ) -> AppResult<ResourceRef> {
-        let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
-        let committed = Arc::new(AtomicBool::new(false));
-        let commit = workspace.create_directory_observed(parent, basename, committed);
-        self.after_workspace_edit(project_id, commit.map(|commit| commit.resource))
-    }
-
-    pub fn rename_workspace_file(
-        &self,
-        project_id: &str,
-        source: &ResourceRef,
-        basename: &str,
-    ) -> AppResult<ResourceRef> {
-        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
-        let marker = Arc::new(FileRenameMarker::default());
-        let commit = workspace.rename_file_observed(source, basename, marker);
-        self.after_workspace_edit(project_id, commit.map(|commit| commit.target))
-    }
-
-    pub fn move_workspace_file(
-        &self,
-        project_id: &str,
-        source: &ResourceRef,
-        folder: &ResourceRef,
-    ) -> AppResult<ResourceRef> {
-        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
-        self.after_workspace_edit(project_id, workspace.move_file(source, folder))
-    }
-
-    pub fn check_folder_can_be_trashed(
-        &self,
-        project_id: &str,
-        folder: &ResourceRef,
-    ) -> AppResult<()> {
-        self.workspace_for_root(project_id, &folder.root_id)?
-            .resource_trash_identity(folder, TrashResourceKind::EmptyFolder)
-            .map(drop)
-    }
-
-    pub fn trash_workspace_resource(
-        &self,
-        project_id: &str,
-        source: &ResourceRef,
-        is_dir: bool,
-    ) -> AppResult<()> {
-        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
-        let kind = if is_dir {
-            TrashResourceKind::EmptyFolder
-        } else {
-            TrashResourceKind::File
-        };
-        let identity = workspace.resource_trash_identity(source, kind)?;
-        let marker = Arc::new(ResourceTrashMarker::default());
-        let trashed = workspace.trash_resource_observed(source, kind, identity, marker);
-        self.after_workspace_edit(project_id, trashed.map(|_| ()))
-    }
-
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         workspace.read_text_file(resource)
@@ -313,6 +236,7 @@ impl BackendRuntime {
         revision: u64,
         content: String,
     ) -> AppResult<EditorSaveResult> {
+        let _turn = self.one_save_or_move();
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
         let request = BufferSnapshotRequest {
@@ -348,6 +272,7 @@ impl BackendRuntime {
         revision: u64,
         content: String,
     ) -> AppResult<EditorSaveResult> {
+        let _turn = self.one_save_or_move();
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
         let rebased = rebase_buffer(

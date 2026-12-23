@@ -21,14 +21,12 @@ impl WorkbenchState {
     ) {
         let old_id = editor_tab_id("file", project_id, from).0;
         if self.has_dirty_editor_tab(project_id, to) {
-            if self.every_editor_tab().any(|tab| tab.id == old_id) {
-                let (from, to) = (&from.relative_path, &to.relative_path);
-                let message = format!(
-                    "{from} is now {to}. Its tab could not follow, because {to} is open with unsaved text."
-                );
-                self.push_toast(message, true);
-                cx.notify();
-            }
+            let (from, to) = (&from.relative_path, &to.relative_path);
+            let message = format!(
+                "{from} is now {to}. {to} was already open with unsaved text, and its tab keeps that text."
+            );
+            self.push_toast(message, true);
+            cx.notify();
             return;
         }
         self.close_resource_tabs(project_id, to, cx);
