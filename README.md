@@ -6,7 +6,7 @@ Sage is a fast, persistent, GPU-native desktop workbench for agentic software de
 
 The title bar switches the whole window between three levels (`Ctrl/Cmd+1`, `2`, `3`), and Back returns to the page you left:
 
-- **Surface** — The hands-off level, with pages for Now, Threads, Projects, Recents, and Apps. Threads lists every thread with its subagents, latest update, and status, with search, filters, and Done. The other pages are being filled in; until then each one links to its place in Agent Mode.
+- **Surface** — The hands-off level, with pages for Now, Threads, Projects, Recents, and Apps. Threads lists every thread with its subagents, latest update, and status, with search, filters, saved views, Done, and a board by status or project. The other pages are being filled in; until then each one links to its place in Agent Mode.
 - **Agent Mode** — Projects and persistent chats on the left, one or two concurrent side-by-side chat panes in the center, and per-chat files, diffs, editable artifacts (plans, Markdown docs, native GPU Mermaid & SVG diagrams), subagent transcripts, and a lazy opt-in headless Chromium CDP Preview on the right.
 - **Editor Mode** — A distraction-free code editor with Explorer, Workspace Search, Source Control, and Syntax Outline on the left tool rail; a single File / Diff / Settings tab strip with Quick Open (`Ctrl/Cmd+P`) in the center; and an integrated Direct-VT PTY/ConPTY terminal dock below.
 - **Shared resources** — Files, per-file diffs, and previews opened from a chat are the same project resources used in Editor Mode. Agent edits summarize inline inside their originating chat and open directly as per-file diffs.

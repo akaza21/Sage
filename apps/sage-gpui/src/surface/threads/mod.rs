@@ -1,10 +1,13 @@
+mod board;
 mod details;
 mod filter;
 mod graph;
+mod inputs;
 mod keys;
 mod layout;
 mod menus;
 mod rows;
+mod saved_views;
 mod subagent_row;
 mod table;
 mod toolbar;
@@ -20,12 +23,14 @@ use gpui::{
 };
 use gpui_component::VirtualListScrollHandle;
 use gpui_component::input::{InputEvent, InputState};
-use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 
+use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 use self::filter::{ProjectFilter, ThreadFilter};
+use self::inputs::Inputs;
 use self::menus::OpenMenu;
+use self::saved_views::SavedViews;
 use self::table::{Item, ThreadTable};
 use crate::loading::DelayedLoadTracker;
 use crate::popover::BoundsCell;
@@ -51,37 +56,13 @@ pub(super) struct ThreadsPage {
     visible: Range<usize>,
     bounds: BoundsCell,
     project_button: BoundsCell,
+    grouping_button: BoundsCell,
+    board: Board,
+    saved_views: SavedViews,
     loading: DelayedLoadTracker,
     showing: bool,
     focus_list: bool,
-    _subscriptions: [Subscription; 2],
-}
-
-struct Inputs {
-    revision: u64,
-    error: Option<String>,
-    done: HashSet<String>,
-    requests: Arc<[OpenRequest]>,
-}
-
-impl Inputs {
-    fn capture(state: &WorkbenchState) -> Self {
-        let list = state.thread_list();
-        Self {
-            revision: list.revision(),
-            error: list.error().map(str::to_owned),
-            done: state.done_chat_ids.clone(),
-            requests: state.open_requests.list().clone(),
-        }
-    }
-
-    fn still_match(&self, state: &WorkbenchState) -> bool {
-        let list = state.thread_list();
-        self.revision == list.revision()
-            && self.error.as_deref() == list.error()
-            && self.done == state.done_chat_ids
-            && Arc::ptr_eq(&self.requests, state.open_requests.list())
-    }
+    _subscriptions: [Subscription; 3],
 }
 
 impl ThreadsPage {
@@ -92,7 +73,9 @@ impl ThreadsPage {
     ) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search threads and projects…"));
+        let saved_views = SavedViews::new(window, cx);
         let _subscriptions = [
+            saved_views.save_on_enter(window, cx),
             cx.observe(&state, |this, _, cx| this.sync(cx)),
             cx.subscribe_in(
                 &search,
@@ -124,6 +107,9 @@ impl ThreadsPage {
             visible: 0..0,
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
+            grouping_button: BoundsCell::default(),
+            board: Board::new(),
+            saved_views,
             loading: DelayedLoadTracker::default(),
             showing: false,
             focus_list: false,
@@ -141,9 +127,13 @@ impl ThreadsPage {
         if !showing {
             return;
         }
-        let first = self.visible.start.saturating_sub(ROWS_LOADED_AHEAD);
-        let last = self.visible.end.max(1) + ROWS_LOADED_AHEAD;
-        let near = self.table.threads_in(first..last);
+        let near = if self.board.shown {
+            self.board.threads_near(&self.table)
+        } else {
+            let first = self.visible.start.saturating_sub(ROWS_LOADED_AHEAD);
+            let last = self.visible.end.max(1) + ROWS_LOADED_AHEAD;
+            self.table.threads_in(first..last)
+        };
         self.state.update(cx, |state, cx| {
             state.ensure_thread_list(cx);
             state.ensure_threads(
@@ -180,6 +170,9 @@ impl ThreadsPage {
         self.focus_list |= opened;
         if changed || !current {
             self.rebuild(cx);
+            if self.board.shown {
+                self.sync(cx);
+            }
         }
     }
 
@@ -197,14 +190,20 @@ impl ThreadsPage {
         let anchor = self.table.anchor(top);
         let selected = self.selected_index();
         let query = self.search.read(cx).value().trim().to_lowercase();
+        let listed_below_rows = if self.board.shown {
+            &HashSet::new()
+        } else {
+            &self.expanded
+        };
         self.table = ThreadTable::build(
             state,
             self.filter,
             &self.project,
             &query,
-            &self.expanded,
+            listed_below_rows,
             &self.details,
         );
+        self.arrange_board(cx);
         if let Some((key, offset)) = anchor
             && let Some(index) = self.table.index_of(&key)
         {
@@ -229,6 +228,7 @@ impl ThreadsPage {
         self.selected = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.visible = 0..0;
+        self.board.scroll_to_start();
         self.rebuild(cx);
         self.sync(cx);
     }
@@ -243,6 +243,21 @@ impl ThreadsPage {
     fn set_project(&mut self, project: ProjectFilter, cx: &mut Context<Self>) {
         if self.project != project {
             self.project = project;
+            self.show_from_top(cx);
+        }
+    }
+
+    fn show_board(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.board.shown != shown {
+            self.board.shown = shown;
+            self.focus_list = true;
+            self.show_from_top(cx);
+        }
+    }
+
+    fn set_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
+        if self.board.grouping != grouping {
+            self.board.grouping = grouping;
             self.show_from_top(cx);
         }
     }

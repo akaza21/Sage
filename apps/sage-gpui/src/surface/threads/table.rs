@@ -31,6 +31,7 @@ pub(super) struct TableThread {
     pub(super) project: SharedString,
     pub(super) mark: Option<HarnessMark>,
     pub(super) status: Option<Status>,
+    pub(super) status_after_move: Option<Status>,
     pub(super) done: bool,
     pub(super) question: Option<SharedString>,
 }
@@ -127,6 +128,7 @@ impl ThreadTable {
                     HarnessMark::from_harness(brand, binding, Some(binding))
                 }),
                 status,
+                status_after_move: state.status_after_done_toggle(row),
                 done: state.done_chat_ids.contains(&thread.thread_id),
                 question: (status == Some(Status::NeedsInput))
                     .then(|| open_question(state.open_requests.list(), &row.chat_ids))
@@ -142,6 +144,14 @@ impl ThreadTable {
                 .collect(),
         );
         table
+    }
+
+    pub(super) fn project_name(&self, project: &ProjectFilter) -> SharedString {
+        if *project == ProjectFilter::All {
+            return "All projects".into();
+        }
+        let named = self.projects.iter().find(|(each, _)| each == project);
+        named.map_or_else(|| "Project not found".into(), |(_, name)| name.clone())
     }
 
     pub(super) fn key(&self, index: usize) -> &str {

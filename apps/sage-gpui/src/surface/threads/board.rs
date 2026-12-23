@@ -1,0 +1,263 @@
+mod card;
+mod keys;
+mod lanes;
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use gpui::{Context, ListAlignment, ListOffset, ListState, SharedString, point, px};
+use gpui_component::VirtualListScrollHandle;
+
+use super::ThreadsPage;
+use super::filter::{ProjectFilter, ThreadFilter};
+use super::table::{TableThread, ThreadTable};
+use crate::state::ThreadRow;
+use crate::ui::Status;
+
+const CARDS_LOADED_AHEAD: usize = 4;
+const CARDS_LOADED: usize = 20;
+const USUAL_CARD_PX: f32 = 148.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Grouping {
+    #[default]
+    Status,
+    Project,
+}
+
+impl Grouping {
+    pub(super) const EACH: [Self; 2] = [Self::Status, Self::Project];
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Status => "By status",
+            Self::Project => "By project",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum LaneKey {
+    Status(ThreadFilter),
+    NotStarted,
+    Project(ProjectFilter),
+}
+
+impl LaneKey {
+    fn takes(&self, status: Option<Status>) -> bool {
+        match self {
+            Self::Status(filter) => filter.shows(status),
+            Self::NotStarted => status.is_none(),
+            Self::Project(_) => false,
+        }
+    }
+
+    fn holds(&self, thread: &TableThread) -> bool {
+        match self {
+            Self::Project(project) => project.shows(&thread.row.thread),
+            _ => self.takes(thread.status),
+        }
+    }
+}
+
+struct Lane {
+    key: LaneKey,
+    title: SharedString,
+    threads: Vec<usize>,
+    ids: Vec<String>,
+    cards: ListState,
+}
+
+impl Lane {
+    fn shows_whole_last_card(&self) -> bool {
+        let last = self.ids.len().saturating_sub(1);
+        let bottom = self.cards.viewport_bounds().bottom() + px(1.0);
+        self.cards.logical_scroll_top().item_ix >= last
+            || self
+                .cards
+                .bounds_for_item(last)
+                .is_some_and(|card| card.bottom() <= bottom)
+    }
+
+    fn show(&self, ids: &[String], selected: Option<&String>) {
+        if self.ids == ids {
+            let keep_last_in_view = selected == ids.last() && self.shows_whole_last_card();
+            self.cards.remeasure();
+            if keep_last_in_view {
+                self.cards.scroll_to_end();
+            }
+            return;
+        }
+        let mut top = self.cards.logical_scroll_top();
+        let moved_to = self
+            .ids
+            .get(top.item_ix)
+            .and_then(|top| ids.iter().position(|id| id == top));
+        if top != ListOffset::default() {
+            top.item_ix = moved_to.unwrap_or(top.item_ix).min(ids.len());
+        }
+        self.cards
+            .reset_with_uniform_height(ids.len(), px(USUAL_CARD_PX));
+        self.cards.scroll_to(top);
+    }
+}
+
+pub(super) struct Board {
+    pub(super) shown: bool,
+    pub(super) grouping: Grouping,
+    lanes: Vec<Lane>,
+    scroll: VirtualListScrollHandle,
+    visible: Range<usize>,
+    follow_selected: bool,
+}
+
+impl Board {
+    pub(super) fn new() -> Self {
+        Self {
+            shown: false,
+            grouping: Grouping::default(),
+            lanes: Vec::new(),
+            scroll: VirtualListScrollHandle::new(),
+            visible: 0..0,
+            follow_selected: false,
+        }
+    }
+
+    pub(super) fn threads_near(&self, table: &ThreadTable) -> Vec<Arc<ThreadRow>> {
+        self.lanes
+            .iter()
+            .take(self.visible.end)
+            .skip(self.visible.start)
+            .flat_map(|lane| {
+                let top = lane.cards.logical_scroll_top().item_ix;
+                let first = top.saturating_sub(CARDS_LOADED_AHEAD);
+                lane.threads.iter().skip(first).take(CARDS_LOADED)
+            })
+            .map(|thread| table.threads[*thread].row.clone())
+            .collect()
+    }
+
+    pub(super) fn scroll_to_start(&mut self) {
+        self.lanes.clear();
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+    }
+
+    fn destination(&self, thread: &TableThread) -> Option<usize> {
+        let takes = |lane: &Lane| lane.key.takes(thread.status_after_move);
+        let to = self.lanes.iter().position(takes)?;
+        (!self.lanes[to].key.holds(thread)).then_some(to)
+    }
+
+    fn position(&self, thread: usize) -> Option<(usize, usize)> {
+        self.lanes.iter().enumerate().find_map(|(lane, cards)| {
+            let card = cards.threads.iter().position(|each| *each == thread)?;
+            Some((lane, card))
+        })
+    }
+
+    fn lane_keys(&self, filter: ThreadFilter, table: &ThreadTable) -> Vec<LaneKey> {
+        use ThreadFilter::{All, Done, Inbox, Interrupted, Open, Running};
+        if self.grouping == Grouping::Project {
+            let projects = table.projects.iter();
+            return projects
+                .map(|(project, _)| LaneKey::Project(project.clone()))
+                .collect();
+        }
+        if !matches!(filter, Open | All) {
+            return vec![LaneKey::Status(filter)];
+        }
+        let mut lanes: Vec<_> = [Inbox, Running, Interrupted].map(LaneKey::Status).into();
+        lanes.push(LaneKey::NotStarted);
+        if filter == All {
+            lanes.push(LaneKey::Status(Done));
+        }
+        lanes
+    }
+}
+
+impl ThreadsPage {
+    pub(super) fn arrange_board(&mut self, cx: &mut Context<Self>) {
+        if !self.board.shown {
+            self.board.lanes.clear();
+            return;
+        }
+        let mut before = std::mem::take(&mut self.board.lanes);
+        for key in self.board.lane_keys(self.filter, &self.table) {
+            let threads = self.table.threads.iter().enumerate();
+            let (threads, ids): (Vec<_>, Vec<_>) = threads
+                .filter(|(_, thread)| key.holds(thread))
+                .map(|(index, thread)| (index, thread.row.thread.thread_id.clone()))
+                .unzip();
+            if threads.is_empty() && !matches!(key, LaneKey::Status(_)) {
+                continue;
+            }
+            let known = before.iter().position(|lane| lane.key == key);
+            let cards = if let Some(known) = known {
+                let lane = before.swap_remove(known);
+                lane.show(&ids, self.selected.as_ref());
+                lane.cards
+            } else {
+                self.new_cards(ids.len(), cx)
+            };
+            let title = match &key {
+                LaneKey::Status(filter) => filter.label().into(),
+                LaneKey::NotStarted => "Not started".into(),
+                LaneKey::Project(project) => self.table.project_name(project),
+            };
+            self.board.lanes.push(Lane {
+                key,
+                title,
+                threads,
+                ids,
+                cards,
+            });
+        }
+        if std::mem::take(&mut self.board.follow_selected)
+            && let Some((lane, card)) = self.selected_card()
+        {
+            self.select_card(lane, card, cx);
+        }
+    }
+
+    fn new_cards(&self, count: usize, cx: &Context<Self>) -> ListState {
+        let cards = ListState::new(count, ListAlignment::Top, px(USUAL_CARD_PX))
+            .with_uniform_item_height(px(USUAL_CARD_PX));
+        let page = cx.weak_entity();
+        cards.set_scroll_handler(move |_, _, cx| {
+            let page = page.clone();
+            cx.defer(move |cx| {
+                let _ = page.update(cx, Self::sync);
+            });
+        });
+        cards
+    }
+
+    pub(super) fn board_move_hint(&self) -> Option<String> {
+        let (lane, card) = self.selected_card()?;
+        let thread = self.board.lanes[lane].threads[card];
+        let to = self.board.destination(&self.table.threads[thread])?;
+        let arrow = if to > lane { "→" } else { "←" };
+        Some(format!(
+            " · Shift+{arrow} to move to {}",
+            self.board.lanes[to].title
+        ))
+    }
+
+    fn selected_card(&self) -> Option<(usize, usize)> {
+        let index = self.selected_index()?;
+        self.board.position(self.table.items[index].thread())
+    }
+
+    fn move_card(&mut self, thread_id: &str, to: &LaneKey, cx: &mut Context<Self>) {
+        let threads = &self.table.threads;
+        let thread = threads
+            .iter()
+            .find(|thread| thread.row.thread.thread_id == thread_id);
+        let lane = thread.and_then(|thread| self.board.destination(thread));
+        if lane.is_some_and(|lane| self.board.lanes[lane].key == *to) {
+            self.selected = Some(thread_id.to_owned());
+            self.board.follow_selected = true;
+            self.toggle_done(thread_id, cx);
+        }
+    }
+}

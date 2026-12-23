@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
-use super::super::rail::rail_width;
+use super::super::{FRAME_PAD_PX, rail::rail_width};
 use super::ThreadsPage;
 use super::layout::Layout;
 use super::table::THREAD_ROW_PX;
@@ -176,6 +176,10 @@ impl Render for ThreadsPage {
                     .map(|page| {
                         if self.table.items.is_empty() {
                             page.child(self.render_nothing(palette, cx))
+                        } else if self.board.shown {
+                            let inner = width - FRAME_PAD_PX - 2.0 - 2.0 * layout.inset();
+                            page.child(self.render_board(layout, inner, cx))
+                                .child(self.render_footer(palette, cx))
                         } else {
                             page.child(self.render_table(layout, palette, cx))
                                 .child(self.render_footer(palette, cx))

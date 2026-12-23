@@ -1,6 +1,6 @@
 use gpui::{
     AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    TestAppContext, VisualTestContext, px, size,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
@@ -12,6 +12,7 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
+use sage_workbench_store::SavedThreadView;
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -72,6 +73,13 @@ impl Bench<'_> {
         let selector: &'static str = format!("thread-row-{chat_id}").leak();
         let bounds = self.vcx.debug_bounds(selector)?;
         Some(f32::from(bounds.origin.y))
+    }
+
+    fn is_card_in(&mut self, chat_id: &str, lane: &'static str) -> bool {
+        let card: &'static str = format!("thread-card-{chat_id}").leak();
+        let card = self.vcx.debug_bounds(card).expect(card);
+        let lane = self.vcx.debug_bounds(lane).expect(lane);
+        lane.contains(&card.center())
     }
 
     fn seed_chats(&mut self, project_id: &str, prefix: &str, count: i64) {
@@ -508,4 +516,126 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
     bench.click("threads-filter-all");
     bench.press("home");
     assert!(bench.row_top("t-3").is_some());
+}
+
+#[gpui::test]
+fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    bench.open_threads();
+    bench.click("threads-filter-all");
+    bench.click("threads-as-board");
+    bench.vcx.simulate_resize(size(px(1800.0), px(900.0)));
+    bench.settle();
+    assert!(bench.is_card_in("t-3", "lane-Not started"));
+
+    let done = bench.vcx.debug_bounds("lane-Done").unwrap().center();
+    for escape in [true, false] {
+        let card = bench.vcx.debug_bounds("thread-card-t-3").unwrap().center();
+        let none = Modifiers::default();
+        bench.vcx.simulate_mouse_down(card, MouseButton::Left, none);
+        for at in [card + point(px(20.0), px(0.0)), done] {
+            bench
+                .vcx
+                .simulate_mouse_move(at, Some(MouseButton::Left), none);
+            bench.settle();
+        }
+        if escape {
+            bench.press("escape");
+        }
+        bench.vcx.simulate_mouse_up(done, MouseButton::Left, none);
+        bench.settle();
+        assert_eq!(bench.done().is_empty(), escape);
+    }
+    assert!(bench.is_card_in("t-3", "lane-Done"));
+
+    bench.press("shift-left");
+    assert!(bench.done().is_empty());
+    assert!(bench.is_card_in("t-3", "lane-Not started"));
+    bench.press("down");
+    bench.press("shift-right");
+    assert_eq!(bench.done(), ["t-2"]);
+    assert!(bench.is_card_in("t-2", "lane-Done"));
+
+    bench.click("threads-grouping");
+    bench.click("threads-grouping-By project");
+    let lane = format!("lane-project-{project_id}").leak();
+    assert!(bench.is_card_in("t-2", lane) && bench.is_card_in("t-3", lane));
+}
+
+#[gpui::test]
+fn end_shows_the_whole_last_card(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 60);
+    bench.open_threads();
+    bench.click("threads-as-board");
+    bench.press("down");
+    bench.press("end");
+    let board = bench.vcx.debug_bounds("threads-board").unwrap();
+    let card = bench.vcx.debug_bounds("thread-card-t-1").unwrap();
+    assert!(card.top() >= board.top() && card.bottom() <= board.bottom());
+}
+
+#[gpui::test]
+fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "apple", 1);
+    bench.seed_chats(&project_id, "pear", 1);
+    bench.open_threads();
+    bench.click("threads-filter-all");
+    bench.press("/");
+    bench.vcx.simulate_input("pear");
+    bench.settle();
+    bench.click("threads-saved-views");
+    bench.click("saved-views-name");
+    bench.vcx.simulate_input("Pears");
+    bench.press("enter");
+    let saved = bench.rt.settings().saved_thread_views().unwrap();
+    assert_eq!(
+        saved,
+        [SavedThreadView {
+            name: "Pears".into(),
+            status: "All".into(),
+            project: None,
+            query: "pear".into(),
+        }]
+    );
+    bench.press("escape");
+    assert!(bench.vcx.debug_bounds("saved-views-name").is_none());
+
+    bench.press("/");
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.press("backspace");
+    assert!(bench.row_top("apple-1").is_some());
+    bench.click("threads-saved-views");
+    bench.click("saved-view-Pears");
+    assert_eq!(bench.row_top("apple-1"), None);
+    assert!(bench.row_top("pear-1").is_some());
+
+    bench.click("threads-saved-views");
+    bench.click("saved-view-delete-Pears");
+    assert!(bench.rt.settings().saved_thread_views().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn two_pages_keep_their_threads_loaded(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 200);
+    let threads: Vec<_> = (1..=200).map(|index| format!("t-{index}")).collect();
+    for page in threads.chunks(100) {
+        bench.state.update(bench.vcx, |s, cx| {
+            let page = page.iter().map(|id| (project_id.as_str(), id.as_str()));
+            s.ensure_threads(page, cx);
+        });
+        bench.settle();
+    }
+    let loaded = bench.read(|s| {
+        let loaded = threads.iter().filter(|id| s.thread_summary(id).is_some());
+        loaded.count()
+    });
+    assert_eq!(loaded, 200);
 }

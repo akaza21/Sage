@@ -15,17 +15,28 @@ impl ThreadsPage {
             || modifiers.control
             || modifiers.alt
             || modifiers.platform
-            || modifiers.shift
+            || (modifiers.shift && !self.board.shown)
         {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if key == "escape" && cx.has_active_drag() {
+            cx.stop_active_drag(window);
+            cx.stop_propagation();
+            return;
+        }
         if self.search_focused(window, cx) {
             if key == "escape" {
                 self.search
                     .update(cx, |search, cx| search.set_value("", window, cx));
                 self.show_from_top(cx);
                 window.focus(&self.list_focus, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.board.shown && key != "/" {
+            if self.on_board_key(event, window, cx) {
                 cx.stop_propagation();
             }
             return;

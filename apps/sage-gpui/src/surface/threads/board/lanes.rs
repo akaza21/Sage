@@ -1,0 +1,224 @@
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, Context, DragMoveEvent, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, list, point, prelude::FluentBuilder as _, px, size,
+};
+use gpui_component::scroll::Scrollbar;
+use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, h_virtual_list, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+
+use super::super::ThreadsPage;
+use super::super::filter::ThreadFilter;
+use super::super::layout::Layout;
+use super::{LaneKey, ProjectFilter};
+use crate::theme::SagePalette;
+
+const MIN_LANE_PX: f32 = 270.0;
+const EDGE_PX: f32 = 48.0;
+const EDGE_STEP_PX: f32 = 16.0;
+
+#[derive(Clone)]
+pub(super) struct DraggedCard {
+    pub(super) thread_id: String,
+    pub(super) title: SharedString,
+    pub(super) to: LaneKey,
+    pub(super) palette: SagePalette,
+}
+
+impl Render for DraggedCard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.palette;
+        div()
+            .font_family(cx.theme().font_family.clone())
+            .w(px(MIN_LANE_PX))
+            .px(px(15.0))
+            .py(px(12.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(palette.accent)
+            .bg(palette.popover)
+            .shadow_lg()
+            .opacity(0.92)
+            .text_size(px(15.0))
+            .line_height(px(21.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text_primary)
+            .child(div().truncate().child(self.title.clone()))
+    }
+}
+
+impl LaneKey {
+    fn selector(&self) -> String {
+        match self {
+            Self::Status(filter) => format!("lane-{}", filter.label()),
+            Self::NotStarted => "lane-Not started".to_owned(),
+            Self::Project(ProjectFilter::Project(id)) => format!("lane-project-{id}"),
+            Self::Project(_) => "lane-no-project".to_owned(),
+        }
+    }
+
+    fn icon(&self, palette: &SagePalette) -> Icon {
+        let (icon, color) = match self {
+            Self::Status(ThreadFilter::Running) => (AssetIcon::LoaderCircle, palette.accent),
+            Self::Status(ThreadFilter::Interrupted) => (AssetIcon::CirclePause, palette.text_muted),
+            Self::Status(ThreadFilter::Done) => (AssetIcon::CircleCheck, palette.success),
+            Self::Status(_) => (IconName::Inbox.into(), palette.warning),
+            Self::NotStarted => (AssetIcon::Clock3, palette.text_muted),
+            Self::Project(_) => (AssetIcon::Folder, palette.text_secondary),
+        };
+        Icon::new(icon)
+            .size(px(16.0))
+            .flex_shrink_0()
+            .text_color(color)
+    }
+}
+
+impl ThreadsPage {
+    pub(in super::super) fn render_board(
+        &self,
+        layout: Layout,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let count = self.board.lanes.len().max(1);
+        let gap = if count > 3 { 16.0 } else { 21.0 };
+        let gaps = gap * (count - 1) as f32;
+        let lane = ((width - gaps) / count as f32).floor().max(MIN_LANE_PX);
+        let sizes = Rc::new(vec![size(px(lane), px(0.0)); count]);
+        div()
+            .debug_selector(|| "threads-board".to_owned())
+            .relative()
+            .mt(px(12.0))
+            .flex_1()
+            .min_h_0()
+            .track_focus(&self.list_focus)
+            .tab_index(0)
+            .on_drag_move(cx.listener(Self::scroll_board_at_edge))
+            .child(
+                h_virtual_list(
+                    cx.entity(),
+                    "threads-board",
+                    sizes,
+                    move |this, range, _, cx| {
+                        let lanes = range.clone();
+                        let lanes = lanes
+                            .map(|index| this.render_lane(index, lane, layout, cx))
+                            .collect();
+                        this.set_visible_lanes(range, cx);
+                        lanes
+                    },
+                )
+                .gap(px(gap))
+                .track_scroll(&self.board.scroll),
+            )
+            .child(Scrollbar::horizontal(&self.board.scroll))
+    }
+
+    fn set_visible_lanes(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        let measuring = range == (0..1) && self.board.lanes.len() > 1;
+        if measuring || self.board.visible == range {
+            return;
+        }
+        self.board.visible = range;
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, Self::sync);
+        });
+    }
+
+    fn scroll_board_at_edge(
+        &mut self,
+        event: &DragMoveEvent<DraggedCard>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (at, bounds) = (event.event.position.x, event.bounds);
+        let step = if at < bounds.left() + px(EDGE_PX) {
+            EDGE_STEP_PX
+        } else if at > bounds.right() - px(EDGE_PX) {
+            -EDGE_STEP_PX
+        } else {
+            return;
+        };
+        let scroll = &self.board.scroll;
+        let left = scroll.offset().x + px(step);
+        let left = left.clamp(-scroll.max_offset().x, px(0.0));
+        scroll.set_offset(point(left, px(0.0)));
+        cx.notify();
+    }
+
+    fn render_lane(
+        &self,
+        index: usize,
+        width: f32,
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Some(lane) = self.board.lanes.get(index) else {
+            return div().into_any_element();
+        };
+        let palette = self.state.read(cx).palette();
+        let (selector, key) = (lane.key.selector(), lane.key.clone());
+        let title = format!("{}, {}", lane.title, lane.threads.len());
+        v_flex()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .w(px(width))
+            .h_full()
+            .rounded(px(12.0))
+            .can_drop(move |dragged, _, _| {
+                dragged
+                    .downcast_ref::<DraggedCard>()
+                    .is_some_and(|card| card.to == key)
+            })
+            .drag_over::<DraggedCard>(move |style, _, _, _| style.bg(palette.accent_surface))
+            .on_drop(cx.listener(|this, card: &DraggedCard, _, cx| {
+                this.move_card(&card.thread_id, &card.to, cx);
+            }))
+            .child(
+                h_flex()
+                    .id("heading")
+                    .role(Role::Heading)
+                    .aria_label(title)
+                    .h(px(53.0))
+                    .pt(px(8.0))
+                    .flex_shrink_0()
+                    .gap(px(9.0))
+                    .items_center()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text_primary)
+                    .child(lane.key.icon(&palette))
+                    .child(div().min_w_0().truncate().child(lane.title.clone()))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(palette.text_muted)
+                            .child(lane.threads.len().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(
+                            lane.cards.clone(),
+                            cx.processor(move |this, card, window, cx| {
+                                this.render_card(index, card, layout, window, cx)
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .when(lane.threads.len() > 1, |cards| {
+                        cards.child(Scrollbar::vertical(&lane.cards))
+                    }),
+            )
+            .into_any_element()
+    }
+}

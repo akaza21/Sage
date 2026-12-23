@@ -64,6 +64,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 - **Center (Surface and Editor):** search pill centered in the window, `280px` wide from `1200px`, `200px` below, icon only below `900px` in Surface. Opens Search threads (`Ctrl+K`) in Surface and Quick Open (`Ctrl+P`) in Editor.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 - **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
+- **Threads board (Surface):** columns by status or by project share the page width, at least `270px` each, and scroll sideways when they do not fit. Arrows move between cards and columns. A card can be dragged, or moved with `Shift` and an arrow, only to the column its thread belongs in once Done is switched, because the other statuses come from the agent. `Escape` cancels a drag. Saved views keep status, project, and search text under a name, at most 50.
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**
