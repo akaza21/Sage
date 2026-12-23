@@ -80,6 +80,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, ActiveTabMeta) {
         self.is_side_width_dragged &= cx.has_active_drag();
+        self.forget_ended_tab_drag(cx);
         let state = self.state.read(cx);
         let draws_both = state.draws_both_editor_sides();
         let has_two = state.has_two_editor_sides();
@@ -111,6 +112,7 @@ impl EditorView {
             drawn.push(
                 v_flex()
                     .id(side_name(at))
+                    .relative()
                     .debug_selector(move || format!("editor-side-{}", side_name(at)))
                     .track_focus(&self.side_focus[at as usize])
                     .h_full()
@@ -128,7 +130,8 @@ impl EditorView {
                     }))
                     .child(strip)
                     .children(question)
-                    .child(div().flex_1().min_h_0().w_full().child(body)),
+                    .child(div().flex_1().min_h_0().w_full().child(body))
+                    .map(|element| self.droppable_side(element, at, side.tabs.len(), palette, cx)),
             );
         }
         self.send_keyboard_to_active_side(window, cx);
@@ -138,6 +141,7 @@ impl EditorView {
             .size_full()
             .relative()
             .on_drag_move(cx.listener(Self::drag_side_width))
+            .on_drag_move(cx.listener(Self::drag_tab_out_of_sides))
             .child(self.side_width_probe(cx))
             .children(drawn.next())
             .when(draws_both, |this| {

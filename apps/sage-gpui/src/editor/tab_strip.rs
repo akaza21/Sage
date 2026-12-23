@@ -18,7 +18,7 @@ use super::sides::side_name;
 use crate::ui::ghost_icon_button;
 
 const EDITOR_TAB_CTX_MENU_ID: &str = "editor-file-tab-ctx";
-const STRIP_HEIGHT: f32 = 35.0;
+pub(super) const STRIP_HEIGHT: f32 = 35.0;
 const TAB_HEIGHT: f32 = 32.0;
 const TAB_MAX_WIDTH: f32 = 240.0;
 const IDLE_SIDE_OPACITY: f32 = 0.65;
@@ -215,6 +215,7 @@ impl EditorView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_tab(at, selected.clone(), cx);
             }))
+            .map(|element| self.draggable_tab(element, at, index, tab, palette, cx))
             .when(after_inactive, |this| {
                 this.child(
                     div()

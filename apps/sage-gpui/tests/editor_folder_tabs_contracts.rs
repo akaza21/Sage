@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+    AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
 use sage_domain::editor::BufferSnapshotRequest;
@@ -527,4 +528,65 @@ fn tabs_move_between_sides_by_keyboard_and_come_back(cx: &mut TestAppContext) {
 
     press("w", &mut vcx);
     assert_eq!(sides(&state, &vcx), [side(&["two.txt", "one.txt"], true)]);
+}
+
+fn drag(from: &'static str, to: Point<Pixels>, vcx: &mut VisualTestContext) {
+    let start = vcx.debug_bounds(from).unwrap().center();
+    vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    for step in [start + point(px(8.0), px(0.0)), to, to] {
+        vcx.simulate_mouse_move(step, MouseButton::Left, Modifiers::default());
+        settle(vcx);
+    }
+}
+
+fn drop_at(at: Point<Pixels>, vcx: &mut VisualTestContext) {
+    vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    settle(vcx);
+}
+
+#[gpui::test]
+fn dragging_a_tab_moves_it_and_a_drop_nowhere_changes_nothing(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    for name in ["one.txt", "two.txt", "long.txt"] {
+        open(&state, api.file(name), &mut vcx);
+    }
+    let whole = vcx.debug_bounds("editor-side-left").unwrap();
+    let right_edge = point(whole.right() - px(40.0), whole.center().y);
+    let as_opened = [side(&["one.txt", "two.txt", "long.txt"], true)];
+
+    drag("editor-tab-left-0", right_edge, &mut vcx);
+    assert!(vcx.debug_bounds("editor-tab-landing").is_some());
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("editor-tab-landing").is_none());
+    drop_at(right_edge, &mut vcx);
+    assert_eq!(sides(&state, &vcx), as_opened);
+
+    for nowhere in [whole.center(), point(px(20.0), px(400.0))] {
+        drag("editor-tab-left-0", right_edge, &mut vcx);
+        vcx.simulate_mouse_move(nowhere, MouseButton::Left, Modifiers::default());
+        settle(&mut vcx);
+        assert!(vcx.debug_bounds("editor-tab-landing").is_none());
+        drop_at(nowhere, &mut vcx);
+        assert_eq!(sides(&state, &vcx), as_opened);
+    }
+
+    drag("editor-tab-left-0", right_edge, &mut vcx);
+    drop_at(right_edge, &mut vcx);
+    let split = [
+        side(&["two.txt", "long.txt"], false),
+        side(&["one.txt"], true),
+    ];
+    assert_eq!(sides(&state, &vcx), split);
+
+    let first = vcx.debug_bounds("editor-tab-left-0").unwrap();
+    let before_first = point(first.left() + px(4.0), first.center().y);
+    drag("editor-tab-left-1", before_first, &mut vcx);
+    drop_at(before_first, &mut vcx);
+    drag("editor-tab-right-0", before_first, &mut vcx);
+    drop_at(before_first, &mut vcx);
+    assert_eq!(
+        sides(&state, &vcx),
+        [side(&["one.txt", "long.txt", "two.txt"], true)]
+    );
 }

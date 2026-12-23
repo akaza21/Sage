@@ -48,6 +48,7 @@ mod review_popover;
 mod side_actions;
 mod sides;
 mod status_bar;
+mod tab_drag;
 mod tab_strip;
 mod view_tabs;
 #[cfg(test)]
@@ -66,7 +67,7 @@ use crate::settings::EditorSettingsTab;
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
-use crate::state::{EditorSideAt, WorkbenchState};
+use crate::state::{EditorSideAt, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
@@ -107,6 +108,8 @@ pub struct EditorView {
     side_focus: [FocusHandle; 2],
     keyboard_side: EditorSideAt,
     is_side_width_dragged: bool,
+    is_tab_dragged: bool,
+    tab_landing: Option<TabLanding>,
     focus_requests: u64,
     pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
@@ -170,6 +173,8 @@ impl EditorView {
             side_focus: [cx.focus_handle(), cx.focus_handle()],
             keyboard_side: EditorSideAt::Left,
             is_side_width_dragged: false,
+            is_tab_dragged: false,
+            tab_landing: None,
             focus_requests: 0,
             tab_context_menu: None,
             root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
@@ -177,7 +182,12 @@ impl EditorView {
             pending_diff_scope: None,
             drag_rail_width: None,
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
-            _subs: vec![state_sub, rail_sub, bounds_sub],
+            _subs: vec![
+                state_sub,
+                rail_sub,
+                bounds_sub,
+                Self::cancel_tab_drag_on_escape(cx),
+            ],
         }
     }
 
