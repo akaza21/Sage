@@ -1,8 +1,9 @@
-use gpui::{Action, App, FocusHandle, Keystroke, Window};
+use gpui::{Action, App, Context, FocusHandle, Keystroke, Window};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_component::kbd::Kbd;
 use sage_domain::chat::WorkbenchWindowMode::{self, Agent, Editor, Surface};
 
+use super::WorkbenchView;
 use super::keybindings::*;
 use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
@@ -144,4 +145,17 @@ pub(super) fn shortcut(
             }))
         })
         .unwrap_or_default()
+}
+
+impl WorkbenchView {
+    pub(super) fn on_rediscover_harnesses(
+        &mut self,
+        _: &RediscoverHarnesses,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| {
+            state.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
+        });
+    }
 }

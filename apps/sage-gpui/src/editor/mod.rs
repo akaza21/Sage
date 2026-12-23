@@ -4,6 +4,7 @@
 //! `drag_rail_width` during splitter drags (committing once on drop) and subscribing
 //! directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates.
 
+mod active_code;
 mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
@@ -50,11 +51,8 @@ mod w8_editor_tests;
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    App, Context, DragMoveEvent, Entity, FocusHandle, Focusable as _, Subscription, Window, div,
-    prelude::*,
-};
-use gpui_component::{Rope, h_flex, v_flex};
+use gpui::{Context, DragMoveEvent, Entity, Subscription, Window, div, prelude::*};
+use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
 use sage_git::diff::GitDiffScope;
 use sage_ui_model::EditorChatPopoverMode;
@@ -66,6 +64,7 @@ use crate::shell::splitter::{
 use crate::state::WorkbenchState;
 use crate::terminal::TerminalDock;
 
+pub(crate) use self::active_code::ActiveCode;
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
 pub(crate) use self::code_tab::{
@@ -89,12 +88,6 @@ const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
 
 #[derive(Clone, Copy)]
 struct TerminalHeightDrag;
-
-pub(crate) struct ActiveCode {
-    pub(crate) text: Rope,
-    pub(crate) path: String,
-    pub(crate) cursor: (usize, usize),
-}
 
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,
@@ -174,22 +167,6 @@ impl EditorView {
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
             _subs: vec![state_sub, rail_sub, bounds_sub],
         }
-    }
-
-    pub(crate) fn active_code(&self, cx: &App) -> Option<ActiveCode> {
-        let tab = self.state.read(cx).active_editor_tab_id.as_ref()?;
-        let code = self.code_tabs.get(tab)?.0.read(cx);
-        Some(ActiveCode {
-            text: code.editor.read(cx).text().clone(),
-            path: code.resource.relative_path.clone(),
-            cursor: code.cursor_line_col(),
-        })
-    }
-
-    pub(crate) fn code_focus(&self, cx: &App) -> Option<FocusHandle> {
-        let tab = self.state.read(cx).active_editor_tab_id.as_ref()?;
-        let code = self.code_tabs.get(tab)?.0.read(cx);
-        Some(code.editor.focus_handle(cx))
     }
 
     pub(crate) fn jump_to_match(&mut self, target: SearchJumpTarget, cx: &mut Context<Self>) {

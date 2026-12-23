@@ -355,11 +355,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenProjectFolder, _, cx| {
                 prompt_open_project_folder(this.state.clone(), cx)
             }))
-            .on_action(cx.listener(|this, _: &RediscoverHarnesses, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.start_harness_refresh_with_toast("Refreshing harnesses…", cx)
-                });
-            }))
+            .on_action(cx.listener(Self::on_rediscover_harnesses))
             .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
                 this.notch
                     .update(cx, |notch, cx| notch.toggle_inbox(window, cx));

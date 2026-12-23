@@ -164,23 +164,25 @@ impl QuickOpen {
         match overlay {
             ActiveOverlay::CommandPalette => {
                 let level = self.state.read(cx).window_mode;
-                self.entries = self.command_target(cx).map_or_else(Vec::new, |target| {
-                    Entry::commands(
-                        rest.trim(),
-                        &self.recent_commands,
-                        level,
-                        &target,
-                        window,
-                        cx,
-                    )
-                });
+                self.entries = self
+                    .command_target(window, cx)
+                    .map_or_else(Vec::new, |target| {
+                        Entry::commands(
+                            rest.trim(),
+                            &self.recent_commands,
+                            level,
+                            &target,
+                            window,
+                            cx,
+                        )
+                    });
             }
             ActiveOverlay::GoToLine => {
                 self.entries = vec![Entry::line(rest.trim(), self.active_code(cx))]
             }
             ActiveOverlay::QuickAccess => {
                 self.entries = self
-                    .command_target(cx)
+                    .command_target(window, cx)
                     .map_or_else(Vec::new, |target| Entry::help(&target, window, cx));
             }
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
@@ -190,13 +192,13 @@ impl QuickOpen {
         self.pick(0, cx);
     }
 
-    fn command_target(&self, cx: &Context<Self>) -> Option<FocusHandle> {
-        let state = self.state.read(cx);
-        (state.window_mode == WorkbenchWindowMode::Editor)
-            .then(|| self.editor.read(cx).code_focus(cx))
-            .flatten()
-            .or_else(|| self.return_focus.clone())
-            .or_else(|| state.root_focus_handle.clone())
+    fn command_target(&self, window: &Window, cx: &Context<Self>) -> Option<FocusHandle> {
+        let root = self.state.read(cx).root_focus_handle.clone()?;
+        let code = self.active_code(cx).map(|code| code.focus);
+        let mut places = code.into_iter().chain(self.return_focus.clone());
+        places
+            .find(|place| root.contains(place, window))
+            .or(Some(root))
     }
 
     fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
@@ -327,7 +329,7 @@ impl QuickOpen {
                 self.recent_commands.retain(|it| *it != command.label);
                 self.recent_commands.push_front(command.label);
                 self.recent_commands.truncate(MAX_RECENT_COMMANDS);
-                if let Some(target) = self.command_target(cx) {
+                if let Some(target) = self.command_target(window, cx) {
                     window.defer(cx, move |window, cx| {
                         target.dispatch_action(command.action, window, cx);
                     });
