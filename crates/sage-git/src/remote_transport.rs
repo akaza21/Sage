@@ -17,6 +17,22 @@ pub async fn push_listed_remote(ws: &Workspace, requested: &str) -> AppResult<()
     run_listed_remote(ws, requested, true, p).await
 }
 
+pub async fn sync_listed_remote(ws: &Workspace, requested: &str) -> AppResult<()> {
+    fetch_listed_remote(ws, requested).await?;
+    let status = crate::status(ws).await?;
+    match (
+        status.ahead > 0 || status.upstream.is_none(),
+        status.behind > 0,
+    ) {
+        (true, true) => Err(AppError::InvalidRequest(format!(
+            "Your branch and {requested} both have new commits. Merge or rebase in a terminal, then sync again."
+        ))),
+        (false, true) => crate::pull::pull_fast_forward(ws).await,
+        (true, false) => push_listed_remote(ws, requested).await,
+        (false, false) => Ok(()),
+    }
+}
+
 #[cfg(test)]
 pub(crate) async fn fetch_listed_remote_with_policy(
     ws: &Workspace,

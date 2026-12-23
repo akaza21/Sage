@@ -7,6 +7,13 @@ use sage_domain::repository::{FileChange, RootRepositoryStatus};
 
 use crate::state::{git_status_is_staged, git_status_is_unstaged};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Fetch,
+    Push,
+    Sync,
+}
+
 pub const MAX_VISIBLE_REMOTES: usize = 16;
 pub const MAX_LOCAL_BRANCHES: usize = 500;
 
@@ -128,10 +135,7 @@ pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {
 }
 
 pub fn has_staged_changes(root: &RootRepositoryStatus) -> bool {
-    root.state == "repository"
-        && !root.truncated
-        && !has_conflicts(root)
-        && root.changes.iter().any(is_staged)
+    root.state == "repository" && !has_conflicts(root) && root.changes.iter().any(is_staged)
 }
 
 pub fn can_complete_merge(root: &RootRepositoryStatus) -> bool {
@@ -153,6 +157,14 @@ pub fn can_start_commit(root: &RootRepositoryStatus) -> bool {
         || (exclusive_sequence(root).is_none()
             && !has_conflicts(root)
             && root.changes.iter().any(is_unstaged))
+}
+
+pub fn can_change_last_commit(root: &RootRepositoryStatus) -> bool {
+    root.state == "repository"
+        && !root.recent_commits.is_empty()
+        && current_local_branch(root.branch.as_deref()).is_some()
+        && exclusive_sequence(root).is_none()
+        && !has_conflicts(root)
 }
 
 pub fn current_local_branch(branch: Option<&str>) -> Option<&str> {
@@ -187,7 +199,6 @@ pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTr
         return None;
     }
     let named = current_local_branch(root.branch.as_deref());
-    let remotes = visible_remotes(&root.remotes);
     if root.behind > 0 {
         if root.ahead > 0 {
             return Some(PrimaryTransport::SyncDiverged {
@@ -203,31 +214,24 @@ pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTr
         }
         return None;
     }
-    if root.ahead > 0
-        && let (Some(upstream), Some(branch)) = (root.upstream.as_deref(), named)
-    {
-        let matching: Vec<&String> = remotes
-            .iter()
-            .filter(|r| upstream.starts_with(&format!("{r}/")))
-            .collect();
-        if matching.len() == 1 && upstream[matching[0].len() + 1..] == *branch {
-            return Some(PrimaryTransport::Push {
-                remote: matching[0].clone(),
-                ahead: root.ahead,
-            });
-        }
-        return None;
+    let remote = push_remote(root)?;
+    match root.upstream {
+        Some(_) => (root.ahead > 0).then_some(PrimaryTransport::Push {
+            remote,
+            ahead: root.ahead,
+        }),
+        None => (!root.truncated).then_some(PrimaryTransport::Publish { remote }),
     }
-    if root.upstream.is_none() && named.is_some() && !root.truncated {
-        let remote = remotes
-            .iter()
-            .find(|r| r.as_str() == "origin")
-            .or_else(|| (remotes.len() == 1).then(|| &remotes[0]))?;
-        return Some(PrimaryTransport::Publish {
-            remote: remote.clone(),
-        });
-    }
-    None
+}
+
+pub fn push_remote(root: &RootRepositoryStatus) -> Option<String> {
+    let branch = current_local_branch(root.branch.as_deref())?;
+    let remotes = visible_remotes(&root.remotes);
+    let is_target = |remote: &&String| match &root.upstream {
+        Some(upstream) => *upstream == format!("{remote}/{branch}"),
+        None => *remote == "origin" || remotes.len() == 1,
+    };
+    remotes.iter().find(is_target).cloned()
 }
 
 pub fn admit_local_branch_name(name: &str) -> bool {

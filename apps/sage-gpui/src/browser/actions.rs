@@ -397,11 +397,7 @@ impl BrowserPane {
     }
 
     pub(super) fn dispatch_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if !self.is_live()
-            || self.menu_open
-            || self.autofill_open
-            || super::keys::reserved_browser_chord(ev).is_some()
-        {
+        if !self.is_live() || self.menu_open || self.autofill_open {
             return false;
         }
         if self.intercept_sandbox_copy(ev) {

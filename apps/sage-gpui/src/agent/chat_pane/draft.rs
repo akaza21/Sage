@@ -14,7 +14,7 @@ use super::pane_ops;
 use super::pinned_request::render_pinned_request;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
-use crate::platform::MOD_KEY;
+use crate::shell::{OpenCommandPalette, ToggleWindowMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
@@ -391,10 +391,10 @@ pub(super) fn render_draft_view(
                         .text_size(px(11.5))
                         .text_color(palette.text_muted)
                         .child("Switch to Editor")
-                        .child(kbd(format!("{MOD_KEY}+Shift+E")))
+                        .child(kbd(keys_of(&ToggleWindowMode, cx)))
                         .child("·")
                         .child("Command Palette")
-                        .child(kbd(format!("{MOD_KEY}+Shift+P"))),
+                        .child(kbd(keys_of(&OpenCommandPalette, cx))),
                 ),
         )
         .child(composer.clone())

@@ -7,6 +7,7 @@
 pub mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;
+mod command_list;
 mod commands;
 mod editor_menus;
 mod keybindings;
@@ -29,6 +30,7 @@ mod overview_model;
 mod overview_sections;
 mod overview_tasks;
 mod shell_sig;
+mod shortcuts;
 pub mod single_instance;
 pub(crate) mod splitter;
 mod titlebar;
@@ -56,7 +58,8 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
-pub(crate) use self::commands::{side_command_keys, side_commands};
+pub(crate) use self::command_list::{Command, all_commands};
+pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub use self::keybindings::{
@@ -64,15 +67,17 @@ pub use self::keybindings::{
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
     ShowMessages, ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
-    ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
-    register_keybindings, workbench_bindings_for,
+    ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme,
+    ToggleWindowMode, register_keybindings,
 };
-pub(crate) use self::keybindings::{WORKBENCH_NON_TERMINAL_CONTEXT, platform_chord};
+pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
+pub(crate) use self::shortcuts::{ChosenKeys, choose_keys, pressed_keys, reset_keys};
+pub use self::shortcuts::{command_bindings_for, load_shortcuts};
 pub use self::titlebar_parts::display_chat_title;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
@@ -335,6 +340,7 @@ impl Render for WorkbenchView {
             .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
+            .on_action(cx.listener(Self::on_toggle_dictation))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)
             }))
@@ -350,10 +356,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_open_project_folder))
             .on_action(cx.listener(Self::on_rediscover_harnesses))
             .on_action(cx.listener(Self::on_show_messages))
-            .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
-                this.notch
-                    .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
-            }))
+            .on_action(cx.listener(Self::on_open_inbox))
             .on_action(cx.listener(Self::on_open_menu_bar))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {

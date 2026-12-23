@@ -1,8 +1,9 @@
 use gpui::{AnyElement, App, Context, Entity, Window};
 use sage_domain::resource::ResourceRef;
 
+use crate::editor::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
 use crate::file_actions::{MenuTarget, system_file_rows};
-use crate::platform::label;
+use crate::shell::keys_of;
 use crate::state::{EditorRailTab, EditorSideAt, SideCommand, WorkbenchState};
 use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
 
@@ -114,7 +115,7 @@ impl EditorView {
                 in_rail("file-ctx-open-beside", "Open to the Side", |rail, _, cx| {
                     rail.explorer.open_selected_beside(&rail.state, cx);
                 })
-                .keys(label("Cmd+Enter", "Ctrl+Enter")),
+                .keys(keys_of(&OpenToTheSide, cx)),
                 in_rail("file-ctx-open-changes", "Open Changes", |rail, file, cx| {
                     rail.state
                         .update(cx, |state, cx| state.open_diff_tab(file.clone(), cx));
@@ -139,7 +140,7 @@ impl EditorView {
                 in_rail("file-ctx-cut", "Cut", |rail, _, cx| {
                     rail.explorer.cut_selected(cx)
                 })
-                .keys(label("Cmd+X", "Ctrl+X")),
+                .keys(keys_of(&CutFile, cx)),
             );
         }
         let has_cut_file = self.rail.read(cx).explorer.cut_file.is_some();
@@ -147,7 +148,7 @@ impl EditorView {
             in_rail("file-ctx-paste", "Paste", |rail, _, cx| {
                 rail.explorer.paste(&rail.state, cx);
             })
-            .keys(label("Cmd+V", "Ctrl+V"))
+            .keys(keys_of(&PasteFile, cx))
             .only_if(has_cut_file),
         );
         if !is_dir {
@@ -157,7 +158,7 @@ impl EditorView {
                     let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                     rail.explorer.start_rename(file.clone(), name, cx);
                 })
-                .keys("F2"),
+                .keys(keys_of(&RenameFile, cx)),
             );
         }
         if !is_root {
@@ -167,7 +168,7 @@ impl EditorView {
                     rail.explorer
                         .request_trash(&rail.state, entry.clone(), is_dir, cx);
                 })
-                .keys(label("Cmd+Backspace", "Delete")),
+                .keys(keys_of(&DeleteEntry, cx)),
             );
         }
         Some(vec![

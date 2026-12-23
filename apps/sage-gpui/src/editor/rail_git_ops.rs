@@ -2,11 +2,13 @@
 
 use gpui::{Context, Entity, Window};
 
+use crate::popover::PopoverDismissRegistry;
 use crate::state::WorkbenchState;
 
-use super::git_rules::{ExclusiveSequence, admit_local_branch_name};
+use super::git_rules::{ExclusiveSequence, Transport, admit_local_branch_name};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail_git_commit::COMMIT_MENU;
 use super::rail_git_tree::ScmViewMode;
 
 impl GitRailState {
@@ -65,7 +67,7 @@ impl GitRailState {
     ) {
         let open = self.branch_picker_root.as_deref() == Some(root_id.as_str());
         let id = format!("scm-branch-{root_id}");
-        if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
+        if !PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
             self.branch_picker_root = None;
             self.branch_create_mode = false;
             self.branch_confirm_switch = None;
@@ -87,14 +89,27 @@ impl GitRailState {
     ) {
         let open = self.more_menu_root.as_deref() == Some(root_id.as_str());
         let id = format!("scm-more-{root_id}");
-        if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
+        if !PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
             self.more_menu_root = None;
             self.recent_commits_root = None;
         } else {
             self.more_menu_root = Some(root_id);
+            self.commit_menu_root = None;
             self.recent_commits_root = None;
             self.branch_picker_root = None;
         }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_commit_menu(
+        &mut self,
+        root_id: String,
+        window: &Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let open = self.commit_menu_root.as_ref() == Some(&root_id);
+        let opens = PopoverDismissRegistry::should_open_on_toggle(COMMIT_MENU, open, window, cx);
+        self.commit_menu_root = opens.then_some(root_id);
         cx.notify();
     }
 
@@ -116,8 +131,6 @@ impl GitRailState {
         let meta = GitWorkMeta {
             success_toast: Some(format!("Switched to branch {branch}")),
             err_prefix: "Checkout failed",
-            clear_commit_root: None,
-            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -152,8 +165,6 @@ impl GitRailState {
         let meta = GitWorkMeta {
             success_toast: Some(format!("Created & switched to {name}")),
             err_prefix: "Create branch failed",
-            clear_commit_root: None,
-            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -182,8 +193,6 @@ impl GitRailState {
         let meta = GitWorkMeta {
             success_toast: Some("Pulled latest changes".into()),
             err_prefix: "Pull failed",
-            clear_commit_root: None,
-            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -201,7 +210,7 @@ impl GitRailState {
         state: &Entity<WorkbenchState>,
         root_id: String,
         remote: String,
-        push: bool,
+        transport: Transport,
         cx: &mut Context<EditorRail>,
     ) {
         if self.busy {
@@ -211,20 +220,22 @@ impl GitRailState {
             return;
         };
         self.more_menu_root = None;
-        let verb = if push { "Pushed to" } else { "Fetched" };
+        let (done, err_prefix) = match transport {
+            Transport::Fetch => ("Fetched", "Fetch failed"),
+            Transport::Push => ("Pushed to", "Push failed"),
+            Transport::Sync => ("Synced with", "Sync failed"),
+        };
         let meta = GitWorkMeta {
-            success_toast: Some(format!("{verb} {remote}")),
-            err_prefix: if push { "Push failed" } else { "Fetch failed" },
-            clear_commit_root: None,
-            trashes: None,
+            success_toast: Some(format!("{done} {remote}")),
+            err_prefix,
         };
         self.spawn_git_work(
             meta,
             move || {
-                let res = if push {
-                    runtime.git_push_remote(&pid, &root_id, &remote)
-                } else {
-                    runtime.git_fetch_remote(&pid, &root_id, &remote)
+                let res = match transport {
+                    Transport::Fetch => runtime.git_fetch_remote(&pid, &root_id, &remote),
+                    Transport::Push => runtime.git_push_remote(&pid, &root_id, &remote),
+                    Transport::Sync => runtime.git_sync_remote(&pid, &root_id, &remote),
                 };
                 res.map_err(|err| sage_git::public_error::remote_transport(&err))
             },
@@ -248,8 +259,6 @@ impl GitRailState {
         let meta = GitWorkMeta {
             success_toast: Some(format!("Continued {}", seq.label())),
             err_prefix: "Sequence continue failed",
-            clear_commit_root: None,
-            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -282,11 +291,10 @@ impl GitRailState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
+        self.question = None;
         let meta = GitWorkMeta {
             success_toast: Some(format!("Aborted {}", seq.label())),
             err_prefix: "Abort failed",
-            clear_commit_root: None,
-            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -294,6 +302,68 @@ impl GitRailState {
                 runtime
                     .git_abort_sequence(&pid, &root_id)
                     .map_err(|err| sage_git::public_error::sequence_abort(&err))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn amend(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        sha: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let message = self.message(&root_id, cx);
+        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
+            return;
+        };
+        self.question = None;
+        let done_root = root_id.clone();
+        let meta = GitWorkMeta {
+            success_toast: Some("Amended the last commit".into()),
+            err_prefix: "Amend failed",
+        };
+        self.spawn_git_work_then(
+            meta,
+            move || {
+                let message = (!message.is_empty()).then_some(message.as_str());
+                runtime
+                    .git_amend(&pid, &root_id, &sha, message)
+                    .map_err(|err| sage_git::public_error::commit(&err))
+            },
+            move |rail, (), cx| rail.set_commit_message(&done_root, String::new(), cx),
+            cx,
+        );
+    }
+
+    pub(super) fn undo_last_commit(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        sha: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
+            return;
+        };
+        self.more_menu_root = None;
+        let done_root = root_id.clone();
+        let meta = GitWorkMeta {
+            success_toast: Some("Undid the last commit. Its changes are staged.".into()),
+            err_prefix: "Undo failed",
+        };
+        self.spawn_git_work_then(
+            meta,
+            move || {
+                runtime
+                    .git_undo_last_commit(&pid, &root_id, &sha)
+                    .map_err(|err| sage_git::public_error::commit(&err))
+            },
+            move |rail, undone, cx| {
+                let typed = rail.state.read(cx).commit_message(&done_root);
+                let message = [undone, typed].join("\n\n").trim().to_owned();
+                rail.set_commit_message(&done_root, message, cx);
             },
             cx,
         );

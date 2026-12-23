@@ -82,6 +82,7 @@ fn setup_repo_workbench(
 ) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
+    cx.update(sage_gpui::shell::register_keybindings);
     let base = std::env::temp_dir().join(format!("sage-pr08-o2-{tag}-{}", Uuid::new_v4()));
     let repo = base.join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
@@ -650,7 +651,6 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut TestAppContext) {
-    cx.update(sage_gpui::shell::register_keybindings);
     let (base, _repo, rt, pid, _root_id, state, mut vcx) =
         setup_repo_workbench(cx, "recent", &[("a.txt", "one\n")]);
     let vcx = &mut vcx;
@@ -687,7 +687,6 @@ fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut T
 
 #[gpui::test]
 fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
-    cx.update(sage_gpui::shell::register_keybindings);
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
     let vcx = &mut vcx;
@@ -863,21 +862,41 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     vcx.simulate_keystrokes("enter");
     vcx.simulate_input("line");
     vcx.simulate_keystrokes(COMMIT);
-    wait_until(&mut vcx, "both lines are the message", |vcx| {
+    let last_is = |vcx: &mut VisualTestContext, subject: &str| {
         state.read_with(vcx, |s, _| {
-            let commits = &s.repositories.roots[0].recent_commits;
-            commits[0].subject == "Second line"
+            s.repositories.roots[0].recent_commits[0].subject == subject
         })
+    };
+    wait_until(&mut vcx, "both lines are the message", |vcx| {
+        last_is(vcx, "Second line")
     });
     assert!(vcx.debug_bounds("scm-group-staged").is_none());
 
     click(&mut vcx, "scm-commit");
     let pushed = || remote.join("refs/heads/main").exists();
     assert!(!pushed());
-    vcx.executor().advance_clock(Duration::from_secs(1));
+
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("Reworded");
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("down enter");
     settle(&mut vcx);
-    click(&mut vcx, "scm-commit");
-    wait_until(&mut vcx, "the branch is on the remote", |_| pushed());
+    assert!(last_is(&mut vcx, "Second line"));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the last commit has the new message", |vcx| {
+        last_is(vcx, "Reworded")
+    });
+    click(&mut vcx, format!("scm-more-button-{root_id}").leak());
+    click(&mut vcx, "scm-undo-commit");
+    wait_until(&mut vcx, "its file is staged again", |vcx| {
+        vcx.debug_bounds("scm-group-staged").is_some()
+    });
+    assert!(!last_is(&mut vcx, "Reworded"));
+    click(&mut vcx, "scm-commit-menu-button");
+    vcx.simulate_keystrokes("end up enter");
+    wait_until(&mut vcx, "its message was back and it is pushed", |vcx| {
+        last_is(vcx, "Reworded") && pushed()
+    });
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -886,7 +905,6 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
     let long_line = format!("foo foo {}\n", "wide ".repeat(40));
     let files = [("a.txt", long_line.as_str())];
     let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -915,7 +933,6 @@ fn search_results_as_a_tree_can_be_folded_and_left_out_by_folder(cx: &mut TestAp
         ("app-old.txt", "foo\n"),
     ];
     let (base, _, _rt, _, root_id, _, mut vcx) = setup_repo_workbench(cx, "tree", &files);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -976,7 +993,6 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
         tab_is_dirty(&state, vcx, "unsaved.txt")
     });
 
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -1066,7 +1082,6 @@ fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &m
     ];
     let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "notch-files", &files);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let file = ResourceRef {
         root_id,
         relative_path: "notes.txt".into(),
@@ -1161,7 +1176,6 @@ fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &m
 fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppContext) {
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "commands", &[("notes.txt", "one\n")]);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let run = |vcx: &mut VisualTestContext, typed: &str| {
         vcx.simulate_keystrokes("f1");
         settle(vcx);
@@ -1506,7 +1520,6 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     let text = "fn first() {}\n\nfn second() {}\n";
     let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "outline", &[("notes.rs", text)]);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let file = ResourceRef {
         root_id,
         relative_path: "notes.rs".into(),
@@ -1560,7 +1573,6 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     let text = "one\ntwo\nthree\nfour\n";
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "cursors", &[("notes.txt", text)]);
-    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let file = ResourceRef {
         root_id,
         relative_path: "notes.txt".into(),
