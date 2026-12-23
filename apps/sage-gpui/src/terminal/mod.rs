@@ -201,6 +201,7 @@ impl TerminalDock {
                 .is_some();
             if project_switched {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
+                this.pending_focus = false;
                 this.status = None;
                 this.other_projects_menu_open = false;
                 this.context_menu_pos = None;
@@ -245,6 +246,7 @@ impl TerminalDock {
             }
             if !visible && this.was_visible {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
+                this.pending_focus = false;
                 this.context_menu_pos = None;
                 this.other_projects_menu_open = false;
                 this.pending_paste = None;
@@ -341,6 +343,12 @@ impl TerminalDock {
         self.project_authority.active_project_key()
     }
 
+    fn active_shell_is_starting(&self) -> bool {
+        self.registry
+            .active_tab_id(&self.active_project_key())
+            .is_some_and(|id| self.registry.is_pending(id))
+    }
+
     fn active_tab(&self) -> Option<&TerminalTab> {
         let project_key = self.active_project_key();
         let id = self.registry.active_tab_id(&project_key)?;
@@ -370,7 +378,7 @@ impl Render for TerminalDock {
             window.defer(cx, move |window, cx| {
                 input.update(cx, |s, cx| s.focus(window, cx));
             });
-        } else if self.pending_focus {
+        } else if self.pending_focus && !self.active_shell_is_starting() {
             self.pending_focus = false;
             if self.state.read(cx).overlay.is_none()
                 && !self.find_open

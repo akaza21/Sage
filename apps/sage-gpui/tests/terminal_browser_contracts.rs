@@ -1285,6 +1285,16 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
         s.terminal_open = true;
         cx.notify();
     });
+    let reopen = |vcx: &mut VisualTestContext| {
+        for open in [false, true] {
+            state.update(vcx, |s, cx| {
+                s.terminal_open = open;
+                cx.notify();
+            });
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    reopen(&mut vcx);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while runtime.terminals().active_session_count().unwrap() != 1
         || vcx.debug_bounds("term-tab-close-1").is_none()
@@ -1294,14 +1304,14 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         std::thread::sleep(Duration::from_millis(25));
     }
-    for open in [false, true] {
-        state.update(&mut vcx, |s, cx| {
-            s.terminal_open = open;
-            cx.notify();
-        });
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-    }
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_some_and(|f| f != root_focus)),
+        "a shell takes focus when the Terminal was closed and opened while it started"
+    );
+    vcx.update(|w, cx| root_focus.focus(w, cx));
+    reopen(&mut vcx);
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_some_and(|f| f != root_focus)),
         "live shell takes focus"
