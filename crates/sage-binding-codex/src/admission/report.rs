@@ -1,4 +1,4 @@
-use super::{AdmittedCodexBinding, BINDING_ID, EntrypointIdentity};
+use super::{AdmittedCodexBinding, BINDING_ID, EntrypointIdentity, leaves_windows_sandbox_off};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CodexAdmissionUnavailable {
@@ -29,6 +29,16 @@ impl AdmittedCodexBinding {
 
     pub fn harness_version(&self) -> &str {
         &self.harness_version
+    }
+
+    pub fn refuses_edits(&self) -> bool {
+        cfg!(windows)
+            && self.observed.as_ref().is_some_and(|observed| {
+                observed.inputs.config().is_ok_and(|config| {
+                    std::str::from_utf8(&config.unwrap_or_default())
+                        .is_ok_and(leaves_windows_sandbox_off)
+                })
+            })
     }
 
     pub(crate) fn is_observed(&self) -> bool {

@@ -55,7 +55,9 @@ struct ObservedEntrypoint {
 mod environment;
 #[cfg(test)]
 use environment::provider_environment_keys;
-use environment::{ObservedLaunchInputs, SystemLaunchInputs, observed_environment};
+use environment::{
+    ObservedLaunchInputs, SystemLaunchInputs, leaves_windows_sandbox_off, observed_environment,
+};
 #[cfg(any(test, feature = "test-support"))]
 mod environment_tests;
 
@@ -102,6 +104,20 @@ mod tests {
         fs::write(&path, b"changed-codex").expect("change test executable");
         assert_eq!(binding.revalidate(), Err(CodexAdmissionUnavailable::Drift));
         fs::remove_file(path).expect("remove test executable");
+    }
+
+    #[test]
+    fn codex_refuses_edits_until_a_windows_sandbox_is_chosen() {
+        for off in ["", "[windows]", "[features]\nprefer_mxc = false"] {
+            assert!(leaves_windows_sandbox_off(off), "{off}");
+        }
+        for on in [
+            "[windows]\nsandbox = \"unelevated\"",
+            "[features]\nelevated_windows_sandbox = true",
+            "unreadable = [",
+        ] {
+            assert!(!leaves_windows_sandbox_off(on), "{on}");
+        }
     }
 
     #[test]

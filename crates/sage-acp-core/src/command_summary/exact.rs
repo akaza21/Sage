@@ -16,6 +16,18 @@ use crate::redaction::text::{
     shell::shell_tokens,
 };
 
+impl CommandSummaryError {
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::TooLong => "command too long to display",
+            Self::Undisplayable => "command cannot be displayed safely",
+            Self::Hidden => {
+                "command hidden: contains content Sage will not display; review before approving"
+            }
+        }
+    }
+}
+
 /// Collapses doubled Windows path backslashes (e.g. `D:\\Sage` -> `D:\Sage`,
 /// `C:\\Users\\Alice\\repo` -> `C:\Users\Alice\repo`) while leaving UNC paths
 /// (`\\server\share`), extended prefixes (`\\?\C:\...`), and non-path escapes untouched.

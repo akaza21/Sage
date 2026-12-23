@@ -367,17 +367,31 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
         cap(M::WorkspaceWrite, "Workspace edits", false),
     ];
 
-    let keep = resolve_harness_switch_access_mode(M::Auto, &claude_modes, "Claude Code");
+    let harness = |binding: &str, name: &str, modes| -> sage_domain::harness::HarnessDefinition {
+        serde_json::from_value(serde_json::json!({
+            "id":name,"name":name,"description":"","installState":"available","source":"curated",
+            "transport":"acp","bindingId":binding,"accountModelDiscovery":false,
+            "accessModes":modes,"versionChecking":false
+        }))
+        .unwrap()
+    };
+    let asking_codex_modes = [&codex_modes[..], &[cap(M::Auto, "Auto", false)]].concat();
+    let claude = harness("claude-code-sdk", "Claude Code", claude_modes);
+    let pi = harness("pi-rpc", "Pi", pi_modes);
+    let codex = harness("codex-app-server", "Codex", codex_modes);
+    let asking_codex = harness("codex-app-server", "Codex", asking_codex_modes);
+
+    let keep = resolve_harness_switch_access_mode(M::Auto, Some(&claude));
     assert_eq!(keep.resolved_mode, M::Auto);
     assert!(!keep.changed);
     assert_eq!(keep.notice, None);
 
-    let unprobed = resolve_harness_switch_access_mode(M::Auto, &[], "Claude Code");
+    let unprobed = resolve_harness_switch_access_mode(M::Auto, None);
     assert_eq!(unprobed.resolved_mode, M::Auto);
     assert!(!unprobed.changed);
     assert_eq!(unprobed.notice, None);
 
-    let fallback_pi = resolve_harness_switch_access_mode(M::Auto, &pi_modes, "Pi");
+    let fallback_pi = resolve_harness_switch_access_mode(M::Auto, Some(&pi));
     assert_eq!(fallback_pi.resolved_mode, M::Ask);
     assert!(fallback_pi.changed);
     assert!(
@@ -387,7 +401,7 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
             .is_some_and(|n| n.contains("Ask each time") && n.contains("Pi"))
     );
 
-    let fallback_codex = resolve_harness_switch_access_mode(M::Auto, &codex_modes, "Codex");
+    let fallback_codex = resolve_harness_switch_access_mode(M::Auto, Some(&codex));
     assert_eq!(fallback_codex.resolved_mode, M::WorkspaceWrite);
     assert!(fallback_codex.changed);
     assert!(
@@ -395,6 +409,13 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
             .notice
             .as_deref()
             .is_some_and(|n| n.contains("Workspace edits") && n.contains("Codex"))
+    );
+
+    let never_chosen = resolve_harness_switch_access_mode(M::Auto, Some(&asking_codex));
+    assert_eq!(never_chosen.resolved_mode, M::WorkspaceWrite);
+    assert_eq!(
+        never_chosen.notice.as_deref(),
+        Some("Switched access to Workspace edits (choose Auto again for Codex)")
     );
 }
 
@@ -2169,7 +2190,9 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     )
                     .unwrap(),
                     source: sage_acp_store::PermissionRequestSource::Harness,
-                    reason: None,
+                    reason: Some(
+                        SafeText::new("reason", "retry without sandbox?\n".repeat(80)).unwrap(),
+                    ),
                     state: ServerRequestState::Asked,
                     offered_option_kinds: Some(
                         BoundedVec::new(
@@ -2332,6 +2355,10 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             && vcx.debug_bounds("perm-hidden-deny-warning").is_some(),
         "L-S1: hidden command approval must default selection to Deny with warning"
     );
+    let reason = vcx
+        .debug_bounds("perm-reason")
+        .expect("the reason is shown");
+    assert!(reason.size.height <= px(72.0), "a long reason scrolls");
     let write_in = vcx
         .debug_bounds("perm-writein-idle")
         .expect("L-S2: approval write-in input bounds");
@@ -3173,6 +3200,11 @@ rl.on('line', (line) => {{
 
         let codex_home = base.join("codex-home");
         std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::write(
+            codex_home.join("config.toml"),
+            "[windows]\nsandbox = \"unelevated\"\n",
+        )
+        .unwrap();
         Self { base, codex_bin }
     }
 
@@ -3483,7 +3515,10 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
     };
     assert!(notice.text.as_str().contains("reported no thinking levels"));
 
-    let follow_up = || rt.resolve_delegated_access_mode(&project, &chat, "codex-app-server", None);
+    let follow_up = || {
+        rt.resolve_delegated_access_mode(&project, &chat, "codex-app-server", None)
+            .unwrap()
+    };
     rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::FullAccess)
         .unwrap();
     assert_eq!(follow_up(), M::FullAccess);
@@ -3493,6 +3528,28 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
     codex.wait_turn_complete(&rt, &project, &chat, 3);
     assert_eq!(codex.sent_turns()[2]["effort"], "high");
     assert_eq!(follow_up(), M::ReadOnly);
+
+    let settings =
+        sage_workbench_store::SettingsStore::open(&codex.base.join("earlier.db")).unwrap();
+    let saved = || settings.chat_access(session.as_str()).unwrap();
+    let draft = || settings.chat_draft_access("draft").unwrap().unwrap().mode;
+    settings
+        .set_chat_access(session.as_str(), M::Auto, 1)
+        .unwrap();
+    settings
+        .set_chat_draft_access("draft", "codex-app-server", M::Ask, 1)
+        .unwrap();
+    settings
+        .keep_saved_codex_chats_read_only(rt.database(), 2)
+        .unwrap();
+    assert_eq!((saved(), draft()), (Some(M::ReadOnly), M::ReadOnly));
+    settings
+        .set_chat_access(session.as_str(), M::Auto, 3)
+        .unwrap();
+    settings
+        .keep_saved_codex_chats_read_only(rt.database(), 4)
+        .unwrap();
+    assert_eq!(saved(), Some(M::Auto));
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
@@ -3866,6 +3923,19 @@ fn show_one_turn(
     contents: Vec<ItemContent>,
     collapse: bool,
 ) -> (std::path::PathBuf, &mut gpui::VisualTestContext) {
+    let (base, rt, page) = one_turn_page(state, contents);
+    let (_, vcx) = show_chat(cx, rt, page, collapse);
+    (base, vcx)
+}
+
+fn one_turn_page(
+    state: TurnState,
+    contents: Vec<ItemContent>,
+) -> (
+    std::path::PathBuf,
+    BackendRuntime,
+    sage_acp_store::AcpChatPage,
+) {
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
     let base = std::env::temp_dir().join(format!("sage-one-turn-{}", Uuid::new_v4()));
@@ -3926,8 +3996,7 @@ fn show_one_turn(
         }],
     )
     .unwrap();
-    let (_, vcx) = show_chat(cx, rt, page, collapse);
-    (base, vcx)
+    (base, rt, page)
 }
 
 fn show_chat(
@@ -4146,4 +4215,65 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
     );
 
     let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
+fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAppContext) {
+    use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
+
+    let said = ItemContent::UserPrompt {
+        text: SafeText::new("text", "add a file").unwrap(),
+    };
+    let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![said]);
+    let chat = page.chat_id.as_str().to_owned();
+    page.session_notices = vec![SessionNotice {
+        identity: None,
+        level: SessionNoticeLevel::Warning,
+        diagnostic: false,
+        text: sage_acp_protocol::contract::RequiredText::new(
+            "notice",
+            sage_acp_core::CODEX_REFUSES_EDITS,
+        )
+        .unwrap(),
+        source: None,
+        usage_limit: None,
+    }];
+    let (state, vcx) = show_chat(cx, rt, page, false);
+    let mut show = |mode, edits: &str, plan| {
+        let modes = [
+            (M::ReadOnly, ""),
+            (M::WorkspaceWrite, edits),
+            (M::FullAccess, ""),
+        ];
+        let modes = modes.map(|(id, description)| AccessModeCapability {
+            id,
+            label: String::new(),
+            description: description.into(),
+            session_mode_id: None,
+            fallback: false,
+        });
+        let codex = serde_json::json!({
+            "id":"codex","name":"Codex","description":"","installState":"available",
+            "source":"curated","transport":"acp","bindingId":"codex-app-server",
+            "accountModelDiscovery":false,"accessModes":modes,"versionChecking":false
+        });
+        state.update(vcx, |s, cx| {
+            s.harnesses = vec![serde_json::from_value(codex).unwrap()];
+            s.composer_plan_modes.insert(chat.clone(), plan);
+            s.select_access_mode_for_chat(&chat, Some(mode), cx);
+        });
+        settle(vcx);
+        vcx.debug_bounds("session-notices-strip").is_some()
+    };
+    let refuses = sage_acp_core::CODEX_REFUSES_EDITS;
+    assert!(show(M::WorkspaceWrite, refuses, false));
+    assert!(!show(M::FullAccess, refuses, false));
+    assert!(!show(M::ReadOnly, refuses, false));
+    assert!(
+        !show(M::WorkspaceWrite, refuses, true),
+        "planning edits nothing"
+    );
+    assert!(!show(M::WorkspaceWrite, "", false), "a sandbox was set up");
+    assert!(show(M::WorkspaceWrite, refuses, false));
+    let _ = std::fs::remove_dir_all(&base);
 }

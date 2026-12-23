@@ -11,10 +11,10 @@ use std::path::Path;
 use sage_acp_core::{
     AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
     admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
-    redact_token, reply_text, resolve_turn_among, rewrite_workspace_command_paths,
-    sanitize_command_summary_with_roots, sanitize_diagnostic_text,
+    hold_back_codex_asking, redact_token, reply_text, resolve_turn_among,
+    rewrite_workspace_command_paths, sanitize_command_summary_with_roots, sanitize_diagnostic_text,
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
-    sanitized_content_output,
+    sanitized_content_output, usable_saved_mode,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode::{
     AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite,
@@ -39,6 +39,23 @@ fn resolve_turn_among_reports_loud_downgrades() {
         fallback.downgrade.map(|d| d.reason),
         Some(AccessDowngradeReason::FallbackToDefault)
     );
+}
+
+#[test]
+fn saved_codex_chats_stay_read_only_while_its_asking_modes_are_held_back() {
+    let codex = |saved| usable_saved_mode("codex-app-server", saved);
+    assert_eq!(codex(Auto), Auto);
+    hold_back_codex_asking(true);
+    assert_eq!([Ask, AcceptEdits, Auto].map(codex), [ReadOnly; 3]);
+    assert_eq!(codex(WorkspaceWrite), WorkspaceWrite);
+    assert_eq!(usable_saved_mode("claude-code-sdk", Auto), Auto);
+    let offered = admitted_modes("codex-app-server", true, Ok(()));
+    assert!(
+        offered
+            .iter()
+            .all(|mode| ![Ask, AcceptEdits, Auto].contains(&mode.id))
+    );
+    hold_back_codex_asking(false);
 }
 
 #[test]

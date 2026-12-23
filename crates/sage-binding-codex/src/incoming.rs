@@ -30,7 +30,7 @@ pub fn normalize_transcript_item<M: ResourceMapper + ?Sized>(
 }
 
 mod requests;
-use requests::server_request;
+use requests::{approval_text::files as files_to_approve, server_request};
 
 mod error_info;
 pub use error_info::FailureReason;
@@ -379,7 +379,7 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
         .and_then(Value::as_object)
         .ok_or(IngressError::Malformed)?;
     if object.contains_key("id") {
-        return server_request(adapter, object, method, params);
+        return server_request(adapter, object, method, params, &mapper.lexical_roots());
     }
     let thread = params.get("threadId").and_then(Value::as_str).or_else(|| {
         (method == "thread/started")

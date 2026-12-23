@@ -30,7 +30,7 @@ use sage_acp_service::{
     AGENTS_PROTOCOL_VERSION, AcpService, AdmittedHarness, AdmittedModel, AgentsMcpServer,
     AgentsMcpTcpHost, AgentsOrchestrationPort, ArtifactsMcpServer, BindingRegistry, CallerInfo,
     CancelArgs, CancelResult, CapabilitiesResult, ChildOwnerRef, ChildRunner, ChildSteerRequest,
-    ChildTurnRequest, DelegationError, DelegationLimitsView, DelegationObserver,
+    ChildTurnRequest, DelegationError, DelegationHandle, DelegationLimitsView, DelegationObserver,
     DelegationSupervisor, DeliveryOutcome, DeliveryReceipt, DispatchMode, DispatchReceipt,
     HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities, ListSubthreadsArgs,
     ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
@@ -356,6 +356,14 @@ fn call_agent_tool<P: AgentsOrchestrationPort>(
         }),
     )
     .unwrap()
+}
+
+fn waits_for_subthread(handle: &DelegationHandle) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while handle.waiter_count() != 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    handle.waiter_count() == 1
 }
 
 fn new_chat(db: &Database, project: &str) -> String {
@@ -1990,15 +1998,10 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     client.flush().unwrap();
 
     // Wait until the server registers the waiter on the supervisor.
-    let mut registered = false;
-    for _ in 0..100 {
-        if handle.waiter_count() == 1 {
-            registered = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(registered, "server never entered wait_for");
+    assert!(
+        waits_for_subthread(&handle),
+        "server never entered wait_for"
+    );
 
     // Drop the real TCP client socket (peer EOF): H4 watcher MUST cancel the 30s wait promptly.
     let started = std::time::Instant::now();
@@ -2041,15 +2044,7 @@ fn tcp_transport_real_disconnect_cancels_wait_and_stop_joins_cleanly() {
     )
     .unwrap();
     cancel_client.flush().unwrap();
-    let mut cancel_registered = false;
-    for _ in 0..100 {
-        if handle.waiter_count() == 1 {
-            cancel_registered = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(cancel_registered, "second wait never registered");
+    assert!(waits_for_subthread(&handle), "second wait never registered");
     // Send a non-cancel ping mid-wait: waiter MUST stay active!
     writeln!(
         cancel_client,
@@ -2583,8 +2578,7 @@ fn tcp_transport_s1_split_frame_and_s2_concurrent_requests_during_wait() {
     )
     .unwrap();
     writer.flush().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    assert_eq!(handle.waiter_count(), 1);
+    assert!(waits_for_subthread(&handle), "the wait never registered");
 
     // S1: write a ping frame in two TCP halves 100ms apart during the active wait.
     writer

@@ -196,14 +196,12 @@ impl WorkbenchState {
         self.selected_model_id = sel.model_id;
         self.selected_effort = sel.effort;
         if harness_changed && let Some(prev_mode) = self.selected_access_mode {
-            let (admitted, name) = self
+            let target = self
                 .selected_harness_id
                 .as_deref()
-                .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-                .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
-                .unwrap_or((&[], ""));
+                .and_then(|id| self.harnesses.iter().find(|h| h.id == id));
             self.selected_access_mode = Some(
-                super::composer::resolve_harness_switch_access_mode(prev_mode, admitted, name)
+                super::composer::resolve_harness_switch_access_mode(prev_mode, target)
                     .resolved_mode,
             );
         }
@@ -273,17 +271,8 @@ impl WorkbenchState {
             (prev_sel.access_mode, None)
         } else if had_mode {
             let prev_mode = self.effective_access_mode_for(chat_key, false);
-            let (admitted, target_name) = self
-                .harnesses
-                .iter()
-                .find(|h| h.id == harness_id)
-                .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
-                .unwrap_or((&[], ""));
-            let outcome = super::composer::resolve_harness_switch_access_mode(
-                prev_mode,
-                admitted,
-                target_name,
-            );
+            let target = self.harnesses.iter().find(|h| h.id == harness_id);
+            let outcome = super::composer::resolve_harness_switch_access_mode(prev_mode, target);
             (Some(outcome.resolved_mode), outcome.notice)
         } else {
             (None, None)

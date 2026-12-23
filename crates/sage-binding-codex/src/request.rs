@@ -316,6 +316,7 @@ impl OutgoingRequest {
             "clientUserMessageId": client_message_id.as_str(),
             "input": prompt_input(prompt)?,
             "approvalPolicy": policy.approval,
+            "approvalsReviewer": policy.reviewer,
             "sandboxPolicy": Value::Object(sandbox_policy)
         });
         settings.write_into(&mut params)?;

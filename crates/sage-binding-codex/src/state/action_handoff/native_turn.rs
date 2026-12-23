@@ -82,6 +82,16 @@ impl CodexAdapter {
         self.native_turn.pending_access = Some((request_id, access));
     }
 
+    pub(crate) fn take_refused_edits(&mut self) -> bool {
+        let access = self
+            .native_turn
+            .pending_access
+            .map_or(self.native_turn.thread_access, |(_, asked)| asked);
+        self.refuses_edits
+            && access == SessionAccessMode::WorkspaceWrite
+            && !std::mem::replace(&mut self.said_edits_are_refused, true)
+    }
+
     pub(in crate::state) fn joined_turn_overrides_access(&self) -> bool {
         self.native_turn
             .pending_access
