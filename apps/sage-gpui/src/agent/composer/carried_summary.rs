@@ -94,6 +94,14 @@ impl Render for CarriedEditor {
 }
 
 impl ComposerView {
+    pub(super) fn is_carried_editor_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let editor = self.carried_editor.as_ref();
+        editor.is_some_and(|editor| {
+            let input = &editor.read(cx).input;
+            input.focus_handle(cx).is_focused(window)
+        })
+    }
+
     fn edit_carried(&mut self, chip_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.carried_editor.as_ref();
         if shown.is_some_and(|editor| editor.read(cx).chip_id != chip_id) {
