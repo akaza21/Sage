@@ -1,6 +1,47 @@
 //! Every code-editing option, in the order the settings screen shows them.
 
-use super::editor_option_row::{EditorOption, OptionControl};
+use sage_workbench_store::EditorSettings;
+
+pub(super) enum OptionControl {
+    Toggle,
+    Number(&'static [(i64, &'static str)]),
+    Choice(&'static [(&'static str, &'static str)]),
+    Patterns,
+}
+
+pub(super) struct EditorOption {
+    pub(super) key: &'static str,
+    pub(super) title: &'static str,
+    pub(super) detail: &'static str,
+    pub(super) control: OptionControl,
+}
+
+impl EditorOption {
+    pub(super) fn is_modified(&self, settings: &EditorSettings, defaults: &EditorSettings) -> bool {
+        settings.get(self.key) != defaults.get(self.key)
+    }
+
+    pub(super) fn matches(&self, group: &str, words: &str) -> bool {
+        let text = [self.key, group, self.title, self.detail]
+            .join(" ")
+            .to_lowercase();
+        words.split_whitespace().all(|word| text.contains(word))
+    }
+
+    pub(super) fn choices(&self) -> Vec<(serde_json::Value, &'static str)> {
+        match self.control {
+            OptionControl::Number(choices) => choices
+                .iter()
+                .map(|(value, label)| ((*value).into(), *label))
+                .collect(),
+            OptionControl::Choice(choices) => choices
+                .iter()
+                .map(|(value, label)| ((*value).into(), *label))
+                .collect(),
+            OptionControl::Toggle | OptionControl::Patterns => Vec::new(),
+        }
+    }
+}
 
 pub(super) const GROUPS: [&str; 5] = [
     "Text Editor",

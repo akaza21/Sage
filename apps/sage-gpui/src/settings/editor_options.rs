@@ -1,21 +1,20 @@
 //! Code-editing options: the Settings tab of Editor, and the Editor page of Sage's own settings.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Pixels, Point, Role, ScrollHandle, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle, Subscription,
+    Window, div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui_component::{StyledExt as _, h_flex, v_flex};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::{EditorSettings, EditorValue, default_editor_settings};
 
-use super::editor_choices::{GROUPS, OPTIONS};
-use super::editor_option_row::{EditorOption, option_box};
+use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
 use crate::popover::{BoundsCell, bounds_tracker};
-use crate::state::{SettingsSection, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenu, ContextMenuItem, ghost_icon_button, text_button};
+use crate::ui::{ContextMenu, ContextMenuItem};
 
 const MODIFIED: &str = "@modified";
 const NARROW_PX: f32 = 640.0;
@@ -28,10 +27,12 @@ pub(super) enum OpenMenu {
     More(&'static EditorOption),
 }
 
-struct TabParts {
-    search: Entity<InputState>,
-    scroll: ScrollHandle,
-    group: usize,
+pub(super) struct TabParts {
+    pub(super) search: Entity<InputState>,
+    pub(super) scroll: ScrollHandle,
+    pub(super) group: usize,
+    focus: FocusHandle,
+    is_active: bool,
     _search_sub: Subscription,
 }
 
@@ -41,7 +42,7 @@ pub struct EditorOptions {
     patterns: Entity<InputState>,
     menu: Option<(OpenMenu, Point<Pixels>)>,
     bounds: BoundsCell,
-    tab: Option<TabParts>,
+    pub(super) tab: Option<TabParts>,
     shown_revision: u64,
     _subs: [Subscription; 2],
 }
@@ -61,6 +62,16 @@ impl EditorOptions {
                 this.patterns
                     .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
                 cx.notify();
+            }
+            let state = state.read(cx);
+            let is_active = state.window_mode == WorkbenchWindowMode::Editor
+                && state.active_editor_tab_id.as_deref() == Some("settings");
+            if let Some(tab) = &mut this.tab
+                && std::mem::replace(&mut tab.is_active, is_active) != is_active
+                && is_active
+                && !tab.focus.contains_focused(window, cx)
+            {
+                tab.search.update(cx, |search, cx| search.focus(window, cx));
             }
         });
         let patterns_sub = cx.subscribe(&patterns, |this, patterns, event: &InputEvent, cx| {
@@ -109,6 +120,8 @@ impl EditorOptions {
                 search,
                 scroll: ScrollHandle::new(),
                 group: 0,
+                focus: cx.focus_handle(),
+                is_active: true,
                 _search_sub: search_sub,
             }),
             ..Self::new(state, window, cx)
@@ -125,7 +138,12 @@ impl EditorOptions {
         cx.notify();
     }
 
-    fn search_for(&mut self, text: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn search_for(
+        &mut self,
+        text: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = &self.tab {
             tab.search.update(cx, |search, cx| {
                 search.set_value(text, window, cx);
@@ -243,138 +261,6 @@ impl EditorOptions {
             cx,
         ))
     }
-
-    fn render_head(
-        &self,
-        tab: &TabParts,
-        count: usize,
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let is_searching = !tab.search.read(cx).value().is_empty();
-        let state = self.state.clone();
-        let count = match count {
-            1 => "1 Setting Found".to_owned(),
-            count => format!("{count} Settings Found"),
-        };
-        v_flex()
-            .flex_shrink_0()
-            .child(
-                option_box(palette)
-                    .mt(px(12.0))
-                    .pr(px(4.0))
-                    .gap(px(2.0))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&tab.search)
-                                .small()
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    )
-                    .when(is_searching, |search| {
-                        search.child(
-                            div()
-                                .flex_shrink_0()
-                                .px(px(4.0))
-                                .text_size(px(12.0))
-                                .text_color(palette.text_muted)
-                                .child(count),
-                        )
-                    })
-                    .child(
-                        ghost_icon_button(
-                            "editor-options-clear",
-                            AssetIcon::Eraser,
-                            "Clear Settings Search Input",
-                        )
-                        .disabled(!is_searching)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.search_for("", window, cx);
-                        })),
-                    )
-                    .child(
-                        ghost_icon_button(
-                            "editor-options-filter-button",
-                            AssetIcon::ListFilter,
-                            "Filter Settings",
-                        )
-                        .on_click(cx.listener(
-                            |this, event: &ClickEvent, _, cx| {
-                                this.open_menu(OpenMenu::Filter, event.position(), cx);
-                            },
-                        )),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .h(px(36.0))
-                    .mt(px(6.0))
-                    .justify_end()
-                    .border_b_1()
-                    .border_color(palette.hairline)
-                    .child(
-                        text_button("editor-sage-settings", "Sage Settings", &palette)
-                            .debug_selector(|| "editor-sage-settings".to_owned())
-                            .gap(px(4.0))
-                            .text_color(palette.accent_text)
-                            .child(Icon::new(AssetIcon::ArrowUpRight).size(px(12.0)))
-                            .on_click(move |_, _, cx| {
-                                state.update(cx, |state, cx| {
-                                    state.open_settings_section(SettingsSection::Appearance, cx);
-                                });
-                            }),
-                    ),
-            )
-    }
-
-    fn render_group_list(
-        &self,
-        current: usize,
-        counts: [usize; GROUPS.len()],
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let rows = counts.into_iter().enumerate().map(|(group, count)| {
-            let is_current = group == current;
-            h_flex()
-                .id(("editor-options-group", group))
-                .debug_selector(move || format!("editor-options-group-{group}"))
-                .role(Role::Button)
-                .aria_label(GROUPS[group])
-                .tab_index(0)
-                .h(px(24.0))
-                .px(px(8.0))
-                .justify_between()
-                .rounded(px(4.0))
-                .text_size(px(13.0))
-                .cursor_pointer()
-                .hover(move |row| row.bg(palette.row_hover))
-                .focus_visible(move |row| row.bg(palette.row_selected))
-                .when(is_current, |row| row.font_semibold())
-                .when(count == 0, |row| row.text_color(palette.text_disabled))
-                .child(GROUPS[group])
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .children((count > 0).then(|| SharedString::from(count.to_string()))),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(tab) = &mut this.tab {
-                        tab.group = group;
-                        let above = counts[..group].iter().filter(|count| **count > 0);
-                        tab.scroll.scroll_to_top_of_item(above.count());
-                        cx.notify();
-                    }
-                }))
-        });
-        v_flex()
-            .w(px(200.0))
-            .flex_shrink_0()
-            .pt(px(12.0))
-            .children(rows)
-    }
 }
 
 fn excluded_text(settings: &EditorSettings) -> String {
@@ -410,7 +296,8 @@ impl Render for EditorOptions {
             .get()
             .is_some_and(|bounds| bounds.size.width < px(NARROW_PX));
         let list = (!is_narrow).then(|| self.render_group_list(tab.group, counts, palette, cx));
-        host.h_full()
+        host.track_focus(&tab.focus)
+            .h_full()
             .px(px(24.0))
             .child(self.render_head(tab, count, palette, cx))
             .child(
@@ -448,4 +335,17 @@ impl Render for EditorOptions {
             )
             .children(menu)
     }
+}
+
+pub(super) fn option_box(palette: SagePalette) -> gpui::Div {
+    h_flex()
+        .mt(px(9.0))
+        .h(px(30.0))
+        .px(px(8.0))
+        .items_center()
+        .rounded(px(6.0))
+        .bg(palette.input_bg)
+        .border_1()
+        .border_color(palette.hairline)
+        .text_size(px(12.5))
 }

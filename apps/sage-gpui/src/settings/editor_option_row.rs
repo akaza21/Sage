@@ -6,54 +6,16 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
-use sage_workbench_store::{EditorSettings, EditorValue};
+use sage_workbench_store::EditorValue;
 
-use super::editor_options::{EditorOptions, OpenMenu};
+use super::editor_choices::{EditorOption, OptionControl};
+use super::editor_options::{EditorOptions, OpenMenu, option_box};
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenuItem, check_mark, copy_and_toast, ghost_icon_button};
 
 const CONTROL_WIDTH_PX: f32 = 200.0;
 
-pub(super) enum OptionControl {
-    Toggle,
-    Number(&'static [(i64, &'static str)]),
-    Choice(&'static [(&'static str, &'static str)]),
-    Patterns,
-}
-
-pub(super) struct EditorOption {
-    pub(super) key: &'static str,
-    pub(super) title: &'static str,
-    pub(super) detail: &'static str,
-    pub(super) control: OptionControl,
-}
-
 impl EditorOption {
-    pub(super) fn is_modified(&self, settings: &EditorSettings, defaults: &EditorSettings) -> bool {
-        settings.get(self.key) != defaults.get(self.key)
-    }
-
-    pub(super) fn matches(&self, group: &str, words: &str) -> bool {
-        let text = [self.key, group, self.title, self.detail]
-            .join(" ")
-            .to_lowercase();
-        words.split_whitespace().all(|word| text.contains(word))
-    }
-
-    fn choices(&self) -> Vec<(serde_json::Value, &'static str)> {
-        match self.control {
-            OptionControl::Number(choices) => choices
-                .iter()
-                .map(|(value, label)| ((*value).into(), *label))
-                .collect(),
-            OptionControl::Choice(choices) => choices
-                .iter()
-                .map(|(value, label)| ((*value).into(), *label))
-                .collect(),
-            OptionControl::Toggle | OptionControl::Patterns => Vec::new(),
-        }
-    }
-
     pub(super) fn choice_menu(
         &'static self,
         options: &Entity<EditorOptions>,
@@ -250,17 +212,4 @@ impl EditorOption {
         .child(more)
         .into_any_element()
     }
-}
-
-pub(super) fn option_box(palette: SagePalette) -> gpui::Div {
-    h_flex()
-        .mt(px(9.0))
-        .h(px(30.0))
-        .px(px(8.0))
-        .items_center()
-        .rounded(px(6.0))
-        .bg(palette.input_bg)
-        .border_1()
-        .border_color(palette.hairline)
-        .text_size(px(12.5))
 }

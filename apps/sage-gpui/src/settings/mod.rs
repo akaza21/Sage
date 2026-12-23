@@ -19,6 +19,7 @@ mod dismiss;
 mod editor_choices;
 mod editor_option_row;
 mod editor_options;
+mod editor_options_tab;
 mod harness_actions;
 mod harness_card;
 mod harness_drawer;
