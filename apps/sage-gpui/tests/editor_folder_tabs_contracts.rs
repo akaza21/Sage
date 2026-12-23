@@ -940,6 +940,12 @@ fn a_copied_file_gets_a_free_name_and_two_files_are_compared(cx: &mut TestAppCon
         click(entry, vcx);
     };
     menu("explorer-entry-one.txt", "file-ctx-copy", &mut vcx);
+    let at = row("explorer-entry-one.txt", &mut vcx);
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("file-ctx-paste").is_none());
     menu("explorer-entry-one.txt", "file-ctx-paste", &mut vcx);
     row("explorer-entry-one copy.txt", &mut vcx);
     press("v", &mut vcx);

@@ -357,6 +357,9 @@ fn a_commit_shows_its_own_changes_and_a_merge_what_it_brought() {
     let lines = compared.unwrap().hunks.remove(0).lines;
     let lines = lines.iter().map(|line| (&*line.kind, &*line.text));
     assert_eq!(lines.collect::<Vec<_>>(), [("removed", "side"), ("added", "first")]);
+    let scope = Some(GitDiffScope::File(root.join("gone.txt")));
+    let missing = runtime.block_on(whole_file_diff(&workspace, &guide, scope));
+    assert!(missing.is_err());
     let option = runtime.block_on(commit_files(&workspace, "--output=x"));
     assert!(option.is_err());
 }
