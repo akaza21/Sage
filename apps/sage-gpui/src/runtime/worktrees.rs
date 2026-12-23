@@ -80,7 +80,7 @@ impl BackendRuntime {
         folder: &str,
     ) -> AppResult<()> {
         let (branch, folder) = (branch.to_owned(), folder.to_owned());
-        self.git_mutation(project_id, root_id, |workspace| async move {
+        self.git_side_work(project_id, root_id, |workspace| async move {
             add_worktree(&workspace, &branch, &folder).await
         })
     }
@@ -97,7 +97,7 @@ impl BackendRuntime {
             self.end_idle_agents(project_id)?;
         }
         let path = shown.worktree.path.clone();
-        self.git_mutation(project_id, root_id, |workspace| async move {
+        self.git_side_work(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
         })
     }

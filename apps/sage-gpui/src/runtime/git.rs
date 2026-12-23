@@ -180,11 +180,17 @@ impl BackendRuntime {
         Fut: Future<Output = AppResult<T>>,
     {
         let _hold = self.inner.repo_state.hold_refresh(project_id);
-        self.git_remote_work(project_id, root_id, op)
+        self.git_side_work(project_id, root_id, op)
     }
 
-    /// Like `git_mutation`, but the snapshot can refresh meanwhile, because a remote may take long.
-    fn git_remote_work<T, F, Fut>(&self, project_id: &str, root_id: &str, op: F) -> AppResult<T>
+    /// Like `git_mutation`, but the snapshot can refresh meanwhile: a remote may take long, and a
+    /// new worktree is another folder.
+    pub(super) fn git_side_work<T, F, Fut>(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        op: F,
+    ) -> AppResult<T>
     where
         F: FnOnce(Workspace) -> Fut,
         Fut: Future<Output = AppResult<T>>,
@@ -384,14 +390,14 @@ impl BackendRuntime {
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        self.git_remote_work(project_id, root_id, |ws| async move {
+        self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::pull::pull_fast_forward(&ws).await
         })
     }
 
     pub fn git_fetch_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
         let remote = remote.to_owned();
-        self.git_remote_work(project_id, root_id, |ws| async move {
+        self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::fetch_listed_remote(&ws, &remote).await
         })
     }
@@ -399,7 +405,7 @@ impl BackendRuntime {
     /// Pushes, then lets the current branch's pull requests refresh (a push can open or update one).
     pub fn git_push_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
         let remote = remote.to_owned();
-        let result = self.git_remote_work(project_id, root_id, |ws| async move {
+        let result = self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::push_listed_remote(&ws, &remote).await
         });
         self.inner.repo_state.refresh_branch_pull_requests();
@@ -408,7 +414,7 @@ impl BackendRuntime {
 
     pub fn git_sync_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
         let remote = remote.to_owned();
-        let result = self.git_remote_work(project_id, root_id, |ws| async move {
+        let result = self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::sync_listed_remote(&ws, &remote).await
         });
         self.inner.repo_state.refresh_branch_pull_requests();
