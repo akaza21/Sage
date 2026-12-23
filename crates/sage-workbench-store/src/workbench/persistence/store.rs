@@ -224,13 +224,14 @@ pub(crate) fn switch_project_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &ProjectSwitchRequest,
 ) -> AppResult<()> {
-    let active = active_project_in(transaction)?;
-    if active.as_deref() != Some(request.current_layout.project_id.as_str()) {
-        return Err(AppError::InvalidRequest(
-            "project changed before the requested transition".into(),
-        ));
+    if let Some(layout) = &request.current_layout {
+        if active_project_in(transaction)?.as_deref() != Some(layout.project_id.as_str()) {
+            return Err(AppError::InvalidRequest(
+                "project changed before the requested transition".into(),
+            ));
+        }
+        persist_layout_in(transaction, layout)?;
     }
-    persist_layout_in(transaction, &request.current_layout)?;
     let target_exists: bool = transaction
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",

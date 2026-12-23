@@ -269,6 +269,7 @@ impl WorkerCtx {
                             self.decoder.discard_pending();
                             return self.ok(|b| {
                                 b.find = Some((seq, res));
+                                b.nav_meta = None;
                                 b.frame = Some((0, frame));
                             });
                         }

@@ -350,23 +350,11 @@ impl WorkbenchState {
                     }
                 }
             }
-            BackendEvent::VoiceDictationEvent {
-                target_chat_id,
-                text,
-                stable_text,
-                unstable_tail,
-                is_final,
-            } => {
-                self.record_voice_dictation_event(
-                    target_chat_id,
-                    text,
-                    stable_text,
-                    unstable_tail,
-                    is_final,
-                );
+            spoken @ BackendEvent::VoiceDictationEvent { .. } => {
+                self.record_voice_dictation_event(spoken);
             }
-            BackendEvent::VoiceDictationEnded { error } => {
-                self.finish_voice_dictation_session(error, cx);
+            BackendEvent::VoiceDictationEnded { session_id, error } => {
+                self.finish_voice_dictation_session(&session_id, error, cx);
             }
             BackendEvent::SteerAccepted { chat_id, queue_id } => {
                 self.remove_queued_prompt(&chat_id, queue_id, cx);

@@ -36,6 +36,9 @@ pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
 ];
 
 pub(super) const DECLINED: &str = "The user declined this tool use.";
+const USER_REPLIED: &str = "The user doesn't want to proceed with this tool use. \
+The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). \
+To tell you how to proceed, the user said:\n";
 pub(super) const KEEP_PLANNING: &str =
     "The user chose to keep planning. Stop and wait for the user to say what to change.";
 
@@ -143,7 +146,14 @@ pub(super) fn permission_response_payload(
             }),
             None => deny(DECLINED),
         },
-        None => deny(reason.unwrap_or(if plan_exit { KEEP_PLANNING } else { DECLINED })),
+        None => refuse(reason, if plan_exit { KEEP_PLANNING } else { DECLINED }),
+    }
+}
+
+pub(super) fn refuse(reply: Option<&str>, unexplained: &str) -> Value {
+    match reply {
+        Some(reply) => deny(&format!("{USER_REPLIED}{reply}")),
+        None => deny(unexplained),
     }
 }
 

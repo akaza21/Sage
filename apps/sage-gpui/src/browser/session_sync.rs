@@ -292,7 +292,7 @@ impl BrowserPane {
         self.url_dirty = false;
         self.settle_nav_aborted(nav_id, true, cx);
         if let Some(prev) = self.last_live_frame.clone() {
-            self.current_url = Some(prev.url.clone());
+            self.current_url = (!prev.url.is_empty()).then(|| prev.url.clone());
             self.can_go_back = prev.can_go_back;
             self.can_go_forward = prev.can_go_forward;
             self.sync_url_display(&prev.url, cx);
@@ -326,7 +326,7 @@ impl BrowserPane {
         {
             frame.title = prev.title.clone();
         }
-        if !frame.url.is_empty() && frame.url != "about:blank" {
+        if !frame.url.is_empty() {
             self.current_url = Some(frame.url.clone());
             self.sync_url_display(&frame.url, cx);
             if !self.mode.is_artifact_sandbox()

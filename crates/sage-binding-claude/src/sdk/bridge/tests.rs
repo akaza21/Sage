@@ -323,12 +323,18 @@ fn withdrawn_and_outlived_approvals_cancel_their_cards() {
             })
             .expect("PermissionAsk")
     };
+    let withdrawal = |wire_id| {
+        BridgeEvent::PermissionWithdrawn(Withdrawal {
+            wire_id,
+            tool_goes_on: false,
+        })
+    };
     let withdrawn = ask(&mut bridge, "r1");
     let outlived = ask(&mut bridge, "r2");
     let cancel = bridge.recv(json!({"type":"control_cancel_request","request_id":"r1"}));
-    assert_eq!(cancel.events, [BridgeEvent::PermissionWithdrawn(withdrawn)]);
+    assert_eq!(cancel.events, [withdrawal(withdrawn)]);
     let ended = bridge.recv(bare_end());
-    let outlived_card = BridgeEvent::PermissionWithdrawn(outlived.clone());
+    let outlived_card = withdrawal(outlived.clone());
     assert!(ended.events.contains(&outlived_card));
     assert!(bridge.permissions.is_empty());
     let late = bridge.outbound(BridgeCommand::ResolvePermission {

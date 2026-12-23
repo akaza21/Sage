@@ -121,6 +121,7 @@ pub enum DriverError {
     IdentityMismatch,
     Mailbox(MailboxError),
     RejectedIntent,
+    PermissionWithdrawn,
     Refused(NonfatalRefusal),
     TeardownRequired(TeardownCause),
     Tree,

@@ -334,6 +334,9 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
         let ItemContent::FileChangeDiff { changes, truncated } = &item.content else {
             continue;
         };
+        if !crate::state::is_edit_made(item) {
+            continue;
+        }
         any_truncated |= *truncated;
         for ch in changes.as_slice() {
             let key = change_key(&ch.resource);

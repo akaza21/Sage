@@ -219,7 +219,16 @@ impl WorkerBatch {
             // surface live, so a static page would stay blank until its next repaint.
             Ok(frame) => {
                 if seq != 0 || self.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
+                    self.nav_meta = None;
                     self.frame = Some((seq, frame));
+                } else {
+                    self.nav_meta = Some((
+                        frame.title,
+                        frame.url,
+                        frame.can_go_back,
+                        frame.can_go_forward,
+                        frame.is_error_page,
+                    ));
                 }
             }
             Err(msg) => self.error = Some((seq, msg, false, is_navigation)),

@@ -232,3 +232,20 @@ fn an_elicitation_sage_cannot_show_or_hold_is_answered_at_once() {
         json!({"action":"cancel"})
     );
 }
+
+#[test]
+fn an_elicitation_still_open_when_the_turn_ends_is_cancelled_for_the_mcp_server() {
+    let mut runtime = prompted();
+    let (events, _) = elicit(&mut runtime, token_form());
+    assert!(card(&events).is_some());
+    let end = json!({"type":"result","subtype":"success","is_error":false});
+    let (_, replies) = runtime.ingest(&frame(end), &Mapper).unwrap().into_parts();
+    let [reply] = &replies[..] else {
+        panic!("the form is answered once");
+    };
+    let reply: Value = serde_json::from_slice(reply.frame().payload()).unwrap();
+    assert_eq!(
+        reply["response"],
+        json!({"subtype":"success","request_id":"el-1","response":{"action":"cancel"}})
+    );
+}

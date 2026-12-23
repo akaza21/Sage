@@ -27,7 +27,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return match withdrawn {
                 Some(index) => {
                     self.withdrawn_permissions.remove(index);
-                    Ok(())
+                    Err(AdapterPumpError::PermissionWithdrawn)
                 }
                 None => Err(AdapterPumpError::Intent),
             };
