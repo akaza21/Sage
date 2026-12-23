@@ -1,9 +1,12 @@
-//! Questions about a repository, asked under its Commit button.
+//! Questions about a repository, asked under its Commit button or its row.
 
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
+
+use sage_git::stash::Stash;
 
 use crate::theme::SagePalette;
 
@@ -17,9 +20,16 @@ pub(super) enum Question {
     DiscardAll,
     Amend(GitRecentCommit),
     Abort(ExclusiveSequence),
+    Switch(String),
+    Stash,
+    DropStash(Stash),
 }
 
 impl Question {
+    pub(super) const fn is_about_repository(&self) -> bool {
+        matches!(self, Self::Switch(_) | Self::Stash | Self::DropStash(_))
+    }
+
     fn text(&self, staged: bool, new_message: bool) -> String {
         match self {
             Self::StageAll(_) => "No staged changes. Stage all and commit?".into(),
@@ -42,6 +52,16 @@ impl Question {
                 "Abort the {}? Conflicts you resolved in it are lost.",
                 sequence.label()
             ),
+            Self::Switch(branch) => format!(
+                "Switch to “{branch}”? Your changes go along. Git refuses when they don't fit."
+            ),
+            Self::Stash => {
+                "Stash all changes? Staged and new files too. The folder is clean afterwards."
+                    .into()
+            }
+            Self::DropStash(stash) => {
+                format!("Drop “{}”? The changes in it are lost.", stash.message)
+            }
         }
     }
 
@@ -51,6 +71,9 @@ impl Question {
             Self::DiscardAll => "Discard All".into(),
             Self::Amend(_) => "Amend".into(),
             Self::Abort(sequence) => format!("Abort {}", sequence.label()).into(),
+            Self::Switch(_) => "Switch".into(),
+            Self::Stash => "Stash".into(),
+            Self::DropStash(_) => "Drop".into(),
         }
     }
 }
@@ -65,7 +88,12 @@ pub(super) fn render_question(
     if root_id != root.root_id {
         return None;
     }
-    let loses_work = !matches!(question, Question::StageAll(_));
+    let loses_work = !matches!(
+        question,
+        Question::StageAll(_) | Question::Switch(_) | Question::Stash
+    );
+    let message = matches!(question, Question::Stash)
+        .then(|| Input::new(&git.stash_message).small().text_size(px(13.0)));
     let (background, border) = if loses_work {
         (p.danger_surface, p.danger)
     } else {
@@ -94,6 +122,11 @@ pub(super) fn render_question(
                 Question::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
                 Question::Amend(last) => git.amend(state, root_id, last.sha.clone(), cx),
                 Question::Abort(sequence) => git.abort_sequence(state, root_id, *sequence, cx),
+                Question::Switch(branch) => {
+                    git.checkout_branch(state, root_id, branch.clone(), cx);
+                }
+                Question::Stash => git.save_stash(state, root_id, cx),
+                Question::DropStash(stash) => git.drop_stash(state, root_id, stash.oid.clone(), cx),
             }
         }));
     let cancel = Button::new("scm-question-cancel")
@@ -113,6 +146,7 @@ pub(super) fn render_question(
             .border_1()
             .border_color(border)
             .child(div().text_xs().text_color(p.text_primary).child(text))
+            .children(message)
             .child(h_flex().gap_1().child(ok).child(cancel))
             .into_any_element(),
     )

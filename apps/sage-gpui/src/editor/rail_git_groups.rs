@@ -2,8 +2,7 @@
 
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 
@@ -15,7 +14,6 @@ use super::git_rules::{
 };
 use super::rail::{EditorRail, active_tab_resource};
 use super::rail_git::GitRailState;
-use super::rail_git_branches::render_branch_drawer;
 use super::rail_git_chrome::{
     render_changes_header, render_more_button, render_truncated_cap_strip,
 };
@@ -26,7 +24,6 @@ use super::rail_git_tree::{
     ScmViewMode, filter_change_refs, format_group_count, is_root_truncated, resolve_scm_view_mode,
 };
 use super::rail_rows::{pane_header, side_bar_title};
-use crate::ui::Labeled as _;
 
 struct RootLook<'a> {
     name: Option<&'a str>,
@@ -80,7 +77,7 @@ impl GitRailState {
         }
         let repositories = roots.iter().filter(|root| root.state == "repository");
         let repositories = repositories
-            .map(|root| self.render_repository_row(root, name(root), palette, cx))
+            .map(|root| self.render_repository(root, name(root), palette, cx))
             .collect::<Vec<_>>();
         v_flex()
             .flex_1()
@@ -96,6 +93,7 @@ impl GitRailState {
                     )
                     .on_click(cx.listener(|rail, _, _, cx| {
                         rail.git.repositories_open = !rail.git.repositories_open;
+                        rail.git.load_stashes(&rail.state, cx);
                         cx.notify();
                     })),
                 )
@@ -118,67 +116,6 @@ impl GitRailState {
                 .child(body.overflow_y_scrollbar().id("rail-git-scroll"))
             })
             .into_any_element()
-    }
-
-    fn render_repository_row(
-        &self,
-        root: &RootRepositoryStatus,
-        name: String,
-        p: SagePalette,
-        cx: &mut Context<EditorRail>,
-    ) -> Div {
-        let root_id = root.root_id.clone();
-        let branch = root.branch.as_deref().unwrap_or("detached");
-        let label = match (root.ahead, root.behind) {
-            (0, 0) => branch.to_owned(),
-            (ahead, 0) => format!("{branch} {ahead}↑"),
-            (0, behind) => format!("{branch} {behind}↓"),
-            (ahead, behind) => format!("{branch} {behind}↓ {ahead}↑"),
-        };
-        let open = self.branch_picker_root.as_ref() == Some(&root_id);
-        let pill = h_flex()
-            .id(SharedString::from(format!("scm-branch-chip-{root_id}")))
-            .debug_selector(|| "scm-branch-chip".to_owned())
-            .labeled(format!("{branch}, switch branch"))
-            .h(px(18.0))
-            .max_w(px(160.0))
-            .min_w_0()
-            .px(px(7.0))
-            .gap(px(4.0))
-            .rounded(px(9.0))
-            .border_1()
-            .border_color(p.accent_surface)
-            .bg(p.accent_surface)
-            .text_color(p.accent_text)
-            .text_size(px(11.0))
-            .font_weight(FontWeight::MEDIUM)
-            .tab_index(0)
-            .focus_visible(move |pill| pill.border_color(p.accent))
-            .cursor_pointer()
-            .on_click(cx.listener(move |rail, _, window, cx| {
-                rail.git.toggle_branch_picker(root_id.clone(), window, cx);
-            }))
-            .child(Icon::new(AssetIcon::GitBranch).size(px(11.0)))
-            .child(div().min_w_0().truncate().child(label));
-        h_flex()
-            .relative()
-            .h(px(22.0))
-            .flex_shrink_0()
-            .mx(px(4.0))
-            .px(px(8.0))
-            .gap(px(5.0))
-            .text_size(px(13.0))
-            .child(
-                Icon::new(AssetIcon::FolderGit2)
-                    .size(px(14.0))
-                    .flex_shrink_0()
-                    .text_color(p.text_secondary),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(pill)
-            .when(open, |row| {
-                row.child(render_branch_drawer(self, root, p, cx))
-            })
     }
 
     fn render_root(

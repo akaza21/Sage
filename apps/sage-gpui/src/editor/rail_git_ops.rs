@@ -128,6 +128,7 @@ impl GitRailState {
         };
         self.branch_picker_root = None;
         self.branch_confirm_switch = None;
+        self.question = None;
         let meta = GitWorkMeta {
             success_toast: Some(format!("Switched to branch {branch}")),
             err_prefix: "Checkout failed",

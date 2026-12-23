@@ -113,7 +113,12 @@ pub(super) fn render_commit(
     box_el = box_el.child(render_main_button(git, root_idx, root, p, window, cx));
 
     box_el
-        .children(render_question(git, root, p, cx))
+        .children(
+            git.question
+                .as_ref()
+                .filter(|(_, question)| !question.is_about_repository())
+                .and_then(|_| render_question(git, root, p, cx)),
+        )
         .into_any_element()
 }
 
@@ -154,7 +159,7 @@ fn render_main_button(
             (IconName::Check.into(), label.into(), can_start_commit(root))
         }
     };
-    let is_second_click = transport.is_some() && git.just_committed.is_some();
+    let is_second_click = transport.is_some() && git.just_changed.is_some();
     let ready = possible && !git.busy && !is_second_click;
     let menu_open = git.commit_menu_root.as_ref() == Some(&rid);
     let (action_root, menu_root) = (rid.clone(), rid);

@@ -212,6 +212,9 @@ impl EditorRail {
         } else if in_editor && (entered_editor || repo_changed) && !reveal {
             self.explorer.refresh(&self.state, cx);
         }
+        if in_editor && (entered_editor || repo_changed) {
+            self.git.load_stashes(&self.state, cx);
+        }
         if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);
         }
