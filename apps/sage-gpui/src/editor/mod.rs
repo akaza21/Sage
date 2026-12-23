@@ -88,6 +88,7 @@ mod tab_strip;
 mod view_tabs;
 #[cfg(test)]
 mod w8_editor_tests;
+mod welcome;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

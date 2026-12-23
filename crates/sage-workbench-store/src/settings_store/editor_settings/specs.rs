@@ -165,6 +165,13 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         default: SettingValue::Bool(true),
     },
     SettingSpec {
+        key: "workbench.startupEditor",
+        kind: SettingKind::Choice {
+            choices: &["none", "welcomePage"],
+        },
+        default: SettingValue::Text("none"),
+    },
+    SettingSpec {
         key: "workbench.sideBar.location",
         kind: SettingKind::Choice {
             choices: &["left", "right"],

@@ -130,6 +130,15 @@ impl WorkbenchView {
         prompt_open_project_folder(self.state.clone(), cx);
     }
 
+    pub(super) fn on_show_welcome(
+        &mut self,
+        _: &ShowWelcome,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| state.open_welcome(cx));
+    }
+
     pub(super) fn on_search_all_text(
         &mut self,
         _: &SearchAllText,

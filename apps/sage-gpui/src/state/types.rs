@@ -256,6 +256,7 @@ pub enum EditorTabKind {
         resource: ResourceRef,
     },
     Settings,
+    Welcome,
 }
 
 #[derive(Debug, Clone)]
@@ -281,15 +282,6 @@ impl EditorTab {
                 project_id,
                 resource,
             },
-            place: EditorPlace::default(),
-        }
-    }
-
-    pub fn settings() -> Self {
-        Self {
-            id: "settings".into(),
-            title: "Settings".into(),
-            kind: EditorTabKind::Settings,
             place: EditorPlace::default(),
         }
     }
