@@ -169,32 +169,17 @@ impl ChildRunner for GpuiChildRunner {
     fn cancel(&self, owner: ChildOwnerRef) -> Result<(), RunnerError> {
         let rt = self.upgrade()?;
         let _ = rt.cancel_pending_send(&owner.chat_id);
-        let Ok(page) = rt.load_chat_page(&owner.project_id, &owner.chat_id) else {
-            return Ok(());
-        };
-        let Some(turn) = page
-            .turns
-            .as_slice()
-            .iter()
-            .find(|t| !t.state.is_terminal())
-        else {
-            return Ok(());
-        };
-        let Some(session) = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == turn.session_id)
-        else {
-            return Ok(());
-        };
-        let _ = rt.cancel_turn(
-            &owner.project_id,
-            &owner.chat_id,
-            session.id.as_str(),
-            turn.id.as_str(),
-            session.binding_id.as_str(),
-        );
+        if let Some((session_id, turn_id, binding_id)) =
+            rt.open_turn(&owner.project_id, &owner.chat_id)
+        {
+            let _ = rt.cancel_turn(
+                &owner.project_id,
+                &owner.chat_id,
+                &session_id,
+                &turn_id,
+                &binding_id,
+            );
+        }
         Ok(())
     }
 

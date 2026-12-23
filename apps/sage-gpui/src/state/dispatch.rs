@@ -37,10 +37,14 @@ impl WorkbenchState {
     pub fn is_chat_busy(&self, chat_id: &str) -> bool {
         self.pending_sends.contains_key(chat_id)
             || self.pending_send_turns.contains_key(chat_id)
-            || self
-                .chat_pages
-                .get(chat_id)
-                .is_some_and(|l| l.view.cancellable_turn_id.is_some())
+            || self.has_live_turn(chat_id)
+    }
+
+    pub(super) fn has_live_turn(&self, chat_id: &str) -> bool {
+        self.chat_pages
+            .get(chat_id)
+            .is_some_and(|l| l.view.cancellable_turn_id.is_some())
+            && !self.runtime.holds_sends(chat_id)
     }
 
     /// Reconciles `selected_harness_id`, `selected_model_id`, and `selected_effort` without
