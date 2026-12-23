@@ -181,10 +181,14 @@ const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
+#[cfg(target_os = "macos")]
+const REPLACE_ALL: &str = "cmd-alt-enter";
 #[cfg(not(target_os = "macos"))]
 const REPLACE: &str = "ctrl-h";
 #[cfg(not(target_os = "macos"))]
 const UNDO: &str = "ctrl-z";
+#[cfg(not(target_os = "macos"))]
+const REPLACE_ALL: &str = "ctrl-alt-enter";
 
 fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
     focus_code_editor(vcx);
@@ -659,6 +663,9 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
     vcx.simulate_keystrokes(REPLACE);
     vcx.simulate_keystrokes("end backspace");
     vcx.simulate_input("(\\w)\\)");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(REPLACE);
+    settle(&mut vcx);
     vcx.simulate_click(replacement, Modifiers::default());
     vcx.simulate_keystrokes("end backspace");
     vcx.simulate_input("load($1)");
@@ -670,6 +677,12 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
 
     vcx.simulate_keystrokes(REPLACE);
     vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    assert_eq!(
+        read_active_editor_text(&mut vcx),
+        "Session session sessions\nload(a) save(b)\n"
+    );
     vcx.simulate_input("!");
     assert_eq!(read_active_editor_text(&mut vcx), "!");
 
