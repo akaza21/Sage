@@ -185,6 +185,8 @@ const UNDO: &str = "cmd-z";
 #[cfg(target_os = "macos")]
 const GO_TO: [&str; 2] = ["cmd-p", "cmd-g"];
 #[cfg(target_os = "macos")]
+const CHAT_SEARCH: &str = "cmd-k";
+#[cfg(target_os = "macos")]
 const REPLACE_ALL: &str = "cmd-alt-enter";
 #[cfg(not(target_os = "macos"))]
 const REPLACE: &str = "ctrl-h";
@@ -192,6 +194,8 @@ const REPLACE: &str = "ctrl-h";
 const UNDO: &str = "ctrl-z";
 #[cfg(not(target_os = "macos"))]
 const GO_TO: [&str; 2] = ["ctrl-p", "ctrl-g"];
+#[cfg(not(target_os = "macos"))]
+const CHAT_SEARCH: &str = "ctrl-k";
 #[cfg(not(target_os = "macos"))]
 const REPLACE_ALL: &str = "ctrl-alt-enter";
 
@@ -754,8 +758,41 @@ fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &m
         state.read_with(vcx, |s, _| s.overlay.is_none())
     });
     settle(&mut vcx);
-    vcx.simulate_input("Z");
-    assert_eq!(read_active_editor_text(&mut vcx), "one\nZtwo\nYthree\n");
+    vcx.simulate_input("Z\n\n");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\nZ\n\ntwo\nYthree\n");
+
+    let search = |vcx: &mut VisualTestContext, typed: &str| {
+        vcx.simulate_input(typed);
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            settle(vcx);
+        }
+    };
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    search(&mut vcx, "%t");
+    vcx.simulate_input("hree");
+    vcx.simulate_keystrokes("down enter");
+    search(&mut vcx, "");
+    assert!(is_open(&mut vcx, "notes.txt"));
+    vcx.simulate_input("X");
+    assert_eq!(
+        read_active_editor_text(&mut vcx),
+        "one\nZ\n\ntwo\nYXthree\n"
+    );
+
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_input("%one");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_keystrokes(CHAT_SEARCH);
+    search(&mut vcx, "");
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.overlay),
+        Some(ActiveOverlay::ChatSearch)
+    );
 
     let _ = fs::remove_dir_all(&base);
 }

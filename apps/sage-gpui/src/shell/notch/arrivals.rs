@@ -91,7 +91,10 @@ impl Notch {
         match self.layer.mode {
             mode if let Some(overlay) = self.seen.searching => match (overlay, mode) {
                 (ActiveOverlay::ChatSearch, Mode::Search) => self.prepare_rows(cx),
-                (ActiveOverlay::ChatSearch, _) => self.start_search(window, cx),
+                (ActiveOverlay::ChatSearch, _) => {
+                    self.quick_open.update(cx, |quick, _| quick.close());
+                    self.start_search(window, cx);
+                }
                 (_, Mode::QuickOpen) => self
                     .quick_open
                     .update(cx, |quick, cx| quick.switch_to(overlay, window, cx)),
