@@ -413,14 +413,30 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
         .read_with(now.cx, |s, _| s.restored_drafts.get(&first).cloned());
     assert_eq!(kept.as_deref(), Some("use version "));
 
-    now.press("1");
-    now.settle(150);
-    assert!(now.held().is_empty(), "the digit was meant for the reply");
+    for key in ["1", "backspace", "1"] {
+        now.press(key);
+        now.settle(150);
+    }
+    assert!(now.held().is_empty(), "the keys were meant for the reply");
 
-    now.click("now-card");
+    now.press("tab");
     now.press("1");
     now.settle(150);
     assert_eq!(now.held()[0].0, now.chats[1]);
+}
+
+#[gpui::test]
+fn numbers_answer_nothing_while_the_threads_cannot_be_shown(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    now.state.update(now.cx, |s, cx| {
+        s.bootstrap_error = Some("offline".into());
+        cx.notify();
+    });
+    now.settle(400);
+    assert!(!now.shows("now-card"));
+    now.press("1");
+    now.settle(150);
+    assert!(now.held().is_empty());
 }
 
 #[gpui::test]

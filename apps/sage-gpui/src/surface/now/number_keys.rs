@@ -51,7 +51,7 @@ impl NowPage {
             return;
         }
         let Some(number) = number(key) else {
-            if key.key_char.is_none() {
+            if matches!(key.key.as_str(), "tab" | "escape") {
                 self.set_numbers(true, cx);
             }
             return;
@@ -59,7 +59,7 @@ impl NowPage {
         let held = event.is_held || self.number_down == Some(number);
         self.number_down = Some(number);
         let covered = self.sig.as_ref().is_none_or(|sig| sig.covered);
-        if held || covered || self.numbers_off {
+        if held || covered || self.numbers_off || self.model.error.is_some() {
             return;
         }
         if let Some(card) = self.front_card().cloned() {
