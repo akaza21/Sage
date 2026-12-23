@@ -781,3 +781,123 @@ fn pi_workspace_edits_runs_read_only_commands_unasked_and_gates_the_rest() {
         assert_eq!((*lifecycle, execution.exit_code), expected, "{text:?}");
     }
 }
+
+#[test]
+fn each_mode_asks_only_for_what_it_says() {
+    use SessionAccessMode::{AcceptEdits, Ask, FullAccess};
+    let write = || ("write", json!({"path":"a.txt","content":"agent"}));
+    let outside = || ("write", json!({"path":"../a.txt","content":"agent"}));
+    let read = || ("bash", json!({"command":"git status"}));
+    let run = || {
+        (
+            "bash",
+            json!({"command":"cat <<END > b.txt\none\n\ntwo\nEND"}),
+        )
+    };
+    let extension = || ("powershell", json!({"command":"New-Item a.txt"}));
+    let outside_refused = Refusal::OutsideWorkspace.message();
+    let unshowable = Refusal::Undisplayable.message();
+    for (mode, (tool, args), answer) in [
+        (Ask, write(), None),
+        (Ask, read(), None),
+        (Ask, extension(), None),
+        (AcceptEdits, write(), Some("approved")),
+        (AcceptEdits, outside(), Some(outside_refused)),
+        (AcceptEdits, read(), None),
+        (AcceptEdits, run(), Some(unshowable)),
+        (AcceptEdits, extension(), None),
+        (FullAccess, write(), Some("approved")),
+        (FullAccess, outside(), Some(outside_refused)),
+        (FullAccess, run(), Some("approved")),
+        (FullAccess, extension(), Some("approved")),
+    ] {
+        let mut j = Journey::new(mode);
+        let batch = j.prepare(tool, args.clone());
+        assert_eq!(
+            batch.events().is_empty(),
+            answer.is_some(),
+            "{mode:?} {args}"
+        );
+        let replied = batch
+            .egress()
+            .first()
+            .map(|egress| request(egress)["value"].clone());
+        assert_eq!(replied, answer.map(Value::from), "{mode:?} {args}");
+        let commit = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
+        let written = tool == "write" && answer == Some("approved");
+        assert_eq!(request(&commit.egress()[0])["value"] == "written", written);
+        assert_eq!(j.root.join("a.txt").exists(), written, "{mode:?} {args}");
+    }
+}
+
+#[test]
+fn a_long_turn_in_full_access_does_not_run_into_the_limit_for_questions() {
+    let mut j = Journey::new(SessionAccessMode::FullAccess);
+    for call in 0..40 {
+        let (tool, id) = (format!("tool-{call}"), format!("prepare-{call}"));
+        let batch = j.prepare_as(&tool, &id, "bash", json!({"command":"cargo test"}));
+        assert_eq!(request(&batch.egress()[0])["value"], "approved", "{call}");
+    }
+}
+
+#[test]
+fn dont_ask_again_covers_only_the_same_request_in_later_turns_and_never_an_edit() {
+    let mut j = Journey::new(SessionAccessMode::Ask);
+    let offers_always = |batch: &AdapterBatch| {
+        let Some(AdapterEvent::PermissionRequest {
+            payload:
+                NormalizedPayload::PermissionRequest {
+                    always_allow_scopes,
+                    ..
+                },
+            ..
+        }) = batch.events().last()
+        else {
+            panic!("it did not ask: {:?}", batch.events());
+        };
+        !always_allow_scopes.as_slice().is_empty()
+    };
+    let answer = |j: &mut Journey, id: &str, decision| {
+        j.runtime.command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse(id).unwrap(),
+            decision,
+        })
+    };
+    let test = json!({"command":"cargo test"});
+    assert!(offers_always(&j.prepare("bash", test.clone())));
+    let scope =
+        Some(sage_acp_protocol::contract::SafeText::new("alwaysScopeId", "session").unwrap());
+    let allowed = answer(&mut j, "prepare-1", PermissionDecision::AllowAlways(scope)).unwrap();
+    assert_eq!(deliver(&mut j.runtime, allowed)["value"], "approved");
+    j.settle();
+
+    j.turn("next-turn", SessionAccessMode::Ask);
+    let same = j.prepare_as("tool-2", "prepare-2", "bash", test.clone());
+    assert_eq!(request(&same.egress()[0])["value"], "approved");
+    let other = json!({"command":"cargo test --all"});
+    assert!(offers_always(&j.prepare_as(
+        "tool-3",
+        "prepare-3",
+        "bash",
+        other
+    )));
+    j.settle();
+
+    j.turn("edit-turn", SessionAccessMode::Ask);
+    let edit = json!({"path":"a.txt","content":"agent"});
+    assert!(!offers_always(&j.prepare_as(
+        "tool-4",
+        "prepare-4",
+        "write",
+        edit
+    )));
+    assert!(answer(&mut j, "prepare-4", PermissionDecision::ALLOW_ALWAYS).is_err());
+    j.settle();
+
+    j.turn("read-only-turn", SessionAccessMode::ReadOnly);
+    let refused = j.prepare_as("tool-5", "prepare-5", "bash", test);
+    assert_eq!(
+        request(&refused.egress()[0])["value"],
+        Refusal::ReadOnly.message()
+    );
+}

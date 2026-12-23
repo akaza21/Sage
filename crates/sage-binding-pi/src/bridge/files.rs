@@ -1,6 +1,7 @@
 use super::Refusal;
 use sage_workspace::{Workspace, open_workspace_text_file};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(crate) const MAX_BYTES: usize = 1_048_576;
@@ -28,6 +29,26 @@ impl Request {
     pub(crate) fn is_extension(&self) -> bool {
         self.kind == RequestKind::Extension
             || !matches!(self.tool.as_str(), "write" | "edit" | "bash")
+    }
+
+    pub(crate) fn is_edit(&self) -> bool {
+        !self.is_extension() && self.tool != "bash"
+    }
+
+    pub(crate) fn is_read_only_command(&self) -> bool {
+        !self.is_extension()
+            && self.args["command"]
+                .as_str()
+                .is_some_and(|command| !sage_acp_core::shell_command_may_mutate(command))
+    }
+
+    pub(crate) fn digest(&self) -> Option<[u8; 32]> {
+        if self.is_edit() {
+            return None;
+        }
+        serde_json::to_vec(&(self.is_extension(), &self.tool, &self.args))
+            .ok()
+            .map(|bytes| Sha256::digest(bytes).into())
     }
 }
 

@@ -4,18 +4,17 @@ use crate::{
     translator::{BRIDGE_WRITE_METHOD, PendingUiRequest},
 };
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
-    Frame, OutboundFrame, request_payload_digest,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, Frame,
+    OutboundFrame, request_payload_digest,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{SafeText, SageServerRequestId},
+    contract::SafeText,
     file_diff::{PairAdmission, admit_pair},
     intent::{
         ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
     },
     lifecycle::{ItemLifecycle, ServerRequestState},
-    permissions::PermissionDecision,
 };
 use serde_json::{Value, json};
 
@@ -105,9 +104,6 @@ impl PiRuntime {
         let Some(bridge) = self.bridge.as_mut() else {
             return refused(Refusal::Unsupported);
         };
-        if bridge.writes >= 32 {
-            return refused(Refusal::WriteLimit);
-        }
         if title == "sage.pi.prepare.v1" {
             if body.len() > files::MAX_BYTES {
                 return refused(Refusal::TooLarge);
@@ -123,38 +119,51 @@ impl PiRuntime {
             if bridge.used.contains(&request.tool_call_id) {
                 return refused(Refusal::Replayed);
             }
-            if bridge.pending.is_some() || self.deny.is_some() {
+            let unasked = bridge.runs_unasked(&request);
+            if bridge.pending.is_some() || (!unasked && self.deny.is_some()) {
                 return refused(Refusal::Busy);
             }
-            if !self
+            let Some(turn) = self
                 .active_turn
                 .as_ref()
-                .is_some_and(|turn| turn.tools.contains_key(&request.tool_call_id))
-            {
+                .filter(|turn| turn.tools.contains_key(&request.tool_call_id))
+            else {
                 return refused(Refusal::Unsupported);
+            };
+            bridge.used.retain(|id| turn.tools.contains_key(id));
+            let approved = || {
+                let approved = reply(id, "approved", EgressToken::protocol_notification())?;
+                AdapterBatch::new(Vec::new(), vec![approved])
+            };
+            if bridge.mode == SessionAccessMode::FullAccess
+                && request.version == 1
+                && !request.is_edit()
+            {
+                bridge.used.insert(request.tool_call_id);
+                return approved();
             }
-            if bridge.used.len() >= 32 {
-                return refused(Refusal::WriteLimit);
-            }
-            // Proven read-only by the shared fail-closed classifier: Workspace edits runs it unasked.
-            let unasked = bridge.mode == SessionAccessMode::WorkspaceWrite
-                && (request.args["command"].as_str())
-                    .is_some_and(|command| !sage_acp_core::shell_command_may_mutate(command));
+            let same_request = bridge.standing_offer(&request);
             let prepared = match files::prepare(&bridge.workspace, request) {
                 Ok(prepared) => prepared,
                 Err(refusal) => return refused(refusal),
             };
+            if !unasked && !bridge.can_ask() {
+                return refused(Refusal::WriteLimit);
+            }
             bridge.used.insert(prepared.tool_id().to_owned());
-            if unasked && matches!(prepared, files::Prepared::Shell(_)) {
-                let approved = reply(id, "approved", EgressToken::protocol_notification())?;
-                return AdapterBatch::new(Vec::new(), vec![approved]);
+            if unasked && !matches!(prepared, files::Prepared::Edit(_)) {
+                return approved();
             }
             bridge.pending = Some(Pending {
                 request_id: id.into(),
                 prepared,
-                approved: false,
-                written: false,
+                approved: unasked,
+                written: unasked,
+                same_request,
             });
+            if unasked {
+                return approved();
+            }
             self.translator.remember_pending_ui(PendingUiRequest {
                 id: id.into(),
                 method: BRIDGE_WRITE_METHOD.into(),
@@ -212,7 +221,6 @@ impl PiRuntime {
         if let Err(refusal) = write::commit(&bridge.workspace, &edit) {
             return refused(refusal);
         }
-        bridge.writes += 1;
         let external = ExternalId::new("piFileId", format!("file-{}", edit.tool_id))
             .map_err(|_| AdapterRuntimeError::Frame)?;
         let (additions, deletions) = sage_acp_protocol::intent::line_delta(&edit.old, &edit.new);
@@ -321,90 +329,5 @@ impl PiRuntime {
             state: ServerRequestState::Cancelled,
         };
         AdapterBatch::new(vec![resolved], vec![response])
-    }
-
-    pub(in crate::runtime) fn bridge_permission(
-        &mut self,
-        request_id: &SageServerRequestId,
-        decision: &PermissionDecision,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let Some(pending) = self
-            .bridge
-            .as_mut()
-            .and_then(|b| b.pending.as_mut())
-            .filter(|p| p.request_id == request_id.as_str())
-        else {
-            return Ok(None);
-        };
-        if pending.approved || !self.translator.permission_waiting_for(request_id.as_str()) {
-            return Err(AdapterRuntimeError::LaterPermissionMiss);
-        }
-        if !matches!(
-            decision,
-            PermissionDecision::AllowOnce | PermissionDecision::Deny(_)
-        ) {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
-        let allowed = *decision == PermissionDecision::AllowOnce;
-        pending.approved = allowed;
-        let tool_id = pending.prepared.tool_id().to_owned();
-        if !allowed {
-            if let Some(bridge) = self.bridge.as_mut() {
-                bridge.declined.insert(tool_id);
-            }
-            if let Some(deny) = self
-                .deny
-                .as_mut()
-                .filter(|deny| deny.request_id.as_str() == request_id.as_str())
-            {
-                deny.releases = true;
-            }
-        }
-        self.translator.take_pending_ui();
-        let refusal = decision.deny_reason().map_or_else(
-            || Refusal::Denied.message().to_owned(),
-            |reason| format!("{}. The user said:\n{reason}", Refusal::Denied.message()),
-        );
-        let response = reply(
-            request_id.as_str(),
-            if allowed { "approved" } else { &refusal },
-            EgressToken::protocol_notification(),
-        )?;
-        sage_acp_core::resolve_later_permission(request_id, decision, Some(response))
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)
-    }
-
-    pub(in crate::runtime) fn resolve_bridge_egress(
-        &mut self,
-        token: &EgressToken,
-        resolution: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        let Some(bridge) = self.bridge.as_mut() else {
-            return Ok(());
-        };
-        if let Some(id) = token.allow_request()
-            && let Some(pending) = bridge.pending.as_mut().filter(|p| p.request_id == id)
-        {
-            if resolution == EgressResolution::Written {
-                pending.written = true;
-                if !matches!(pending.prepared, files::Prepared::Edit(_)) {
-                    let tool_id = pending.prepared.tool_id().to_owned();
-                    bridge.start_tool(tool_id);
-                    return Ok(());
-                }
-            }
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
-                bridge.pending = None;
-            }
-        }
-        if token.deny_request().is_some() {
-            bridge.pending = None;
-        }
-        Ok(())
     }
 }

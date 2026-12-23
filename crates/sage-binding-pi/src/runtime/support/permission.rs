@@ -4,14 +4,14 @@ use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
 use sage_acp_protocol::{contract::SageServerRequestId, permissions::PermissionDecision};
 
 use super::super::{DenyIntent, DenyStage, PiRuntime};
-use super::identity::external;
+use super::{bridge_answer::session_scope, identity::external};
 use crate::bridge::files::Prepared;
 use crate::translator::ANSWER_ID;
 use sage_acp_core::AdapterEvent;
 use sage_acp_core::question_payload;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
-    intent::{NormalizedPayload, ToolCategory},
+    intent::{NormalizedPayload, PermissionOptionKind, ToolCategory},
 };
 
 impl PiRuntime {
@@ -161,7 +161,7 @@ impl PiRuntime {
             .pending_ui()
             .filter(|pending| pending.id == id.as_str())
             .ok_or(AdapterRuntimeError::Operation)?;
-        let offered = pending.offered_option_kinds();
+        let mut offered = pending.offered_option_kinds();
         let confirmation = pending
             .form
             .as_ref()
@@ -193,6 +193,16 @@ impl PiRuntime {
                     .ok_or(AdapterRuntimeError::Frame)
             })
             .transpose()?;
+        let always_allow_scopes = self
+            .bridge
+            .as_ref()
+            .and_then(|bridge| bridge.pending.as_ref())
+            .filter(|pending| question.is_none() && pending.same_request.is_some())
+            .map(|pending| session_scope(&pending.prepared))
+            .transpose()?;
+        if always_allow_scopes.is_some() {
+            offered.insert(1, PermissionOptionKind::AllowAlways);
+        }
         let turn_id = self.turn_identity()?;
         let item_id = self.identity(
             id.clone(),
@@ -256,8 +266,11 @@ impl PiRuntime {
                         },
                     )
                     .map_err(|_| AdapterRuntimeError::Frame)?,
-                    always_allow_scopes: Default::default(),
-
+                    always_allow_scopes: BoundedVec::new(
+                        "alwaysAllowScopes",
+                        always_allow_scopes.into_iter().collect(),
+                    )
+                    .map_err(|_| AdapterRuntimeError::Frame)?,
                     accepts_deny_reason: self
                         .bridge
                         .as_ref()

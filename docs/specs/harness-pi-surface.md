@@ -15,7 +15,7 @@
   - Verifies Node binary + Pi entrypoint SHA-256 and package version (`>= 1.5.0`, tested through `1.10.0` — verified `rpc-types.d.ts` and `agent-session.d.ts` have identical 33 `RpcCommand` and 23 `AgentSessionEvent` variants across `1.5.0..1.10.0`).
   - Revalidates digests before every launch; fails closed on drift.
 - **Bridge Extension (`crates/sage-binding-pi/src/bridge/extension.mjs`):**
-  - Loaded on live sessions to enforce Sage's `SessionAccessMode` tool authority (`ReadOnly` vs `WorkspaceWrite`), capture pre-edit file snapshots for per-file Diffs, provide default-on structured `todo` tool + `/todos` command (`sage.pi.plan.v1`), and expose `sage_*_artifact` tools when artifact capability is enabled.
+  - Loaded on live sessions to enforce Sage's `SessionAccessMode` tool authority (Read-only, Workspace edits, Supervised, Auto-accept edits, Full access), capture pre-edit file snapshots for per-file Diffs, provide default-on structured `todo` tool + `/todos` command (`sage.pi.plan.v1`), and expose `sage_*_artifact` tools when artifact capability is enabled.
 - **Probe Isolation (`crates/sage-binding-pi/src/probe.rs`):**
   - Launches with `--mode rpc --no-session --no-tools --no-extensions --no-mcp --no-skills --no-prompt-templates --no-context-files --no-themes` so startup probing is fast, side-effect-free, and strictly bounded.
 
@@ -77,7 +77,18 @@
 - **Thinking / Effort Levels (`reasoning` + `thinkingLevelMap` + `--thinking` launch flag):**
   - `probe.rs` + `translator/payload.rs` compute exact per-model `effort_levels` from each model's `reasoning` boolean and `thinkingLevelMap` (matching Pi's `getSupportedThinkingLevels`, so models without `xhigh` or `max` never advertise invalid levels).
   - Launch selection binds via `sage_binding_pi::launch_effort_option` + `--thinking <level>` (`native_runtime.rs`), and live session rediscovery runs after `get_state` and `set_model` while marking `pi.thinking` unreported until ready (note: Pi has no separate "default" thinking value once a level is set, so returning to "Default" keeps the session's current level).
-- **Access Modes:** Offers `ReadOnly` (strictly declines shell and write tools, including `powershell`) and `WorkspaceWrite` (workspace edits + gated approvals via `bridge/extension.mjs` `extension_ui_request`).
+- **Access Modes:** Pi has no modes of its own. `bridge/extension.mjs` sends each edit, command and extension tool to Sage, and Sage decides in Rust. Without the bridge only Read-only is offered. New chats start in Read-only, and Full access needs its confirmation.
+
+| Mode | Edits in the workspace | Commands | Extension tools |
+|---|---|---|---|
+| Read-only | refused | refused, including `powershell` | ask |
+| Workspace edits | ask | ask, except read-only commands | ask |
+| Supervised | ask | ask | ask |
+| Auto-accept edits | run | ask | ask |
+| Full access | run | run | run |
+
+- **In every mode** `read`, `grep`, `find` and `ls` run unasked, and Pi's edit tools write only inside the workspace and never to protected paths. A question from a user's own extension is always shown.
+- **Don't ask again:** an approval of a command or an extension tool can stand for exactly the same request (same tool and arguments) until the session's process ends. Edits do not offer it. One turn can ask at most 32 times; requests that run unasked do not count.
 
 ---
 

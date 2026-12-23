@@ -203,6 +203,15 @@ pub fn admitted_modes(
                     WorkspaceWrite,
                     "Ask before each verified workspace edit or shell command; read-only commands run without asking.",
                 ),
+                (Ask, "Pi asks before each command, edit and extension tool."),
+                (
+                    AcceptEdits,
+                    "Edits inside the workspace run without asking; Pi asks before commands and extension tools.",
+                ),
+                (
+                    FullAccess,
+                    "Runs all commands and tools without asking. Pi's edit tools still write only inside the workspace.",
+                ),
             ],
             // Say why edits are off instead of quietly offering less.
             Err(Unavailable::Missing | Unavailable::Modified) => &[(
