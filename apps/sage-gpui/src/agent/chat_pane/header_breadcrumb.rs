@@ -1,4 +1,4 @@
-//! Pane header breadcrumb trail (`<folder> Project / Chat / [<harness> Subagent …]`)
+//! Pane header breadcrumb trail (`Chat / [<harness> Subagent …]`)
 //! with clickable parent navigation, tooltips on truncation, and a `…` overflow popover
 //! past 3 subagent levels (`F2`).
 
@@ -43,11 +43,9 @@ pub(super) type OverflowToggleHandler = std::rc::Rc<dyn Fn(bool, &mut App)>;
 
 pub(super) struct HeaderBreadcrumbProps<'a> {
     pub slot_tag: &'a str,
-    pub project_name: Option<String>,
     pub chat_title: String,
     pub subagent_stack: &'a [SubagentTranscriptView],
     pub overflow_open: bool,
-    pub collapse_project_label: bool,
     pub on_toggle_overflow: OverflowToggleHandler,
 }
 
@@ -71,40 +69,6 @@ pub(super) fn render_header_breadcrumb(
         .overflow_hidden()
         .items_center()
         .gap(px(4.0));
-
-    if let Some(pname) = props.project_name {
-        let tip = pname.clone();
-        let show_label = !props.collapse_project_label;
-        let proj_lbl_sel = format!("hdr-crumb-project-label-{slot_tag}");
-        trail = trail
-            .child(
-                h_flex()
-                    .id(SharedString::from(format!("hdr-crumb-project-{slot_tag}")))
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(6.0))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    .child(
-                        Icon::new(IconName::Folder)
-                            .size(px(14.0))
-                            .flex_shrink_0()
-                            .text_color(palette.text_muted),
-                    )
-                    .when(show_label, |row| {
-                        row.child(
-                            div()
-                                .id(SharedString::from(proj_lbl_sel.clone()))
-                                .debug_selector(move || proj_lbl_sel.clone())
-                                .max_w(px(140.0))
-                                .truncate()
-                                .text_size(px(12.5))
-                                .text_color(palette.text_muted)
-                                .child(pname),
-                        )
-                    }),
-            )
-            .when(show_label, |row| row.child(crumb_separator(palette)));
-    }
 
     let chat_tip = props.chat_title.clone();
     if has_subagents {

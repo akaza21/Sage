@@ -337,7 +337,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                collapse_project_label: effective_pane_w <= 460.0,
+                narrow: effective_pane_w <= 460.0,
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },

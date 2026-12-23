@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ChatSlot;
 use super::ChatPane;
@@ -14,14 +15,14 @@ use super::header_breadcrumb::{
 };
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, status_label};
 
 pub(super) struct HeaderRenderProps<'a> {
     pub slot: ChatSlot,
     pub chat_id: Option<&'a str>,
     pub subagent_stack: &'a [SubagentTranscriptView],
     pub overflow_open: bool,
-    pub collapse_project_label: bool,
+    pub narrow: bool,
     pub on_toggle_overflow: OverflowToggleHandler,
     pub is_split: bool,
 }
@@ -36,26 +37,30 @@ pub(super) fn render_header(
     let chat_id = props.chat_id;
     let is_split = props.is_split;
     let slot_tag = slot.tag();
-    let (is_focused, title, project_name) = {
-        let s = state.read(cx);
-        (
-            is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id,
-            s.resolve_chat_title(chat_id),
-            (!s.is_active_project_private())
-                .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
-                .flatten(),
-        )
-    };
+    let s = state.read(cx);
+    let is_focused = is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
+    let side_name = s.name_in_thread(chat_id);
+    let is_side_chat = side_name.is_some();
+    let title = side_name.unwrap_or_else(|| {
+        if is_split {
+            s.thread_title(chat_id)
+        } else {
+            "Main chat".to_owned()
+        }
+    });
+    let status = chat_id
+        .filter(|_| is_split)
+        .and_then(|chat_id| s.listed_thread_status(s.thread_of_chat(chat_id)?));
+    let computer =
+        (is_split && !props.narrow).then(|| SharedString::from(s.local_device_name().to_owned()));
     let (swap_st, close_st, find_st) = (state.clone(), state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
     let breadcrumb = render_header_breadcrumb(
         HeaderBreadcrumbProps {
             slot_tag,
-            project_name,
             chat_title: title,
             subagent_stack: props.subagent_stack,
             overflow_open: props.overflow_open,
-            collapse_project_label: props.collapse_project_label,
             on_toggle_overflow: props.on_toggle_overflow,
         },
         state,
@@ -77,7 +82,30 @@ pub(super) fn render_header(
         } else {
             palette.hairline
         })
+        .child(match status {
+            Some(status) => status_label(format!("hdr-status-{slot_tag}"), status, palette)
+                .mr(px(4.0))
+                .into_any_element(),
+            None => Icon::new(if is_side_chat {
+                AssetIcon::CornerDownRight
+            } else {
+                AssetIcon::MessageSquare
+            })
+            .size(px(14.0))
+            .flex_shrink_0()
+            .text_color(palette.text_muted)
+            .into_any_element(),
+        })
         .child(breadcrumb)
+        .children(computer.map(|computer| {
+            div()
+                .flex_shrink_0()
+                .max_w(px(140.0))
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child(computer)
+        }))
         .when(!is_split || is_focused, |d| {
             let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));
             let find_sel = find_id.clone();

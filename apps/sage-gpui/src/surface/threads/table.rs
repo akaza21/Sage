@@ -4,13 +4,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{Pixels, SharedString, Size, px, size};
-use sage_acp_store::ListedThread;
 use sage_ui_model::HarnessMark;
 
 use super::details::{ThreadDetails, open_question};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::{Status, WorkbenchState};
-use crate::agent::binding_brand;
+use crate::agent::thread_mark;
 use crate::shell::display_chat_title;
 use crate::state::ThreadRow;
 
@@ -59,15 +58,6 @@ impl Item {
             Self::Subagent { .. } => SUBAGENT_ROW_PX,
         }
     }
-}
-
-pub(in crate::surface) fn thread_mark(
-    state: &WorkbenchState,
-    thread: &ListedThread,
-) -> Option<HarnessMark> {
-    let binding = thread.binding_id.as_deref()?;
-    let brand = binding_brand(binding, &state.harnesses);
-    Some(HarnessMark::from_harness(brand, binding, Some(binding)))
 }
 
 impl ThreadTable {

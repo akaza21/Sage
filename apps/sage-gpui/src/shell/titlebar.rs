@@ -18,7 +18,7 @@ use crate::ui::Labeled as _;
 use super::notch::{Notch, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    active_title, chrome_icon_btn, render_mode_toggle, render_window_controls, svg_chrome_btn,
+    chrome_icon_btn, render_mode_toggle, render_window_controls, svg_chrome_btn,
 };
 
 fn render_left(
@@ -29,8 +29,17 @@ fn render_left(
 ) -> impl IntoElement {
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let collapsed = !snap.sidebar_open();
-    let title = active_title(snap);
     let is_split = snap.split_chats.is_some();
+    let project = snap
+        .active_project
+        .as_ref()
+        .filter(|_| !is_split && !snap.is_active_project_private())
+        .map(|project| project.name.clone());
+    let name = if is_split {
+        "2 chats".to_owned()
+    } else {
+        snap.thread_title(snap.active_chat_id.as_deref())
+    };
     let (side_st, back_st, fwd_st, search_st, new_st) = (
         state.clone(),
         state.clone(),
@@ -151,18 +160,32 @@ fn render_left(
         )
         .when(is_agent, |this| {
             this.child(
-                div()
+                h_flex()
+                    .debug_selector(|| "titlebar-thread".to_owned())
                     .ml(px(8.0))
                     .min_w_0()
+                    .gap(px(7.0))
+                    .items_center()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text_secondary)
-                    .truncate()
-                    .child(if is_split {
-                        format!("{title} · Split (2 chats)")
-                    } else {
-                        title
-                    }),
+                    .when(is_split || project.is_some(), |row| {
+                        row.child(Icon::new(IconName::Folder).size(px(14.0)).flex_shrink_0())
+                    })
+                    .children(project.map(|project| {
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap(px(7.0))
+                            .child(div().max_w(px(160.0)).truncate().child(project))
+                            .child(div().text_color(palette.text_dim).child("/"))
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(!is_split, |name| name.text_color(palette.text_primary))
+                            .child(name),
+                    ),
             )
         })
 }

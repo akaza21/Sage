@@ -4,10 +4,11 @@ use gpui::SharedString;
 use sage_acp_store::OpenRequest;
 use sage_ui_model::HarnessMark;
 
+use crate::agent::thread_mark;
 use crate::requests::RequestCard;
 use crate::shell::display_chat_title;
 use crate::state::{HeldAnswer, ThreadSummary, WorkbenchState};
-use crate::surface::threads::{project_label, thread_mark};
+use crate::surface::threads::project_label;
 use crate::ui::Status;
 
 #[derive(PartialEq)]

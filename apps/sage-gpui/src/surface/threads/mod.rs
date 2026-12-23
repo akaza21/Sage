@@ -33,7 +33,6 @@ use self::filter::{ProjectFilter, ThreadFilter};
 use self::inputs::Inputs;
 use self::menus::OpenMenu;
 use self::saved_views::SavedViews;
-pub(super) use self::table::thread_mark;
 use self::table::{Item, ThreadTable};
 use super::peek::Peek;
 use crate::loading::DelayedLoadTracker;

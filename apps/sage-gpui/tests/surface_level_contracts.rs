@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::{
     AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
     TestAppContext, VisualTestContext, point, px, size,
@@ -9,7 +11,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::TurnProjection;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use sage_workbench_store::SavedThreadView;
@@ -41,6 +43,13 @@ impl Bench<'_> {
 
     fn press(&mut self, chord: &str) {
         self.vcx.simulate_keystrokes(chord);
+        self.settle();
+    }
+
+    fn press_enter(&mut self) {
+        self.press("enter");
+        let keystroke = Keystroke::parse("enter").unwrap();
+        self.vcx.simulate_event(KeyUpEvent { keystroke });
         self.settle();
     }
 
@@ -111,6 +120,20 @@ impl Bench<'_> {
         ] {
             conn.execute(sql, (project_id, prefix, count)).unwrap();
         }
+        drop(conn);
+        self.chat_changed(project_id, &format!("{prefix}-1"));
+    }
+
+    fn chat_changed(&mut self, project_id: &str, chat_id: &str) {
+        let event = BackendEvent::ProjectionChanged {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+        };
+        self.state
+            .update(self.vcx, |s, cx| s.handle_backend_event(event, cx));
+        self.vcx.run_until_parked();
+        self.vcx.executor().advance_clock(Duration::from_secs(1));
+        self.settle();
     }
 
     fn open_threads(&mut self) {
@@ -442,6 +465,7 @@ fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) 
         )
         .unwrap();
     }
+    bench.chat_changed(&project_id, &parent);
     bench.open_threads();
     assert_eq!(bench.row_top(&agent), None);
     let folded = bench.row_top(&below).unwrap();
@@ -557,10 +581,7 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
         window.focus_next(cx);
         window.focus_next(cx);
     });
-    bench.press("enter");
-    let keystroke = Keystroke::parse("enter").unwrap();
-    bench.vcx.simulate_event(KeyUpEvent { keystroke });
-    bench.settle();
+    bench.press_enter();
     assert_eq!(bench.done(), ["t-3"]);
     bench.press("down");
     bench.click("thread-done-t-1");
@@ -770,4 +791,80 @@ fn two_pages_keep_their_threads_loaded(cx: &mut TestAppContext) {
         loaded.count()
     });
     assert_eq!(loaded, 200);
+}
+
+#[gpui::test]
+fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 5);
+    bench
+        .rt
+        .database()
+        .write_connection()
+        .unwrap()
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys=OFF;
+             INSERT INTO chat_lineage VALUES('{project_id}','t-2','{project_id}','t-1','s','t',
+               'nativeFork',NULL,1);
+             UPDATE workbench_tabs SET metadata_json='{{\"ephemeral\":true,\"parentChatId\":\"t-2\"}}'
+             WHERE id='t-3';
+             INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,
+               depth,lifecycle,created_at,updated_at)
+             VALUES('t-4','{project_id}','t-1','t-1',1,'running',1,1);
+             PRAGMA foreign_keys=ON;"
+        ))
+        .unwrap();
+    bench.chat_changed(&project_id, "t-1");
+    bench.chat_changed(&project_id, "not-listed");
+    let shown = |bench: &mut Bench<'_>| {
+        let rows = [
+            "thread-chat-t-1",
+            "thread-chat-t-2",
+            "thread-chat-t-3",
+            "thread-chat-t-4",
+            "thread-chat-t-5",
+        ];
+        rows.map(|row| bench.vcx.debug_bounds(row).is_some())
+    };
+    let open = |bench: &mut Bench<'_>, chat_id: &str| {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.select_chat(chat_id.to_owned(), cx);
+        });
+        bench.settle();
+    };
+
+    open(&mut bench, "t-4");
+    assert_eq!(shown(&mut bench), [true, true, true, false, false]);
+    for (chat_id, name) in [
+        ("t-1", None),
+        ("t-2", Some("t 2")),
+        ("t-3", Some("t 3")),
+        ("t-4", Some("t 4")),
+    ] {
+        open(&mut bench, chat_id);
+        bench.read(|s| {
+            assert_eq!(s.thread_title(Some(chat_id)), "t 1");
+            assert_eq!(s.name_in_thread(Some(chat_id)).as_deref(), name);
+        });
+    }
+
+    bench.click("thread-chat-t-3");
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()).as_deref(),
+        Some("t-3")
+    );
+    bench.click("thread-side-threads");
+    assert_eq!(shown(&mut bench), [true, false, false, false, false]);
+    bench.click("thread-side-threads");
+    bench.vcx.update(|window, cx| window.focus_next(cx));
+    bench.press_enter();
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()).as_deref(),
+        Some("t-2"),
+        "the rows are reachable with the keyboard"
+    );
+
+    open(&mut bench, "t-5");
+    assert_eq!(shown(&mut bench), [false, false, false, false, true]);
 }
