@@ -47,6 +47,13 @@ impl ChatPane {
         true
     }
 
+    pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {
+        self.question_inputs
+            .iter()
+            .map(|(id, input)| (id.clone(), input.read(cx).value().to_string()))
+            .collect()
+    }
+
     pub(super) fn sync_question_inputs(
         &mut self,
         chat_id: Option<&str>,
@@ -59,7 +66,7 @@ impl ChatPane {
             return;
         };
         for q in req.questions.as_slice() {
-            if !(q.options.is_none() || q.allows_other || q.secret) {
+            if !q.admits_text() {
                 continue;
             }
             let placeholder = if q.options.is_some() {
@@ -102,13 +109,8 @@ pub(super) fn submit_question_answers(
 ) {
     let (choices, texts, inputs_to_clear) = {
         let p = pane.read(cx);
-        let texts: HashMap<String, String> = p
-            .question_inputs
-            .iter()
-            .map(|(k, inp)| (k.clone(), inp.read(cx).value().to_string()))
-            .collect();
         let inputs: Vec<_> = p.question_inputs.values().cloned().collect();
-        (p.question_choices.clone(), texts, inputs)
+        (p.question_choices.clone(), p.question_texts(cx), inputs)
     };
     match build_user_input_answers(req, &choices, &texts) {
         Ok(answers) => {

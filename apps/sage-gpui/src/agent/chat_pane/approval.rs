@@ -283,11 +283,10 @@ pub fn build_user_input_answers(
     for q in req.questions.as_slice() {
         let qid = q.id.clone();
         let picked = choices.get(qid.as_str()).cloned().unwrap_or_default();
-        let accepts_text = q.options.is_none() || q.allows_other || q.secret;
         let q_text = texts
             .get(qid.as_str())
             .map(|s| s.trim())
-            .filter(|s| accepts_text && !s.is_empty());
+            .filter(|s| q.admits_text() && !s.is_empty());
 
         if q.multi_select {
             let labels: Vec<RequiredText<256>> = picked

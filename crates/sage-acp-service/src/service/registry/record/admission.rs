@@ -210,7 +210,7 @@ impl BindingRecord {
                 characterisation: binding.characterisation(),
                 account_model_discovery: false,
                 start_mode: sage_binding_claude::sdk::known_start_mode(&binding),
-                forbidden_modes: Vec::new(),
+                forbidden_modes: sage_binding_claude::sdk::known_forbidden_modes(&binding),
             }),
             Admission::OpenCode(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),

@@ -66,8 +66,8 @@ pub use changes::{
 pub use citation_format::{compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, access_mode_label,
-    access_mode_to_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, access_mode_to_key,
+    resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::{

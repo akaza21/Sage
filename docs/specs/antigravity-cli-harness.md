@@ -169,8 +169,8 @@ Add `ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode]` (mirroring `CLAUDE_SDK_ACCES
 
 | `SessionAccessMode` | Label | Native `session_mode_id` | Description | Default Eligible? |
 | --- | --- | --- | --- | --- |
-| `Ask` | Ask each time | `"default"` | Review permission requests before tool execution. | Yes (fallback when `auto` is absent) |
-| `AcceptEdits` | Accept edits | `"accept-edits"` | File edits apply automatically; commands and other tools still ask. | Yes |
+| `Ask` | Supervised | `"default"` | Review permission requests before tool execution. | Yes (fallback when `auto` is absent) |
+| `AcceptEdits` | Auto-accept edits | `"accept-edits"` | File edits apply automatically; commands and other tools still ask. | Yes |
 | `Plan` | Plan | `"plan"` | Plan without modifying workspace files. | Yes |
 | `Auto` | Auto | `"auto"` | Antigravity runs actions judged safe inside the OS sandbox and asks for the rest. | Yes (preferred default **only** when live session advertises `"auto"`) |
 

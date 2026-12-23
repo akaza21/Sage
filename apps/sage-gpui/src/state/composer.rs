@@ -28,19 +28,6 @@ pub fn access_mode_to_key(mode: SessionAccessMode) -> &'static str {
     }
 }
 
-/// Fallback human-readable label for an ACP `SessionAccessMode`.
-pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
-    match mode {
-        SessionAccessMode::ReadOnly => "Read-only",
-        SessionAccessMode::Ask => "Ask each time",
-        SessionAccessMode::WorkspaceWrite => "Workspace edits",
-        SessionAccessMode::AcceptEdits => "Accept edits",
-        SessionAccessMode::Plan => "Plan",
-        SessionAccessMode::Auto => "Auto",
-        SessionAccessMode::FullAccess => "Full access",
-    }
-}
-
 /// Resolves the effective ACP access mode against a harness's admitted modes.
 pub fn resolve_harness_access_mode(
     admitted: &[AccessModeCapability],
@@ -115,8 +102,8 @@ pub fn resolve_harness_switch_access_mode(
         let next_label = admitted
             .iter()
             .find(|m| m.id == resolved_mode)
-            .map_or_else(|| access_mode_label(resolved_mode), |m| m.label.as_str());
-        let prev_label = access_mode_label(prev_mode);
+            .map_or_else(|| resolved_mode.label(), |m| m.label.as_str());
+        let prev_label = prev_mode.label();
         let harness = target.map_or("", |harness| harness.name.trim());
         if admitted.iter().any(|mode| mode.id == prev_mode) {
             return format!(
@@ -272,7 +259,7 @@ impl WorkbenchState {
         self.harness_for_chat(chat_key)
             .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
             .map(|m| m.label.clone())
-            .unwrap_or_else(|| access_mode_label(mode).to_owned())
+            .unwrap_or_else(|| mode.label().to_owned())
     }
 
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
@@ -360,27 +347,47 @@ impl WorkbenchState {
         images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let follows_up = !text.trim_start().starts_with('/');
+        let Some(queue_id) = self.enqueue_prompt(chat_id, text, plan_mode, images, cx) else {
+            return false;
+        };
+        if follows_up {
+            let declined = self.decline_open_requests(chat_id, cx);
+            self.steer_when_declined(chat_id.to_owned(), queue_id, declined, cx);
+        }
+        true
+    }
+
+    pub(super) fn enqueue_prompt(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        plan_mode: bool,
+        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
         if !self.queued_prompts.contains_key(chat_id)
             && self.queued_prompts.len() >= MAX_QUEUED_CHATS
         {
-            return self.reject_draft_toast("Too many chats have queued messages.", cx);
+            self.reject_draft_toast("Too many chats have queued messages.", cx);
+            return None;
         }
         if self
             .queued_prompts
             .get(chat_id)
             .is_some_and(|e| e.len() >= MAX_QUEUED_PROMPTS)
         {
-            return self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
+            self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
+            return None;
         }
         let sel = self.selection_for_chat(chat_id);
         let access_mode = self.turn_access_mode_for(chat_id, plan_mode);
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
         let id = self.next_queue_id;
         self.next_queue_id += 1;
-        let is_first = entry.is_empty();
         entry.push(QueuedPrompt {
             id,
-            text: text.clone(),
+            text,
             plan_mode,
             access_mode,
             harness_id: sel.harness_id,
@@ -389,11 +396,8 @@ impl WorkbenchState {
             images,
             steering: false,
         });
-        if is_first && !text.trim_start().starts_with('/') {
-            self.try_steer_queued_entry(chat_id, id);
-        }
         cx.notify();
-        true
+        Some(id)
     }
 
     pub fn remove_queued_prompt(&mut self, chat_id: &str, queue_id: u64, cx: &mut Context<Self>) {

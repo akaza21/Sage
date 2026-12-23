@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use sage_acp_core::CLAUDE_SDK_ACCESS_MODES as MODES;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     session_config::{
@@ -7,22 +8,6 @@ use sage_acp_protocol::{
         SessionConfig,
     },
 };
-
-const MODES: [(&str, &str, &str); 5] = [
-    ("default", "Manual", "Always ask before making changes"),
-    (
-        "acceptEdits",
-        "Accept edits",
-        "Automatically accept all file edits",
-    ),
-    ("plan", "Plan", "Create a plan before making changes"),
-    ("auto", "Auto", "Claude handles permission decisions"),
-    (
-        "bypassPermissions",
-        "Bypass permissions",
-        "Runs all tools and commands without asking. No filesystem sandbox.",
-    ),
-];
 
 pub(super) const MODE_ID: &str = "mode";
 pub(super) const MODEL_ID: &str = "model";
@@ -72,7 +57,7 @@ impl SessionSettings {
             .and_then(Value::as_str)
             .unwrap_or(DEFAULT);
         let startup_allowed =
-            mode != "bypassPermissions" && MODES.iter().any(|(id, ..)| *id == mode);
+            mode != "bypassPermissions" && MODES.iter().any(|native| native.session_mode == mode);
         let effort = DEFAULT.to_owned();
         startup_allowed.then(move || Self {
             models,
@@ -83,7 +68,7 @@ impl SessionSettings {
     }
 
     pub(super) fn has_mode(&self, mode: &str) -> bool {
-        MODES.iter().any(|(id, ..)| *id == mode)
+        MODES.iter().any(|native| native.session_mode == mode)
     }
 
     pub(super) fn has_model(&self, model: &str) -> bool {
@@ -111,13 +96,14 @@ impl SessionSettings {
 
     pub(super) fn session_config(&self) -> Result<SessionConfig, String> {
         let available_modes = MODES
-            .into_iter()
-            .map(|(id, name, description)| {
+            .iter()
+            .map(|native| {
                 Ok(Mode {
-                    id: ConfigId::new("modeId", id).map_err(|e| e.to_string())?,
-                    name: Label::new("modeName", name).map_err(|e| e.to_string())?,
+                    id: ConfigId::new("modeId", native.session_mode).map_err(|e| e.to_string())?,
+                    name: Label::new("modeName", native.id.label()).map_err(|e| e.to_string())?,
                     description: Some(
-                        SafeText::new("modeDescription", description).map_err(|e| e.to_string())?,
+                        SafeText::new("modeDescription", native.description)
+                            .map_err(|e| e.to_string())?,
                     ),
                 })
             })
@@ -141,9 +127,13 @@ impl SessionSettings {
 
     pub(super) fn config_options(&self) -> Result<ConfigOptions, String> {
         let mode_choices = MODES
-            .into_iter()
-            .map(|(id, name, description)| {
-                choice(id, name, (!description.is_empty()).then_some(description))
+            .iter()
+            .map(|native| {
+                choice(
+                    native.session_mode,
+                    native.id.label(),
+                    Some(native.description),
+                )
             })
             .collect::<Result<Vec<_>, String>>()?;
         let model_choices = self

@@ -378,3 +378,20 @@ fn latest_claude_code_tools_classify_and_preserve_mcp_and_input_fields() {
     assert_eq!(rows[7].3.as_deref(), Some("github"));
     assert!(rows[7].2.as_deref().is_some_and(|s| s.contains("42")));
 }
+
+#[test]
+fn a_mode_claudes_own_settings_switch_off_is_not_offered() {
+    use sage_acp_protocol::access_mode::SessionAccessMode::{Auto, FullAccess};
+    let forbidden = |effective| {
+        crate::sdk::probe::modes_forbidden_by(&serde_json::json!({ "effective": effective }))
+    };
+    let both = serde_json::json!({
+        "permissions": {"disableBypassPermissionsMode": "disable", "disableAutoMode": "disable"}
+    });
+    assert_eq!(forbidden(both), [FullAccess, Auto]);
+    assert_eq!(
+        forbidden(serde_json::json!({"disableAutoMode": "disable"})),
+        [Auto]
+    );
+    assert!(forbidden(serde_json::json!({"permissions": {"defaultMode": "auto"}})).is_empty());
+}

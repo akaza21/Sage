@@ -27,6 +27,7 @@ pub mod md_links;
 mod md_preprocess;
 mod md_style;
 mod md_view;
+mod message_as_answer;
 mod pane_ops;
 mod pending_turn;
 mod plan_card;
@@ -184,7 +185,8 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, window, cx));
+        let pane = cx.weak_entity();
+        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, pane, window, cx));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
