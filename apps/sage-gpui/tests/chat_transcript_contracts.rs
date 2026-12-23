@@ -3170,6 +3170,11 @@ rl.on('line', (line) => {{
 
         let codex_home = base.join("codex-home");
         std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::write(
+            codex_home.join("config.toml"),
+            "[windows]\nsandbox = \"unelevated\"\n",
+        )
+        .unwrap();
         Self { base, codex_bin }
     }
 
