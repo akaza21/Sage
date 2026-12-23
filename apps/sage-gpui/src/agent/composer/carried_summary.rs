@@ -189,7 +189,7 @@ pub(super) fn render_carried_rows(
     if let Some(load) = props.carried_load {
         let label = match &load.error {
             None => format!("Putting together a summary of {}…", load.title),
-            Some(error) => format!("No summary of {}: {error}", load.title),
+            Some(error) => format!("No summary: {error} · {}", load.title),
         };
         let (retry, by_hand, stop) = (state.clone(), composer.clone(), state.clone());
         rows.push(
