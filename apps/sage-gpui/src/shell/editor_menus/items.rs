@@ -7,7 +7,9 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_component::kbd::Kbd;
 use sage_workbench_store::{EditorValue, UiTheme};
 
-use crate::editor::{EditorView, FindInFile, GoToLine, RunSideCommand, SaveFile};
+use crate::editor::{
+    EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand, SaveFile,
+};
 use crate::shell::commands::{COMMANDS, CommandId};
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenQuickOpen, OpenSettings,
@@ -216,7 +218,8 @@ impl Contents<'_> {
             self.action("Copy", Copy),
             self.action("Paste", Paste),
             MenuItem::Separator,
-            self.action("Find and Replace", FindInFile),
+            self.action("Find", FindInFile),
+            self.action("Replace", ReplaceInFile),
             self.show_side_bar("Find in Files", EditorRailTab::Search),
         ])
     }
@@ -281,6 +284,7 @@ impl Contents<'_> {
             MenuItem::Separator,
             self.action("Go to File…", OpenQuickOpen),
             self.action("Go to Line…", GoToLine),
+            self.action("Go to Symbol…", GoToSymbol),
         ])
     }
 
