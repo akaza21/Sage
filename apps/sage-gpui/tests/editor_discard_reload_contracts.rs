@@ -939,3 +939,41 @@ fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
         assert_eq!(found, expected, "{path}");
     }
 }
+
+#[gpui::test]
+fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
+    let text = "fn first() {}\n\nfn second() {}\n";
+    let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "outline", &[("notes.rs", text)]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.rs".into(),
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.show_editor_side_bar(EditorRailTab::Explorer, cx);
+        s.open_file_tab(file, cx);
+    });
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == text
+    });
+    click(&mut vcx, "rail-pane-outline");
+    click(&mut vcx, "rail-pane-timeline");
+    wait_until(&mut vcx, "the commit is listed", |vcx| {
+        vcx.debug_bounds("timeline-initial commit").is_some()
+    });
+    assert!(vcx.debug_bounds("timeline-Unsaved changes").is_none());
+
+    click(&mut vcx, "outline-sym-L3-current");
+    vcx.simulate_input("mod third {}\n");
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    wait_until(&mut vcx, "the typed symbol is listed", |vcx| {
+        vcx.debug_bounds("outline-sym-L4-current").is_some()
+    });
+    assert!(vcx.debug_bounds("outline-sym-L3").is_some());
+    assert!(vcx.debug_bounds("timeline-Unsaved changes").is_some());
+    vcx.simulate_keystrokes("up");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("outline-sym-L3-current").is_some());
+    let _ = fs::remove_dir_all(&base);
+}

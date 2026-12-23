@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
@@ -65,12 +66,15 @@ impl Outline {
         cx: &mut Context<Self>,
     ) {
         let is_same_file = self.file == file;
-        if is_same_file && self.code == code && (code.is_some() || self.git_revision == git_revision)
+        if is_same_file
+            && self.code == code
+            && (code.is_some() || self.git_revision == git_revision)
         {
             return;
         }
         if !is_same_file {
             self.symbols.clear();
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             self.read_text = None;
         }
         self._code_subscriptions = code.as_ref().map(|code| {
@@ -90,7 +94,10 @@ impl Outline {
     }
 
     fn follow_cursor(&mut self, cx: &mut Context<Self>) {
-        let line = self.code.as_ref().map(|code| code.read(cx).cursor_line_col().0);
+        let line = self
+            .code
+            .as_ref()
+            .map(|code| code.read(cx).cursor_line_col().0);
         let current = line.and_then(|line| {
             let after = self.symbols.partition_point(|symbol| symbol.line <= line);
             after.checked_sub(1)
@@ -109,7 +116,10 @@ impl Outline {
             self.task = None;
             return;
         };
-        let text = self.code.as_ref().map(|code| code.read(cx).document.read(cx));
+        let text = self
+            .code
+            .as_ref()
+            .map(|code| code.read(cx).document.read(cx));
         if text.is_some_and(|it| it.loading || self.read_text.as_ref() == Some(&it.text)) {
             return;
         }
@@ -192,7 +202,7 @@ impl Outline {
                 .is_some_and(|code| code.read(cx).document.read(cx).loading);
         match &self.file {
             _ if !self.symbols.is_empty() => {
-                let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
                     range
                         .map(|index| this.render_symbol(index, palette, cx))
                         .collect::<Vec<_>>()
@@ -268,7 +278,9 @@ pub(super) fn pane_below_tree(open: bool, palette: SagePalette) -> Div {
         .pt(px(2.0))
         .border_t_1()
         .border_color(palette.hairline)
-        .when(open, |pane| pane.flex_grow(1.0).flex_basis(px(0.0)).pb(px(4.0)))
+        .when(open, |pane| {
+            pane.flex_grow(1.0).flex_basis(px(0.0)).pb(px(4.0))
+        })
 }
 
 pub(super) fn file_name(file: &ResourceRef) -> &str {
