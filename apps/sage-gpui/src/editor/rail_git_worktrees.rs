@@ -295,8 +295,7 @@ impl EditorRail {
             move |rail, (), cx| {
                 rail.git.question = None;
                 if !asked {
-                    let question = Question::DeleteWorktree(shown);
-                    rail.git.ask(root_id, question, cx);
+                    rail.git.ask(root_id, Question::DeleteWorktree(shown), cx);
                 }
                 rail.git.load_worktrees(&rail.state, cx);
             },
