@@ -127,7 +127,6 @@ pub(crate) fn restore_then_cut<S>(
     preview: FileRewindPreview,
     control: Control<'_>,
     stage: impl FnOnce() -> Result<(S, SessionControl), SessionControlError>,
-    remember: impl FnOnce(&[PathBuf]),
 ) -> Result<(S, Option<SafeText<512>>, bool), FileRewindFailure<S>> {
     if preview.refusal().is_some() {
         return Err(FileRewindFailure::Conflicts(preview));
@@ -139,12 +138,12 @@ pub(crate) fn restore_then_cut<S>(
             target: target.clone(),
             dry_run: false,
         });
-        let files = match restore {
-            Ok(NativeRpcReply::FileRewindPlan(files)) => Some(files),
-            Ok(NativeRpcReply::Controlled(_)) => plan(target, control).ok().map(|left| {
-                let restored = planned.iter().filter(|file| !left.contains(file));
-                restored.cloned().collect::<Vec<_>>()
-            }),
+        match restore {
+            Ok(NativeRpcReply::FileRewindPlan(files)) => restored_summary(planned, &files),
+            Ok(NativeRpcReply::Controlled(_)) => match plan(target, control) {
+                Ok(left) => rechecked_summary(planned, &left),
+                Err(_) => SafeText::new("controlSummary", RESTORED_UNCHECKED).ok(),
+            },
             Ok(_) => {
                 return Err(FileRewindFailure::Staged {
                     staged,
@@ -159,12 +158,6 @@ pub(crate) fn restore_then_cut<S>(
                     error,
                 });
             }
-        };
-        if let Some(files) = files {
-            remember(&files);
-            restored_summary(planned, &files)
-        } else {
-            SafeText::new("controlSummary", RESTORED_UNCHECKED).ok()
         }
     } else {
         SafeText::new("controlSummary", "No files needed restoring").ok()
@@ -184,15 +177,21 @@ pub(crate) fn restore_then_cut<S>(
     }
 }
 
+fn rechecked_summary(planned: &[PathBuf], left: &[PathBuf]) -> Option<SafeText<512>> {
+    let count = planned.iter().filter(|file| !left.contains(file)).count();
+    if count == planned.len() {
+        return restored_summary(planned, planned);
+    }
+    let text = format!("Restored {count} of {} files", planned.len());
+    SafeText::new("controlSummary", text).ok()
+}
+
 fn restored_summary(planned: &[PathBuf], restored: &[PathBuf]) -> Option<SafeText<512>> {
     let unlisted = restored
         .iter()
         .filter(|file| !planned.contains(file))
         .count();
     let text = match (restored.len(), unlisted) {
-        (count, 0) if count < planned.len() => {
-            format!("Restored {count} of {} files", planned.len())
-        }
         (1, 0) => "Restored 1 file".to_owned(),
         (count, 0) => format!("Restored {count} files"),
         (count, unlisted) => {
@@ -309,29 +308,6 @@ impl AcpService {
         Ok(compare(probed, &writes))
     }
 
-    fn remember_restored(
-        &self,
-        owner: &RuntimeOwner,
-        undone: &SageTurnId,
-        files: &[PathBuf],
-    ) -> Result<(), SessionControlError> {
-        let restored: Vec<_> = probe(&self.project_mapper(owner.project_id.as_str())?, files)
-            .into_iter()
-            .filter_map(|file| match (file.key, file.state) {
-                (Some(key), ContentState::Present(digest)) => Some((key, digest)),
-                _ => None,
-            })
-            .collect();
-        sage_acp_store::record_restored_files(
-            &self.database,
-            owner.session_id.as_str(),
-            undone.as_str(),
-            &restored,
-            sage_core::time::now_millis(),
-        )
-        .map_err(|_| SessionControlError::Unavailable)
-    }
-
     pub(super) async fn rewind_files_then_cut(
         &self,
         owner: &RuntimeOwner,
@@ -351,12 +327,7 @@ impl AcpService {
     > {
         let planned = plan(target, control)?;
         let preview = self.check_files(owner, planned.clone()).await?;
-        let remember = |files: &[PathBuf]| {
-            if let Err(error) = self.remember_restored(owner, &target.turn_id, files) {
-                tracing::warn!(?error, "restored files cannot be verified by the next undo");
-            }
-        };
-        match restore_then_cut(target, &planned, preview, control, stage, remember) {
+        match restore_then_cut(target, &planned, preview, control, stage) {
             Ok(done) => Ok(done),
             Err(FileRewindFailure::Before(error)) => Err(error),
             Err(FileRewindFailure::Conflicts(preview)) => Err(preview
