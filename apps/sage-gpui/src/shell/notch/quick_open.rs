@@ -38,7 +38,7 @@ pub(super) struct QuickOpen {
     chats: ChatSearchState,
     rails: Rails,
     task: Option<Task<()>>,
-    enter_when_found: bool,
+    enter_when_found: Option<bool>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -57,7 +57,9 @@ impl QuickOpen {
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.enter(window, cx),
+                    InputEvent::PressEnter { secondary, .. } => {
+                        this.enter(*secondary, window, cx);
+                    }
                     InputEvent::Change if *this.typed != *this.input.read(cx).value() => {
                         this.find(window, cx);
                     }
@@ -87,7 +89,7 @@ impl QuickOpen {
             chats: ChatSearchState::new(),
             rails: Rails::new(),
             task: None,
-            enter_when_found: false,
+            enter_when_found: None,
             _subscriptions: subscriptions,
         }
     }
@@ -120,7 +122,7 @@ impl QuickOpen {
     pub(super) fn close(&mut self) {
         self.task = None;
         self.text_search.cancel();
-        self.enter_when_found = false;
+        self.enter_when_found = None;
     }
 
     fn retype(&mut self, text: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -224,8 +226,8 @@ impl QuickOpen {
 
     fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_listing = false;
-        if std::mem::take(&mut self.enter_when_found) {
-            self.enter(window, cx);
+        if let Some(beside) = self.enter_when_found.take() {
+            self.enter(beside, window, cx);
         }
         cx.notify();
     }
@@ -245,16 +247,16 @@ impl QuickOpen {
         }
     }
 
-    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter(&mut self, beside: bool, window: &mut Window, cx: &mut Context<Self>) {
         let replaces_all = self.typed.starts_with(['@', '%']);
         if self.is_listing && (replaces_all || self.picked < self.files.len().max(1)) {
-            self.enter_when_found = true;
+            self.enter_when_found = Some(beside);
         } else {
-            self.run(self.picked, window, cx);
+            self.run(self.picked, beside, window, cx);
         }
     }
 
-    fn run(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, index: usize, beside: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(run) = self.entries.get(index).and_then(|entry| entry.run.clone()) else {
             return;
         };
@@ -263,7 +265,7 @@ impl QuickOpen {
         }
         self.state.update(cx, |state, cx| {
             state.overlay = None;
-            match &run {
+            let open = |state: &mut WorkbenchState, cx: &mut Context<WorkbenchState>| match &run {
                 Run::OpenMatch(file, _) => state.open_file_in_editor(file.clone(), cx),
                 Run::OpenFile(file, line) => {
                     state.open_file_in_editor_at_line(file.clone(), *line, cx);
@@ -277,6 +279,11 @@ impl QuickOpen {
                     state.open_chat_in_agent(project, chat.clone(), cx);
                 }
                 Run::GoToLine(_) | Run::Command(_) | Run::Type(_) => {}
+            };
+            if beside && matches!(run, Run::OpenFile(..) | Run::OpenMatch(..)) {
+                state.open_on_other_side(cx, open);
+            } else {
+                open(state, cx);
             }
             cx.notify();
         });

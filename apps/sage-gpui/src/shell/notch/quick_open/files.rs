@@ -95,7 +95,7 @@ impl QuickOpen {
                     truncated.then_some("This project has more files than Sage can list here.");
             }
             Ok(Outcome::Superseded) => {
-                self.enter_when_found = false;
+                self.enter_when_found = None;
                 return;
             }
             Err(_) => {
