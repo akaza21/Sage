@@ -5,7 +5,8 @@ use gpui::{
     Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
@@ -142,8 +143,11 @@ pub fn action_button(
     } else {
         palette.text_primary
     };
+    let id = id.into();
+    let selector = id.clone();
     h_flex()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(28.0))
@@ -161,6 +165,8 @@ pub fn action_button(
         .text_color(fg)
         .when(!disabled, |el| {
             el.cursor_pointer()
+                .tab_index(0)
+                .focus_visible(move |s| s.border_color(palette.accent))
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
@@ -224,5 +230,51 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
                 .line_height(px(19.0))
                 .text_color(palette.text_muted)
                 .child(subtitle),
+        )
+}
+
+pub fn confirm_buttons(
+    id: &str,
+    label: &'static str,
+    palette: SagePalette,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let (cancel, ok) = (format!("{id}-cancel"), format!("{id}-ok"));
+    let ok_selector = ok.clone();
+    h_flex()
+        .justify_end()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .child(
+            Button::new(SharedString::from(cancel))
+                .ghost()
+                .xsmall()
+                .bg(palette.fill_soft)
+                .label("Cancel")
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() <= 1 {
+                        on_cancel(window, cx);
+                    }
+                }),
+        )
+        .child(
+            Button::new(SharedString::from(ok))
+                .debug_selector(move || ok_selector.clone())
+                .ghost()
+                .xsmall()
+                .bg(palette.danger_surface)
+                .border_1()
+                .border_color(palette.danger)
+                .text_color(palette.text_primary)
+                .label(label)
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() <= 1 {
+                        on_confirm(window, cx);
+                    }
+                }),
         )
 }

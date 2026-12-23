@@ -21,19 +21,13 @@ pub(super) fn render_empty_page(
             "Nothing here yet. Your inbox is in Agent.",
             "Open inbox",
         ),
-        SurfacePage::Threads => return None,
         SurfacePage::Projects => (
             "projects",
             "Projects",
             "Nothing here yet. Your projects are in Agent.",
             "Open projects",
         ),
-        SurfacePage::Recents => (
-            "recents",
-            "Recents",
-            "Nothing here yet. Your recent chats are in Agent.",
-            "Open recent chats",
-        ),
+        SurfacePage::Threads | SurfacePage::Recents | SurfacePage::Archive => return None,
         SurfacePage::Apps => (
             "apps",
             "Apps",
@@ -79,19 +73,14 @@ pub(super) fn render_empty_page(
                             palette,
                             move |_, _, cx| {
                                 state.update(cx, |s, cx| match page {
-                                    SurfacePage::Now | SurfacePage::Threads => {
-                                        s.set_sidebar_rail_tab(SidebarRailTab::Home, cx);
-                                    }
-                                    SurfacePage::Projects => {
-                                        s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
-                                    }
-                                    SurfacePage::Recents => {
-                                        s.set_sidebar_rail_tab(SidebarRailTab::Recent, cx);
-                                    }
                                     SurfacePage::Apps => {
                                         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
                                         s.open_right_pane_lens(RightPaneLens::NewTab, cx);
                                     }
+                                    SurfacePage::Projects => {
+                                        s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
+                                    }
+                                    _ => s.set_sidebar_rail_tab(SidebarRailTab::Home, cx),
                                 });
                             },
                         )),

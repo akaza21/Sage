@@ -3,7 +3,7 @@ use sage_acp_store::ListedThread;
 use crate::ui::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum ThreadFilter {
+pub(in crate::surface) enum ThreadFilter {
     #[default]
     Open,
     Inbox,
@@ -45,7 +45,7 @@ impl ThreadFilter {
         }
     }
 
-    pub(super) fn shows(self, status: Option<Status>) -> bool {
+    pub(in crate::surface) fn shows(self, status: Option<Status>) -> bool {
         match self {
             Self::Open => status != Some(Status::Done),
             Self::Inbox => matches!(

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Div, ElementId, Hsla, IntoElement as _, ParentElement as _,
-    Styled as _, percentage, px,
+    Animation, AnimationExt as _, AnyElement, Div, ElementId, Hsla, IntoElement as _,
+    ParentElement as _, Styled as _, percentage, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -73,10 +73,8 @@ impl Status {
     }
 }
 
-pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
-    let (label, _, color) = status.look(palette);
-    let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
-    let icon = if status == Status::Running {
+pub fn status_icon(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> AnyElement {
+    if status == Status::Running {
         status
             .icon(palette)
             .with_animation(
@@ -89,7 +87,12 @@ pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePale
             .into_any_element()
     } else {
         status.icon(palette).into_any_element()
-    };
+    }
+}
+
+pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
+    let (label, _, color) = status.look(palette);
+    let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
@@ -98,6 +101,6 @@ pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePale
         .text_size(px(12.0))
         .font_medium()
         .text_color(if asks { color } else { palette.text_secondary })
-        .child(icon)
+        .child(status_icon(id, status, palette))
         .child(label)
 }

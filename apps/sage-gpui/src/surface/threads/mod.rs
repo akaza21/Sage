@@ -1,12 +1,12 @@
-mod details;
-mod filter;
+pub(super) mod details;
+pub(super) mod filter;
 mod graph;
 mod keys;
 mod layout;
 mod menus;
 mod rows;
 mod subagent_row;
-mod table;
+pub(super) mod table;
 mod toolbar;
 mod view;
 
@@ -27,6 +27,7 @@ use self::details::{SubagentLine, ThreadDetails};
 use self::filter::{ProjectFilter, ThreadFilter};
 use self::menus::OpenMenu;
 use self::table::{Item, ThreadTable};
+use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
 use crate::popover::BoundsCell;
 use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
@@ -57,7 +58,7 @@ pub(super) struct ThreadsPage {
     _subscriptions: [Subscription; 2],
 }
 
-struct Inputs {
+pub(super) struct Inputs {
     revision: u64,
     error: Option<String>,
     done: HashSet<String>,
@@ -65,7 +66,7 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn capture(state: &WorkbenchState) -> Self {
+    pub(super) fn capture(state: &WorkbenchState) -> Self {
         let list = state.thread_list();
         Self {
             revision: list.revision(),
@@ -75,7 +76,7 @@ impl Inputs {
         }
     }
 
-    fn still_match(&self, state: &WorkbenchState) -> bool {
+    pub(super) fn still_match(&self, state: &WorkbenchState) -> bool {
         let list = state.thread_list();
         self.revision == list.revision()
             && self.error.as_deref() == list.error()
@@ -276,10 +277,7 @@ impl ThreadsPage {
     }
 
     fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            let done = state.done_chat_ids.contains(thread_id);
-            state.set_done(thread_id, !done, cx);
-        });
+        toggle_done(&self.state, thread_id, cx);
         self.focus_list = true;
         cx.notify();
     }
@@ -291,11 +289,7 @@ impl ThreadsPage {
         self.selected = Some(key.to_owned());
         match &self.table.items[index] {
             Item::Thread(thread) => {
-                let thread = &self.table.threads[*thread].row.thread;
-                let (project_id, thread_id) = (&thread.project_id, thread.thread_id.clone());
-                self.state.update(cx, |state, cx| {
-                    state.open_chat_in_agent(project_id, thread_id, cx);
-                });
+                open_in_agent(&self.state, &self.table.threads[*thread].row.thread, cx);
             }
             Item::Subagent {
                 thread,

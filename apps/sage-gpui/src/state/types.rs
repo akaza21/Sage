@@ -98,6 +98,7 @@ pub enum SurfacePage {
     Threads,
     Projects,
     Recents,
+    Archive,
     Apps,
 }
 

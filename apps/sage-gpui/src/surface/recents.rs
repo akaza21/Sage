@@ -1,0 +1,381 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::time::now_millis;
+
+use super::page::{page_column, page_error, page_frame, page_note};
+use super::row_list::{ListPage, RowList, row_text, selectable_row};
+use super::thread_menu::{THREAD_MENU_SIZE, open_in_agent, thread_menu, toggle_pin};
+use super::threads::Inputs;
+use super::threads::details::ThreadDetails;
+use super::threads::table::TableThread;
+use crate::agent::format_relative_age;
+use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
+use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
+use crate::theme::{SagePalette, harness_mark};
+use crate::ui::{section_heading, status_icon};
+
+const ROW_PX: f32 = 67.0;
+const HEADING_PX: f32 = 56.0;
+const ARCHIVE_PX: f32 = 60.0;
+const ARCHIVE_KEY: &str = "archive";
+const MAX_RECENT: usize = 30;
+
+pub(super) struct RecentsPage {
+    state: Entity<WorkbenchState>,
+    items: Vec<Item>,
+    opened: Vec<String>,
+    load_opened: Option<Task<()>>,
+    details: HashMap<String, ThreadDetails>,
+    drawn_from: Option<(Inputs, u64)>,
+    list: RowList,
+    loading: DelayedLoadTracker,
+    _state_sub: Subscription,
+}
+
+enum Item {
+    Heading(&'static str),
+    Thread(TableThread),
+    Archive(usize),
+}
+
+impl Item {
+    fn row(&self) -> (Option<String>, f32) {
+        match self {
+            Self::Heading(_) => (None, HEADING_PX),
+            Self::Thread(thread) => (Some(thread.row.thread.thread_id.clone()), ROW_PX),
+            Self::Archive(_) => (Some(ARCHIVE_KEY.to_owned()), ARCHIVE_PX),
+        }
+    }
+}
+
+impl RecentsPage {
+    pub(super) fn new(state: Entity<WorkbenchState>, cx: &mut Context<Self>) -> Self {
+        let _state_sub = cx.observe(&state, |this, _, cx| this.sync(cx));
+        let mut page = Self {
+            state,
+            items: Vec::new(),
+            opened: Vec::new(),
+            load_opened: None,
+            details: HashMap::new(),
+            drawn_from: None,
+            list: RowList::new(cx),
+            loading: DelayedLoadTracker::default(),
+            _state_sub,
+        };
+        page.sync(cx);
+        page
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let (showing, opened) = self.track_showing(cx);
+        if !showing {
+            return;
+        }
+        if opened {
+            self.load_opened(cx);
+        }
+        let threads: Vec<Arc<ThreadRow>> =
+            self.threads().map(|thread| thread.row.clone()).collect();
+        self.state.update(cx, |state, cx| {
+            state.ensure_thread_list(cx);
+            state.ensure_threads(
+                threads
+                    .iter()
+                    .map(|row| (&*row.thread.project_id, &*row.thread.thread_id)),
+                cx,
+            );
+        });
+        let state = self.state.read(cx);
+        let mut changed = false;
+        self.details
+            .retain(|id, _| threads.iter().any(|row| row.thread.thread_id == *id));
+        for row in &threads {
+            let id = &row.thread.thread_id;
+            if let Some(summary) = state.thread_summary(id)
+                && self
+                    .details
+                    .get(id)
+                    .is_none_or(|known| !Arc::ptr_eq(&known.summary, summary))
+            {
+                self.details
+                    .insert(id.clone(), ThreadDetails::new(summary.clone()));
+                changed = true;
+            }
+        }
+        let list = state.thread_list();
+        let loading = (!list.loaded() && list.error().is_none()) || self.load_opened.is_some();
+        let current = self.drawn_from.as_ref().is_some_and(|(inputs, revision)| {
+            *revision == state.rail_revision && inputs.still_match(state)
+        });
+        self.loading
+            .sync(loading, None, cx, |this| &mut this.loading);
+        if !current {
+            self.rebuild(cx);
+        } else if changed {
+            cx.notify();
+        }
+    }
+
+    fn load_opened(&mut self, cx: &mut Context<Self>) {
+        let runtime = self.state.read(cx).runtime.clone();
+        self.load_opened = Some(cx.spawn(async move |this, cx| {
+            let marks = cx
+                .background_executor()
+                .spawn(async move { runtime.settings().chat_read_marks() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.load_opened = None;
+                match marks {
+                    Ok(marks) => {
+                        this.opened = marks.marks.into_iter().map(|mark| mark.chat_id).collect();
+                    }
+                    Err(error) => tracing::warn!(%error, "Couldn't read which chats were opened"),
+                }
+                this.rebuild(cx);
+                this.sync(cx);
+            });
+        }));
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        self.drawn_from = Some((Inputs::capture(state), state.rail_revision));
+        let rows = state.thread_list().rows();
+        let by_chat: HashMap<&str, &Arc<ThreadRow>> = rows
+            .iter()
+            .flat_map(|row| row.chat_ids.iter().map(move |id| (id.as_str(), row)))
+            .collect();
+        let mut listed = HashSet::new();
+        let recent: Vec<_> = self
+            .opened
+            .iter()
+            .filter_map(|id| by_chat.get(id.as_str()).copied())
+            .chain(rows)
+            .filter(|row| !row.thread.pinned && listed.insert(&row.thread.thread_id))
+            .take(MAX_RECENT)
+            .map(|row| Item::Thread(TableThread::new(state, row)))
+            .collect();
+        let pinned: Vec<_> = rows
+            .iter()
+            .filter(|row| row.thread.pinned)
+            .map(|row| Item::Thread(TableThread::new(state, row)))
+            .collect();
+        let archived = state
+            .all_chat_containers()
+            .map(|project| project.rail_archived.len())
+            .sum();
+        self.items.clear();
+        for (heading, threads) in [("Pinned", pinned), ("Recently opened", recent)] {
+            if !threads.is_empty() {
+                self.items.push(Item::Heading(heading));
+                self.items.extend(threads);
+            }
+        }
+        self.items.push(Item::Archive(archived));
+        let rows: Vec<_> = self.items.iter().map(Item::row).collect();
+        self.set_rows(rows.into_iter(), cx);
+    }
+
+    fn threads(&self) -> impl Iterator<Item = &TableThread> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Thread(thread) => Some(thread),
+            _ => None,
+        })
+    }
+
+    fn thread(&self, thread_id: &str) -> Option<&TableThread> {
+        self.threads()
+            .find(|thread| thread.row.thread.thread_id == thread_id)
+    }
+
+    fn render_thread(
+        &self,
+        thread: &TableThread,
+        palette: SagePalette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let state = self.state.read(cx);
+        let listed = &thread.row.thread;
+        let id = &listed.thread_id;
+        let update = thread.latest_update(state, self.details.get(id));
+        let place = format!("{} · {}", thread.project, state.local_device_name());
+        let mark = thread.mark.as_ref();
+        let detail = h_flex()
+            .min_w_0()
+            .gap(px(6.0))
+            .child(div().min_w_0().truncate().child(place))
+            .children(mark.map(|mark| harness_mark(mark, 12.0, &palette)))
+            .when(!update.is_empty(), |line| {
+                line.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("· {update}")),
+                )
+            });
+        let status = thread.status.map(|status| {
+            let id = SharedString::from(format!("recent-status-{id}"));
+            status_icon(id, status, &palette)
+        });
+        let (pin_label, pin_color) = if listed.pinned {
+            ("Unpin", palette.accent_text)
+        } else {
+            ("Pin", palette.text_secondary)
+        };
+        let pin = listed.clone();
+        div().child(
+            self.row_with_menu(id, ROW_PX, window, cx)
+                .child(div().size(px(14.0)).flex_shrink_0().children(status))
+                .child(row_text(thread.title.clone(), detail, &palette))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_muted)
+                        .child(format_relative_age(Some(listed.updated_at), now_millis())),
+                )
+                .child(
+                    self.row_button(id, "pin", AssetIcon::Pin, pin_label, cx, move |this, cx| {
+                        toggle_pin(&this.state, &pin, cx);
+                    })
+                    .text_color(pin_color),
+                )
+                .child(self.more_button(id, cx)),
+        )
+    }
+
+    fn render_archive_link(
+        &self,
+        count: usize,
+        palette: SagePalette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let selected = self.list.is_selected(ARCHIVE_KEY);
+        let focused =
+            selected && self.list.focus.is_focused(window) && window.last_input_was_keyboard();
+        let icon = |icon: Icon| icon.size(px(14.0)).text_color(palette.text_muted);
+        h_flex().h(px(ARCHIVE_PX)).pt(px(16.0)).child(
+            selectable_row(
+                "surface-archive-link".to_owned(),
+                32.0,
+                selected,
+                focused,
+                palette,
+            )
+            .w_auto()
+            .px(px(8.0))
+            .ml(px(-8.0))
+            .gap(px(7.0))
+            .text_size(px(13.0))
+            .text_color(palette.text_muted)
+            .on_click(cx.listener(|this, _, _, cx| this.activate(ARCHIVE_KEY, cx)))
+            .child(icon(Icon::new(AssetIcon::Archive)))
+            .child("Archived threads")
+            .child(count.to_string())
+            .child(icon(Icon::new(IconName::ChevronRight))),
+        )
+    }
+}
+
+impl ListPage for RecentsPage {
+    const PAGE: SurfacePage = SurfacePage::Recents;
+
+    fn state(&self) -> &Entity<WorkbenchState> {
+        &self.state
+    }
+
+    fn list(&self) -> &RowList {
+        &self.list
+    }
+
+    fn list_mut(&mut self) -> &mut RowList {
+        &mut self.list
+    }
+
+    fn open(&mut self, key: &str, cx: &mut Context<Self>) {
+        if key == ARCHIVE_KEY {
+            self.state.update(cx, |state, cx| {
+                state.open_surface_page(SurfacePage::Archive, cx);
+            });
+        } else if let Some(thread) = self.thread(key) {
+            open_in_agent(&self.state, &thread.row.thread, cx);
+        }
+    }
+
+    fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let palette = self.state.read(cx).palette();
+        match &self.items[index] {
+            Item::Heading(title) => div()
+                .h(px(HEADING_PX))
+                .pt(px(28.0))
+                .child(section_heading(*title, &palette)),
+            Item::Thread(thread) => self.render_thread(thread, palette, window, cx),
+            Item::Archive(count) => self.render_archive_link(*count, palette, window, cx),
+        }
+        .into_any_element()
+    }
+}
+
+impl Render for RecentsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_focus(window, cx);
+        let state = self.state.read(cx);
+        let palette = state.palette();
+        let threads = state.thread_list();
+        let empty = self.items.len() <= 1;
+        let notice = if let Some(error) = threads.error() {
+            let state = self.state.clone();
+            let message = format!("Couldn't load your threads: {error}");
+            Some(page_error(
+                "surface-recents-error",
+                message,
+                palette,
+                move |cx| {
+                    state.update(cx, |state, cx| state.ensure_thread_list(cx));
+                },
+            ))
+        } else if empty && self.load_opened.is_none() && threads.loaded() {
+            let line = "No threads yet. Start a chat and it shows up here.";
+            Some(page_note(line, palette))
+        } else if empty {
+            Some(div().pt(px(26.0)).child(render_delayed_loading_box(
+                "surface-recents-loading",
+                6,
+                self.loading.phase(),
+                palette,
+                None,
+            )))
+        } else {
+            None
+        };
+        let menu = self.render_menu(
+            THREAD_MENU_SIZE,
+            |id, cx| {
+                let thread = &self.thread(id)?.row.thread;
+                Some(thread_menu(
+                    thread,
+                    &self.state,
+                    Self::close_menu,
+                    &palette,
+                    cx,
+                ))
+            },
+            window,
+            cx,
+        );
+        page_frame("recents", "Recents", None::<Div>, palette)
+            .children(notice.map(|notice| page_column(notice).flex_shrink_0()))
+            .child(self.render_list("surface-recents", menu, cx))
+    }
+}

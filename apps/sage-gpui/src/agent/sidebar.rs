@@ -44,7 +44,8 @@ use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{ActiveOverlay, SidebarRailTab, WorkbenchState};
 
 pub(crate) use self::actions::{
-    archive_chat_with_undo, format_relative_age, mark_chat_unread_action,
+    archive_chat_with_undo, delete_archived_chat_confirmed, format_relative_age,
+    mark_chat_unread_action, open_chat_to_side_in_project, restore_archived_chat, toggle_pin_chat,
 };
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
