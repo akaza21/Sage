@@ -11,6 +11,7 @@ use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
     BrowserToggleCommentMode, BrowserToggleConsole,
 };
+use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
     FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
     RunSideCommand, SaveFile,
@@ -68,6 +69,8 @@ const COMMANDS: &[Command] = &[
     command("Go Back", &NavigateBack, EVERYWHERE),
     command("Go Forward", &NavigateForward, EVERYWHERE),
     command("Go to File…", &OpenQuickOpen, EVERYWHERE),
+    command("Go to Next Change", &NextChange, &[Editor]),
+    command("Go to Previous Change", &PreviousChange, &[Editor]),
     command("Go to Line/Column…", &GoToLine, EVERYWHERE),
     command("Go to Symbol in Editor…", &GoToSymbol, EVERYWHERE),
     command(

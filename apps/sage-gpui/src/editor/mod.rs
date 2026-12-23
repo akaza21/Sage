@@ -15,11 +15,14 @@ mod code_tab_follow;
 mod code_tab_io;
 mod code_tab_place;
 mod code_tab_sync;
+mod diff_blocks;
 pub(crate) mod diff_inline;
 pub mod diff_model;
 pub(crate) mod diff_render;
+mod diff_runs;
 pub mod diff_surface;
-mod diff_tab;
+pub(crate) mod diff_syntax;
+pub(crate) mod diff_tab;
 pub mod dir_tree;
 pub mod git_rules;
 pub mod image_tab;
@@ -59,7 +62,10 @@ mod w8_editor_tests;
 
 use std::collections::HashMap;
 
-use gpui::{Context, DragMoveEvent, Entity, FocusHandle, Subscription, Window, div, prelude::*};
+use gpui::{
+    Context, DragMoveEvent, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window, div,
+    prelude::*,
+};
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
 use sage_git::diff::GitDiffScope;
@@ -118,11 +124,14 @@ pub struct EditorView {
     is_side_width_dragged: bool,
     is_tab_dragged: bool,
     tab_landing: Option<TabLanding>,
+    tab_scroll: [ScrollHandle; 2],
+    tab_in_view: [(Option<String>, bool, Pixels); 2],
     focus_requests: u64,
     pub(super) tab_context_menu: Option<crate::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
+    focused_diff_tab: Option<SideTab>,
     drag_rail_width: Option<f32>,
     terminal_height: f32,
     _subs: Vec<Subscription>,
@@ -180,11 +189,14 @@ impl EditorView {
             is_side_width_dragged: false,
             is_tab_dragged: false,
             tab_landing: None,
+            tab_scroll: Default::default(),
+            tab_in_view: Default::default(),
             focus_requests: 0,
             tab_context_menu: None,
             root_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
+            focused_diff_tab: None,
             drag_rail_width: None,
             terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
             _subs: vec![

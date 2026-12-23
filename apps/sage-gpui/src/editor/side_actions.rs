@@ -14,15 +14,16 @@ use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_ico
 
 use super::EditorView;
 use super::code_tab::CodeTabView;
+use super::diff_inline::{diff_commands, render_diff_buttons};
 use super::image_tab::image_format_for_path;
 
 const MENU_ID: &str = "editor-side-menu";
-const MENU_WIDTH: f32 = 300.0;
+const MENU_WIDTH: f32 = 330.0;
 const MENU_HEIGHT: f32 = 330.0;
 
 type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
 
-fn with_keys(label: &str, keys: &str) -> SharedString {
+pub(super) fn with_keys(label: &str, keys: &str) -> SharedString {
     if keys.is_empty() {
         label.to_owned().into()
     } else {
@@ -50,6 +51,9 @@ impl EditorView {
             }
             _ => None,
         });
+        let diff = shown.and_then(|id| self.diff_tabs.get(&(side.at, id.clone())).cloned());
+        let diff_buttons =
+            diff.map(|view| view.update(cx, |view, cx| render_diff_buttons(view, cx)));
         let state = self.state.read(cx);
         let can_split = state.can_run_side_command(SideCommand::SplitRight);
         let button = |id, icon, label: SharedString| {
@@ -70,10 +74,11 @@ impl EditorView {
             ))
         };
         h_flex()
-            .flex_shrink_0()
+            .min_w_0()
             .h_full()
             .px(px(6.0))
             .gap(px(2.0))
+            .children(diff_buttons)
             .when_some(changes, |this, (project_id, resource)| {
                 this.child(
                     button(
@@ -105,7 +110,7 @@ impl EditorView {
                 this.child(
                     side_button(
                         "editor-other-side",
-                        AssetIcon::Columns2,
+                        AssetIcon::ArrowLeftRight,
                         SideCommand::FocusOther,
                     )
                     .debug_selector(|| "editor-other-side".into()),
@@ -203,6 +208,30 @@ impl EditorView {
                     .into_any_element()
             })
             .collect();
+        let diff = self.active_diff_view(cx);
+        let diff_rows = diff.into_iter().flat_map(|view| {
+            diff_commands(view.read(cx))
+                .into_iter()
+                .map(move |command| (view.clone(), command))
+        });
+        let diff_rows: Vec<AnyElement> = diff_rows
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(view, command)| {
+                MenuRow::new(format!("side-menu-{}", command.label), command.label)
+                    .shortcut(format_shortcut_for(TargetPlatform::CURRENT, command.keys))
+                    .disabled(!command.is_enabled)
+                    .build_compact(&palette)
+                    .when(command.is_enabled, |row| {
+                        row.on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_side_menu(cx);
+                            view.update(cx, |view, cx| command.run(view, window, cx));
+                        }))
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let file_rows: Vec<AnyElement> = file_rows.into_iter().chain(diff_rows).collect();
         let side_rows = side_commands().filter_map(|(command, label)| {
             self.state.read(cx).can_run_side_command(command).then(|| {
                 MenuRow::new(format!("side-menu-{command:?}"), label)
