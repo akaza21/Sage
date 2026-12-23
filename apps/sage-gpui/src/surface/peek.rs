@@ -250,8 +250,8 @@ impl Peek {
         self.reply_error = None;
         self.draft = self.reply.read(cx).value().to_string();
         if let Some(thread) = &self.thread {
-            self.state.update(cx, |state, _| {
-                state.set_composer_draft(&thread.thread_id, self.draft.clone());
+            self.state.update(cx, |state, cx| {
+                state.set_composer_draft(&thread.thread_id, self.draft.clone(), cx);
             });
         }
         cx.notify();

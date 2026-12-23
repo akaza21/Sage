@@ -76,8 +76,9 @@ impl WorkbenchState {
         {
             entry.steering = true;
         }
-        self.runtime
-            .steer_turn_async(crate::runtime::SteerTurnRequest {
+        let forget_first = self.forget_steered_prompt(chat_id, queue_id);
+        self.runtime.steer_turn_async(
+            crate::runtime::SteerTurnRequest {
                 project_id,
                 chat_id: chat_id.to_owned(),
                 session_id,
@@ -86,7 +87,9 @@ impl WorkbenchState {
                 queue_id,
                 prompt_text: item.text,
                 images: item.images,
-            });
+            },
+            forget_first,
+        );
     }
 
     pub(super) fn dispatch_queued_entry(
@@ -112,17 +115,17 @@ impl WorkbenchState {
                 chips: Vec::new(),
             },
         );
-        self.runtime
-            .send_prompt_async(crate::runtime::SendPromptRequest {
-                project_id,
-                chat_id: chat_id.clone(),
-                binding_id,
-                model_id: queued.model_id.clone(),
-                effort: queued.effort.clone(),
-                access_mode: queued.access_mode,
-                prompt_text: queued.text.clone(),
-                images: queued.images.clone(),
-            });
+        self.mark_sending(&chat_id, Some(queued.clone()));
+        self.send_when_marked(crate::runtime::SendPromptRequest {
+            project_id,
+            chat_id: chat_id.clone(),
+            binding_id,
+            model_id: queued.model_id.clone(),
+            effort: queued.effort.clone(),
+            access_mode: queued.access_mode,
+            prompt_text: queued.text.clone(),
+            images: queued.images.clone(),
+        });
         cx.notify();
         Ok(chat_id)
     }
@@ -238,10 +241,11 @@ impl WorkbenchState {
         );
     }
 
-    fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
+    pub(super) fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
         self.queued_prompts
             .get(chat_id)?
-            .first()
+            .iter()
+            .find(|queued| !queued.held)
             .filter(|queued| !queued.steering)
     }
 

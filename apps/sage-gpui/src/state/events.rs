@@ -167,7 +167,7 @@ impl WorkbenchState {
                     }
                 }
             }
-            self.ensure_nav_history_seeded();
+            self.seed_nav_history();
         } else {
             self.active_chat_id = None;
             self.split_chats = None;
@@ -369,10 +369,8 @@ impl WorkbenchState {
             BackendEvent::SteerAccepted { chat_id, queue_id } => {
                 self.remove_queued_prompt(&chat_id, queue_id, cx);
                 if let Some(next_id) = self
-                    .queued_prompts
-                    .get(&chat_id)
-                    .and_then(|list| list.first())
-                    .filter(|q| !q.steering && !q.text.trim_start().starts_with('/'))
+                    .next_queued(&chat_id)
+                    .filter(|q| !q.text.trim_start().starts_with('/'))
                     .map(|q| q.id)
                 {
                     self.try_steer_queued_entry(&chat_id, next_id);

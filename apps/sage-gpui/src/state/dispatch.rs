@@ -374,17 +374,17 @@ impl WorkbenchState {
         self.composer_drafts.remove(DRAFT_CHAT_KEY);
         self.composer_drafts.remove(&chat_id);
         self.insert_pending_send(chat_id.clone(), snap, pending_turn);
-        self.runtime
-            .send_prompt_async(crate::runtime::SendPromptRequest {
-                project_id,
-                chat_id: chat_id.clone(),
-                binding_id,
-                model_id: sel.model_id,
-                effort: sel.effort,
-                access_mode,
-                prompt_text: prompt,
-                images,
-            });
+        self.mark_sending(&chat_id, None);
+        self.send_when_marked(crate::runtime::SendPromptRequest {
+            project_id,
+            chat_id: chat_id.clone(),
+            binding_id,
+            model_id: sel.model_id,
+            effort: sel.effort,
+            access_mode,
+            prompt_text: prompt,
+            images,
+        });
         cx.notify();
         Ok(chat_id)
     }

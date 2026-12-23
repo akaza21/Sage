@@ -1,13 +1,17 @@
 //! Project and chat SQLite lifecycle operations (create, switch, pin, rename, archive, move).
 
+use std::collections::HashMap;
 use std::path::Path;
 
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::load_chat_statuses;
 use sage_core::error::AppResult;
 use sage_domain::chat::{
     ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, ProjectLayoutRequest,
     RenameChatRequest,
 };
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
+use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, ChatMoveStore, ChatPinStore,
     ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
@@ -16,6 +20,24 @@ use sage_workbench_store::{
 use super::BackendRuntime;
 
 impl BackendRuntime {
+    pub(crate) fn load_rail_statuses(
+        &self,
+        chats: impl IntoIterator<Item = (String, Vec<SageChatId>)>,
+    ) -> HashMap<String, ChatRailStatusViewModel> {
+        chats
+            .into_iter()
+            .filter_map(|(project, ids)| {
+                let project = SageProjectId::parse(&project).ok()?;
+                load_chat_statuses(self.database(), project, ids).ok()
+            })
+            .flatten()
+            .map(|status| {
+                let view = project_chat_status(status);
+                (view.status.chat_id.as_str().to_owned(), view.rail)
+            })
+            .collect()
+    }
+
     /// Synchronizes `AcpService` (including `ProjectionNotifier.active_project`) whenever the
     /// active project in SQLite changes, so live projection events are never suppressed or
     /// tripped into `TupleContention` across multi-project switches.

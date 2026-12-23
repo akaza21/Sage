@@ -3212,16 +3212,19 @@ rl.on('line', (line) => {{
         let _shutdown = ShutdownRuntime(rt.clone());
         let proj = rt.create_project(&repo).unwrap().project.unwrap();
         let parent_id = rt.create_chat(&proj.id).unwrap();
-        rt.send_prompt_async(SendPromptRequest {
-            project_id: proj.id.clone(),
-            chat_id: parent_id.clone(),
-            binding_id: "codex-app-server".into(),
-            model_id: Some("gpt-5.4".into()),
-            effort: None,
-            access_mode: SessionAccessMode::WorkspaceWrite,
-            prompt_text: "hello parent".into(),
-            images: Vec::new(),
-        });
+        rt.send_prompt_async(
+            SendPromptRequest {
+                project_id: proj.id.clone(),
+                chat_id: parent_id.clone(),
+                binding_id: "codex-app-server".into(),
+                model_id: Some("gpt-5.4".into()),
+                effort: None,
+                access_mode: SessionAccessMode::WorkspaceWrite,
+                prompt_text: "hello parent".into(),
+                images: Vec::new(),
+            },
+            Box::new(|| ()),
+        );
         let parent_page = wait_turn_complete(&rt, &proj.id, &parent_id, 1);
         let turn1 = parent_page.turns.as_slice()[0].id.as_str().to_owned();
         let c1 = rt
@@ -3239,16 +3242,19 @@ rl.on('line', (line) => {{
     {
         let rt = open_rt();
         let _shutdown = ShutdownRuntime(rt.clone());
-        rt.send_prompt_async(SendPromptRequest {
-            project_id: proj_id.clone(),
-            chat_id: child1_id.clone(),
-            binding_id: "codex-app-server".into(),
-            model_id: Some("gpt-5.4".into()),
-            effort: None,
-            access_mode: SessionAccessMode::WorkspaceWrite,
-            prompt_text: "after restart".into(),
-            images: Vec::new(),
-        });
+        rt.send_prompt_async(
+            SendPromptRequest {
+                project_id: proj_id.clone(),
+                chat_id: child1_id.clone(),
+                binding_id: "codex-app-server".into(),
+                model_id: Some("gpt-5.4".into()),
+                effort: None,
+                access_mode: SessionAccessMode::WorkspaceWrite,
+                prompt_text: "after restart".into(),
+                images: Vec::new(),
+            },
+            Box::new(|| ()),
+        );
         let c1_page = wait_turn_complete(&rt, &proj_id, &child1_id, 2);
         assert_eq!(
             count_rpc("thread/fork") - forks_before_not_found,
@@ -3269,16 +3275,19 @@ rl.on('line', (line) => {{
         let rt = open_rt();
         let _shutdown = ShutdownRuntime(rt.clone());
         let mut rx = rt.subscribe();
-        rt.send_prompt_async(SendPromptRequest {
-            project_id: proj_id.clone(),
-            chat_id: child2_id.clone(),
-            binding_id: "codex-app-server".into(),
-            model_id: Some("gpt-5.4".into()),
-            effort: None,
-            access_mode: SessionAccessMode::WorkspaceWrite,
-            prompt_text: "while signed out".into(),
-            images: Vec::new(),
-        });
+        rt.send_prompt_async(
+            SendPromptRequest {
+                project_id: proj_id.clone(),
+                chat_id: child2_id.clone(),
+                binding_id: "codex-app-server".into(),
+                model_id: Some("gpt-5.4".into()),
+                effort: None,
+                access_mode: SessionAccessMode::WorkspaceWrite,
+                prompt_text: "while signed out".into(),
+                images: Vec::new(),
+            },
+            Box::new(|| ()),
+        );
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut got_err = None;
         while Instant::now() < deadline {

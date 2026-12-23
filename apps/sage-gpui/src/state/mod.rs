@@ -34,6 +34,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
 
@@ -257,24 +258,23 @@ impl WorkbenchState {
             Some(EditorValue::Bool(false))
         );
         let rail_view = settings.agent_rail_view().unwrap_or_default();
-        let onboarding_completed = settings.onboarding_completed().unwrap_or(false);
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
-        let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
             surface_prefs: settings.surface_preferences().unwrap_or_default(),
+            onboarding_completed: settings.onboarding_completed().unwrap_or(false),
             runtime,
             window_mode: layout.window_mode,
-            theme,
+            theme: appearance.theme,
             dark_preset,
             provider_usage,
             device_prefs,
             sidebar_enrichment,
             transcript_display,
-            disabled_harnesses,
+            disabled_harnesses: appearance.disabled_harnesses,
             done_tray_height,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,
@@ -385,7 +385,6 @@ impl WorkbenchState {
             requested_settings_section: None,
             requested_browser_target: None,
             settings_section_rev: 0,
-            onboarding_completed,
             voice_state: VoiceUiState::default(),
             voice_dictation_insert: None,
             voice_started_at: None,
@@ -412,6 +411,7 @@ impl WorkbenchState {
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();
+        this.restore_unsent_work();
         this
     }
 }

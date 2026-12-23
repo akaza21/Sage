@@ -26,15 +26,7 @@ impl NowPage {
         }
     }
 
-    pub(super) fn take_lost_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let lost_on_this_page = window.focus_lost_restore_target(cx).as_ref() == Some(&self.focus);
-        if lost_on_this_page {
-            self.set_numbers(false, cx);
-        }
-        self.take_focus(window, cx);
-    }
-
-    fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sig.as_ref().is_some_and(|sig| !sig.covered) {
             window.focus(&self.focus, cx);
         }

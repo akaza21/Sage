@@ -16,7 +16,7 @@ pub use self::discovery::HarnessSignInAction;
 pub use self::event_batch::coalesce_backend_events;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
-    EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
+    EffortSelection, SaveFirst, SendPromptRequest, SteerTurnRequest, select_effort_option,
 };
 pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,

@@ -131,6 +131,7 @@ impl Notch {
         let request = layer.request.as_ref().map(|(_, card)| card);
         match (layer.mode, request) {
             (Mode::Rest, _) => vec![self.render_rest(room, palette, cx)],
+            (Mode::Search, _) => self.render_search(layer, width, palette, window, cx),
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),
@@ -257,7 +258,7 @@ impl Notch {
                     .bg(palette.hairline_strong)
                     .with_animation(
                         ("notch-time-left", self.layer.seq),
-                        Animation::new(ANSWER_HOLD).with_max_fps(30.0),
+                        Animation::new(ANSWER_HOLD).with_max_fps(10.0),
                         |bar, time| bar.w(relative(1.0 - time)),
                     ),
             );

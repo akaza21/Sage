@@ -321,7 +321,7 @@ impl Render for ChatPane {
         let active_find_query =
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
-        let (has_live_turn, has_pending_send, has_loaded_turns) =
+        let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
@@ -350,7 +350,7 @@ impl Render for ChatPane {
         let body: AnyElement = if let Some(sub) = snap.active_sub {
             self.chat_load_delay.reset();
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
-        } else if has_loaded_turns || has_pending_send {
+        } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),

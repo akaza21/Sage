@@ -6,20 +6,23 @@ use gpui::{
     VisualTestContext, px, size,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ANSWER_HOLD, ActiveOverlay, PermissionTarget, SurfacePage, WorkbenchState,
-    open_request_attention,
+    ANSWER_HOLD, ActiveOverlay, CitationSource, ComposerAttachment, ComposerCitationMeta,
+    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SurfacePage, UnsentPrompt,
+    WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
-use sage_workbench_store::{ChatReadMark, SurfacePreferences};
+use sage_workbench_store::{ChatReadMark, SurfacePreferences, UnsentWorkRow};
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -507,6 +510,24 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn numbers_answer_the_request_that_was_just_clicked(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION, QUESTION]);
+    now.settle(350);
+    now.click("now-next-1");
+    now.settle(350);
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held().len(), 1, "after a click under Up next");
+
+    now.click("now-undo");
+    now.settle(350);
+    assert!(now.held().is_empty());
+    now.press("1");
+    now.settle(150);
+    assert_eq!(now.held().len(), 1, "after a click on Undo");
+}
+
+#[gpui::test]
 fn one_press_or_double_click_answers_one_request(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[QUESTION; 4]);
     now.settle(350);
@@ -638,6 +659,14 @@ fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
         assert!(hold(s, cx));
         s.send_held_answers_before_quit();
         assert!(s.open_requests.held().is_empty());
+        for _ in 0..2 {
+            let reopened = WorkbenchState::new(s.runtime.clone());
+            assert_eq!(
+                reopened.composer_drafts, s.restored_drafts,
+                "a start that ends in a crash keeps the text"
+            );
+        }
+        assert_eq!(s.restored_drafts[&approval], "Use pnpm\n\nUse pnpm");
         assert!(s.undo_answer(id, cx).is_none());
         assert!(hold(s, cx));
         s.runtime
@@ -874,7 +903,7 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
 struct NotchBench<'a> {
     rt: BackendRuntime,
     project: String,
-    chats: [String; 2],
+    chats: [String; 3],
     state: Entity<WorkbenchState>,
     vcx: &'a mut VisualTestContext,
     dirs: [PathBuf; 2],
@@ -983,6 +1012,18 @@ impl NotchBench<'_> {
         self.vcx.debug_bounds(selector).is_some()
     }
 
+    fn search(&mut self, keys: &str) {
+        self.press(label("cmd-k", "ctrl-k"));
+        self.play(SETTLED);
+        self.press(keys);
+        self.play(SETTLED);
+    }
+
+    fn active_chat(&mut self) -> Option<String> {
+        self.state
+            .read_with(self.vcx, |s, _| s.active_chat_id.clone())
+    }
+
     fn held(&mut self) -> usize {
         self.state
             .read_with(self.vcx, |s, _| s.open_requests.held().len())
@@ -993,10 +1034,18 @@ fn open_notch<'a>(cx: &'a mut TestAppContext, page: SurfacePage) -> NotchBench<'
     open_seeded(cx, page, |_, _, _| {})
 }
 
+fn open_named(cx: &mut TestAppContext, page: SurfacePage) -> NotchBench<'_> {
+    open_seeded(cx, page, |rt, project, chats| {
+        for (chat, title) in chats.iter().zip(["Blue whale", "Red panda", "Red fox"]) {
+            rt.rename_chat(project, chat, title).unwrap();
+        }
+    })
+}
+
 fn open_seeded<'a>(
     cx: &'a mut TestAppContext,
     page: SurfacePage,
-    seed: impl FnOnce(&BackendRuntime, &str, &[String; 2]),
+    seed: impl FnOnce(&BackendRuntime, &str, &[String; 3]),
 ) -> NotchBench<'a> {
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -1006,7 +1055,7 @@ fn open_seeded<'a>(
     let dirs = [temp_dir("profile"), temp_dir("notch")];
     let rt = BackendRuntime::open_in(dirs[0].clone()).expect("open runtime");
     let project = rt.create_project(&dirs[1]).unwrap().project.unwrap().id;
-    let chats = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    let chats = [(); 3].map(|()| rt.create_chat(&project).unwrap());
     seed(&rt, &project, &chats);
     let state_rt = rt.clone();
     let state = cx.new(|cx| {
@@ -1167,6 +1216,440 @@ fn a_reply_put_aside_returns_to_the_chat_when_its_request_ends(cx: &mut TestAppC
     bench.play(SETTLED);
     bench.end_first_request();
     assert_eq!(bench.draft(0), "use");
+    let toast = bench.state.read_with(bench.vcx, |s, _| s.toasts[0].clone());
+    assert!(!toast.is_error, "nobody tried to send it");
+}
+
+#[gpui::test]
+fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) {
+    let mut bench = open_named(cx, SurfacePage::Threads);
+    let back = label("cmd-[", "alt-left");
+    let level = |bench: &mut NotchBench| bench.state.read_with(bench.vcx, |s, _| s.window_mode);
+    bench.search("r e d");
+    assert_eq!(bench.size().0, 632);
+    assert!(bench.vcx.debug_bounds("notch-found-1").is_some());
+    assert!(bench.vcx.debug_bounds("notch-found-2").is_none());
+    bench.press("space p down up enter");
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(level(&mut bench), WorkbenchWindowMode::Agent);
+    let [whale, panda, fox] = bench.chats.clone();
+    assert_eq!(bench.active_chat().as_ref(), Some(&panda));
+
+    bench.press("h i");
+    bench.search("w h a l e enter");
+    assert_eq!(bench.active_chat().as_ref(), Some(&whale));
+    bench.press(back);
+    bench.play(SETTLED);
+    assert_eq!(bench.active_chat().as_ref(), Some(&panda));
+    let draft = |s: &WorkbenchState, _: &_| s.composer_drafts[&panda].clone();
+    assert_eq!(bench.state.read_with(bench.vcx, draft), "hi");
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_chat_to_side(whale.clone(), cx);
+    });
+    bench.search("f o x enter");
+    assert_eq!(bench.active_chat(), Some(fox));
+    bench.press(back);
+    bench.play(SETTLED);
+    let split = bench
+        .state
+        .read_with(bench.vcx, |s, _| s.split_chats.clone())
+        .expect("two chats");
+    let both = [split.primary_chat_id, split.secondary_chat_id];
+    assert_eq!(both, [panda, whale], "both chats are back");
+    bench.press(back);
+    bench.play(SETTLED);
+    assert_eq!(level(&mut bench), WorkbenchWindowMode::Surface);
+}
+
+#[gpui::test]
+fn back_from_a_thread_opens_the_file_the_search_started_from(cx: &mut TestAppContext) {
+    let mut bench = open_named(cx, SurfacePage::Threads);
+    let tab = bench.state.update(bench.vcx, |s, cx| {
+        let root = s.active_project.as_ref().unwrap().roots[0].id.clone();
+        for path in ["a.rs", "b.rs"] {
+            let resource = ResourceRef {
+                root_id: root.clone(),
+                relative_path: path.into(),
+            };
+            s.open_file_in_editor(resource, cx);
+        }
+        let first = s.editor_tabs[0].id.clone();
+        s.active_editor_tab_id = Some(first.clone());
+        first
+    });
+    bench.search("p a n d a enter");
+    assert_eq!(bench.active_chat().as_ref(), Some(&bench.chats[1].clone()));
+    bench.press(label("cmd-[", "alt-left"));
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert_eq!(s.active_editor_tab_id, Some(tab));
+        assert_eq!(s.editor_tabs.len(), 2);
+    });
+
+    bench.state.update(bench.vcx, |s, _| {
+        s.active_editor_tab_id = Some(s.editor_tabs[1].id.clone());
+        s.reload_bootstrap();
+    });
+    bench.press(label("cmd-]", "alt-right"));
+    bench.play(SETTLED);
+    let level = bench.state.read_with(bench.vcx, |s, _| s.window_mode);
+    assert_eq!(level, WorkbenchWindowMode::Agent, "a reload keeps Forward");
+}
+
+#[gpui::test]
+fn an_answer_can_still_be_undone_after_a_search(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    bench.click("notch-answer-1");
+    bench.play(Duration::from_millis(300));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(Duration::from_millis(500));
+    bench.press("escape");
+    bench.play(Duration::from_millis(500));
+    bench.click("notch-undo");
+    assert_eq!(bench.held(), 0);
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-choice-1").is_some());
+
+    bench.press("1");
+    bench.play(Duration::from_millis(300));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(SETTLED);
+    bench.press("escape");
+    bench.play(Duration::from_secs(1));
+    assert_eq!(bench.size(), (430, 50));
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    assert_eq!(bench.size(), (280, 28), "it leaves when the answer is sent");
+}
+
+#[gpui::test]
+fn closing_the_search_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let mut bench = open_named(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.vcx.update(|w, _| w.activate_window());
+    bench.search("r e d");
+    let search = bench.vcx.update(|w, cx| w.focused(cx));
+    for _ in 0..3 {
+        bench.vcx.update(|w, cx| w.focus_next(cx));
+        bench.play(Duration::from_millis(100));
+        assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), search);
+    }
+    bench.press("escape");
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+
+    bench.search("z z z");
+    assert!(bench.vcx.debug_bounds("notch-found-0").is_none());
+    bench.ask(1, QUESTION);
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());
+    let outside = gpui::point(px(700.0), px(800.0));
+    bench.vcx.simulate_click(outside, Modifiers::default());
+    bench.play(SETTLED);
+    assert_eq!(bench.size(), (280, 28));
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+}
+
+impl NotchBench<'_> {
+    fn reopened(&mut self) -> WorkbenchState {
+        WorkbenchState::new(self.rt.clone())
+    }
+
+    fn type_in(&mut self, chat: usize, text: &str) {
+        let (project, chat) = (self.project.clone(), self.chats[chat].clone());
+        self.state.update(self.vcx, |s, cx| {
+            s.open_chat_in_agent(&project, chat, cx);
+            install_codex(s);
+        });
+        self.play(SETTLED);
+        self.vcx.simulate_input(text);
+        self.play(SETTLED);
+    }
+
+    fn send(&mut self, chat: usize, text: &str) {
+        let chat = self.chats[chat].clone();
+        self.state.update(self.vcx, |s, cx| {
+            let draft = PendingSendSnapshot {
+                raw_draft: text.to_owned(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            };
+            s.dispatch_prompt_with_snapshot(
+                Some(chat),
+                text.to_owned(),
+                false,
+                Vec::new(),
+                Some(draft),
+                cx,
+            )
+            .expect("the send starts");
+        });
+    }
+}
+
+fn install_codex(state: &mut WorkbenchState) {
+    state.harnesses = state.runtime.harness_definitions();
+    state.selected_harness_id = Some("codex".into());
+    for harness in &mut state.harnesses {
+        harness.install_state = "available".into();
+    }
+}
+
+#[gpui::test]
+fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let image = (ImageMediaType::Png, vec![137, 80, 78, 71]);
+    let [chat, other, _] = bench.chats.clone();
+    bench.type_in(0, "half a thought");
+    let citation = ComposerCitationMeta {
+        source: CitationSource::Artifact,
+        quote: "the quote".into(),
+        comment: Some("why?".into()),
+        source_label: None,
+        message_id: None,
+        artifact_id: Some("plan".into()),
+        occurrence: 2,
+        anchor_pos: None,
+        anchor_scroll_y: None,
+    };
+    bench.state.update(bench.vcx, |s, cx| {
+        let attachment = ComposerAttachment {
+            id: s.next_attachment_id(),
+            label: "shot.png".into(),
+            kind: "image".into(),
+            content: String::new(),
+            byte_len: 4,
+            image_media_type: Some(image.0),
+            image_bytes: Some(image.1.clone()),
+            image_preview: None,
+        };
+        assert!(s.push_attachment(&other, attachment, cx));
+        s.upsert_citation_chip(&other, citation.clone(), cx);
+        s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Ask), cx);
+        for (text, plan) in [("first", true), ("second", false)] {
+            let images = vec![image.clone(); 2];
+            assert!(s.queue_prompt_with_plan_and_images(&chat, text.into(), plan, images, cx));
+        }
+        s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Auto), cx);
+    });
+    bench.play(SETTLED);
+
+    let reopened = bench.reopened();
+    assert_eq!(reopened.composer_drafts[&chat], "half a thought");
+    let [attachment] = reopened.attachments_for(&other) else {
+        panic!("one attachment");
+    };
+    assert_eq!(attachment.label, "shot.png");
+    assert_eq!(attachment.image_bytes.as_ref(), Some(&image.1));
+    assert!(attachment.image_preview.is_some());
+    let [chip] = reopened.context_chips_for(&other) else {
+        panic!("one chip");
+    };
+    assert_eq!(chip.citation.as_ref(), Some(&citation));
+    let queued = reopened.queued_prompts_for(&chat);
+    let texts: Vec<_> = queued.iter().map(|q| q.text.as_str()).collect();
+    assert_eq!(texts, ["first", "second"]);
+    let images = vec![image.clone(); 2];
+    assert!(queued.iter().all(|q| q.held && q.images == images));
+    let access: Vec<_> = queued
+        .iter()
+        .map(|q| (q.plan_mode, q.access_mode))
+        .collect();
+    assert_eq!(
+        access,
+        [
+            (true, SessionAccessMode::Plan),
+            (false, SessionAccessMode::Ask)
+        ],
+        "a returned message keeps the access it was written with"
+    );
+
+    let project = bench.project.clone();
+    let state = bench.vcx.update(|_, cx| cx.new(|_| reopened));
+    state.update(bench.vcx, |s, cx| {
+        install_codex(s);
+        s.open_chat_in_agent(&project, chat.clone(), cx);
+    });
+    bench.vcx.run_until_parked();
+    state.update(bench.vcx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+        assert!(s.pending_sends.is_empty(), "nothing is sent by itself");
+        let first = s.queued_prompts_for(&chat)[0].id;
+        install_codex(s);
+        assert!(s.send_queued_now(&chat, first, cx));
+        assert_eq!(s.queued_prompts_for(&chat).len(), 1);
+    });
+}
+
+fn change_settings_file(bench: &NotchBench, sql: &str) -> (BackendRuntime, PathBuf) {
+    let dir = temp_dir("outside");
+    let outside = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let settings = bench.dirs[0].join("settings.db");
+    let attach = format!("ATTACH '{}' AS kept; {sql}", settings.display());
+    let connection = outside.database().write_connection().unwrap();
+    connection.execute_batch(&attach).unwrap();
+    drop(connection);
+    (outside, dir)
+}
+
+fn image_of(state: &mut WorkbenchState, megabytes: usize) -> ComposerAttachment {
+    ComposerAttachment {
+        id: state.next_attachment_id(),
+        label: "shot.png".into(),
+        kind: "image".into(),
+        content: String::new(),
+        byte_len: megabytes * 1024 * 1024,
+        image_media_type: Some(ImageMediaType::Png),
+        image_bytes: Some(vec![0; megabytes * 1024 * 1024]),
+        image_preview: None,
+    }
+}
+
+#[gpui::test]
+fn sending_does_not_wait_for_a_busy_settings_file(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.type_in(0, "ship it");
+    let (outside, dir) =
+        change_settings_file(&bench, "BEGIN; UPDATE kept.unsent_work SET body=body;");
+    let start = std::time::Instant::now();
+    bench.send(0, "ship it");
+    assert!(start.elapsed() < Duration::from_secs(1), "the window waits");
+    let connection = outside.database().write_connection().unwrap();
+    connection.execute_batch("ROLLBACK").unwrap();
+    drop(connection);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn work_that_was_not_kept_is_told_once_and_kept_when_it_can_be(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let [chat, other, _] = bench.chats.clone();
+    let big = bench.state.update(bench.vcx, |s, cx| {
+        let big = image_of(s, 30);
+        assert!(s.push_attachment(&chat, big.clone(), cx));
+        big.id
+    });
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, cx| {
+        let (late, small) = (image_of(s, 30), image_of(s, 1));
+        assert!(s.push_attachment(&other, late, cx));
+        assert!(s.push_attachment(&other, small, cx));
+    });
+    bench.play(SETTLED);
+    let sizes = |bench: &mut NotchBench| {
+        let reopened = bench.reopened();
+        let sizes = [&chat, &other].map(|chat| {
+            let attachments = reopened.attachments_for(chat).iter();
+            attachments.map(|a| a.byte_len >> 20).collect::<Vec<_>>()
+        });
+        let toasts = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
+        (sizes, toasts)
+    };
+    assert_eq!(sizes(&mut bench), ([vec![30], vec![1]], 1));
+
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.remove_attachment(&chat, &big, cx));
+    bench.play(SETTLED);
+    let ([gone, kept], _) = sizes(&mut bench);
+    assert_eq!((gone, kept.len()), (Vec::new(), 2), "there is room now");
+
+    let (_, dir) = change_settings_file(&bench, "ALTER TABLE kept.unsent_work RENAME TO away;");
+    bench.type_in(0, "half ");
+    let toasts = bench.state.read_with(bench.vcx, |s, _| {
+        s.toasts
+            .iter()
+            .filter(|t| t.message.contains("could not be saved"))
+            .count()
+    });
+    assert_eq!(toasts, 1);
+    let (_, dir2) = change_settings_file(&bench, "ALTER TABLE kept.away RENAME TO unsent_work;");
+    bench.type_in(0, "a thought");
+    assert_eq!(bench.reopened().composer_drafts[&chat], "half a thought");
+    for dir in [dir, dir2] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn unsent_work_of_a_deleted_chat_is_forgotten(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let rows = ["deleted", &chat, NEW_THREAD_KEY].map(|chat| UnsentWorkRow {
+        chat_id: chat.to_owned(),
+        part: "text".to_owned(),
+        body: Some("typed".to_owned()),
+    });
+    bench.rt.settings().save_unsent_work(rows).unwrap();
+    let mut reopened = bench.reopened();
+    let mut chats: Vec<_> = reopened.composer_drafts.keys().cloned().collect();
+    chats.sort();
+    let mut expected = vec![NEW_THREAD_KEY.to_owned(), chat];
+    expected.sort();
+    assert_eq!(chats, expected);
+    reopened.send_held_answers_before_quit();
+    let rows = bench.rt.settings().unsent_work().unwrap();
+    assert!(rows.iter().all(|row| row.chat_id != "deleted"));
+    assert_eq!(rows.len(), 2);
+}
+
+#[gpui::test]
+fn sent_text_never_comes_back(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let typed = |bench: &mut NotchBench| bench.reopened().composer_drafts.get(&chat).cloned();
+    bench.type_in(0, "ship it");
+    assert_eq!(typed(&mut bench).as_deref(), Some("ship it"));
+    bench.send(0, "ship it");
+    assert_eq!(
+        typed(&mut bench).as_deref(),
+        Some("ship it"),
+        "the agent does not have it yet"
+    );
+    bench.type_in(0, "and then");
+    seed_turn(&bench.rt, &bench.project, &chat, "running", i64::MAX);
+    assert_eq!(typed(&mut bench).as_deref(), Some("and then"));
+}
+
+#[gpui::test]
+fn a_new_thread_that_was_not_created_yet_is_typed_text_again(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let project = bench.project.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        install_codex(s);
+        s.choose_new_thread_project(Some(&project), cx);
+        let unsent = UnsentPrompt {
+            prompt: "a new idea".into(),
+            plan_mode: false,
+            images: Vec::new(),
+            snapshot: PendingSendSnapshot {
+                raw_draft: "a new idea".into(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            },
+        };
+        s.start_thread(unsent, false, cx)
+            .expect("the thread starts");
+        s.send_held_answers_before_quit();
+        let reopened = WorkbenchState::new(s.runtime.clone());
+        assert_eq!(reopened.composer_drafts[NEW_THREAD_KEY], "a new idea");
+    });
+    bench.play(SETTLED);
+    let chat = bench.state.read_with(bench.vcx, |s, _| {
+        s.pending_sends.keys().next().cloned().expect("a chat")
+    });
+    let reopened = bench.reopened();
+    assert!(!reopened.composer_drafts.contains_key(NEW_THREAD_KEY));
+    assert_eq!(reopened.composer_drafts[&chat], "a new idea");
 }
 
 #[gpui::test]
@@ -1192,7 +1675,7 @@ fn turning_notices_off_keeps_the_notch_closed_but_counted(cx: &mut TestAppContex
 #[gpui::test]
 fn now_shows_results_and_the_summary_only_when_wanted(cx: &mut TestAppContext) {
     let finished = now_millis() - 60_000;
-    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, [chat, _]| {
+    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, [chat, ..]| {
         let ids = seed_turn(rt, project, chat, "completed", finished);
         seed_item(rt, chat, &ids, "completed", RESULT, finished);
         rt.settings().set_last_seen(finished - 600_000).unwrap();
@@ -1400,7 +1883,7 @@ fn undo_keeps_what_was_typed_since(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
     for ended in ["failed", "interrupted", "cancelled", "deliveryUnknown"] {
-        let bench = open_notch(cx, SurfacePage::Threads);
+        let mut bench = open_notch(cx, SurfacePage::Threads);
         let (project, chat) = (bench.project.clone(), bench.chats[0].clone());
         seed_turn(&bench.rt, &project, &chat, ended, 1);
         bench.state.update(bench.vcx, |s, cx| {
@@ -1419,6 +1902,13 @@ fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
             assert_eq!(queued, ["old"], "{ended}");
             assert_eq!(s.pending_sends[&chat].raw_draft, "new", "{ended}");
         });
+        bench.play(SETTLED);
+        let reopened = bench.reopened();
+        let queued = reopened.queued_prompts_for(&chat).iter();
+        let mut queued: Vec<_> = queued.map(|q| (q.text.as_str(), q.held)).collect();
+        queued.sort_unstable();
+        assert_eq!(queued, [("new", true), ("old", true)], "{ended}");
+        assert!(!reopened.composer_drafts.contains_key(&chat), "{ended}");
     }
 }
 
@@ -1510,6 +2000,7 @@ fn single_keys_only_type_while_a_box_has_the_cursor(cx: &mut TestAppContext) {
         .state
         .read_with(bench.vcx, |s, _| s.composer_drafts[&bench.chats[0]].clone());
     assert_eq!(draft, "x/[]1 ");
+    assert_eq!(bench.reopened().composer_drafts[&bench.chats[0]], draft);
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.state.read_with(bench.vcx, sidebar), before);
 }

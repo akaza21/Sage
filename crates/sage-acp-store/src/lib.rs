@@ -201,6 +201,7 @@ pub use store::terminal::{apply_session_terminal, apply_turn_terminal};
 pub use store::test_fixtures;
 pub use store::threads::{
     ListedThread, ThreadChat, ThreadMember, list_threads, load_thread, load_thread_members,
+    turn_started_since,
 };
 pub use store::title_attempt::{
     ClaimTiming, TitleAttempt, TitleClaim, apply as apply_title_attempt,

@@ -13,8 +13,9 @@ use sage_acp_store::{AcpChatPage, PrepareTurnCommand, StartSessionCommand};
 use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::{
-    DirectProjectRoots, SendPromptRequest, apply_session_access_mode, apply_session_effort,
-    format_activation_error, resolve_launch_effort_choice, resolve_launch_model_for_session,
+    DirectProjectRoots, SaveFirst, SendPromptRequest, apply_session_access_mode,
+    apply_session_effort, format_activation_error, resolve_launch_effort_choice,
+    resolve_launch_model_for_session,
 };
 use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
@@ -61,7 +62,7 @@ impl BackendRuntime {
     }
 
     /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
-    pub fn send_prompt_async(&self, req: SendPromptRequest) {
+    pub fn send_prompt_async(&self, req: SendPromptRequest, save_first: SaveFirst) {
         let rt = self.clone();
         let rt_ptr = Arc::as_ptr(&self.inner) as usize;
         let chat_id = req.chat_id.clone();
@@ -71,6 +72,7 @@ impl BackendRuntime {
         let handle = self.inner.tokio.spawn(async move {
             let guard =
                 cancel_reg::InFlightSendGuard::new(rt_ptr, guard_cid, Arc::clone(&cancel_task));
+            let _ = tokio::task::spawn_blocking(save_first).await;
             if cancel_task.load(Ordering::Acquire) {
                 return;
             }

@@ -263,6 +263,7 @@ pub struct QueuedPrompt {
     pub effort: Option<String>,
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub steering: bool,
+    pub held: bool,
 }
 
 /// Undo state for a recently archived chat (`S06`).
@@ -483,6 +484,7 @@ pub(super) struct AsyncRefreshState {
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub pruned_removed_project_tabs: bool,
+    pub unsent: super::unsent_work::UnsentWork,
 }
 
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.

@@ -42,6 +42,7 @@ mod title_preferences;
 pub(crate) mod transcript_display;
 mod tray_preferences;
 pub(crate) mod ui_appearance;
+pub(crate) mod unsent_work;
 pub(crate) mod voice_preferences;
 pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
@@ -50,23 +51,11 @@ pub(crate) use chat_read_marks::{ChatReadMark, ChatReadMarkWrite};
 use sage_core::error::{AppError, AppResult};
 
 #[derive(Debug, Clone)]
-pub struct SettingsStore(Arc<Mutex<Connection>>);
+pub struct SettingsStore(Arc<Mutex<Connection>>, Arc<Mutex<Connection>>);
 
 impl SettingsStore {
     pub fn open(path: &Path) -> AppResult<Self> {
-        let mut connection = Connection::open(path).db()?;
-        connection.pragma_update(None, "journal_mode", "WAL").db()?;
-        connection
-            .pragma_update(None, "synchronous", "NORMAL")
-            .db()?;
-        connection.pragma_update(None, "busy_timeout", 5_000).db()?;
-        connection.pragma_update(None, "cache_size", -512).db()?;
-        connection
-            .pragma_update(None, "wal_autocheckpoint", 256)
-            .db()?;
-        connection
-            .pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)
-            .db()?;
+        let mut connection = connect(path)?;
         let legacy_pull_requests_backed_up =
             pull_requests::backup_before_migrate(&connection, path)?;
         let two_level_layout_backed_up =
@@ -155,7 +144,12 @@ impl SettingsStore {
                 .db()?;
             migration.commit().db()?;
         }
-        Ok(Self(Arc::new(Mutex::new(connection))))
+        let unsent = connect(path)?;
+        unsent_work::migrate(&unsent)?;
+        Ok(Self(
+            Arc::new(Mutex::new(connection)),
+            Arc::new(Mutex::new(unsent)),
+        ))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -168,6 +162,23 @@ impl SettingsStore {
             let _ = conn.execute_batch("PRAGMA shrink_memory;");
         }
     }
+}
+
+fn connect(path: &Path) -> AppResult<Connection> {
+    let connection = Connection::open(path).db()?;
+    connection.pragma_update(None, "journal_mode", "WAL").db()?;
+    connection
+        .pragma_update(None, "synchronous", "NORMAL")
+        .db()?;
+    connection.pragma_update(None, "busy_timeout", 5_000).db()?;
+    connection.pragma_update(None, "cache_size", -512).db()?;
+    connection
+        .pragma_update(None, "wal_autocheckpoint", 256)
+        .db()?;
+    connection
+        .pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)
+        .db()?;
+    Ok(connection)
 }
 
 fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {

@@ -115,6 +115,7 @@ impl WorkbenchState {
         };
         self.composer_drafts.remove(draft_key);
         self.insert_pending_send(pending_key.clone(), snapshot, turn);
+        self.mark_sending(&pending_key, None);
         let auto_pin = self.sidebar_auto_pin;
         self.spawn_draft_chat_send(
             DraftSendRequest {

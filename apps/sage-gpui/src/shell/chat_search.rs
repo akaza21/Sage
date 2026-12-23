@@ -235,13 +235,6 @@ impl ChatSearchState {
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.query.clear();
-        self.results.clear();
-        self.search_gen = self.search_gen.wrapping_add(1);
-        self.search_pending = false;
-    }
-
     pub(super) fn results(&self) -> &[ChatSearchHitRow] {
         &self.results
     }
