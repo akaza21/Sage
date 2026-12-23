@@ -8,6 +8,7 @@ type TurnAccessKey = (usize, String, String);
 struct TurnAccessEntry {
     mode: SessionAccessMode,
     binding_id: String,
+    chosen_since_message: bool,
 }
 
 /// Bounded per-chat registry of `(SessionAccessMode, binding_id)` grants
@@ -36,6 +37,7 @@ impl HarnessTurnAccessRegistry {
         let entry = TurnAccessEntry {
             mode,
             binding_id: binding_id.to_owned(),
+            chosen_since_message: false,
         };
         let mut map = self
             .grants
@@ -81,6 +83,7 @@ impl HarnessTurnAccessRegistry {
             TurnAccessEntry {
                 mode,
                 binding_id: preserved,
+                chosen_since_message: true,
             },
         );
     }
@@ -97,6 +100,19 @@ impl HarnessTurnAccessRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
             .map(|entry| (entry.mode, session_mode(&entry.binding_id, entry.mode)))
+    }
+
+    pub fn chosen_since_message(
+        &self,
+        runtime_key: usize,
+        project_id: &str,
+        chat_id: &str,
+    ) -> bool {
+        self.grants
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
+            .is_none_or(|entry| entry.chosen_since_message)
     }
 
     pub fn lookup_binding(

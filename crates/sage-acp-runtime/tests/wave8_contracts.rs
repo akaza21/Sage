@@ -81,6 +81,14 @@ impl ProjectIntentAuthority for RegistryAuthority {
             .1
     }
 
+    fn access_chosen_since_message(&self, owner: &RuntimeOwner) -> bool {
+        self.registry.chosen_since_message(
+            self.runtime_key,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        )
+    }
+
     fn harness_turn_access(&self, owner: &RuntimeOwner) -> Option<SessionAccessMode> {
         Some(
             self.registry
@@ -417,13 +425,23 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
         Err(ref failure) if matches!(failure.error, CoordinatorError::Intent)
     ));
 
-    registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Auto);
+    let approved = Some(HarnessTurnAuthority::ApprovedChangeFrom("plan"));
+    registry.update_mode(
+        42,
+        "p1",
+        "c1",
+        Some("claude-code-sdk"),
+        SessionAccessMode::Plan,
+    );
+    let chose_plan_again = coordinator.open_harness_turn(&tree, approved, now).await;
+    assert!(matches!(
+        chose_plan_again,
+        Err(ref failure) if matches!(failure.error, CoordinatorError::Intent)
+    ));
+
+    registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Plan);
     let opened = coordinator
-        .open_harness_turn(
-            &tree,
-            Some(HarnessTurnAuthority::SessionMode("auto")),
-            now + 1,
-        )
+        .open_harness_turn(&tree, approved, now + 1)
         .await
         .expect("harness-started follow-up turn must open");
     assert_ne!(opened.turn_id(), &intent.active_turn.turn_id);

@@ -84,7 +84,9 @@ impl ClaudeSdkRuntime {
         let client_request_id = seq.to_string();
         let external_turn_id = ExternalId::new("externalTurnId", format!("prompt-{seq}"))
             .map_err(|_| AdapterRuntimeError::Operation)?;
-        let native_mode = self.selected_mode.ok_or(AdapterRuntimeError::Operation)?;
+        let native_mode = self
+            .admitted_current_mode()
+            .ok_or(AdapterRuntimeError::Operation)?;
         self.next_turn_seq = seq;
         self.translator.begin_prompt(&client_request_id);
         self.bridge()?
@@ -97,7 +99,6 @@ impl ClaudeSdkRuntime {
             client_message_id,
             cancel_written: false,
             native_mode,
-            sanctioned_mode: None,
         });
         let mut batch = AdapterBatchBuilder::new();
         if !self.translate(&mut batch, inbound, resources)? {

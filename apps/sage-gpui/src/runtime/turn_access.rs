@@ -50,7 +50,11 @@ pub(super) fn install_harness_turn_access(inner: &Arc<RuntimeInner>) {
     let weak = Arc::downgrade(inner);
     inner.acp.set_harness_turn_access(Arc::new(move |owner| {
         let rt = weak.upgrade()?;
-        resolve_live_harness_turn_access(&rt, owner)
+        let (access, native) = resolve_live_harness_turn_access(&rt, owner)?;
+        let key = Arc::as_ptr(&rt) as usize;
+        let chosen =
+            grants().chosen_since_message(key, owner.project_id.as_str(), owner.chat_id.as_str());
+        Some((access, native, chosen))
     }));
 }
 

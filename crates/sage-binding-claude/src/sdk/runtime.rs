@@ -16,8 +16,8 @@ pub use factory::ClaudeSdkRuntimeFactory;
 use sage_acp_core::{
     ActivationMode, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
     AdapterRuntimeError, CommandState, EgressResolution, EgressToken, Frame, HarnessAdapter,
-    LaunchSpec, LaunchableRuntime, OutboundFrame, RefusalDetail, ResourceMapper,
-    decode_frame_with_catalog,
+    HarnessTurnAuthority, LaunchSpec, LaunchableRuntime, OutboundFrame, RefusalDetail,
+    ResourceMapper, decode_frame_with_catalog,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
@@ -37,6 +37,7 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     pending_session_open: Option<Option<ExternalId>>,
     pending_config: bool,
     selected_mode: Option<&'static str>,
+    sanctioned_mode: Option<&'static str>,
     refusal_detail: Option<RefusalDetail>,
     deferred: Vec<AdapterEvent>,
     delivery_unknown: Option<DeliveryUnknown>,
@@ -97,12 +98,8 @@ impl ClaudeSdkRuntime {
     pub(super) fn harness_turn_admitted(&self) -> bool {
         self.delivery_unknown.is_none()
             && !self.pending_config
-            && self.active.as_ref().is_some_and(|active| {
-                active.turn.is_none()
-                    && self
-                        .selected_mode
-                        .is_some_and(|mode| active.config.in_mode(mode))
-            })
+            && !self.has_open_turn()
+            && self.admitted_current_mode().is_some()
     }
 
     pub(super) fn session_identity(&self, external_id: ExternalId) -> AdapterIdentity {
@@ -356,6 +353,16 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     fn harness_turn_mode(&self) -> Option<&'static str> {
         self.started.as_ref()?;
         self.selected_mode
+    }
+
+    fn harness_turn_authority(&self) -> Option<HarnessTurnAuthority> {
+        let selected = self.harness_turn_mode()?;
+        let current = self.admitted_current_mode()?;
+        Some(if crate::mode_change_admitted(selected, current) {
+            HarnessTurnAuthority::SessionMode(selected)
+        } else {
+            HarnessTurnAuthority::ApprovedChangeFrom(selected)
+        })
     }
 
     fn answers_delivered(

@@ -7,7 +7,7 @@ use crate::transcript_quote::{Prompt, with_preamble};
 
 const MAX_CARRIED_MESSAGES: usize = 12;
 const MAX_CARRIED_BYTES: usize = 8_192;
-const MAX_MESSAGE_BYTES: usize = 4_096;
+const MAX_MESSAGE_BYTES: usize = 4_000;
 const HEADER: &str = "[Your last answer in this chat was cut off before it finished. This is what was said in it, some of which you may not have received. […] marks a part left out.]";
 const FOOTER: &str = "[End of carried context. Continue with the user's new message below:]";
 

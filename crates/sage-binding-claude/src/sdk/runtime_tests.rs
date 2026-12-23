@@ -491,6 +491,46 @@ fn approving_a_plan_leaves_plan_mode_for_the_mode_the_user_picked() {
     }
 }
 
+#[test]
+fn a_follow_up_after_an_approved_plan_runs_in_the_mode_the_user_picked_and_no_wider() {
+    let mode = |mode: &str| json!({"type":"system","subtype":"status","status":null,"permissionMode":mode});
+    for (decision, picked, wider) in [
+        (PermissionDecision::AllowOnce, "default", "acceptEdits"),
+        (PermissionDecision::ALLOW_ALWAYS, "acceptEdits", "auto"),
+    ] {
+        let mut runtime = ready();
+        feed(&mut runtime, mode("plan"));
+        let plan = prompt_command("Plan the fix", "client-1", SessionAccessMode::Plan);
+        send(&mut runtime, plan);
+        let input = json!({"plan":"1. Fix the bug"});
+        feed(
+            &mut runtime,
+            tool_use("m", "p1", "ExitPlanMode", input.clone()),
+        );
+        let request = can_use_tool("cli-p", "ExitPlanMode", "p1", input);
+        let request_id = card(&feed(&mut runtime, request), "plan card");
+        let approval = resolve(&mut runtime, &request_id, decision);
+        answered(&mut runtime, approval);
+        feed(&mut runtime, mode(picked));
+        feed(&mut runtime, finished());
+
+        feed(&mut runtime, mode(wider));
+        let (events, egress) = ingest(&mut runtime, run_start());
+        assert!(absorbed(&events), "{events:?}");
+        one_interrupt(&egress);
+        feed(&mut runtime, finished());
+
+        feed(&mut runtime, mode(picked));
+        assert!(turn_started(&feed(&mut runtime, run_start())));
+        assert_eq!(
+            runtime.harness_turn_authority(),
+            Some(HarnessTurnAuthority::ApprovedChangeFrom("plan"))
+        );
+        adopt(&mut runtime);
+        assert!(completed(&feed(&mut runtime, finished())));
+    }
+}
+
 fn prompted() -> ClaudeSdkRuntime {
     let mut runtime = ready();
     send(&mut runtime, ask("Fetch them all"));
