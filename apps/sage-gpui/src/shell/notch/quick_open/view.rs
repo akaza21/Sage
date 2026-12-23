@@ -15,6 +15,7 @@ use crate::file_icons::render_file_icon;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::key_caps;
 
 const LIST_HEIGHT: f32 = 330.0;
 const ROOM_BELOW: f32 = 90.0;
@@ -78,7 +79,6 @@ impl QuickOpen {
             .text_color(palette.text_secondary)
             .into_any_element(),
         });
-        let keys = entry.shortcut.split('+').filter(|key| !key.is_empty());
         let mark = entry.mark.as_ref();
         let hover = palette.fill_soft;
         h_flex()
@@ -115,23 +115,7 @@ impl QuickOpen {
                     .child(group)
             }))
             .children(mark.map(|mark| harness_mark(mark, 13.0, palette)))
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap(px(4.0))
-                    .children(keys.map(|key| {
-                        h_flex()
-                            .h(px(18.0))
-                            .px(px(5.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(palette.hairline_strong)
-                            .bg(palette.surface_elevated)
-                            .text_size(px(11.0))
-                            .text_color(palette.text_secondary)
-                            .child(key.to_owned())
-                    })),
-            )
+            .child(key_caps(&entry.shortcut, *palette))
     }
 
     fn render_note(&self, palette: &SagePalette) -> Option<AnyElement> {

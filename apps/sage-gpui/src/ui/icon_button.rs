@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, Sizable as _};
+use gpui_component::{Icon, Sizable as _};
 
 use crate::theme::SagePalette;
 
@@ -68,12 +68,12 @@ pub fn ghost_icon_button(
 
 pub fn quiet_button(
     id: impl Into<ElementId>,
-    icon: IconName,
+    icon: impl Into<Icon>,
     label: &'static str,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let hover = palette.row_selected;
-    icon_button(id, Icon::new(icon).size(px(14.0)), label)
+    icon_button(id, icon.into().size(px(14.0)), label)
         .text_color(palette.text_secondary)
         .hover(move |button| button.bg(hover))
 }

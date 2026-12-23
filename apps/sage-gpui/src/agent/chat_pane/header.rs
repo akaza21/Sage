@@ -14,6 +14,7 @@ use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
 use super::pinned_request::render_pin_button;
+use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, status_label};
@@ -136,7 +137,7 @@ pub(super) fn render_header(
                         ghost_icon_button(
                             find_id,
                             IconName::Search,
-                            crate::platform::label("Find in chat (Cmd+F)", "Find in chat (Ctrl+F)"),
+                            with_keys("Find in chat", &FindInChat, cx),
                         )
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

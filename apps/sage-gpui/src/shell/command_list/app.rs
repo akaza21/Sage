@@ -1,0 +1,282 @@
+use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
+
+use super::{
+    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS, OUTSIDE_FIELDS,
+    OUTSIDE_PAGE, OUTSIDE_TERMINAL, both, command, keys, mac, other,
+};
+use crate::browser::keys::{
+    BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
+    BrowserToggleCommentMode, BrowserToggleConsole,
+};
+use crate::shell::keybindings::*;
+
+const RIGHT_SIDE_KEYS: &[Keys] = &[
+    both("]", OUTSIDE_FIELDS),
+    keys("cmd-alt-b", "ctrl-alt-b", OUTSIDE_PAGE),
+];
+
+pub(super) const COMMANDS: &[Command] = &[
+    command(
+        "browser-close-tab",
+        "Browser: Close Tab",
+        &BrowserCloseTab,
+        EVERYWHERE,
+        &[other("ctrl-f4", BROWSER), keys("cmd-w", "ctrl-w", BROWSER)],
+    ),
+    command(
+        "browser-find-in-page",
+        "Browser: Find in Page",
+        &BrowserFindInPage,
+        EVERYWHERE,
+        &[keys("cmd-f", "ctrl-f", BROWSER)],
+    ),
+    command(
+        "browser-focus-address-bar",
+        "Browser: Focus Address Bar",
+        &BrowserFocusAddressBar,
+        EVERYWHERE,
+        &[
+            both("f6", BROWSER),
+            other("alt-d", BROWSER),
+            keys("cmd-l", "ctrl-l", BROWSER),
+        ],
+    ),
+    command(
+        "browser-new-tab",
+        "Browser: New Tab",
+        &BrowserNewTab,
+        EVERYWHERE,
+        &[keys("cmd-t", "ctrl-t", BROWSER)],
+    ),
+    command(
+        "browser-toggle-comments",
+        "Browser: Toggle Comments",
+        &BrowserToggleCommentMode,
+        EVERYWHERE,
+        &[keys("cmd-shift-.", "ctrl-shift-.", BROWSER)],
+    ),
+    command(
+        "browser-toggle-console",
+        "Browser: Toggle Console",
+        &BrowserToggleConsole,
+        EVERYWHERE,
+        &[
+            both("f12", BROWSER),
+            keys("cmd-shift-j", "ctrl-shift-j", BROWSER),
+        ],
+    ),
+    command(
+        "chat-find-in-chat",
+        "Chat: Find in Chat",
+        &FindInChat,
+        &[Agent],
+        &[
+            mac(
+                "cmd-f",
+                "Workbench > (Input && !BrowserPage && !CodeEditor)",
+            ),
+            keys("cmd-f", "ctrl-f", OUTSIDE_PAGE),
+        ],
+    ),
+    command(
+        "chat-new-chat",
+        "Chat: New Chat",
+        &NewChat,
+        &[Surface, Agent],
+        &[keys("cmd-n", "ctrl-n", OUTSIDE_PAGE)],
+    ),
+    command(
+        "chat-search-chats",
+        "Chat: Search Chats",
+        &OpenChatSearch,
+        &[Surface, Agent],
+        &[keys("cmd-k", "ctrl-k", OUTSIDE_PAGE)],
+    ),
+    command(
+        "chat-toggle-voice-dictation",
+        "Chat: Toggle Voice Dictation",
+        &ToggleDictation,
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "chat-toggle-overview",
+        "Chat: Toggle Overview",
+        &ToggleOverview,
+        &[Agent],
+        &[keys("cmd-alt-o", "ctrl-alt-o", ANYWHERE)],
+    ),
+    command("copy", "Copy", &Copy, EVERYWHERE, &[]),
+    command("cut", "Cut", &Cut, EVERYWHERE, &[]),
+    command(
+        "file-open-folder",
+        "File: Open Folder…",
+        &OpenProjectFolder,
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "go-back",
+        "Go Back",
+        &NavigateBack,
+        EVERYWHERE,
+        &[
+            mac("cmd-[", OTHER_FIELDS),
+            keys("cmd-[", "alt-left", ANYWHERE),
+        ],
+    ),
+    command(
+        "go-forward",
+        "Go Forward",
+        &NavigateForward,
+        EVERYWHERE,
+        &[
+            mac("cmd-]", OTHER_FIELDS),
+            keys("cmd-]", "alt-right", ANYWHERE),
+        ],
+    ),
+    command(
+        "go-to-file",
+        "Go to File…",
+        &OpenQuickOpen,
+        EVERYWHERE,
+        &[keys("cmd-p", "ctrl-p", OUTSIDE_PAGE)],
+    ),
+    command(
+        "help-show-quick-access-options",
+        "Help: Show Quick Access Options",
+        &ShowQuickAccess,
+        EVERYWHERE,
+        &[],
+    ),
+    command("paste", "Paste", &Paste, EVERYWHERE, &[]),
+    command(
+        "preferences-open-settings",
+        "Preferences: Open Settings",
+        &OpenSettings,
+        EVERYWHERE,
+        &[keys("cmd-,", "ctrl-,", ANYWHERE)],
+    ),
+    command("redo", "Redo", &Redo, EVERYWHERE, &[]),
+    command(
+        "sage-mark-all-threads-done",
+        "Sage: Mark All Threads Done",
+        &MarkAllDone,
+        &[Surface],
+        &[keys("cmd-shift-d", "ctrl-shift-d", OUTSIDE_FIELDS)],
+    ),
+    command(
+        "sage-quit",
+        "Sage: Quit",
+        &QuitApp,
+        EVERYWHERE,
+        &[keys("cmd-q", "ctrl-q", ANYWHERE)],
+    ),
+    command(
+        "sage-rediscover-harnesses",
+        "Sage: Rediscover Harnesses",
+        &RediscoverHarnesses,
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "sage-show-what-needs-you",
+        "Sage: Show What Needs You",
+        &OpenInbox,
+        EVERYWHERE,
+        &[keys("cmd-i", "ctrl-i", OUTSIDE_TERMINAL)],
+    ),
+    command(
+        "search-quick-search",
+        "Search: Quick Search",
+        &SearchAllText,
+        EVERYWHERE,
+        &[],
+    ),
+    command("select-all", "Select All", &SelectAll, EVERYWHERE, &[]),
+    command("undo", "Undo", &Undo, EVERYWHERE, &[]),
+    command(
+        "show-messages",
+        "Show Messages",
+        &ShowMessages,
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "view-switch-to-agent",
+        "View: Switch to Agent",
+        &SwitchToAgentMode,
+        &[Surface, Editor],
+        &[keys("cmd-2", "ctrl-2", OUTSIDE_PAGE)],
+    ),
+    command(
+        "view-switch-to-editor",
+        "View: Switch to Editor",
+        &SwitchToEditorMode,
+        &[Surface, Agent],
+        &[keys("cmd-3", "ctrl-3", OUTSIDE_PAGE)],
+    ),
+    command(
+        "view-switch-to-surface",
+        "View: Switch to Surface",
+        &SwitchToSurface,
+        &[Agent, Editor],
+        &[keys("cmd-1", "ctrl-1", OUTSIDE_PAGE)],
+    ),
+    command(
+        "view-toggle-dark-light-theme",
+        "View: Toggle Dark/Light Theme",
+        &ToggleTheme,
+        EVERYWHERE,
+        &[keys("cmd-shift-l", "ctrl-shift-l", ANYWHERE)],
+    ),
+    command(
+        "view-toggle-primary-side-bar-visibility",
+        "View: Toggle Primary Side Bar Visibility",
+        &ToggleSidebar,
+        EVERYWHERE,
+        &[
+            both("[", OUTSIDE_FIELDS),
+            keys("cmd-b", "ctrl-b", OUTSIDE_PAGE),
+        ],
+    ),
+    command(
+        "view-toggle-chat",
+        "View: Toggle Chat",
+        &ToggleRightPane,
+        &[Editor],
+        RIGHT_SIDE_KEYS,
+    ),
+    command(
+        "view-toggle-chat",
+        "View: Toggle Right Pane",
+        &ToggleRightPane,
+        &[Agent],
+        RIGHT_SIDE_KEYS,
+    ),
+    command(
+        "view-switch-between-agent-and-editor",
+        "View: Switch Between Agent and Editor",
+        &ToggleWindowMode,
+        NOT_IN_PALETTE,
+        &[keys("cmd-shift-e", "ctrl-shift-e", ANYWHERE)],
+    ),
+    command(
+        "view-open-the-menu-bar",
+        "View: Open the Menu Bar",
+        &OpenMenuBar,
+        NOT_IN_PALETTE,
+        &[both("f10", OUTSIDE_TERMINAL)],
+    ),
+    command(
+        "show-all-commands",
+        "Show All Commands",
+        &OpenCommandPalette,
+        NOT_IN_PALETTE,
+        &[
+            both("f1", ANYWHERE),
+            keys("cmd-shift-p", "ctrl-shift-p", ANYWHERE),
+        ],
+    ),
+];

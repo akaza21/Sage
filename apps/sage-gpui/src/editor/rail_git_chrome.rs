@@ -1,10 +1,7 @@
 //! Heading of the Changes section with its buttons, the notice about cut lists, and Discard All.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
-};
+use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
@@ -60,7 +57,8 @@ pub(super) fn render_changes_header(
             ghost_icon_button("scm-commit-header", IconName::Check, "Commit")
                 .disabled(git.busy || !can_start_commit(root))
                 .on_click(cx.listener(move |rail, _, window, cx| {
-                    rail.git.start_commit(&rail.state, &root_id, window, cx);
+                    rail.git
+                        .start_commit(&rail.state, &root_id, None, window, cx);
                 }))
         }))
         .child(
@@ -92,15 +90,16 @@ pub(super) fn render_more_button(
     let root_id = root.root_id.clone();
     let open = git.more_menu_root.as_ref() == Some(&root_id);
     let id = SharedString::from(format!("scm-more-{root_id}"));
+    let selector = format!("scm-more-button-{root_id}");
     div()
         .relative()
         .child(
-            ghost_icon_button(id, IconName::Ellipsis, "More Actions…").on_click(cx.listener(
-                move |rail, _, window, cx| {
+            ghost_icon_button(id, IconName::Ellipsis, "More Actions…")
+                .debug_selector(move || selector)
+                .on_click(cx.listener(move |rail, _, window, cx| {
                     cx.stop_propagation();
                     rail.git.toggle_more_menu(root_id.clone(), window, cx);
-                },
-            )),
+                })),
         )
         .when(open, |button| {
             button.child(render_more_drawer(git, root, palette, cx))
@@ -132,55 +131,6 @@ pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
                 .text_size(px(11.0))
                 .text_color(p.text_muted)
                 .child(truncated_cap_banner_text(MAX_GIT_CHANGES)),
-        )
-        .into_any_element()
-}
-
-pub(super) fn render_discard_all_confirm(
-    git: &GitRailState,
-    root_idx: usize,
-    rid: String,
-    p: SagePalette,
-    cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    v_flex()
-        .mx_2()
-        .mb_1p5()
-        .p_2()
-        .gap_1()
-        .rounded(px(6.0))
-        .bg(p.danger_surface)
-        .border_1()
-        .border_color(p.danger)
-        .child(
-            div().text_xs().text_color(p.text_primary).child(
-                "Discard the changes in all tracked files? Staged changes and new files stay.",
-            ),
-        )
-        .child(
-            h_flex()
-                .gap_1()
-                .child(
-                    Button::new(("scm-disc-all-ok", root_idx))
-                        .xsmall()
-                        .danger()
-                        .disabled(git.busy)
-                        .label("Discard All")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git
-                                .discard_all_safe_in_root(&this.state, rid.clone(), cx);
-                        })),
-                )
-                .child(
-                    Button::new(("scm-disc-all-no", root_idx))
-                        .xsmall()
-                        .ghost()
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.git.confirm_discard_all_root = None;
-                            cx.notify();
-                        })),
-                ),
         )
         .into_any_element()
 }
