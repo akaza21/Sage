@@ -68,6 +68,11 @@ impl QuickOpen {
                 .size(px(14.0))
                 .children(status.map(|status| status.icon(palette)))
                 .into_any_element(),
+            EntryIcon::Glyph(icon) => Icon::new(icon.clone())
+                .size(px(14.0))
+                .flex_shrink_0()
+                .text_color(palette.text_secondary)
+                .into_any_element(),
             EntryIcon::Symbol { is_type } => Icon::new(if *is_type {
                 AssetIcon::Box
             } else {

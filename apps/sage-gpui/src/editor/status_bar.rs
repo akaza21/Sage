@@ -9,7 +9,7 @@ use sage_workbench_store::EditorValue;
 
 use crate::popover::PopoverDismissRegistry;
 use crate::shell::messages::MESSAGE_LIST_ID;
-use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
+use crate::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -27,6 +27,8 @@ pub fn welcome_modified_files(roots: &[RootRepositoryStatus], limit: usize) -> V
         .collect()
 }
 
+gpui::actions!(editor, [SwitchBranch]);
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct ActiveTabMeta {
     pub(super) language: Option<&'static str>,
@@ -43,9 +45,7 @@ pub(super) fn render_status_bar(
     let (branch, dirty_count, overflowed, fallback_line_col, indent_label) = {
         let st = state.read(cx);
         let branch = st
-            .repositories
-            .roots
-            .first()
+            .repository_in_front()
             .and_then(|r| r.branch.clone())
             .unwrap_or_else(|| "no repo".into());
         let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
@@ -118,8 +118,7 @@ pub(super) fn render_status_bar(
             item("editor-status-branch")
                 .labeled(branch_tip)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.state
-                        .update(cx, |st, cx| st.show_editor_side_bar(EditorRailTab::Git, cx));
+                    this.state.update(cx, |st, cx| st.pick_branch_in_front(cx));
                 }))
                 .child(
                     Icon::new(AssetIcon::GitBranch)

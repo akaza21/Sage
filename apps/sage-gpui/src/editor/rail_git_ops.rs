@@ -1,15 +1,53 @@
 //! Async branch, remote transport, sequence, and batch-discard operations for `GitRailState`.
 
+use std::path::PathBuf;
+
 use gpui::{Context, Entity, Window};
 
 use crate::popover::PopoverDismissRegistry;
-use crate::state::WorkbenchState;
+use crate::state::{EditorRailTab, WorkbenchState};
 
-use super::git_rules::{ExclusiveSequence, Transport, admit_local_branch_name};
+use crate::ui::toast;
+
+use super::git_rules::{ExclusiveSequence, Transport};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
+use super::rail_git_questions::Question;
 use super::rail_git_tree::ScmViewMode;
+
+#[derive(Clone)]
+pub(crate) enum BranchAction {
+    Switch(String),
+    OpenElsewhere(PathBuf),
+    Create { name: String, from: Option<String> },
+    Delete(String),
+}
+
+impl EditorRail {
+    pub(super) fn run_branch_action(
+        &mut self,
+        root_id: String,
+        action: BranchAction,
+        cx: &mut Context<Self>,
+    ) {
+        let (git, state) = (&mut self.git, &self.state);
+        match action {
+            BranchAction::Switch(branch) => git.switch_branch(state, root_id, branch, cx),
+            BranchAction::OpenElsewhere(folder) => {
+                let words = format!(
+                    "This branch is open in {}. Open that folder to work on it.",
+                    folder.display()
+                );
+                toast(state, words, false, cx);
+            }
+            BranchAction::Create { name, from } => {
+                git.create_branch(state, root_id, name, from, cx)
+            }
+            BranchAction::Delete(name) => git.delete_branch(state, root_id, name, cx),
+        }
+    }
+}
 
 impl GitRailState {
     pub(super) fn toggle_group(
@@ -59,28 +97,6 @@ impl GitRailState {
         cx.notify();
     }
 
-    pub(super) fn toggle_branch_picker(
-        &mut self,
-        root_id: String,
-        window: &Window,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let open = self.branch_picker_root.as_deref() == Some(root_id.as_str());
-        let id = format!("scm-branch-{root_id}");
-        if !PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
-            self.branch_picker_root = None;
-            self.branch_create_mode = false;
-            self.branch_confirm_switch = None;
-        } else {
-            self.branch_picker_root = Some(root_id);
-            self.branch_create_mode = false;
-            self.branch_confirm_switch = None;
-            self.more_menu_root = None;
-            self.clear_branch_input_pending = true;
-        }
-        cx.notify();
-    }
-
     pub(super) fn toggle_more_menu(
         &mut self,
         root_id: String,
@@ -96,7 +112,6 @@ impl GitRailState {
             self.more_menu_root = Some(root_id);
             self.commit_menu_root = None;
             self.recent_commits_root = None;
-            self.branch_picker_root = None;
         }
         cx.notify();
     }
@@ -126,8 +141,6 @@ impl GitRailState {
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
-        self.branch_picker_root = None;
-        self.branch_confirm_switch = None;
         self.question = None;
         let meta = GitWorkMeta {
             success_toast: Some(format!("Switched to branch {branch}")),
@@ -144,25 +157,17 @@ impl GitRailState {
         );
     }
 
-    pub(super) fn create_branch(
+    fn create_branch(
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: String,
+        name: String,
+        from: Option<String>,
         cx: &mut Context<EditorRail>,
     ) {
-        if self.busy {
-            return;
-        }
-        let name = self.branch_input.read(cx).value().trim().to_owned();
-        if !admit_local_branch_name(&name) {
-            return;
-        }
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
+        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
             return;
         };
-        self.branch_picker_root = None;
-        self.branch_create_mode = false;
-        self.clear_branch_input_pending = true;
         let meta = GitWorkMeta {
             success_toast: Some(format!("Created & switched to {name}")),
             err_prefix: "Create branch failed",
@@ -171,11 +176,56 @@ impl GitRailState {
             meta,
             move || {
                 runtime
-                    .git_create_branch(&pid, &root_id, &name)
+                    .git_create_branch(&pid, &root_id, &name, from.as_deref())
                     .map_err(|err| sage_git::public_error::create_branch(&err))
             },
             cx,
         );
+    }
+
+    fn delete_branch(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        name: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
+            return;
+        };
+        let meta = GitWorkMeta {
+            success_toast: Some(format!("Deleted branch {name}")),
+            err_prefix: "Delete branch failed",
+        };
+        self.spawn_git_work(
+            meta,
+            move || {
+                runtime
+                    .git_delete_merged_branch(&pid, &root_id, &name)
+                    .map_err(|err| err.public_message())
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn switch_branch(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        branch: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let roots = &state.read(cx).repositories.roots;
+        let root = roots.iter().find(|root| root.root_id == root_id);
+        if root.is_none_or(|root| root.changes.is_empty() && !root.changes_overflowed) {
+            return self.checkout_branch(state, root_id, branch, cx);
+        }
+        self.repositories_open = true;
+        self.question = Some((root_id, Question::Switch(branch)));
+        state.update(cx, |state, cx| {
+            state.show_editor_side_bar(EditorRailTab::Git, cx);
+        });
+        cx.notify();
     }
 
     pub(super) fn pull_root(

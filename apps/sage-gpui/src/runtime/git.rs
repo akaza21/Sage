@@ -9,6 +9,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_git::BranchDetail;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
@@ -296,7 +297,19 @@ impl BackendRuntime {
         })
     }
 
-    pub fn git_create_branch(
+    pub fn git_branch_details(
+        &self,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<Vec<BranchDetail>> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner
+            .tokio
+            .block_on(sage_git::list_branches_by_last_commit(&workspace))
+            .inspect_err(log_interrupted)
+    }
+
+    pub fn git_delete_merged_branch(
         &self,
         project_id: &str,
         root_id: &str,
@@ -304,7 +317,21 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let branch = branch.to_owned();
         self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::branch_create::create_unlisted_local_branch(&ws, &branch).await?;
+            sage_git::delete_merged_branch(&ws, &branch).await
+        })
+    }
+
+    pub fn git_create_branch(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        branch: &str,
+        from: Option<&str>,
+    ) -> AppResult<()> {
+        let (branch, from) = (branch.to_owned(), from.map(str::to_owned));
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::branch_create::create_unlisted_local_branch(&ws, &branch, from.as_deref())
+                .await?;
             sage_git::checkout::checkout_listed_local_branch(&ws, &branch).await
         })
     }

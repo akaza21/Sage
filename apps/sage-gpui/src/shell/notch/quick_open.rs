@@ -1,3 +1,4 @@
+mod branches;
 mod entries;
 mod files;
 mod view;
@@ -13,6 +14,7 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
+use self::branches::BranchList;
 use self::entries::{Entry, MAX_ROWS, Run};
 use super::search::Rails;
 use crate::editor::symbols::document_symbols;
@@ -30,6 +32,7 @@ const KINDS: [(&str, ActiveOverlay); 5] = [
     ("%", ActiveOverlay::QuickSearch),
     ("?", ActiveOverlay::QuickAccess),
 ];
+const SEARCH_HINT: &str = "Search files by name, or type ? for more";
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
 pub(super) struct QuickOpen {
@@ -43,6 +46,8 @@ pub(super) struct QuickOpen {
     is_listing: bool,
     session: u64,
     typed: String,
+    overlay: ActiveOverlay,
+    branches: BranchList,
     files: Vec<Entry>,
     text_search: SearchControl,
     chats: ChatSearchState,
@@ -61,9 +66,7 @@ impl QuickOpen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search files by name, or type ? for more")
-        });
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
         let subscriptions = [
             cx.subscribe_in(
                 &input,
@@ -96,6 +99,8 @@ impl QuickOpen {
             is_listing: false,
             session: 0,
             typed: String::new(),
+            overlay: ActiveOverlay::QuickOpen,
+            branches: BranchList::default(),
             files: Vec::new(),
             text_search: SearchControl::default(),
             chats: ChatSearchState::new(),
@@ -120,6 +125,7 @@ impl QuickOpen {
         self.files.clear();
         self.entries.clear();
         self.rails.clear();
+        self.branches = BranchList::default();
         self.retype(prefix_of(overlay), window, cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -130,7 +136,8 @@ impl QuickOpen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if overlay_of(&self.input.read(cx).value()) != overlay {
+        if self.overlay != overlay {
+            self.branches = BranchList::default();
             self.retype(prefix_of(overlay), window, cx);
         }
     }
@@ -151,18 +158,31 @@ impl QuickOpen {
 
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
+        let picks_branch = self.state.read(cx).overlay == Some(ActiveOverlay::Branches);
+        let overlay = if picks_branch {
+            ActiveOverlay::Branches
+        } else {
+            overlay_of(&text)
+        };
         self.state.update(cx, |state, _| {
             if state.overlay.is_some_and(ActiveOverlay::is_in_notch) {
-                state.overlay = Some(overlay_of(&text));
+                state.overlay = Some(overlay);
             }
         });
         self.close();
         (self.note, self.is_listing) = (None, false);
-        let overlay = overlay_of(&text);
-        if overlay_of(&std::mem::replace(&mut self.typed, text.clone())) != overlay {
+        self.typed.clone_from(&text);
+        if std::mem::replace(&mut self.overlay, overlay) != overlay {
             self.files.clear();
             self.entries.clear();
         }
+        let hint = if picks_branch {
+            self.branches.hint()
+        } else {
+            SEARCH_HINT
+        };
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         let rest = text.get(1..).unwrap_or_default();
         match overlay {
             ActiveOverlay::CommandPalette => {
@@ -179,6 +199,7 @@ impl QuickOpen {
                     .places(window, cx)
                     .map_or_else(Vec::new, |places| Entry::help(&places, window));
             }
+            ActiveOverlay::Branches => self.find_branches(text.trim(), window, cx),
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
@@ -300,6 +321,10 @@ impl QuickOpen {
         if let Run::Type(prefix) = run {
             return self.retype(prefix, window, cx);
         }
+        if let Run::BranchStep(step) = run {
+            self.branches.step = step;
+            return self.retype("", window, cx);
+        }
         self.state.update(cx, |state, cx| {
             state.overlay = None;
             let open = |state: &mut WorkbenchState, cx: &mut Context<WorkbenchState>| match &run {
@@ -315,7 +340,7 @@ impl QuickOpen {
                 Run::OpenThread { project, chat } => {
                     state.open_chat_in_agent(project, chat.clone(), cx);
                 }
-                Run::GoToLine(_) | Run::Command(_) | Run::Type(_) => {}
+                _ => {}
             };
             if beside && matches!(run, Run::OpenFile(..) | Run::OpenMatch(..)) {
                 state.open_on_other_side(cx, open);
@@ -334,6 +359,13 @@ impl QuickOpen {
                 {
                     window.defer(cx, move |window, cx| {
                         place.dispatch_action(command.action, window, cx);
+                    });
+                }
+            }
+            Run::Branch(action) => {
+                if let Some(root_id) = self.state.read(cx).branch_repository.clone() {
+                    self.editor.update(cx, |editor, cx| {
+                        editor.run_branch_action(root_id, action, cx);
                     });
                 }
             }

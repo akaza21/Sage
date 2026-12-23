@@ -2,6 +2,7 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
+use sage_domain::repository::RootRepositoryStatus;
 use sage_workbench_store::{
     EditorSettings, EditorValue, SidebarEnrichment, SurfacePreferences, UiTheme,
 };
@@ -317,6 +318,27 @@ impl WorkbenchState {
         self.editor_rail_tab = tab;
         self.sidebar_collapsed = false;
         cx.notify();
+    }
+
+    pub(crate) fn repository_in_front(&self) -> Option<&RootRepositoryStatus> {
+        let roots = &self.repositories.roots;
+        let file = self.active_editor_file().map(|(_, file)| &file.root_id);
+        let of_file = roots.iter().find(|root| Some(&root.root_id) == file);
+        of_file.or(roots.first())
+    }
+
+    pub(crate) fn pick_branch(&mut self, root_id: String, cx: &mut Context<Self>) {
+        self.branch_repository = Some(root_id);
+        self.overlay = Some(ActiveOverlay::Branches);
+        cx.notify();
+    }
+
+    pub(crate) fn pick_branch_in_front(&mut self, cx: &mut Context<Self>) {
+        let root = self.repository_in_front();
+        match root.filter(|root| root.state == "repository") {
+            Some(root) => self.pick_branch(root.root_id.clone(), cx),
+            None => self.show_editor_side_bar(EditorRailTab::Git, cx),
+        }
     }
 
     pub fn is_project_private(&self, project_id: &str) -> bool {

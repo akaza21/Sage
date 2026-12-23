@@ -72,19 +72,6 @@ impl EditorRail {
                 }
             },
         );
-        let branch_sub = cx.subscribe_in(
-            &git.branch_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| match ev {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => {
-                    if let Some(rid) = this.git.branch_picker_root.clone() {
-                        this.git.create_branch(&this.state, rid, cx);
-                    }
-                }
-                _ => {}
-            },
-        );
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_project(cx);
             cx.notify();
@@ -110,7 +97,7 @@ impl EditorRail {
             last_git_rev: initial_git_rev,
             revealed_resource: None,
             was_search_visible: false,
-            _subs: vec![explorer_crud_sub, branch_sub, state_sub, outline_sub],
+            _subs: vec![explorer_crud_sub, state_sub, outline_sub],
         };
         this.sync_project(cx);
         this

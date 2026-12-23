@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use sage_core::error::{AppError, AppResult};
 
 use sage_workspace::Workspace;
@@ -10,6 +12,16 @@ const MAX_BRANCH_LIST_BYTES: usize = 128 * 1024;
 pub struct LocalBranchList {
     pub names: Vec<String>,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchDetail {
+    pub name: String,
+    pub short_sha: String,
+    pub committed_at: Option<i64>,
+    pub has_upstream: bool,
+    pub is_current: bool,
+    pub other_worktree: Option<PathBuf>,
 }
 
 pub(crate) fn parse_local_branches(
@@ -80,6 +92,63 @@ pub async fn list_local_branches(workspace: &Workspace) -> AppResult<LocalBranch
     .await?;
     crate::ensure_success(&output)?;
     parse_local_branches(&output.stdout, output.stdout_truncated)
+}
+
+pub async fn list_branches_by_last_commit(workspace: &Workspace) -> AppResult<Vec<BranchDetail>> {
+    let count = format!("--count={MAX_LOCAL_BRANCHES}");
+    let output = crate::workspace::run_git(
+        workspace,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(upstream)%00%(HEAD)%00%(worktreepath)",
+            "--sort=-committerdate",
+            &count,
+            "refs/heads/",
+        ],
+        MAX_BRANCH_LIST_BYTES,
+    )
+    .await?;
+    crate::ensure_success(&output)?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().filter_map(parse_branch_detail).collect())
+}
+
+fn parse_branch_detail(line: &str) -> Option<BranchDetail> {
+    let mut fields = line.split('\0');
+    let mut next = || fields.next();
+    let (name, short_sha, committed_at) = (next()?, next()?, next()?);
+    let (upstream, head, worktree) = (next()?, next()?, next()?);
+    let is_current = head == "*";
+    valid_branch_name(name).then(|| BranchDetail {
+        name: name.to_owned(),
+        short_sha: short_sha.to_owned(),
+        committed_at: committed_at.parse().ok(),
+        has_upstream: !upstream.is_empty(),
+        is_current,
+        other_worktree: (!is_current && !worktree.is_empty()).then(|| PathBuf::from(worktree)),
+    })
+}
+
+pub async fn delete_merged_branch(workspace: &Workspace, name: &str) -> AppResult<()> {
+    let listed = list_local_branches(workspace).await?;
+    if !listed.names.iter().any(|listed| listed == name) {
+        return Err(AppError::InvalidRequest(format!(
+            "There is no branch “{name}” any more."
+        )));
+    }
+    let output = crate::cli::run_git_with_policy(
+        workspace.root(),
+        &["branch", "-d", "--", name],
+        MAX_BRANCH_LIST_BYTES,
+        crate::GitProcessPolicy::mutation(crate::budget::MUTATION),
+    )
+    .await?;
+    if String::from_utf8_lossy(&output.stderr).contains("not fully merged") {
+        return Err(AppError::InvalidRequest(format!(
+            "“{name}” has commits that are not merged yet, so it stays."
+        )));
+    }
+    crate::ensure_success(&output)
 }
 
 pub(crate) fn valid_branch_name(name: &str) -> bool {

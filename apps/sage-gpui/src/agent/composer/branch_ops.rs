@@ -126,7 +126,7 @@ impl ComposerView {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { rt.git_create_branch(&pid, &root_id, &name) })
+                .spawn(async move { rt.git_create_branch(&pid, &root_id, &name, None) })
                 .await;
             let _ = this.update(cx, |c, cx| {
                 c.branch_list = None;

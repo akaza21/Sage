@@ -28,10 +28,15 @@ pub(crate) fn admit_unlisted_local_branch_create<'a>(
     Ok(requested)
 }
 
-pub async fn create_unlisted_local_branch(workspace: &Workspace, requested: &str) -> AppResult<()> {
+pub async fn create_unlisted_local_branch(
+    workspace: &Workspace,
+    requested: &str,
+    from: Option<&str>,
+) -> AppResult<()> {
     create_unlisted_local_branch_with_policy(
         workspace,
         requested,
+        from,
         crate::GitProcessPolicy::mutation(budget::MUTATION),
     )
     .await
@@ -40,6 +45,7 @@ pub async fn create_unlisted_local_branch(workspace: &Workspace, requested: &str
 pub(crate) async fn create_unlisted_local_branch_with_policy(
     workspace: &Workspace,
     requested: &str,
+    from: Option<&str>,
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
     if !matches!(
@@ -84,9 +90,18 @@ pub(crate) async fn create_unlisted_local_branch_with_policy(
             ));
         }
     }
+    let mut args = vec!["branch", "--no-track", "--", admitted];
+    if let Some(from) = from {
+        if !listed.names.iter().any(|name| name == from) {
+            return Err(AppError::InvalidRequest(format!(
+                "There is no branch “{from}” any more."
+            )));
+        }
+        args.push(from);
+    }
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
-        &["branch", "--", admitted],
+        &args,
         MAX_GIT_CREATE_BRANCH_OUTPUT_BYTES,
         process_policy,
     )

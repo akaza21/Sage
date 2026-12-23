@@ -14,7 +14,7 @@ use crate::browser::keys::{
 use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
     FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile, ReplaceInFile,
-    RunSideCommand, SaveFile,
+    RunSideCommand, SaveFile, SwitchBranch,
 };
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 use crate::terminal::{OutputCommand, TerminalCommand};
@@ -71,6 +71,7 @@ const COMMANDS: &[Command] = &[
     command("Go Back", &NavigateBack, EVERYWHERE),
     command("Go Forward", &NavigateForward, EVERYWHERE),
     command("Go to File…", &OpenQuickOpen, EVERYWHERE),
+    command("Git: Switch Branch…", &SwitchBranch, &[Editor]),
     command("Go to Next Change", &NextChange, &[Editor]),
     command("Go to Previous Change", &PreviousChange, &[Editor]),
     command("Go to Line/Column…", &GoToLine, EVERYWHERE),

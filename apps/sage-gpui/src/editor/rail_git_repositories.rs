@@ -17,7 +17,6 @@ use crate::ui::{Labeled as _, ghost_icon_button};
 use super::git_rules::{current_local_branch, has_conflicts};
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
-use super::rail_git_branches::render_branch_drawer;
 use super::rail_git_questions::{Question, render_question};
 use super::rail_git_rows::reveal;
 
@@ -198,7 +197,6 @@ impl GitRailState {
     ) -> Stateful<Div> {
         let root_id = root.root_id.clone();
         let is_current = current_local_branch(root.branch.as_deref()) == Some(branch);
-        let has_changes = !root.changes.is_empty() || root.changes_overflowed;
         let icon = if is_current {
             Icon::new(IconName::Check)
         } else {
@@ -211,12 +209,7 @@ impl GitRailState {
             .when(!is_current && !self.busy, |row| {
                 row.on_click(cx.listener(move |rail, _, _, cx| {
                     let (root_id, name) = (root_id.clone(), name.clone());
-                    if has_changes {
-                        rail.git.question = Some((root_id, Question::Switch(name)));
-                        cx.notify();
-                    } else {
-                        rail.git.checkout_branch(&rail.state, root_id, name, cx);
-                    }
+                    rail.git.switch_branch(&rail.state, root_id, name, cx);
                 }))
             })
             .child(row_icon(icon, p))
@@ -288,7 +281,6 @@ impl GitRailState {
             (0, behind) => format!("{branch} {behind}↓"),
             (ahead, behind) => format!("{branch} {behind}↓ {ahead}↑"),
         };
-        let open = self.branch_picker_root.as_ref() == Some(&root_id);
         let pill = h_flex()
             .id(SharedString::from(format!("scm-branch-chip-{root_id}")))
             .debug_selector(|| "scm-branch-chip".to_owned())
@@ -308,8 +300,10 @@ impl GitRailState {
             .tab_index(0)
             .focus_visible(move |pill| pill.border_color(p.accent))
             .cursor_pointer()
-            .on_click(cx.listener(move |rail, _, window, cx| {
-                rail.git.toggle_branch_picker(root_id.clone(), window, cx);
+            .on_click(cx.listener(move |rail, _, _, cx| {
+                let root_id = root_id.clone();
+                rail.state
+                    .update(cx, |state, cx| state.pick_branch(root_id, cx));
             }))
             .child(Icon::new(AssetIcon::GitBranch).size(px(11.0)))
             .child(div().min_w_0().truncate().child(label));
@@ -329,9 +323,6 @@ impl GitRailState {
             )
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child(pill)
-            .when(open, |row| {
-                row.child(render_branch_drawer(self, root, p, cx))
-            })
     }
 }
 
