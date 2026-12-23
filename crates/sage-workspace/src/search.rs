@@ -33,6 +33,23 @@ pub struct WorkspaceSearchOptions {
     /// Also search what `files.exclude`, `.gitignore`, `.ignore` and Git's
     /// exclude files exclude ("Use exclude settings and ignore files" off).
     pub include_ignored: bool,
+    pub rules: SearchRules,
+}
+
+/// What the saved settings leave out of a search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchRules {
+    pub use_ignore_files: bool,
+    pub files_exclude: Vec<String>,
+}
+
+impl Default for SearchRules {
+    fn default() -> Self {
+        Self {
+            use_ignore_files: true,
+            files_exclude: crate::path_glob::default_files_exclude(),
+        }
+    }
 }
 
 /// Bounded interactive wall-clock cap for in-process editor search.
@@ -91,8 +108,12 @@ pub(crate) fn search_workspaces_with(
         use_regex: options.use_regex,
         include_patterns: options.include_patterns.clone(),
         exclude_patterns: options.exclude_patterns.clone(),
-        use_ignore_files: !options.include_ignored,
-        files_exclude: options.include_ignored.then(Vec::new),
+        use_ignore_files: options.rules.use_ignore_files && !options.include_ignored,
+        files_exclude: Some(if options.include_ignored {
+            Vec::new()
+        } else {
+            options.rules.files_exclude.clone()
+        }),
     };
     let roots = workspaces
         .into_iter()

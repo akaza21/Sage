@@ -214,4 +214,5 @@ pub(super) fn sync_editor_settings_and_line(
         editor.set_highlighter(language, cx);
     });
     view.apply_gutter_decorations(cx);
+    view.mark_around_cursor_soon(cx);
 }

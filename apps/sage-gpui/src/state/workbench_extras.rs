@@ -314,6 +314,7 @@ impl WorkbenchState {
             Ok(updated) => {
                 self.editor_settings = updated;
                 self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+                self.watch_repo_changes();
                 if self.sync_active_line_highlight() {
                     apply_sage_theme_preset(self.theme, self.dark_preset, None, cx);
                 }

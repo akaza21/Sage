@@ -53,6 +53,7 @@ impl SearchFilters {
             include_patterns,
             exclude_patterns,
             include_ignored: !self.use_exclude_settings,
+            ..Default::default()
         }
     }
 

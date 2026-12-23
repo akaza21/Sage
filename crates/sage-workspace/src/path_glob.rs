@@ -101,14 +101,14 @@ where
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct PathGlobs {
+pub struct PathGlobs {
     names: Vec<String>,
     suffixes: Vec<String>,
     others: Vec<Segments>,
 }
 
 impl PathGlobs {
-    pub(crate) fn new(patterns: &[String]) -> Self {
+    pub fn new(patterns: &[String]) -> Self {
         let mut globs = Self::default();
         for pattern in patterns {
             if !valid_path_glob(pattern) {
@@ -130,7 +130,7 @@ impl PathGlobs {
         globs
     }
 
-    pub(crate) fn matches(&self, path: &str) -> bool {
+    pub fn matches(&self, path: &str) -> bool {
         let name = path.rsplit('/').next().unwrap_or(path);
         if self.names.iter().any(|candidate| candidate == name)
             || self
