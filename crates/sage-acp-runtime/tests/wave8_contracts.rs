@@ -21,8 +21,8 @@ use sage_acp_protocol::{
         RuntimeEpoch, SafeText, SageChatId, SageProjectId, SageRootId,
     },
     intent::{
-        BindingId, CapabilitySnapshotV1, ExternalId, NormalizedPayload, NormalizedPlanEntry,
-        NormalizedPlanState,
+        BindingId, CapabilitySnapshotV1, ExternalId, ImageMediaType, ImageSource,
+        NormalizedPayload, NormalizedPlanEntry, NormalizedPlanState,
     },
     lifecycle::{ItemLifecycle, ServerRequestState, TurnState},
     permissions::PermissionDecision,
@@ -673,6 +673,53 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
         matches!(user_messages[..], [(false, payload)] if payload.contains("was not read")),
         "{carried:?}"
     );
+}
+
+#[tokio::test]
+async fn a_picture_sent_while_claude_works_reaches_it_and_stays_under_its_message() {
+    use sage_acp_core::{ImagePreview, PromptImage, PromptImages};
+    let (db, intent, owner, _) = setup_running_turn();
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let now = sage_core::time::now_millis();
+    let mut pump = prompted_claude(&handle, &intent, &owner, Arc::new(NoopPublisher)).await;
+    let mut prompt = sage_acp_core::Prompt::new("prompt", "Like this").unwrap();
+    prompt.images = PromptImages(Arc::new(vec![PromptImage {
+        media_type: ImageMediaType::Png,
+        bytes: b"picture".to_vec(),
+        preview: ImagePreview::Full,
+    }]));
+    let id = RequiredText::new("clientMessageId", "steer").unwrap();
+    pump.queue_steer(prompt, id).unwrap();
+    let mut sent = Written::default();
+    pump.flush_one(&mut sent).unwrap();
+    let content = &sent.0["message"]["content"];
+    assert_eq!(content[0]["text"], "Like this");
+    assert_eq!(content[1]["source"]["data"], "cGljdHVyZQ==");
+    for state in ["queued", "started"] {
+        let frame = json!({"type":"command_lifecycle","command_uuid":sent.0["uuid"],
+            "state":state,"uuid":state});
+        pump.push_stdout_chunk(format!("{frame}\n").as_bytes(), now)
+            .await
+            .unwrap();
+    }
+    drop(pump);
+    handle.shutdown();
+    let _ = runner_task.await;
+
+    let page = load_chat_page(&db.connection(), owner.project_id, owner.chat_id, None).unwrap();
+    let items = page.turns.as_slice()[0].items.as_slice();
+    let [.., message, picture] = items else {
+        panic!("{items:?}");
+    };
+    assert!(
+        matches!(&message.content, ItemContent::UserPrompt { text } if text.as_str() == "Like this")
+    );
+    assert!(matches!(
+        &picture.content,
+        ItemContent::Image { source: ImageSource::User, data_url, .. }
+            if data_url.as_str().ends_with("cGljdHVyZQ==")
+    ));
 }
 
 async fn prompted_codex(

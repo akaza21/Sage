@@ -23,8 +23,8 @@ pub use bmp::bmp_to_png;
 pub use files::remove_image_file;
 pub use gc::{artifact_files_intact, sweep_artifact_directory};
 pub use normalize::{
-    Bounds, Normalized, PREVIEW as PREVIEW_IMAGE_BOUNDS, PROMPT as PROMPT_IMAGE_BOUNDS,
-    normalize as normalize_image,
+    Bounds, Normalized, PROMPT as PROMPT_IMAGE_BOUNDS, may_be_reduced,
+    normalize as normalize_image, transcript_copy,
 };
 pub use store::{
     WrittenImage, canonical_artifact_id, expected_mime, full_path, normalize_upload,

@@ -25,16 +25,14 @@ use super::display_prefs::{resolve_disclosure, should_collapse_turn_work};
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
 use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
-use super::images_strip::{
-    ViewedImagesProps, collect_attached_user_images, render_viewed_images_section,
-};
+use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_images_section};
 use super::items::AssistantMdProps;
 use super::plan_card::{is_persistent_plan_card_item, render_plan_user_feedback_note};
 use super::proposed_plan::render_proposed_plan;
 use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
-use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
+use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::theme::{SagePalette, harness_mark};
 
 pub(super) fn render_reply_author(
@@ -76,12 +74,6 @@ pub(super) fn render_turn(
         .enumerate()
         .map(|(i, item)| (item.id.as_str(), (ctx.base_item_idx + i, item)))
         .collect();
-    let attached_images = collect_attached_user_images(
-        &vm.attachment_item_ids,
-        &by_id,
-        ctx.resolved_attachment_names,
-        ctx.resolved_attachments,
-    );
 
     let mut col = v_flex().gap(px(12.0)).w_full();
     let mut first_prompt_text: Option<&str> = None;
@@ -105,11 +97,6 @@ pub(super) fn render_turn(
         }
         let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
         let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
-        let imgs: &[UserImageChip] = if pidx + 1 == vm.prompt_item_ids.len() {
-            &attached_images
-        } else {
-            &[]
-        };
         col = col.child(render_user_bubble(
             &UserBubbleProps {
                 slot_tag,
@@ -130,7 +117,7 @@ pub(super) fn render_turn(
                     && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
                 has_unloaded_newer: pane_ref.earlier_turns.has_newer_unloaded(),
                 hl,
-                attached_images: imgs,
+                attached_images: &images_sent_with(item, ctx),
             },
             pane,
             pane_ref.state.clone(),

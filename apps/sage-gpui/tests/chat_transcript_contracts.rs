@@ -35,6 +35,7 @@ use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as 
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId, SageTurnId,
 };
+use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, PlanEntry, PlanEntryState, TextRole, TurnProjection,
@@ -4693,6 +4694,80 @@ fn a_plan_cut_off_by_a_restart_is_retried_as_a_plan(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
+fn noisy_picture(side: u32) -> Vec<u8> {
+    let mut bitmap = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    bitmap.extend([side.to_le_bytes(), side.to_le_bytes()].concat());
+    bitmap.extend(b"\x01\0\x18\0");
+    bitmap.resize(54, 0);
+    let mut noise = 1_u32;
+    bitmap.extend((0..side * side * 3).map(|_| {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        noise.to_be_bytes()[0]
+    }));
+    sage_acp_service::transcode_clipboard_bmp_to_png(&bitmap).unwrap()
+}
+
+#[gpui::test]
+fn retry_sends_the_same_picture_or_says_that_it_is_gone(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        codex.chat_with_one_turn(&rt)
+    };
+    let pictures_sent = || {
+        let sent = codex.sent_turns();
+        let last = sent.last().unwrap()["input"][1]["url"].as_str();
+        (sent.len(), last.unwrap_or_default().to_owned())
+    };
+    let mut known = 1;
+    for (side, restarts, is_sent) in [(8, true, true), (800, false, true), (800, true, false)] {
+        let mut rt = codex.open_runtime();
+        let mut shutdown = ShutdownRuntime(rt.clone());
+        let mut prompt = codex_prompt(&project, &chat, Some("high"), "like this");
+        prompt.images = vec![(ImageMediaType::Png, noisy_picture(side))];
+        rt.send_prompt_async(prompt, Box::new(|| ()));
+        known += 1;
+        codex.wait_turn_complete(&rt, &project, &chat, known);
+        let first = pictures_sent();
+        assert!(first.1.starts_with("data:image/"), "{side}");
+        if restarts {
+            drop(shutdown);
+            rt = codex.open_runtime();
+            shutdown = ShutdownRuntime(rt.clone());
+        }
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let turn = page.turns.as_slice()[0].clone();
+        let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+        std::thread::sleep(Duration::from_millis(1100));
+        state.update(vcx, |s, cx| {
+            let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
+            s.retry_turn(
+                chat.clone(),
+                session.into(),
+                turn.into(),
+                "like this".into(),
+                cx,
+            );
+        });
+        settle(vcx);
+        if is_sent {
+            known += 1;
+            codex.wait_turn_complete(&rt, &project, &chat, known);
+            assert_eq!(pictures_sent(), (first.0 + 1, first.1), "{side} {restarts}");
+        } else {
+            let toasts = state.read_with(vcx, |s, _| s.toasts.clone());
+            assert!(
+                toasts.iter().any(|t| t.message.contains("not sent")),
+                "{toasts:?}"
+            );
+            assert_eq!(pictures_sent(), first);
+        }
+        drop(shutdown);
+    }
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
 #[gpui::test]
 fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agent(
     cx: &mut TestAppContext,
@@ -4704,7 +4779,9 @@ fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agen
     let page = rt.load_chat_page(&project, &chat).unwrap();
     let (state, vcx) = show_chat(cx, rt.clone(), page, false);
     state.update(vcx, |s, cx| {
-        assert!(s.queue_prompt(&chat, "count them instead".into(), cx));
+        let picture = vec![(ImageMediaType::Png, noisy_picture(8))];
+        let text = "count them instead".into();
+        assert!(s.queue_prompt_with_plan_and_images(&chat, text, false, picture, cx));
     });
     let deadline = Instant::now() + Duration::from_secs(10);
     while codex.count_rpc("turn/steer") == 0 {
@@ -4715,6 +4792,7 @@ fn a_message_sent_while_the_agent_asks_declines_the_request_and_reaches_the_agen
     let log = codex.rpc_log();
     let declined = log.find(r#""decision":"decline""#).expect("declined");
     assert!(declined < log.find("count them instead").unwrap(), "{log}");
+    assert!(log.contains("data:image/png;base64,"), "{log}");
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

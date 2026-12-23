@@ -427,7 +427,7 @@ fn the_whole_draft_returns_after_a_failure_and_retry_sends_it_once(cx: &mut Test
                 s.attachments_for(&chat),
                 s.context_chips_for(&chat),
             );
-            s.retry_sent_prompt(chat.clone(), sent, cx);
+            s.retry_sent_prompt(chat.clone(), sent, Vec::new(), cx);
             assert!(s.pending_send_turns.contains_key(&chat));
             assert!(!s.composer_drafts.contains_key(&chat));
             assert!(s.attachments_for(&chat).is_empty() && s.context_chips_for(&chat).is_empty());
@@ -467,14 +467,19 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         turns[0].terminal_at = Some(sage_core::time::now_millis());
         stopped.turns = BoundedVec::new("turns", turns).unwrap();
         s.chat_pages.insert(chat.clone(), loaded_chat(stopped));
-        s.retry_sent_prompt(chat.clone(), "Fix this".into(), cx);
+        s.retry_sent_prompt(chat.clone(), "Fix this".into(), Vec::new(), cx);
         assert!(s.pending_send_turns.is_empty(), "too soon after the stop");
         let just_stopped = s.chat_pages.remove(&chat).unwrap();
         s.chat_pages.insert("stopped".into(), just_stopped);
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
         for _ in 0..2 {
-            s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+            s.retry_sent_prompt(
+                chat.clone(),
+                "Fix this\n\nComment on main.rs".into(),
+                Vec::new(),
+                cx,
+            );
         }
         assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert_eq!(
@@ -528,7 +533,7 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         };
         s.handle_backend_event(failed, cx);
         assert_eq!(s.attachments_for(&chat).len(), 1, "the picture is back");
-        s.retry_sent_prompt(chat.clone(), String::new(), cx);
+        s.retry_sent_prompt(chat.clone(), String::new(), Vec::new(), cx);
         assert_eq!(s.pending_send_turns[&chat].images.len(), 1);
 
         s.active_chat_id = None;

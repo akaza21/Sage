@@ -75,6 +75,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Pi chat can be forked from an earlier answer after a message was refused. When that is not possible, Sage says why.
 - When the chosen model no longer exists, the chat says so instead of a general start error.
 - A file or folder behind a link that leads outside the project says so when it is opened, moved to the trash, or changed in Git.
+- A picture sent while Codex, Claude, or Pi is working reaches the agent and shows under its message. Before, only the text was sent.
+- Retry sends the pictures of a message again, also with "Undo to this point". When Sage only has a smaller copy of a picture left, it says so and sends nothing.
+- A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 
 ## [0.1.0] - Initial Architecture Milestone

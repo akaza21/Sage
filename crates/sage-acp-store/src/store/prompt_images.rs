@@ -5,11 +5,12 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
-    contract::{SafeText, SageItemId, SageTurnId},
-    intent::{ExternalId, ImageSource, NormalizedPayload},
+    contract::{SageItemId, SageTurnId},
+    intent::{ExternalId, ImageMediaType, NormalizedPayload},
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::LIMITS;
+use sage_db::database::Database;
 
 use super::{ItemIngressCommand, PrepareTurnCommand, StoreError, facts::hex_digest};
 
@@ -19,15 +20,10 @@ pub(super) fn insert_user_images(
     turn_id: &SageTurnId,
 ) -> Result<(), StoreError> {
     for image in command.prompt.images.0.iter() {
-        let Some((media_type, bytes)) = image.preview() else {
+        let Some(payload) = image.transcript_payload() else {
             continue;
         };
-        let payload = NormalizedPayload::Image {
-            media_type,
-            data: SafeText::new("imageData", STANDARD.encode(bytes))
-                .map_err(|_| StoreError::PayloadTooLarge)?,
-            source: ImageSource::User,
-        };
+        let payload = payload.map_err(|_| StoreError::PayloadTooLarge)?;
         let json = serde_json::to_string(&payload)
             .map_err(|_| StoreError::Corrupt("user image serialization"))?;
         let bytes = i64::try_from(json.len()).map_err(|_| StoreError::PayloadTooLarge)?;
@@ -76,4 +72,40 @@ pub(super) fn insert_user_images(
         super::item_usage::update(transaction, &usage, 1, bytes)?;
     }
     Ok(())
+}
+
+pub struct SentPicture {
+    pub media_type: ImageMediaType,
+    pub bytes: Vec<u8>,
+    pub may_be_reduced: bool,
+}
+
+pub fn pictures_sent_with_turn(
+    database: &Database,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<Vec<SentPicture>, StoreError> {
+    let connection = database.connection();
+    let mut statement = connection.prepare(
+        "SELECT payload_json FROM items WHERE session_id=?1 AND turn_id=?2
+         AND origin='primary' AND kind='image' AND external_item_id IS NULL ORDER BY ordinal",
+    )?;
+    let payloads = statement.query_map(params![session_id, turn_id], |row| row.get(0))?;
+    let corrupt = || StoreError::Corrupt("user image");
+    payloads
+        .map(|payload: rusqlite::Result<String>| {
+            let NormalizedPayload::Image {
+                media_type, data, ..
+            } = serde_json::from_str(&payload?).map_err(|_| corrupt())?
+            else {
+                return Err(corrupt());
+            };
+            let bytes = STANDARD.decode(data.as_str()).map_err(|_| corrupt())?;
+            Ok(SentPicture {
+                media_type,
+                may_be_reduced: sage_images::may_be_reduced(media_type, &bytes),
+                bytes,
+            })
+        })
+        .collect()
 }

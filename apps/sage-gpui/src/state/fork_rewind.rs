@@ -4,7 +4,9 @@ use gpui::Context;
 use sage_acp_store::{ItemContent, TextRole};
 use sage_core::time::now_millis;
 
+use super::pending_send::image_previews_from_attachments;
 use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
+use crate::runtime::Picture;
 
 const IGNORE_RETRY_MS: i64 = 1000;
 
@@ -107,6 +109,7 @@ impl WorkbenchState {
             .is_none()
             .then(|| turn_user_prompt_text(self, &chat_id, &turn_id))
             .flatten();
+        let resends = resend_prompt.is_some();
         let rt = self.runtime.clone();
         let pid_bg = project_id.clone();
         let cid_bg = chat_id.clone();
@@ -115,14 +118,19 @@ impl WorkbenchState {
                 .background_executor()
                 .spawn(async move {
                     let ran_as = rt.turn_access(&session_id, &turn_id)?;
+                    let pictures = if resends {
+                        rt.pictures_sent_with_turn(&session_id, &turn_id)?
+                    } else {
+                        Vec::new()
+                    };
                     rt.rewind_chat_to_turn(&pid_bg, &cid_bg, &session_id, &turn_id, restore_files)
-                        .map(|(summary, page)| (summary, page, ran_as))
+                        .map(|(summary, page)| (summary, page, ran_as, pictures))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.fork_rewind_in_flight.remove(&chat_id);
                 match res {
-                    Ok((summary, refreshed_page, ran_as)) => {
+                    Ok((summary, refreshed_page, ran_as, pictures)) => {
                         if let Some(page) = refreshed_page {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
@@ -130,8 +138,7 @@ impl WorkbenchState {
                         if let Some(prompt) = resend_prompt {
                             s.repeat_with_access_of(&chat_id, ran_as, |s| {
                                 if !s.resend_from_box(&chat_id, &prompt, cx) {
-                                    let chat = Some(chat_id.clone());
-                                    let _ = s.dispatch_prompt_to_chat(chat, prompt, false, cx);
+                                    s.send_after_rewind(chat_id.clone(), prompt, pictures, cx);
                                 }
                             });
                         } else {
@@ -197,7 +204,7 @@ impl WorkbenchState {
             return;
         }
         let prompt = format!("Implement this plan:\n\n{plan}");
-        if self.send_again(chat_id.clone(), prompt, false, cx) {
+        if self.send_again(chat_id.clone(), prompt, false, Vec::new(), cx) {
             self.set_plan_mode(&chat_id, false);
         }
     }
@@ -215,15 +222,19 @@ impl WorkbenchState {
         }
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let ran_as = cx
+            let sent = cx
                 .background_executor()
-                .spawn(async move { rt.turn_access(&session_id, &turn_id) })
+                .spawn(async move {
+                    let pictures = rt.pictures_sent_with_turn(&session_id, &turn_id)?;
+                    rt.turn_access(&session_id, &turn_id)
+                        .map(|ran_as| (ran_as, pictures))
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.fork_rewind_in_flight.remove(&chat_id);
-                match ran_as {
-                    Ok(ran_as) => s.repeat_with_access_of(&chat_id, ran_as, |s| {
-                        s.retry_sent_prompt(chat_id.clone(), prompt, cx);
+                match sent {
+                    Ok((ran_as, pictures)) => s.repeat_with_access_of(&chat_id, ran_as, |s| {
+                        s.retry_sent_prompt(chat_id.clone(), prompt, pictures, cx);
                     }),
                     Err(err) => s.push_toast(err.public_message().to_owned(), true),
                 }
@@ -233,7 +244,13 @@ impl WorkbenchState {
         .detach();
     }
 
-    pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+    pub fn retry_sent_prompt(
+        &mut self,
+        chat_id: String,
+        prompt: String,
+        pictures: Vec<Picture>,
+        cx: &mut Context<Self>,
+    ) {
         if self.just_ended(&chat_id) {
             return;
         }
@@ -241,7 +258,7 @@ impl WorkbenchState {
             return;
         }
         let plan_mode = self.composer_plan_modes.get(&chat_id) == Some(&true);
-        self.send_again(chat_id, prompt, plan_mode, cx);
+        self.send_again(chat_id, prompt, plan_mode, pictures, cx);
     }
 
     fn send_again(
@@ -249,21 +266,48 @@ impl WorkbenchState {
         chat_id: String,
         prompt: String,
         plan_mode: bool,
+        pictures: Vec<Picture>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let previews = image_previews_from_attachments(&self.as_attachments(&pictures));
         let nothing_to_restore = PendingSendSnapshot {
             raw_draft: String::new(),
             attachments: Vec::new(),
             chips: Vec::new(),
         };
-        self.dispatch_prompt_with_snapshot(
-            Some(chat_id),
+        let sent = self.dispatch_prompt_with_snapshot(
+            Some(chat_id.clone()),
             prompt,
             plan_mode,
-            Vec::new(),
+            pictures,
             Some(nothing_to_restore),
             cx,
-        )
-        .is_ok()
+        );
+        if let (Ok(_), Some(turn)) = (&sent, self.pending_send_turns.get_mut(&chat_id)) {
+            turn.images = previews;
+        }
+        sent.is_ok()
+    }
+
+    fn send_after_rewind(
+        &mut self,
+        chat_id: String,
+        prompt: String,
+        pictures: Vec<Picture>,
+        cx: &mut Context<Self>,
+    ) {
+        let attachments = self.as_attachments(&pictures);
+        let plan_mode = self.composer_plan_modes.get(&chat_id) == Some(&true);
+        let chat = Some(chat_id.clone());
+        let sent = self.dispatch_prompt_with_snapshot(chat, prompt, plan_mode, pictures, None, cx);
+        if sent.is_err() {
+            return;
+        }
+        if let Some(turn) = self.pending_send_turns.get_mut(&chat_id) {
+            turn.images = image_previews_from_attachments(&attachments);
+        }
+        if let Some(unsent) = self.pending_sends.get_mut(&chat_id) {
+            unsent.attachments = attachments;
+        }
     }
 }
