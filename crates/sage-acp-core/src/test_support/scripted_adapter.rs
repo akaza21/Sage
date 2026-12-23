@@ -22,6 +22,7 @@ type CapabilitiesFn = Box<dyn Fn() -> Option<CapabilitySnapshotV1> + Send>;
 type RefusalDetailFn = Box<dyn Fn() -> Option<RefusalDetail> + Send>;
 type BoolMutFn = Box<dyn FnMut() -> bool + Send>;
 type BoolFn = Box<dyn Fn() -> bool + Send>;
+type NativeRpcReplyFn = Box<dyn FnMut() -> Option<crate::goal::NativeRpcReply> + Send>;
 type GoalGetFn = Box<dyn FnMut() -> AdapterOptionalEgress + Send>;
 type ConfigureFn = Box<dyn FnMut(&ConfigIntent) -> AdapterOptionalEgress + Send>;
 type ReadUsageFn = Box<dyn FnMut() -> Result<AdapterEgress, AdapterRuntimeError> + Send>;
@@ -52,6 +53,7 @@ pub struct ScriptedAdapter {
     defer_cancel: Option<BoolMutFn>,
     config_pending: Option<BoolFn>,
     native_rpc_pending: Option<BoolFn>,
+    native_rpc_reply: Option<NativeRpcReplyFn>,
     goal_get: Option<GoalGetFn>,
     configure: Option<ConfigureFn>,
     read_usage: Option<ReadUsageFn>,
@@ -87,6 +89,7 @@ impl ScriptedAdapter {
             defer_cancel: None,
             config_pending: None,
             native_rpc_pending: None,
+            native_rpc_reply: None,
             goal_get: None,
             configure: None,
             read_usage: None,
@@ -169,6 +172,14 @@ impl ScriptedAdapter {
 
     pub fn with_native_rpc_pending(mut self, f: impl Fn() -> bool + Send + 'static) -> Self {
         self.native_rpc_pending = Some(Box::new(f));
+        self
+    }
+
+    pub fn on_take_native_rpc_reply(
+        mut self,
+        f: impl FnMut() -> Option<crate::goal::NativeRpcReply> + Send + 'static,
+    ) -> Self {
+        self.native_rpc_reply = Some(Box::new(f));
         self
     }
 
@@ -298,6 +309,10 @@ impl HarnessAdapter for ScriptedAdapter {
 
     fn native_rpc_pending(&self) -> bool {
         self.native_rpc_pending.as_ref().is_some_and(|f| f())
+    }
+
+    fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {
+        self.native_rpc_reply.as_mut().and_then(|f| f())
     }
 
     fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {

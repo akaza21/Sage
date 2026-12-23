@@ -18,12 +18,15 @@ impl PiRuntime {
         if !self.initialized || self.external_session.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let path = self
+        let dir = self
             .session_dir
             .as_deref()
-            .and_then(|dir| session_path(dir, id.as_str(), SESSION_DIR_SCAN_LIMIT))
-            .and_then(|path| path.into_os_string().into_string().ok())
             .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
+        let path = session_path(dir, id.as_str(), SESSION_DIR_SCAN_LIMIT)
+            .ok_or(AdapterRuntimeError::SessionNotFound)?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
         self.begin_one(
             Operation::Resume {
                 session_id: id.as_str().to_owned(),

@@ -4,10 +4,9 @@ use gpui::{
     App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
 use crate::shell::display_chat_title;
@@ -16,7 +15,7 @@ use crate::theme::SagePalette;
 
 use super::actions::{delete_archived_chat_confirmed, restore_archived_chat};
 use super::{AgentSidebar, MAX_RAIL_CHATS};
-use crate::ui::ghost_icon_button;
+use crate::ui::{confirm_buttons, ghost_icon_button};
 
 pub(super) fn render_archived_view(
     state: &Entity<WorkbenchState>,
@@ -216,39 +215,23 @@ fn render_archived_row(
         let confirm_p = pid;
         let confirm_c = cid.clone();
         row = row.child(
-            h_flex()
-                .justify_end()
-                .items_center()
-                .gap(px(6.0))
-                .pt(px(2.0))
-                .child(
-                    Button::new(SharedString::from(format!("del-cancel-{cid}")))
-                        .ghost()
-                        .xsmall()
-                        .bg(palette.fill_soft)
-                        .label("Cancel")
-                        .on_click(move |_, window, cx| {
-                            cancel_sb.update(cx, |this, cx| {
-                                this.set_confirm_delete_chat(None, window, cx);
-                            });
-                        }),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("del-ok-{cid}")))
-                        .ghost()
-                        .xsmall()
-                        .bg(palette.danger_surface)
-                        .border_1()
-                        .border_color(palette.danger)
-                        .text_color(palette.text_primary)
-                        .label("Confirm delete")
-                        .on_click(move |_, window, cx| {
-                            delete_archived_chat_confirmed(&confirm_st, &confirm_p, &confirm_c, cx);
-                            confirm_sb.update(cx, |this, cx| {
-                                this.set_confirm_delete_chat(None, window, cx);
-                            });
-                        }),
-                ),
+            confirm_buttons(
+                &format!("del-{cid}"),
+                "Confirm delete",
+                palette,
+                move |window, cx| {
+                    cancel_sb.update(cx, |this, cx| {
+                        this.set_confirm_delete_chat(None, window, cx);
+                    });
+                },
+                move |window, cx| {
+                    delete_archived_chat_confirmed(&confirm_st, &confirm_p, &confirm_c, cx);
+                    confirm_sb.update(cx, |this, cx| {
+                        this.set_confirm_delete_chat(None, window, cx);
+                    });
+                },
+            )
+            .pt(px(2.0)),
         );
     }
 

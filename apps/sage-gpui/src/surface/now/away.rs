@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Window, div, px,
 };
@@ -86,7 +86,10 @@ impl NowPage {
         cx.notify();
     }
 
-    pub(super) fn away_summary(&self) -> Option<String> {
+    pub(super) fn away_summary(&self, cx: &App) -> Option<String> {
+        if !self.state.read(cx).surface_prefs.since_you_left {
+            return None;
+        }
         let gone = self.away.gone.filter(|_| self.model.ready)?;
         let results = self.model.finished_during(gone);
         let asked =
@@ -128,7 +131,7 @@ impl NowPage {
         palette: &SagePalette,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let summary = self.away_summary()?;
+        let summary = self.away_summary(cx)?;
         let (hover, row_hover) = (palette.text_primary, palette.row_hover);
         Some(
             h_flex()

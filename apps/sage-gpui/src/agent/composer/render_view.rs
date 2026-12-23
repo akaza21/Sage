@@ -68,8 +68,12 @@ impl Render for ComposerView {
                         .new_branch_input
                         .read(cx)
                         .focus_handle(cx)
-                        .is_focused(window)));
-        if hidden_filter_focused {
+                        .is_focused(window)))
+            || (self.active_popover != Some(ComposerPopover::Carried)
+                && self.is_carried_editor_focused(window, cx));
+        let is_left_without_field =
+            !dictating_now && self.active_popover.is_none() && self.focus_handle.is_focused(window);
+        if hidden_filter_focused || is_left_without_field {
             let ta = self.textarea.clone();
             window.defer(cx, move |window, cx| {
                 ta.update(cx, |inp, cx| inp.focus(window, cx));
@@ -114,9 +118,12 @@ impl Render for ComposerView {
         let active_turn = s.is_chat_busy(&chat_key);
         let attachments = s.attachments_for(&chat_key).to_vec();
         let chips = s.context_chips_for(&chat_key).to_vec();
-        if self.active_popover == Some(ComposerPopover::Citations)
-            && !chips.iter().any(|c| c.citation.is_some())
-        {
+        let nothing_to_list = match self.active_popover {
+            Some(ComposerPopover::Citations) => !chips.iter().any(|c| c.citation.is_some()),
+            Some(ComposerPopover::Carried) => !chips.iter().any(|c| c.is_carried()),
+            _ => false,
+        };
+        if nothing_to_list {
             self.active_popover = None;
         }
         let sel = s.selection_for_chat(&chat_key);
@@ -232,6 +239,7 @@ impl Render for ComposerView {
                     repositories: &repositories,
                     chat_prs,
                     chips: &chips,
+                    carried_editor: self.carried_editor.as_ref(),
                 },
                 &self.project_filter_input,
                 &self.branch_filter_input,
@@ -275,6 +283,8 @@ impl Render for ComposerView {
                 context_pct: usage.pct(),
                 attachments: &attachments,
                 chips: &chips,
+                workbench: s,
+                carried_load: s.carried_load().filter(|_| starts_thread),
             },
             &self.textarea,
             &self.state,
@@ -325,6 +335,7 @@ impl Render for ComposerView {
 
         v_flex()
             .track_focus(&self.focus_handle)
+            .debug_selector(move || format!("composer-{slot_tag}"))
             .relative()
             .w_full()
             .max_w(px(744.0))

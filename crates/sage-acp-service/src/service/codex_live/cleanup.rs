@@ -13,7 +13,7 @@ use sage_acp_runtime::{
 use sage_acp_store::ActivationAbortCategory;
 
 use super::{
-    helpers::map_slot_error,
+    helpers::{map_slot_error, recovery_required},
     shared::CodexStdin,
     types::{ActivationAbortIntent, CodexActivationDriver, PendingCodexRecovery},
 };
@@ -95,7 +95,7 @@ impl Lane<'_> {
                         recovery,
                     });
                 }
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("failed launch left processes"));
             }
         };
         let proof = match sage_acp_runtime::ZeroProcessProof::from_supervisor(
@@ -111,7 +111,7 @@ impl Lane<'_> {
                     lease: session_lease,
                     token,
                 });
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("failed launch proof is foreign"));
             }
         };
         let command = abort.command(category);
@@ -133,7 +133,7 @@ impl Lane<'_> {
                     lease: session_lease,
                     proof,
                 });
-                Err(CodexSessionError::Recovery)
+                Err(recovery_required("failed launch could not be recorded"))
             }
         }
     }
@@ -166,7 +166,7 @@ impl Lane<'_> {
                     control: control.clone(),
                 });
                 settle_cleanup_err(active);
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("setup abort left processes"));
             }
         };
         let proof = match sage_acp_runtime::ZeroProcessProof::from_supervisor(
@@ -183,7 +183,7 @@ impl Lane<'_> {
                     token,
                 });
                 settle_cleanup_err(active);
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("setup abort proof is foreign"));
             }
         };
         let aborted = session_lease
@@ -198,12 +198,12 @@ impl Lane<'_> {
                 proof,
             });
             settle_cleanup_err(active);
-            return Err(CodexSessionError::Recovery);
+            return Err(recovery_required("setup abort could not be recorded"));
         }
         if self.runtime.abort_start(&abort.owner).is_err() {
             let _ = self.runtime.mark_recovery(&abort.owner);
             settle_cleanup_err(active);
-            return Err(CodexSessionError::Recovery);
+            return Err(recovery_required("setup abort kept the runtime slot"));
         }
         if let Some(active) = active {
             active.settle(Ok(()));
@@ -236,7 +236,7 @@ impl Lane<'_> {
                     driver: failure.driver,
                 });
                 settle_cleanup_err(active);
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("activation abort left processes"));
             }
         };
         self.finish_driver_abort(abort, handoff, category, launch_setup, host, active)
@@ -269,7 +269,7 @@ impl Lane<'_> {
                     proof: handoff.proof,
                     host,
                 });
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("activation journal kept its lease"));
             }
         };
         let proof = match ZeroProcessProof::from_supervisor(abort.owner.clone(), &handoff.proof) {
@@ -282,7 +282,7 @@ impl Lane<'_> {
                     lease,
                     token: handoff.proof,
                 });
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("activation abort proof is foreign"));
             }
         };
         if let Err((_error, proof)) = lease
@@ -296,7 +296,7 @@ impl Lane<'_> {
                 lease,
                 proof,
             });
-            return Err(CodexSessionError::Recovery);
+            return Err(recovery_required("activation abort could not be recorded"));
         }
         if let Some((host, claimed)) = host {
             if host.abandon_startup().is_err() {
@@ -306,7 +306,7 @@ impl Lane<'_> {
                     host,
                     claimed,
                 });
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("startup host could not be released"));
             }
             if claimed {
                 self.runtime
@@ -370,7 +370,7 @@ impl Lane<'_> {
                     category: ActivationAbortCategory::RuntimeHandoffFailure,
                     driver,
                 });
-                Err(CodexSessionError::Recovery)
+                Err(recovery_required("runner start kept the activation driver"))
             }
             ActivationStartFailure::OwnedByRunner { substep, .. } => {
                 tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
@@ -380,7 +380,7 @@ impl Lane<'_> {
                     owner: abort.owner.clone(),
                     runner,
                 });
-                Err(CodexSessionError::Recovery)
+                Err(recovery_required("runner start left the agent running"))
             }
         }
     }

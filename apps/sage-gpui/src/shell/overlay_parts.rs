@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::{
     App, ClickEvent, Context, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Size, StatefulInteractiveElement as _, Styled as _, Task, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
@@ -188,38 +188,6 @@ pub(super) fn render_palette_shell(
                         .overflow_y_scrollbar()
                         .child(body),
                 ),
-        )
-}
-
-pub(super) fn settings_modal_shell(
-    content: impl IntoElement,
-    viewport: Size<Pixels>,
-    palette: SagePalette,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let (modal_w, modal_h) = crate::settings::settings_modal_dimensions(
-        f32::from(viewport.width),
-        f32::from(viewport.height),
-    );
-    modal_card(modal_w, &palette)
-        .max_w(relative(0.94))
-        .h(px(modal_h))
-        .max_h(relative(0.92))
-        .rounded(px(12.0))
-        .bg(palette.window)
-        .child(modal_header(
-            "Settings",
-            IconName::Settings,
-            palette,
-            on_close,
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_hidden()
-                .child(content),
         )
 }
 

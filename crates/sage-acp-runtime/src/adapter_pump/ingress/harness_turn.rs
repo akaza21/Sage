@@ -41,10 +41,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(true)
     }
 
-    pub(crate) async fn adopt_started_turn(
-        &mut self,
-        now_millis: i64,
-    ) -> Result<(), AdapterPumpError> {
+    pub async fn adopt_started_turn(&mut self, now_millis: i64) -> Result<(), AdapterPumpError> {
         self.ensure_live()?;
         let client_message_id = self.intent.active_turn.client_message_id.clone();
         let batch = match self.adapter.adopt_turn(client_message_id, &self.resources) {

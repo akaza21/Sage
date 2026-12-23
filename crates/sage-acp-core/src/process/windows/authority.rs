@@ -13,6 +13,7 @@ use super::io::StderrDrain;
 use super::{observe_exit, try_observe_exit, wait_until};
 use crate::process::SpawnTimingReceipt;
 use crate::process::capacity::TreeCapacityLease;
+use crate::process::graceful_exit::settle_output_before;
 use crate::process::supervisor::{TerminationRecord, TreeExit, ZeroProcessToken};
 use sage_process::{error::LaunchError, handle::NativeHandle, job::JobBoundary};
 
@@ -365,7 +366,7 @@ impl TreeAuthority {
                 );
             }
         }
-        self.stderr.wait_until(deadline)?;
+        settle_output_before(deadline, |settled| self.stderr.wait_until(settled))?;
         let lease = locked(&self.lease)?
             .take()
             .ok_or(LaunchError::ContainmentFailure)?;

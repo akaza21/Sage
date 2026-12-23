@@ -20,7 +20,8 @@ mod list;
 use list::{REFRESH_INTERVAL, thread_rail};
 pub use list::{ThreadList, ThreadRow};
 
-pub const MAX_THREADS: usize = 128;
+pub const MAX_THREADS_PER_CALL: usize = 128;
+const MAX_THREADS: usize = 4 * MAX_THREADS_PER_CALL;
 const MAX_FILES: usize = 64;
 const MAX_NATIVE_SUBAGENTS: usize = 64;
 const MAX_RESULT_BYTES: usize = 4_096;
@@ -91,7 +92,7 @@ impl Threads {
     }
 
     fn want<'a>(&mut self, threads: impl IntoIterator<Item = (&'a str, &'a str)>) {
-        for (project_id, thread_id) in threads.into_iter().take(MAX_THREADS) {
+        for (project_id, thread_id) in threads.into_iter().take(MAX_THREADS_PER_CALL) {
             self.uses += 1;
             let entry = self
                 .entries
@@ -186,13 +187,26 @@ impl WorkbenchState {
         self.status_of_thread(thread_id, &summary.chat_ids, summary.rail)
     }
 
+    pub fn status_after_done_toggle(&self, row: &ThreadRow) -> Option<Status> {
+        let done = !self.done_chat_ids.contains(&row.thread.thread_id);
+        self.status_with_done(done, &row.chat_ids, row.rail)
+    }
+
     pub(super) fn status_of_thread(
         &self,
         thread_id: &str,
         chat_ids: &[String],
         rail: Option<ChatRailStatusViewModel>,
     ) -> Option<Status> {
-        let done = self.done_chat_ids.contains(thread_id);
+        self.status_with_done(self.done_chat_ids.contains(thread_id), chat_ids, rail)
+    }
+
+    fn status_with_done(
+        &self,
+        done: bool,
+        chat_ids: &[String],
+        rail: Option<ChatRailStatusViewModel>,
+    ) -> Option<Status> {
         let Some(rail) = rail else {
             return done.then_some(Status::Done);
         };
@@ -314,20 +328,24 @@ fn summarize_thread(
     }))
 }
 
-fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
-    let item: &ItemProjection = chats
+pub(super) fn latest_result_text(chats: &[ThreadChat]) -> Option<(&ItemProjection, &str, bool)> {
+    let item = chats
         .iter()
         .filter(|chat| !chat.member.subagent)
         .filter_map(|chat| chat.result.as_ref())
         .max_by_key(|item| item.created_at)?;
-    let (text, failed) = match &item.content {
-        ItemContent::Text { text, .. } => (text.as_str(), false),
-        ItemContent::Error { message, .. } => (message.as_str(), true),
-        _ => return None,
-    };
+    match &item.content {
+        ItemContent::Text { text, .. } => Some((item, text.as_str().trim(), false)),
+        ItemContent::Error { message, .. } => Some((item, message.as_str().trim(), true)),
+        _ => None,
+    }
+}
+
+fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
+    let (item, text, failed) = latest_result_text(chats)?;
     Some(ThreadResult {
         chat_id: item.chat_id.as_str().to_owned(),
-        text: clip_utf8(text.trim(), MAX_RESULT_BYTES).to_owned(),
+        text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
         failed,
         created_at: item.created_at,
     })

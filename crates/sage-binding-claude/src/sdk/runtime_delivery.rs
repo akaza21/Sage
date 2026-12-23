@@ -7,9 +7,9 @@ use super::super::{
 };
 use super::{
     ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
-    Sent, oversize::NoResources,
+    Sent, oversize::NoResources, sdk_frame,
 };
-use sage_acp_core::{AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     lifecycle::ToolState,
@@ -340,4 +340,8 @@ impl ClaudeSdkRuntime {
         }
         Ok(Some(batch.finish()))
     }
+}
+
+pub(super) fn settling(sdk: &serde_json::Value) -> Result<AdapterEgress, AdapterRuntimeError> {
+    Ok(AdapterEgress::new(sdk_frame(sdk)?, EgressToken::settling()))
 }

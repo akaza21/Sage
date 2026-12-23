@@ -7,9 +7,9 @@ use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts,
-    CoordinatorZeroToken, IdleCloseBeginState, PreparedActivationTurn, PreparedProcessWrite,
-    ProcessTreeControl, ReusableCloseBeginState, StdinTransport, WorkerCommand, WorkerEnvelope,
-    WorkerReply,
+    CoordinatorZeroToken, DriverError, IdleCloseBeginState, PreparedActivationTurn,
+    PreparedProcessWrite, ProcessTreeControl, ReusableCloseBeginState, StdinTransport,
+    WorkerCommand, WorkerEnvelope, WorkerReply,
 };
 use super::write_recovery::{
     classify_begin_send_failure, classify_observe_failure, durable_commit_unknown, map_write,
@@ -49,7 +49,7 @@ where
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Reusable(parts);
             }
-            if !parts.completed.idle_frame_aligned() || parts.turn_started() {
+            if !parts.completed.ready_to_bind() || parts.turn_started() {
                 responder.respond(Err(HostError::Capacity));
                 return FirstTurnWorkerState::Reusable(parts);
             }
@@ -111,7 +111,7 @@ where
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Idle(parts);
             }
-            if !parts.idle_decoder.is_frame_aligned() || parts.parts.turn_started() {
+            if !parts.ready_to_bind() || parts.parts.turn_started() {
                 responder.respond(Err(HostError::Capacity));
                 return FirstTurnWorkerState::Idle(parts);
             }
@@ -224,8 +224,11 @@ where
                     envelope.respond(Ok(WorkerReply::Unit));
                     FirstTurnWorkerState::Active(active)
                 }
-                Err(_) => {
-                    envelope.respond(Err(HostError::RecoveryRequired));
+                Err(error) => {
+                    envelope.respond(Err(match error {
+                        DriverError::PermissionWithdrawn => HostError::PermissionWithdrawn,
+                        _ => HostError::RecoveryRequired,
+                    }));
                     FirstTurnWorkerState::Active(active)
                 }
             }

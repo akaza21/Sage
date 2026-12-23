@@ -38,10 +38,10 @@ impl Layout {
             Self::Wide => Columns {
                 gap: 15.0,
                 subagents: Some(161.0),
-                update: Some(377.0),
+                update: Some(345.0),
                 status: 124.0,
                 updated: 58.0,
-                actions: 66.0,
+                actions: 98.0,
             },
             Self::Mid => Columns {
                 gap: 10.0,
@@ -49,7 +49,7 @@ impl Layout {
                 update: Some(190.0),
                 status: 104.0,
                 updated: 56.0,
-                actions: 66.0,
+                actions: 92.0,
             },
             Self::Narrow => Columns {
                 gap: 10.0,
@@ -57,7 +57,7 @@ impl Layout {
                 update: None,
                 status: 104.0,
                 updated: 56.0,
-                actions: 66.0,
+                actions: 92.0,
             },
         }
     }

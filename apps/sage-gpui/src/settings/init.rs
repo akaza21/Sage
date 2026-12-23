@@ -7,15 +7,14 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_acp_core::{CustomAcpAgent, TitlePreferences};
 use sage_workbench_store::{
-    ArtifactPreferences, BrowserPreferences, EditorSettings, HarnessOverride,
-    NotificationPreference, TranscriptDisplayPrefs, UiAppearance,
+    ArtifactPreferences, BrowserPreferences, HarnessOverride, NotificationPreference,
+    TranscriptDisplayPrefs, UiAppearance,
 };
 
-use super::actions::is_settings_visible;
 use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
 use super::{
-    SettingsView, browser, chats_page, data_page, general_pages, harnesses, passwords, resources,
-    sections, shortcuts, voice,
+    SettingsView, browser, chats_page, data_page, harnesses, passwords, resources, sections,
+    shortcuts, surface_page, voice,
 };
 use crate::runtime::ExternalVaultProvider;
 use crate::state::WorkbenchState;
@@ -29,7 +28,8 @@ pub(super) fn render_section_body(
 ) -> AnyElement {
     match display_section {
         Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
-        Some(SettingsSection::Editor) => general_pages::render_editor(view, palette, cx),
+        Some(SettingsSection::Surface) => surface_page::render_surface(view, palette, cx),
+        Some(SettingsSection::Editor) => view.editor_options.clone().into_any_element(),
         Some(SettingsSection::Shortcuts) => shortcuts::render_shortcuts(view, palette, cx),
         Some(SettingsSection::Harnesses) => harnesses::render_harnesses(view, palette, cx),
         Some(SettingsSection::Chats) => chats_page::render_chats(view, palette, cx),
@@ -67,7 +67,7 @@ impl SettingsInputs {
     ) -> Self {
         let dev_val = device_name.to_owned();
         Self {
-            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search…")),
+            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…")),
             device_name_input: cx.new(|cx| {
                 let mut st = InputState::new(window, cx).placeholder("Local device name");
                 st.set_value(dev_val, window, cx);
@@ -170,7 +170,9 @@ pub(super) fn build_settings_subscriptions(
                 gpui_base::apply_system_reduce_motion(cx);
             }
         }),
-        cx.observe(state, |this, _, cx| this.sync_for_state_change(cx)),
+        cx.observe_in(state, window, |this, _, window, cx| {
+            this.sync_for_state_change(window, cx)
+        }),
         cx.on_app_quit(|this, cx| {
             this.state
                 .read(cx)
@@ -192,7 +194,6 @@ pub(super) struct InitialSettingsSnapshot {
     pub configured_default_effort: Option<String>,
     pub harness_update_check: bool,
     pub ui_appearance: UiAppearance,
-    pub editor_settings: EditorSettings,
     pub title_prefs: TitlePreferences,
     pub notification_pref: NotificationPreference,
     pub artifact_prefs: ArtifactPreferences,
@@ -221,7 +222,6 @@ impl InitialSettingsSnapshot {
             configured_default_effort: defaults.and_then(|d| d.effort),
             harness_update_check: st.harness_update_check().unwrap_or(true),
             ui_appearance: st.ui_appearance().unwrap_or_default(),
-            editor_settings: st.editor_settings().unwrap_or_default(),
             title_prefs: st.title_preferences().unwrap_or_default(),
             notification_pref: st.notification_preference().unwrap_or_default(),
             artifact_prefs: st.artifact_preferences().unwrap_or_default(),
@@ -234,7 +234,7 @@ impl InitialSettingsSnapshot {
             section_rev: state.settings_section_rev,
             pinned_rev: state.pinned_apps_rev,
             voice_rev: state.voice_state.status_rev,
-            visible: is_settings_visible(state),
+            visible: state.settings_page_open(),
         }
     }
 }

@@ -288,7 +288,10 @@ where
         self.pump
             .resolve_permission(request_id, decision, self.clock.now_millis())
             .await
-            .map_err(|error| self.pump_error(error))?;
+            .map_err(|error| match error {
+                AdapterPumpError::PermissionWithdrawn => DriverError::PermissionWithdrawn,
+                error => self.pump_error(error),
+            })?;
         let mut progress = DriverProgress::default();
         self.flush_all_ingress(
             DispatchSource::Ingress,

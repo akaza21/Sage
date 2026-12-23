@@ -82,6 +82,9 @@ pub fn setup() -> Connection {
         ))
         .unwrap();
     connection
+        .execute_batch(include_str!("../../migrations/024_session_resume_link.sql"))
+        .unwrap();
+    connection
         .execute_batch(include_str!("../../migrations/025_chat_title_source.sql"))
         .unwrap();
     connection

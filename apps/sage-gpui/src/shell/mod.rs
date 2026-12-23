@@ -85,13 +85,15 @@ pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
-    surface_view: Entity<SurfaceView>,
+    pub(super) surface_view: Entity<SurfaceView>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
     pub(super) notch: Entity<Notch>,
     titlebar_buttons: BoundsCell,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
+    pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
+    pub(super) was_settings_open: bool,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -116,6 +118,7 @@ impl WorkbenchView {
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
+        let was_settings_open = initial.settings_page_open();
         let last_composer_focus_seq = initial.composer_focus_seq;
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
@@ -150,26 +153,18 @@ impl WorkbenchView {
             }
         });
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
-            let (
-                overlay,
-                terminal_open,
-                chat_find_open,
-                lightbox_open,
-                mode,
-                overview_chat,
-                proj_rev,
-                tray_turn_sig,
-                composer_focus_seq,
-                next_shell_sig,
-                popover_sig,
-            ) = {
+            let (focus, overview_chat, proj_rev, tray_turn_sig, next_shell_sig, popover_sig) = {
                 let snap = state.read(cx);
                 (
-                    snap.overlay,
-                    focus_tracks_terminal_open(snap),
-                    snap.chat_find_open,
-                    snap.lightbox.is_some(),
-                    snap.window_mode,
+                    FocusTransition {
+                        overlay: snap.overlay,
+                        terminal_open: focus_tracks_terminal_open(snap),
+                        chat_find_open: snap.chat_find_open,
+                        lightbox_open: snap.lightbox.is_some(),
+                        mode: snap.window_mode,
+                        composer_focus_seq: snap.composer_focus_seq,
+                        settings_open: snap.settings_page_open(),
+                    },
                     (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
@@ -179,7 +174,6 @@ impl WorkbenchView {
                         snap.rail_revision,
                         snap.pending_send_turns.len(),
                     ),
-                    snap.composer_focus_seq,
                     ShellRenderSig::capture(snap),
                     crate::popover::PopoverContextSig::capture(snap),
                 )
@@ -202,18 +196,7 @@ impl WorkbenchView {
                 overview_actions::refresh_overview_terminals(&state, cx);
                 this.last_overview_proj_rev = proj_rev;
             }
-            this.sync_focus_transitions(
-                FocusTransition {
-                    overlay,
-                    terminal_open,
-                    chat_find_open,
-                    lightbox_open,
-                    mode,
-                    composer_focus_seq,
-                },
-                window,
-                cx,
-            );
+            this.sync_focus_transitions(focus, window, cx);
             this.last_overview_chat_id = overview_chat;
             if this.last_shell_sig != next_shell_sig {
                 this.last_shell_sig = next_shell_sig;
@@ -231,9 +214,11 @@ impl WorkbenchView {
         let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let root_fh = focus_handle.clone();
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
-        state.update(cx, |s, _| s.root_focus_handle = Some(root_fh));
+        state.update(cx, |s, cx| {
+            s.root_focus_handle = Some(focus_handle.clone());
+            s.keep_unsent_work(cx);
+        });
         cx.spawn(async move |this, cx| {
             let removed = cx
                 .background_executor()
@@ -243,12 +228,8 @@ impl WorkbenchView {
                 .await;
             if removed {
                 let _ = this.update(cx, |view, cx| {
-                    toast(
-                        &view.state,
-                        crate::browser::LEGACY_PROFILE_RESET_TOAST,
-                        false,
-                        cx,
-                    );
+                    let message = crate::browser::LEGACY_PROFILE_RESET_TOAST;
+                    toast(&view.state, message, false, cx);
                 });
             }
         })
@@ -272,6 +253,8 @@ impl WorkbenchView {
             titlebar_buttons,
             focus_handle,
             saved_focus: None,
+            focus_before_settings: None,
+            was_settings_open,
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,

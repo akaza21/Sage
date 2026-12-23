@@ -44,6 +44,7 @@ impl NowPage {
             .child(
                 h_flex()
                     .id(id)
+                    .debug_selector(move || id.to_owned())
                     .labeled(match page {
                         SurfacePage::Recents => "Open Recents",
                         _ => "Open Threads",
@@ -161,16 +162,18 @@ impl NowPage {
                 .into_any_element();
         }
         let expanded = self.running_expanded && self.model.running.len() > SHORT_LIST;
+        let shows_results =
+            !self.model.results.is_empty() && self.state.read(cx).surface_prefs.recent_results;
         let activity = v_flex()
             .gap(px(18.0))
             .when(!self.model.running.is_empty(), |column| {
                 column.child(self.render_running(palette, cx))
             })
-            .when(!self.model.results.is_empty() && !expanded, |column| {
+            .when(shows_results && !expanded, |column| {
                 column.child(self.render_results(palette, cx))
             });
         div()
-            .mt(px(if self.away_summary().is_some() {
+            .mt(px(if self.away_summary(cx).is_some() {
                 12.0
             } else {
                 24.0

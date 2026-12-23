@@ -23,10 +23,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self,
         active_turn: ActiveTurnIntent,
     ) -> PumpHandoff<AdapterPump<A, J, R>, Self> {
-        if self.turn_started
-            || !self.idle_decoder.is_frame_aligned()
-            || self.adapter.config_pending()
-        {
+        if self.turn_started || !self.ready_to_bind() || self.adapter.config_pending() {
             return Err(Box::new((self, AdapterPumpError::Intent)));
         }
         self.rebind(active_turn)

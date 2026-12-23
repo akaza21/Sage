@@ -1,4 +1,7 @@
+mod choices;
+
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui::{ScrollHandle, px};
 use sage_acp_protocol::intent::ToolCategory;
@@ -13,6 +16,11 @@ use crate::agent::chat_pane::approval::{
 };
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
+
+pub(crate) use self::choices::{choice_row, choice_surface, request_text, tick};
+
+pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
+pub(crate) const SHOW_TICK: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestChoice {

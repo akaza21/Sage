@@ -138,7 +138,7 @@ impl ChatCreateStore for Database {
                 &transaction,
                 &sage_domain::project::ProjectSwitchRequest {
                     target_project_id: project_id.into(),
-                    current_layout: current_layout.clone(),
+                    current_layout: Some(current_layout.clone()),
                 },
             )?;
         }

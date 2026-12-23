@@ -36,6 +36,8 @@ impl ProjectRoots for DirectProjectRoots {
     }
 }
 
+pub type SaveFirst = Box<dyn FnOnce() + Send>;
+
 pub struct SendPromptRequest {
     pub project_id: String,
     pub chat_id: String,
@@ -231,8 +233,7 @@ pub(super) async fn resolve_launch_model_for_session(
     {
         return Ok((requested, false));
     }
-    let deadline = CodexDiscoveryWindow::new()
-        .map_err(|e| AppError::InvalidRequest(format!("model discovery window failed: {e:?}")))?;
+    let deadline = CodexDiscoveryWindow::new().map_err(model_discovery_failed)?;
     let request = GetCodexDiscoveryRequest {
         refresh: true,
         project_id: project_id.clone(),
@@ -257,9 +258,7 @@ pub(super) async fn resolve_launch_model_for_session(
                 ));
             }
             prepared => {
-                break prepared.map_err(|e| {
-                    AppError::InvalidRequest(format!("model discovery prepare failed: {e:?}"))
-                })?;
+                break prepared.map_err(model_discovery_failed)?;
             }
         }
     };
@@ -269,25 +268,25 @@ pub(super) async fn resolve_launch_model_for_session(
         .await
     {
         Ok(Ok(Ok(_))) => {}
-        Ok(Ok(Err(e))) => {
-            return Err(AppError::InvalidRequest(format!(
-                "model discovery failed: {e:?}"
-            )));
-        }
-        Ok(Err(_)) => {
-            return Err(AppError::InvalidRequest(
-                "model discovery worker panicked".into(),
-            ));
-        }
-        Err(_) => {
+        Ok(Ok(Err(error))) => return Err(model_discovery_failed(error)),
+        Ok(Err(error)) => return Err(model_discovery_failed(error)),
+        Err(error) => {
             on_timeout();
-            return Err(AppError::InvalidRequest("model discovery timed out".into()));
+            return Err(model_discovery_failed(error));
         }
     }
     let offered = acp
         .launch_model(admitted, project_root, requested.as_ref())
         .is_some();
     Ok((requested.filter(|_| offered), true))
+}
+
+fn model_discovery_failed(error: impl std::fmt::Debug) -> AppError {
+    tracing::warn!(raw_error = ?error, "Codex model discovery failed");
+    AppError::InvalidRequest(
+        "Codex stopped or did not answer while starting. Try again, or check Settings -> Harnesses."
+            .into(),
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]

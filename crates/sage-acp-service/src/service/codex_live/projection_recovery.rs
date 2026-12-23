@@ -4,7 +4,10 @@ use crate::service::{CodexSessionError, codex_operation::ActiveCodexOperation, l
 use sage_acp_runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessProof};
 use sage_acp_store::ActivationAbortCategory;
 
-use super::types::{ActivationAbortIntent, PendingCodexRecovery};
+use super::{
+    helpers::recovery_required,
+    types::{ActivationAbortIntent, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     pub(super) fn recover_projection_authorities(
@@ -29,7 +32,7 @@ impl Lane<'_> {
                     proof: token,
                     host: Some((host, true)),
                 });
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("runner start kept the journal lease"));
             }
         };
         let proof = match ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
@@ -41,7 +44,7 @@ impl Lane<'_> {
                     token,
                     host,
                 });
-                return Err(CodexSessionError::Recovery);
+                return Err(recovery_required("runner start proof is foreign"));
             }
         };
         let _ = host.abandon_startup();
@@ -51,6 +54,6 @@ impl Lane<'_> {
             proof,
             host,
         });
-        Err(CodexSessionError::Recovery)
+        Err(recovery_required("runner start left it unsettled"))
     }
 }

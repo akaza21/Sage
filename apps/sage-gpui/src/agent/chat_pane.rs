@@ -3,6 +3,7 @@
 pub mod annotations;
 pub(crate) mod approval;
 mod approval_card;
+mod approval_keys;
 mod approval_ui;
 pub mod artifact_card;
 mod cards;
@@ -146,6 +147,7 @@ pub(super) struct ChatPane {
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
     pub(super) question_input_subs: Vec<Subscription>,
     last_approval_request_id: Option<String>,
+    approval_shown_at: std::time::Instant,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
     pub(super) thought_overrides: HashMap<String, bool>,
@@ -249,6 +251,7 @@ impl ChatPane {
             question_inputs: HashMap::new(),
             question_input_subs: Vec::new(),
             last_approval_request_id: None,
+            approval_shown_at: cx.background_executor().now(),
             last_chat_id: None,
             follow_bottom: FollowBottomState::new(),
             thought_overrides: HashMap::new(),
@@ -321,7 +324,7 @@ impl Render for ChatPane {
         let active_find_query =
             (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
-        let (has_live_turn, has_pending_send, has_loaded_turns) =
+        let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
         pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
@@ -350,7 +353,7 @@ impl Render for ChatPane {
         let body: AnyElement = if let Some(sub) = snap.active_sub {
             self.chat_load_delay.reset();
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
-        } else if has_loaded_turns || has_pending_send {
+        } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),

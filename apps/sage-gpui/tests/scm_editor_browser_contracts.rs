@@ -55,6 +55,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 fn init_git_repo(tag: &str, seed_file: &str, seed_content: &str) -> PathBuf {
     let repo = temp_dir(tag);
     git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "core.autocrlf", "false"]);
     git(&repo, &["config", "user.name", "Sage Contract Test"]);
     git(&repo, &["config", "user.email", "contracts@sage.local"]);
     fs::write(repo.join(seed_file), seed_content).expect("write seed");

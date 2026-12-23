@@ -16,7 +16,8 @@ use std::{
 /// Longer than Claude Code's own wait (about 8.5 s) for an in-flight refresh
 /// on exit.
 pub const EXIT_GRACE: Duration = Duration::from_secs(10);
-const EXIT_POLL: Duration = Duration::from_millis(50);
+pub(super) const EXIT_POLL: Duration = Duration::from_millis(50);
+const OUTPUT_SETTLE: Duration = Duration::from_millis(500);
 
 /// The longest an intentional close of a harness may take: the grace it is
 /// left to exit on its own, then the explicit-close budget for the kill and
@@ -55,6 +56,20 @@ pub fn end_tree_before(
     let kill_at = (Instant::now() + grace_before(deadline)).min(deadline);
     control.request_graceful_termination_until(reason, kill_at)?;
     control.wait_zero_before(deadline)
+}
+
+pub fn output_settle_deadline(deadline: Instant) -> Instant {
+    deadline.min(Instant::now() + OUTPUT_SETTLE)
+}
+
+pub(crate) fn settle_output_before(
+    deadline: Instant,
+    drain: impl FnOnce(Instant) -> Result<(), sage_process::error::LaunchError>,
+) -> Result<(), sage_process::error::LaunchError> {
+    match drain(output_settle_deadline(deadline)) {
+        Err(sage_process::error::LaunchError::Deadline) => Ok(()),
+        settled => settled,
+    }
 }
 
 /// A process whose input Sage has already ended.

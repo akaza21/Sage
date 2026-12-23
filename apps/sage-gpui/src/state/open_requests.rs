@@ -21,6 +21,7 @@ pub struct OpenRequests {
     pub(super) list: Arc<[OpenRequest]>,
     answering: HashSet<String>,
     pub(super) held: Vec<HeldAnswer>,
+    peeked_chats: Vec<String>,
     refresh_gen: u64,
 }
 
@@ -42,6 +43,10 @@ impl OpenRequests {
 
     pub fn held(&self) -> &[HeldAnswer] {
         &self.held
+    }
+
+    pub fn peeked_chats(&self) -> &[String] {
+        &self.peeked_chats
     }
 
     pub(super) fn take_held(&mut self, request_id: &str) -> Option<HeldAnswer> {
@@ -112,6 +117,13 @@ impl PermissionTarget {
 }
 
 impl WorkbenchState {
+    pub fn set_peeked_chats(&mut self, chat_ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.open_requests.peeked_chats != chat_ids {
+            self.open_requests.peeked_chats = chat_ids;
+            cx.notify();
+        }
+    }
+
     pub fn settled_chat_ids(&self) -> HashSet<String> {
         let mut settled = self.done_chat_ids.clone();
         for request in self.open_requests.list.iter() {
@@ -189,7 +201,7 @@ impl WorkbenchState {
                         state.reload_chat_page(&project_id, &chat_id, cx);
                     }
                     if let Some(prompt) = follow_up {
-                        state.send_after_answer(&project_id, &chat_id, prompt, cx);
+                        state.reply_to_thread(&project_id, &chat_id, prompt, cx);
                     }
                 }
                 state.refresh_open_requests(cx);
@@ -200,33 +212,50 @@ impl WorkbenchState {
         Some(answer)
     }
 
-    pub fn send_after_answer(
+    pub fn reply_to_thread(
         &mut self,
         project_id: &str,
         chat_id: &str,
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
         let idle = self
             .chat_pages
             .get(chat_id)
             .map(|loaded| loaded.view.cancellable_turn_id.is_none());
         let sent = match idle {
-            Some(true) => self
-                .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), false, cx)
-                .is_ok(),
-            Some(false) => self.queue_prompt(chat_id, prompt.clone(), cx),
+            Some(true) => {
+                let draft = self.composer_drafts.get(chat_id).cloned();
+                let sent = self
+                    .dispatch_prompt_to_chat(
+                        Some(chat_id.to_owned()),
+                        prompt.clone(),
+                        plan_mode,
+                        cx,
+                    )
+                    .is_ok();
+                self.set_composer_draft(chat_id, draft.unwrap_or_default(), cx);
+                sent
+            }
+            Some(false) => self.queue_prompt_with_plan(chat_id, prompt.clone(), plan_mode, cx),
             None => {
                 self.with_unloaded_page(
                     project_id,
                     chat_id,
                     cx,
-                    |state, project, chat, page, cx| {
-                        if state.adopt_saved_selection(&chat, page.as_ref())
-                            && state.queue_prompt(&chat, prompt.clone(), cx)
-                        {
-                            state.drain_background_queued_chat(&project, &chat, cx);
-                        } else {
+                    move |state, project, chat, page, cx| {
+                        let sent = page.is_some_and(|page| {
+                            state.send_to_unloaded_chat(
+                                project,
+                                &chat,
+                                &page,
+                                prompt.clone(),
+                                plan_mode,
+                                cx,
+                            )
+                        });
+                        if !sent {
                             state.keep_unsent_text(chat, prompt, cx);
                         }
                     },
@@ -239,41 +268,52 @@ impl WorkbenchState {
         }
     }
 
-    fn adopt_saved_selection(&mut self, chat_id: &str, page: Option<&AcpChatPage>) -> bool {
-        if !self.chat_selections.contains_key(chat_id)
-            && let Some(selection) = page
-                .and_then(|page| self.selection_from_page(page, true))
-                .filter(|selection| selection.harness_id.is_some())
-        {
-            self.insert_chat_selection(chat_id.to_owned(), selection);
-        }
-        self.chat_selections.contains_key(chat_id)
-    }
-
-    pub fn reply_to_thread(
+    pub(crate) fn return_typed_text(
         &mut self,
-        project_id: &str,
-        chat_id: &str,
+        chat_id: String,
         text: String,
         cx: &mut Context<Self>,
     ) {
-        let send = |state: &mut Self, chat: String, ready: bool, cx: &mut Context<Self>| {
-            let target = Some(chat.clone());
-            if !ready
-                || state
-                    .dispatch_prompt_to_chat(target, text.clone(), false, cx)
-                    .is_err()
-            {
-                state.keep_unsent_text(chat, text, cx);
-            }
-        };
-        if self.chat_pages.contains_key(chat_id) {
-            return send(self, chat_id.to_owned(), true, cx);
+        self.merge_restored_draft(chat_id, text);
+        self.push_toast(
+            "The reply you typed is waiting in the chat's text box.",
+            false,
+        );
+        cx.notify();
+    }
+
+    fn send_to_unloaded_chat(
+        &mut self,
+        project_id: String,
+        chat_id: &str,
+        page: &AcpChatPage,
+        prompt: String,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.chat_selections.contains_key(chat_id) {
+            let selection = self.selection_from_page(page, true);
+            let Some(selection) = selection.filter(|s| s.harness_id.is_some()) else {
+                return false;
+            };
+            self.insert_chat_selection(chat_id.to_owned(), selection);
         }
-        self.with_unloaded_page(project_id, chat_id, cx, |state, _, chat, page, cx| {
-            let ready = state.adopt_saved_selection(&chat, page.as_ref());
-            send(state, chat, ready, cx);
-        });
+        let latest = page.turns.as_slice().first();
+        if latest.is_none_or(|turn| turn.state.is_terminal()) && !self.is_chat_busy(chat_id) {
+            let queued = self.queued_prompt(chat_id, prompt, plan_mode, Vec::new());
+            let sent = self
+                .dispatch_queued_entry(Some(project_id), chat_id.to_owned(), &queued, cx)
+                .is_ok();
+            if let Some(snapshot) = self.pending_sends.get(chat_id).cloned().filter(|_| sent) {
+                self.last_send_errors.remove(chat_id);
+                let turn = self.build_pending_send_turn(chat_id, &queued.text, &snapshot);
+                self.insert_pending_send(chat_id.to_owned(), snapshot, turn);
+            }
+            return sent;
+        }
+        let queued = self.queue_prompt_with_plan(chat_id, prompt, plan_mode, cx);
+        self.drain_background_queued_chat(&project_id, chat_id, cx);
+        queued
     }
 
     pub(crate) fn keep_unsent_text(

@@ -110,7 +110,7 @@ fn data_cleanup_purges_deleted_chats_from_chat_search_index() {
     );
 
     let outcome = db.clean_up(&project.id, CleanupScope::Archived).unwrap();
-    assert_eq!(outcome.deleted, 1);
+    assert_eq!(outcome.deleted.len(), 1);
     assert!(outcome.refusal.is_none());
 
     let remaining = db
@@ -147,7 +147,7 @@ fn s115_attaching_private_chat_with_reply_moves_sessions_and_preserves_fk_integr
 
     let target_project = db.create_project_from_root(&repo).unwrap();
     let private_chat_id = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&db, None, &private_chat_id).unwrap();
+    sage_workbench_store::create_private_chat(&db, &private_chat_id).unwrap();
 
     let priv_pid: String = db
         .connection()
@@ -454,7 +454,7 @@ fn session_move_fails_closed_for_forked_delegated_and_unhandled_project_tables()
 
     let target_project = db.create_project_from_root(&repo).unwrap();
     let parent_chat = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&db, None, &parent_chat).unwrap();
+    sage_workbench_store::create_private_chat(&db, &parent_chat).unwrap();
     let priv_pid: String = db
         .connection()
         .query_row(
@@ -524,7 +524,7 @@ fn session_move_fails_closed_for_forked_delegated_and_unhandled_project_tables()
     );
 
     let plain_chat = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&db, None, &plain_chat).unwrap();
+    sage_workbench_store::create_private_chat(&db, &plain_chat).unwrap();
     let plain_pid: String = db
         .connection()
         .query_row(

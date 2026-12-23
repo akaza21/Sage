@@ -249,7 +249,14 @@ impl RuntimeHost {
                     ),
                 );
             })
-            .map_err(PromptSendError::unknown)
+            .map_err(|error| {
+                PromptSendError::unknown(match error {
+                    HostError::RecoveryRequired | HostError::Deadline | HostError::Closed => {
+                        HostError::DeliveryUnknown
+                    }
+                    error => error,
+                })
+            })
     }
 
     pub fn cancel(&self, intent: HostCancelIntent) -> Result<HostOutcome, HostError> {

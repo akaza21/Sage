@@ -1,13 +1,12 @@
 //! Section selection, visibility-gated state synchronization, and persisted mutations for `SettingsView`.
 
-use gpui::Context;
-use sage_domain::chat::WorkbenchWindowMode;
+use gpui::{Context, Window};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::NewChatDefaults;
 
 use super::SettingsView;
 use super::nav::SettingsSection;
-use crate::state::{ActiveOverlay, EditorTabKind, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 pub(super) type HarnessSignatureKey = (
@@ -18,24 +17,9 @@ pub(super) type HarnessSignatureKey = (
     Option<String>,
 );
 
-/// Pure visibility predicate gating `SettingsView`'s `WorkbenchState` observer so hidden
-/// Settings never re-render or perform sync work on background streaming/drag ticks.
-pub fn is_settings_visible(state: &WorkbenchState) -> bool {
-    match state.window_mode {
-        WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
-            matches!(state.overlay, Some(ActiveOverlay::SettingsModal))
-        }
-        WorkbenchWindowMode::Editor => state
-            .active_editor_tab_id
-            .as_deref()
-            .and_then(|id| state.editor_tabs.iter().find(|t| t.id == id))
-            .is_some_and(|t| matches!(t.kind, EditorTabKind::Settings)),
-    }
-}
-
 /// Pure lifecycle gate for the 3-second Resources telemetry auto-poll loop.
 pub fn should_poll_resources(state: &WorkbenchState, active_section: SettingsSection) -> bool {
-    is_settings_visible(state) && active_section == SettingsSection::Resources
+    state.settings_page_open() && active_section == SettingsSection::Resources
 }
 
 pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessSignatureKey> {
@@ -54,29 +38,6 @@ pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessS
 }
 
 impl SettingsView {
-    pub(super) fn close_settings_view(&mut self, cx: &mut Context<Self>) {
-        self.stop_resources_auto_poll();
-        self.state.update(cx, |s, cx| match s.window_mode {
-            WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
-                if matches!(s.overlay, Some(ActiveOverlay::SettingsModal)) {
-                    s.overlay = None;
-                    cx.notify();
-                }
-            }
-            WorkbenchWindowMode::Editor => {
-                let sid = s
-                    .editor_tabs
-                    .iter()
-                    .find(|t| matches!(t.kind, EditorTabKind::Settings))
-                    .map(|t| t.id.clone());
-                match sid {
-                    Some(id) => s.close_editor_tab(&id, cx),
-                    None => s.set_window_mode(WorkbenchWindowMode::Agent, cx),
-                }
-            }
-        });
-    }
-
     fn apply_browser_settings_target(
         &mut self,
         target: Option<crate::state::BrowserSettingsTarget>,
@@ -192,14 +153,17 @@ impl SettingsView {
                 }
                 cx.notify();
             }
-            SettingsSection::Editor | SettingsSection::Shortcuts | SettingsSection::Data => {
+            SettingsSection::Surface
+            | SettingsSection::Editor
+            | SettingsSection::Shortcuts
+            | SettingsSection::Data => {
                 cx.notify();
             }
         }
     }
 
-    pub(super) fn sync_for_state_change(&mut self, cx: &mut Context<Self>) {
-        let visible = is_settings_visible(self.state.read(cx));
+    pub(super) fn sync_for_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.state.read(cx).settings_page_open();
         if !visible {
             self.was_visible = false;
             self.stop_resources_auto_poll();
@@ -208,15 +172,7 @@ impl SettingsView {
         let just_opened = !self.was_visible;
         self.was_visible = true;
 
-        let (
-            sec_rev,
-            req_sec,
-            req_browser_target,
-            pinned_rev,
-            voice_rev,
-            editor_settings,
-            transcript_display,
-        ) = {
+        let (sec_rev, req_sec, req_browser_target, pinned_rev, voice_rev, transcript_display) = {
             let s = self.state.read(cx);
             (
                 s.settings_section_rev,
@@ -224,15 +180,15 @@ impl SettingsView {
                 s.requested_browser_target,
                 s.pinned_apps_rev,
                 s.voice_state.status_rev,
-                s.editor_settings.clone(),
                 s.transcript_display,
             )
         };
-        self.editor_settings = editor_settings;
         self.transcript_display = transcript_display;
         if sec_rev != self.last_settings_section_rev {
             self.last_settings_section_rev = sec_rev;
             if let Some(target) = req_sec {
+                self.search_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
                 if target == SettingsSection::Browser {
                     self.apply_browser_settings_target(req_browser_target);
                 }
