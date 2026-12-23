@@ -110,6 +110,11 @@ impl WorkbenchState {
                     .iter()
                     .any(|t| !t.state.is_terminal())
         };
+        let ended_at = |s: &Self| {
+            let latest = s.chat_pages.get(chat_id)?.page.turns.as_slice().first();
+            Some(latest.and_then(|turn| turn.terminal_at))
+        };
+        let seen_ended_at = ended_at(self);
         let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);
         self.apply_loaded_chat_page(chat_id, page);
@@ -120,10 +125,12 @@ impl WorkbenchState {
         if from_projection {
             let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
             self.reconcile_pending_send_for_chat(chat_id);
+            if seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
+                && self.window_mode != WorkbenchWindowMode::Surface
+            {
+                self.mark_chat_read(project_id, chat_id);
+            }
             if was_running && !now_running {
-                if self.window_mode != WorkbenchWindowMode::Surface {
-                    self.mark_chat_read(project_id, chat_id);
-                }
                 self.sync_editor_review_for_chat(chat_id, true);
                 self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
                 self.runtime

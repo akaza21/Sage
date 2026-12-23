@@ -53,20 +53,22 @@ impl AcpService {
                 .map(ChildTranscriptRead::Current)
                 .ok_or(ChildTranscriptReadError::Unavailable);
         }
-        let host = self
+        let answer = self
             .host_for(&scope.owner)
-            .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?;
-        let result = self.read_turn_pages(
-            &scope.owner,
-            &host,
-            |cursor| NativeRead::ChildTurns {
-                child_thread_id: scope.child_thread_id.clone(),
-                parent_thread_id: scope.parent_thread_id.clone(),
-                cursor,
-            },
-            false,
-        );
-        let snapshot = result.map(|paged| ChildTranscriptSnapshot {
+            .map_err(|_| NativeReadError::RecoveryRequired)
+            .and_then(|host| {
+                self.read_turn_pages(
+                    &scope.owner,
+                    &host,
+                    |cursor| NativeRead::ChildTurns {
+                        child_thread_id: scope.child_thread_id.clone(),
+                        parent_thread_id: scope.parent_thread_id.clone(),
+                        cursor,
+                    },
+                    false,
+                )
+            });
+        let snapshot = answer.map(|paged| ChildTranscriptSnapshot {
             child_thread_id: scope.child_thread_id.clone(),
             parent_thread_id: scope.parent_thread_id.clone(),
             turns: paged.turns,
@@ -104,11 +106,13 @@ impl AcpService {
                 Ok(ChildTranscriptRead::Current(merged))
             }
             Err(NativeReadError::TooLarge) => Ok(ChildTranscriptRead::TooLarge),
-            Err(NativeReadError::Rejected) => Err(ChildTranscriptReadError::Rejected),
-            Err(NativeReadError::Unavailable) => Err(ChildTranscriptReadError::Unavailable),
-            Err(NativeReadError::RecoveryRequired) => {
-                Err(ChildTranscriptReadError::RecoveryRequired)
-            }
+            Err(error) => load_snapshot(&self.database, &scope)?
+                .map(ChildTranscriptRead::Current)
+                .ok_or(match error {
+                    NativeReadError::Rejected => ChildTranscriptReadError::Rejected,
+                    NativeReadError::Unavailable => ChildTranscriptReadError::Unavailable,
+                    _ => ChildTranscriptReadError::RecoveryRequired,
+                }),
         }
     }
 }

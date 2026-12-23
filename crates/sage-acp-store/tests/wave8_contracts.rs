@@ -14,9 +14,10 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle, TurnState},
 };
 use sage_acp_store::{
-    AdapterStoreOwner, ChildLiveItemCommand, apply_harness_title_in, child_thread_parent_id,
-    insert_chat_records, insert_project_row, open_migrated_database, persist_live_item_in,
-    persist_turn_status_in, seed_empty_project,
+    AdapterStoreOwner, ChildLiveItemCommand, ItemContent, apply_harness_title_in,
+    child_thread_parent_id, hex_digest, insert_chat_records, insert_project_row, load_thread,
+    open_migrated_database, persist_live_item_in, persist_turn_status_in, runs_background_work,
+    seed_empty_project,
 };
 
 #[test]
@@ -80,8 +81,10 @@ fn harness_title_is_written_once_and_never_overwritten_on_later_turns() {
     assert_eq!(c2_source, ChatTitleSource::User.as_str());
 }
 
+const CHILD_ROW: &str = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"ag-subagent-1"}}"#;
+
 #[test]
-fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
+fn a_child_that_outlives_its_turn_counts_as_work_until_it_ends() {
     let db = open_migrated_database(
         Path::new(":memory:"),
         sage_db::database::DatabaseOptions {
@@ -99,6 +102,15 @@ fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
     let child_ext = ExternalId::new("childThreadId", "ag-subagent-1").unwrap();
     let child_turn = ExternalId::new("childTurnId", "ag-subagent-1:turn").unwrap();
 
+    let owner = AdapterStoreOwner {
+        project_id: proj.clone(),
+        chat_id: chat.clone(),
+        session_id: session.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        turn_id: turn.clone(),
+        binding_digest: String::new(),
+        external_session_id: parent_ext.clone(),
+    };
     {
         let mut conn = db.write_connection().unwrap();
         // Rebuild `acp_child_thread_owners` without the legacy Codex-only CHECK to prove
@@ -170,13 +182,14 @@ fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
                origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,
                payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
              VALUES('item-collab-1',?1,?2,?3,?4,1,1,'primary',NULL,'collaboration','streaming',
-               NULL,'ag-subagent-1','{}',2,?5,1,1,1,NULL)",
+               NULL,'ag-subagent-1',?5,length(?5),?6,1,1,1,NULL)",
             rusqlite::params![
                 proj.as_str(),
                 chat.as_str(),
                 session.as_str(),
                 turn.as_str(),
-                hex64
+                CHILD_ROW,
+                hex_digest(CHILD_ROW.as_bytes())
             ],
         )
         .unwrap();
@@ -207,16 +220,6 @@ fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
         )
         .unwrap();
 
-        let owner = AdapterStoreOwner {
-            project_id: proj.clone(),
-            chat_id: chat.clone(),
-            session_id: session.clone(),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            turn_id: turn.clone(),
-            binding_digest: String::new(),
-            external_session_id: parent_ext.clone(),
-        };
-
         assert!(
             persist_turn_status_in(&tx, &owner, &child_ext, &child_turn, TurnState::Running, 10)
                 .expect("non-Codex Running status commits without Conflict")
@@ -241,19 +244,51 @@ fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
             )
             .expect("non-Codex live item commits without Conflict")
         );
-        assert!(
-            persist_turn_status_in(
-                &tx,
-                &owner,
-                &child_ext,
-                &child_turn,
-                TurnState::Completed,
-                20,
-            )
-            .expect("non-Codex Completed status commits without Conflict")
-        );
+        tx.execute("UPDATE chats SET projection_revision=1", [])
+            .unwrap();
+        tx.execute(
+            "UPDATE turns SET state='completed',terminal_at=16 WHERE id=?1",
+            [turn.as_str()],
+        )
+        .unwrap();
         tx.commit().unwrap();
     }
+    let shown = |is_alive: bool| {
+        let chats = load_thread(&db, &proj, &chat, |_| is_alive).unwrap();
+        let ItemContent::Collaboration { agent_states, .. } = &chats[0].work[0][0].content else {
+            panic!("a subagent row")
+        };
+        agent_states.as_slice()[0].1.as_str().to_owned()
+    };
+    let works =
+        || runs_background_work(&db, proj.as_str(), chat.as_str(), session.as_str()).unwrap();
+    let now = sage_core::time::now_millis();
+    let report = |turn: &ExternalId, state, at| {
+        let mut conn = db.write_connection().unwrap();
+        let tx = conn.transaction().unwrap();
+        assert!(persist_turn_status_in(&tx, &owner, &child_ext, turn, state, at).unwrap());
+        tx.commit().unwrap();
+    };
+    assert_eq!(shown(true), "running");
+    assert_eq!(shown(false), "unknown");
+    assert!(!works(), "it has been silent for years");
+
+    report(&child_turn, TurnState::Completed, now);
+    assert!(!works());
+    assert_eq!(shown(true), "completed");
+    let next_turn = ExternalId::new("childTurnId", "ag-subagent-1:next").unwrap();
+    report(&next_turn, TurnState::Running, now);
+    assert!(works());
+    assert_eq!(shown(true), "running");
+    db.write_connection()
+        .unwrap()
+        .execute(
+            "UPDATE session_runtime_epochs SET state='exited',terminal_at=?1",
+            [now],
+        )
+        .unwrap();
+    assert!(!works());
+    assert_eq!(shown(true), "unknown", "its agent has died");
 
     assert_eq!(
         child_thread_parent_id(
