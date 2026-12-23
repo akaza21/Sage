@@ -32,6 +32,13 @@ impl ReaderTasks {
         .is_ok();
         completed && !self.failed
     }
+
+    pub(super) fn have_finished(&self) -> bool {
+        [&self.stdout, &self.stderr]
+            .into_iter()
+            .flatten()
+            .all(JoinHandle::is_finished)
+    }
 }
 
 impl Drop for ReaderTasks {
