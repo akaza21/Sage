@@ -146,7 +146,7 @@ impl WorkbenchState {
         let draft_key = arrival.draft_key();
         let selection = self.selection_for_chat(draft_key);
         let binding_id = self.resolve_dispatch_binding(selection.harness_id.as_deref(), cx)?;
-        let access_mode = self.effective_access_mode_for(draft_key, plan_mode);
+        let access_mode = self.turn_access_mode_for(draft_key, plan_mode);
         let turn = self.build_pending_send_turn(draft_key, &prompt, &snapshot);
         let client_intent_id = turn.client_intent_id.clone();
         let pending_key = match arrival {

@@ -296,9 +296,12 @@ impl CodexRuntime {
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let model = self.model_catalog.choice.clone();
         let effort = self.selected_effort.clone();
+        let thread_model = self.reported_model_id.clone();
         let settings = super::super::turn_policy::TurnSettings {
             model: model.as_ref(),
             effort: effort.as_ref(),
+            thread_model: thread_model.as_ref(),
+            collaboration: None,
         };
         self.request(|adapter, id| {
             adapter.prompt_with_settings(id, prompt, client_message_id, access_mode, settings)

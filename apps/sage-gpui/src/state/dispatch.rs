@@ -373,7 +373,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
+        let access_mode = self.turn_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         if sends_the_box {

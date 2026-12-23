@@ -255,8 +255,8 @@ fn digest_cache_path() -> Option<PathBuf> {
                 .join("claude-digest-cache-v1.json"),
         );
     }
-    if let Some(root) = std::env::var_os("SAGE_PROFILE_DIR") {
-        return Some(PathBuf::from(root).join("claude-digest-cache-v1.json"));
+    if let Some(root) = sage_core::profile_dir::profile_dir_from_env().ok()? {
+        return Some(root.join("claude-digest-cache-v1.json"));
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {

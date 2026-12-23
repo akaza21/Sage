@@ -6,7 +6,7 @@ use sage_acp_protocol::{
     file_diff::{PairAdmission, admit_pair},
     intent::{
         FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
-        ToolCategory, ToolDetail, ToolExecution,
+        ToolCategory, ToolDetail, ToolExecution, UnavailableResourceReason,
     },
     lifecycle::{ItemLifecycle, ToolState},
 };
@@ -244,43 +244,16 @@ fn describe_one<'a, M: ResourceMapper + ?Sized>(
         )?,
     };
     let resource = match mapper.map_existing(absolute) {
-        Ok(resource) => sage_acp_protocol::intent::SafeResourceLocation::Resource { resource },
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Missing)
-            if operation == sage_acp_protocol::intent::FileChangeOperation::Deleted =>
-        {
-            match mapper.map_missing_display(absolute) {
-                Some(display) => {
-                    sage_acp_protocol::intent::SafeResourceLocation::unavailable_with_display(
-                        sage_acp_protocol::intent::UnavailableResourceReason::Missing,
-                        display,
-                    )
-                }
-                None => sage_acp_protocol::intent::SafeResourceLocation::unavailable(
-                    sage_acp_protocol::intent::UnavailableResourceReason::Missing,
-                ),
-            }
+        Ok(resource) => SafeResourceLocation::Resource { resource },
+        Err(reason @ UnavailableResourceReason::Missing) => {
+            mapper.map_missing_display(absolute).map_or_else(
+                || SafeResourceLocation::unavailable(reason),
+                |gone| SafeResourceLocation::unavailable_with_display(reason, gone),
+            )
         }
-        Err(reason) => sage_acp_protocol::intent::SafeResourceLocation::unavailable(reason),
+        Err(reason) => SafeResourceLocation::unavailable(reason),
     };
-    let verb = match operation {
-        sage_acp_protocol::intent::FileChangeOperation::Created => "Created",
-        sage_acp_protocol::intent::FileChangeOperation::Updated => "Edited",
-        sage_acp_protocol::intent::FileChangeOperation::Deleted => "Deleted",
-    };
-    let display = match &resource {
-        sage_acp_protocol::intent::SafeResourceLocation::Resource { resource }
-            if resource.relative_path.as_str().len() <= 480
-                && !resource
-                    .relative_path
-                    .as_str()
-                    .chars()
-                    .any(char::is_control) =>
-        {
-            resource.relative_path.as_str()
-        }
-        _ => "file",
-    };
-    let summary = SafeText::new("fileSummary", format!("{verb} {display}")).map_err(content)?;
+    let summary = SafeText::new("fileSummary", operation.describe(&resource)).map_err(content)?;
     Ok((
         change,
         FileChangeFacts {

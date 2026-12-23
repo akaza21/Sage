@@ -1180,6 +1180,8 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
         assert_eq!(atts[0].label, "pasted-image.png");
         assert!(atts[0].image_preview.is_some());
     });
+    let names = std::fs::read_to_string(profile.join("attachment-names.json")).unwrap();
+    assert!(names.contains("pasted-image.png"));
 
     // 4. Unsupported clipboard image format emits an explicit error toast (no silent failure).
     vcx.update(|win, cx| {
