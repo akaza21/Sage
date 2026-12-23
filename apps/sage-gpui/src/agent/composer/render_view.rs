@@ -20,6 +20,7 @@ use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
 use super::{ComposerPopover, ComposerView};
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
+use crate::shell::{ToggleDictation, with_keys};
 
 const SURFACE_RAIL_MAX_PX: f32 = 228.0;
 
@@ -263,6 +264,7 @@ impl Render for ComposerView {
                 plan_mode: self.plan_mode,
                 active_turn,
                 dictating,
+                dictate_label: with_keys("Dictate", &ToggleDictation, cx),
                 voice_metrics,
                 draft_text: &draft,
                 voice_partial_text: voice_partial,
@@ -348,17 +350,10 @@ impl Render for ComposerView {
             .px(px(if narrow { 14.0 } else { 24.0 }))
             .pt(px(6.0))
             .pb(px(10.0))
-            .on_action(
-                cx.listener(|this, _: &crate::shell::DismissOverlay, win, cx| {
-                    if this.active_popover.is_some() {
-                        this.close_popover(win, cx);
-                    } else if this.is_dictating_slot(cx) {
-                        this.cancel_voice_dictation(win, cx);
-                    } else {
-                        cx.propagate();
-                    }
-                }),
-            )
+            .on_action(cx.listener(|this, _: &ToggleDictation, win, cx| {
+                this.start_voice_dictation(win, cx);
+            }))
+            .on_action(cx.listener(Self::on_dismiss))
             .when_some(outdated_prompt, |col, prompt| {
                 col.child(render_outdated_harness_banner(
                     &prompt,

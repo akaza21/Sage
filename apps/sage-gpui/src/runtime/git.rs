@@ -11,7 +11,9 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
-use sage_git::commit_graph::{GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph};
+use sage_git::commit_graph::{
+    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
+};
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
 use sage_workspace::Workspace;
@@ -58,6 +60,11 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let history = file_history(&workspace, &resource.relative_path, count);
         self.inner.tokio.block_on(history)
+    }
+
+    pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner.tokio.block_on(graph_refs(&workspace))
     }
 
     pub fn commit_graph(
@@ -225,6 +232,31 @@ impl BackendRuntime {
         })
     }
 
+    pub fn git_amend(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        shown_sha: &str,
+        message: Option<&str>,
+    ) -> AppResult<()> {
+        let (sha, message) = (shown_sha.to_owned(), message.map(str::to_owned));
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::last_commit::amend_last_commit(&ws, &sha, message.as_deref()).await
+        })
+    }
+
+    pub fn git_undo_last_commit(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        shown_sha: &str,
+    ) -> AppResult<String> {
+        let sha = shown_sha.to_owned();
+        self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::last_commit::undo_last_commit(&ws, &sha).await
+        })
+    }
+
     /// Lists local branches (a read: no snapshot refresh).
     pub fn git_branches(
         &self,
@@ -281,6 +313,15 @@ impl BackendRuntime {
         let remote = remote.to_owned();
         let result = self.git_mutation(project_id, root_id, |ws| async move {
             sage_git::remote_transport::push_listed_remote(&ws, &remote).await
+        });
+        self.inner.repo_state.refresh_branch_pull_requests();
+        result
+    }
+
+    pub fn git_sync_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
+        let remote = remote.to_owned();
+        let result = self.git_mutation(project_id, root_id, |ws| async move {
+            sage_git::remote_transport::sync_listed_remote(&ws, &remote).await
         });
         self.inner.repo_state.refresh_branch_pull_requests();
         result

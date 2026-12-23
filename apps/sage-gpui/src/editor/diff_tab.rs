@@ -292,7 +292,11 @@ impl DiffTabView {
     }
 
     pub(super) fn is_unfinished(&self, cx: &App) -> bool {
-        self.busy || !self.surface.comment_input.read(cx).value().is_empty()
+        self.busy || self.has_unsent_comment(cx)
+    }
+
+    pub(super) fn has_unsent_comment(&self, cx: &App) -> bool {
+        !self.surface.comment_input.read(cx).value().is_empty()
     }
 
     pub(super) fn commit(&self) -> Option<&str> {

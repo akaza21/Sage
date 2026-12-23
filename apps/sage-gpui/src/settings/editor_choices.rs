@@ -90,3 +90,10 @@ pub(super) const FILE_BOOLS: &[(&str, &str, &str, bool)] = &[
         false,
     ),
 ];
+
+pub(crate) const TERMINAL_SHELLS: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("powershell", "PowerShell"),
+    ("pwsh", "PowerShell 7"),
+    ("cmd", "Command Prompt"),
+];

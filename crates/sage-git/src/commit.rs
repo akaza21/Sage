@@ -129,7 +129,7 @@ pub async fn commit_staged_with_policy(
     Ok(())
 }
 
-async fn symbolic_head_ref(workspace: &Workspace) -> AppResult<String> {
+pub(crate) async fn symbolic_head_ref(workspace: &Workspace) -> AppResult<String> {
     let output = crate::workspace::run_git(
         workspace,
         &["symbolic-ref", "--quiet", "HEAD"],

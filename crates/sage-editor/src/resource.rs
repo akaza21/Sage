@@ -4,11 +4,14 @@ use std::{
 };
 
 use sage_core::error::AppResult;
-use sage_domain::{editor::DocumentVersion, resource::ResourceRef};
+use sage_domain::{
+    editor::{DocumentVersion, EditorDocument},
+    resource::ResourceRef,
+};
 use sage_workspace::Workspace;
 
 use crate::filesystem::{DiskDocument, is_not_found, split_contract_path};
-use crate::projection::ABSENT_FINGERPRINT;
+use crate::projection::{ABSENT_FINGERPRINT, clean_document};
 
 /// Only a File opened here, or one with a durable buffer, may take an absent
 /// base: otherwise the WebView could create any file by naming a missing path.
@@ -36,6 +39,15 @@ pub(super) fn note_opened(workspace: &Workspace, resource: &ResourceRef, fingerp
         opened.clear();
     }
     opened.insert(opened_key(workspace, resource), fingerprint.into());
+}
+
+pub(crate) fn opened_document(
+    workspace: &Workspace,
+    resource: ResourceRef,
+    disk: DiskDocument,
+) -> EditorDocument {
+    note_opened(workspace, &resource, &disk.version.fingerprint);
+    clean_document(resource, disk)
 }
 
 pub(crate) fn opened_at(workspace: &Workspace, resource: &ResourceRef) -> Option<String> {

@@ -1,173 +1,305 @@
-//! Keyboard Shortcuts section for `SettingsView` matching `shell::register_keybindings`
-//! and `editor::code_tab` bindings.
+//! Settings' Keyboard Shortcuts page: every command with its keys, and the way to change them.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+mod record_box;
 
-use super::SettingsView;
-use super::ui::{card_section, divider, linear_card, section_header};
-use crate::platform::{TargetPlatform, format_shortcut_for};
+use gpui::{
+    App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_core::error::AppResult;
+use sage_workbench_store::SettingsStore;
+
+use self::record_box::RecordBox;
+
+use super::ui::{search_box, section_header};
+use crate::shell::{ChosenKeys, Command, all_commands, all_keys_of, choose_keys, reset_keys};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::{key_caps, quiet_button, toast};
+use gpui_kit_assets::IconName as AssetIcon;
 
-pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+1", "Switch to Surface"),
-    ("Ctrl+2", "Switch to Agent mode"),
-    ("Ctrl+3", "Switch to Editor mode"),
-    ("Ctrl+Shift+E", "Toggle Agent / Editor mode"),
-    ("Ctrl+B", "Toggle left sidebar"),
+const KEYS_WIDTH: f32 = 230.0;
+const SOURCE_WIDTH: f32 = 90.0;
+const BUTTON_SIZE: f32 = 20.0;
+
+const FIXED: [(&str, &str); 5] = [
+    ("Close What Is Open", "Escape"),
+    ("Files: Move in the List", "Arrows"),
+    ("Files: Open", "Enter"),
+    ("Terminal: Copy and Paste", TERMINAL_CLIPBOARD),
     (
-        "Ctrl+Alt+B",
-        "Toggle right pane, or the chat beside the code",
+        "Terminal: Find",
+        crate::platform::label("⌘F", "Ctrl+Shift+F"),
     ),
-    ("Ctrl+N", "New chat"),
-    ("Ctrl+K", "Search chats"),
-    ("Ctrl+I", "Answer what needs you"),
-    ("Ctrl+F", "Find in chat (Agent mode)"),
-    ("Ctrl+P", "Quick Open file"),
-    ("Ctrl+Shift+P / F1", "Command Palette"),
-    ("Ctrl+Alt+O", "Toggle chat Overview"),
-    ("Ctrl+` / Ctrl+J", "Toggle integrated terminal"),
-    ("Ctrl+Shift+D", "Toggle voice dictation"),
-    ("Ctrl+,", "Open Settings"),
-    ("Ctrl+Shift+L", "Toggle Dark / Light theme"),
-    ("Alt+Left", "Navigate back"),
-    ("Alt+Right", "Navigate forward"),
-    ("Escape", "Dismiss overlay or Find bar"),
 ];
+const TERMINAL_CLIPBOARD: &str = crate::platform::label("⌘C / ⌘V", "Ctrl+Shift+C / Ctrl+Shift+V");
 
-pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+W / Ctrl+F4", "Close active tab"),
-    ("Ctrl+\\", "Open the file on a second side"),
-    ("F6", "Go to the other side"),
-    (
-        "Ctrl+Enter",
-        "Open the file on the other side (file tree, search)",
-    ),
-    ("Ctrl+Alt+Right", "Move the tab to the right side"),
-    ("Ctrl+Alt+Left", "Move the tab to the left side"),
-    ("Ctrl+Shift+PageDown", "Move the tab forward"),
-    ("Ctrl+Shift+PageUp", "Move the tab back"),
-    ("Arrows / Enter", "Move in the file tree / open"),
-    (
-        "Ctrl+X / Ctrl+V",
-        "Move a file to another folder (file tree)",
-    ),
-    ("F2 / Delete", "Rename / delete (file tree)"),
-    ("Ctrl+F", "Find in active file"),
-    ("Ctrl+H", "Replace in active file"),
-    ("F3 / Shift+F3", "Next / previous match"),
-    ("Ctrl+Alt+Enter", "Replace all matches or results"),
-    ("Ctrl+Shift+F", "Search in files"),
-    ("Ctrl+G", "Go to line"),
-    ("Ctrl+Shift+O", "Go to symbol"),
-    ("Ctrl+S", "Save active file"),
-    ("Ctrl+Shift+U", "Toggle the Output tab"),
-    ("Alt+F5", "Next change"),
-    ("Shift+Alt+F5", "Previous change"),
-    ("Escape", "Close Find bar"),
-];
-
-pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+Shift+C", "Copy visible output"),
-    ("Ctrl+Shift+V", "Paste clipboard into terminal"),
-];
-
-pub const BROWSER_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+T", "New browser tab"),
-    ("Ctrl+W / Ctrl+F4", "Close browser tab"),
-    ("Ctrl+L / Alt+D / F6", "Focus address bar"),
-    ("Ctrl+F", "Find in page"),
-    ("Ctrl+Shift+.", "Comment on page element or area"),
-    ("Ctrl+Shift+J / F12", "Toggle page console"),
-];
-
-pub(super) fn render_shortcuts(
-    _view: &SettingsView,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let mono = cx.theme().mono_font_family.clone();
-
-    v_flex()
-        .gap(px(24.0))
-        .child(section_header(
-            "Keyboard Shortcuts",
-            "Active global workbench bindings, Code Editor shortcuts, and terminal keys.",
-            palette,
-        ))
-        .child(render_shortcut_table(
-            "Global & Agent",
-            "Available across the workbench and Agent chat surfaces.",
-            WORKBENCH_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .child(render_shortcut_table(
-            "Editor",
-            "Active when focused inside an open file or diff tab.",
-            EDITOR_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .child(render_shortcut_table(
-            "Browser",
-            "Active when focused inside an in-app browser tab.",
-            BROWSER_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .child(render_shortcut_table(
-            "Terminal",
-            "Clipboard keys inside the integrated terminal dock.",
-            TERMINAL_SHORTCUTS,
-            palette,
-            &mono,
-        ))
-        .into_any_element()
+struct ShortcutRow {
+    label: &'static str,
+    keys: Vec<String>,
+    command: Option<&'static Command>,
+    is_chosen: bool,
 }
 
-fn render_shortcut_table(
-    title: &'static str,
-    subtitle: &'static str,
-    rows: &[(&'static str, &'static str)],
-    palette: SagePalette,
-    mono: &SharedString,
-) -> AnyElement {
-    let mut card = linear_card(palette);
-    for (idx, (keys, desc)) in rows.iter().enumerate() {
-        if idx > 0 {
-            card = card.child(divider(palette));
-        }
-        card = card.child(
-            h_flex()
-                .w_full()
-                .px(px(16.0))
-                .py(px(10.0))
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .child(*desc),
-                )
-                .child(
-                    div()
-                        .px(px(7.0))
-                        .py(px(2.5))
-                        .rounded(px(5.0))
-                        .bg(palette.row_selected)
-                        .border_1()
-                        .border_color(palette.hairline_strong)
-                        .text_size(px(11.5))
-                        .font_family(mono.clone())
-                        .text_color(palette.text_secondary)
-                        .flex_shrink_0()
-                        .child(format_shortcut_for(TargetPlatform::CURRENT, keys)),
-                ),
-        );
+pub(super) struct ShortcutsPage {
+    state: Entity<WorkbenchState>,
+    search: Entity<InputState>,
+    rows: Vec<ShortcutRow>,
+    recording: Option<RecordBox>,
+    last_pressed_row: Option<&'static str>,
+    _list_changed: [Subscription; 2],
+}
+
+impl ShortcutsPage {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
+        let search_changed = cx.subscribe(&search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.list_commands(cx);
+            }
+        });
+        let mut page = Self {
+            state,
+            search,
+            rows: Vec::new(),
+            recording: None,
+            last_pressed_row: None,
+            _list_changed: [
+                search_changed,
+                cx.observe_global::<ChosenKeys>(Self::show_new_keys),
+            ],
+        };
+        page.list_commands(cx);
+        page
     }
 
-    card_section(title, Some(subtitle), card, palette).into_any_element()
+    fn list_commands(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.search.read(cx).value().to_lowercase();
+        let commands = all_commands().map(|command| ShortcutRow {
+            label: command.label,
+            keys: all_keys_of(command.action, cx),
+            command: Some(command).filter(|command| command.can_change_keys()),
+            is_chosen: command.has_chosen_keys(cx),
+        });
+        let fixed = FIXED.iter().map(|(label, keys)| ShortcutRow {
+            label,
+            keys: keys.split(" / ").map(str::to_owned).collect(),
+            command: None,
+            is_chosen: false,
+        });
+        let mut rows: Vec<_> = commands.chain(fixed).collect();
+        rows.retain(|row| {
+            let mut words = row.keys.iter().map(String::as_str).chain([row.label]);
+            words.any(|word| word.to_lowercase().contains(&wanted))
+        });
+        rows.sort_by_key(|row| (row.keys.is_empty(), row.label));
+        self.rows = rows;
+        cx.notify();
+    }
+
+    fn show_new_keys(&mut self, cx: &mut Context<Self>) {
+        for row in &mut self.rows {
+            if let Some(command) = row.command {
+                row.keys = all_keys_of(command.action, cx);
+                row.is_chosen = command.has_chosen_keys(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn change_store<R>(
+        &self,
+        cx: &mut App,
+        change: impl FnOnce(&SettingsStore, &mut App) -> AppResult<R>,
+    ) -> Option<R> {
+        let runtime = self.state.read(cx).runtime.clone();
+        change(runtime.settings(), cx)
+            .inspect_err(|error| {
+                let message = format!("The shortcut was not saved: {error}");
+                toast(&self.state, message, true, cx);
+            })
+            .ok()
+    }
+
+    fn clear(&self, command: &Command, cx: &mut App) {
+        self.change_store(cx, |store, cx| choose_keys(command, None, store, cx));
+    }
+
+    fn reset(&self, command: &Command, cx: &mut App) -> bool {
+        let taken = self.change_store(cx, |store, cx| reset_keys(command, store, cx));
+        if let Some(Some(other)) = taken {
+            let message = format!(
+                "\"{}\" uses these keys now. Change or reset it first.",
+                other.label
+            );
+            toast(&self.state, message, true, cx);
+        }
+        matches!(taken, Some(None))
+    }
+
+    fn render_row(
+        &self,
+        row: &ShortcutRow,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let label = row.label;
+        let button = |id: &str, icon: Icon, name| {
+            quiet_button(format!("shortcut-{id}-{label}"), icon, name, &palette)
+                .debug_selector(|| format!("shortcut-{id}-{label}"))
+                .size(px(BUTTON_SIZE))
+                .tab_index(0)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.last_pressed_row = None;
+                        cx.stop_propagation();
+                    }),
+                )
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .opacity(0.0)
+                .group_hover(label, |button| button.opacity(1.0))
+                .focus_visible(move |button| button.opacity(1.0).border_color(palette.accent))
+        };
+        let change = row.command.map(|command| {
+            let (icon, name) = if row.keys.is_empty() {
+                (Icon::new(IconName::Plus), "Add shortcut")
+            } else {
+                (Icon::new(AssetIcon::Pencil), "Change shortcut")
+            };
+            button("change", icon, name)
+                .on_click(cx.listener(move |this, _, window, cx| this.record(command, window, cx)))
+        });
+        let clear = row.command.filter(|_| !row.keys.is_empty()).map(|command| {
+            button("clear", Icon::new(IconName::Close), "Clear shortcut").on_click(cx.listener(
+                move |this, click: &ClickEvent, window, cx| {
+                    this.clear(command, cx);
+                    if click.is_keyboard() {
+                        window.focus_prev(cx);
+                    }
+                },
+            ))
+        });
+        let has_keys = !row.keys.is_empty();
+        let reset = row.command.filter(|_| row.is_chosen).map(|command| {
+            button("reset", Icon::new(IconName::Undo), "Reset to default").on_click(cx.listener(
+                move |this, click: &ClickEvent, window, cx| {
+                    if this.reset(command, cx) && click.is_keyboard() {
+                        window.focus_prev(cx);
+                        if has_keys {
+                            window.focus_prev(cx);
+                        }
+                    }
+                },
+            ))
+        });
+        let keys = row.keys.iter().map(|keys| key_caps(keys, palette));
+        let source = match (row.is_chosen, row.keys.is_empty()) {
+            (true, _) => "User",
+            (false, false) => "System",
+            (false, true) => "",
+        };
+        line(
+            change,
+            label.into(),
+            h_flex()
+                .flex_wrap()
+                .gap_x(px(10.0))
+                .gap_y(px(2.0))
+                .children(keys)
+                .children(clear),
+            h_flex()
+                .gap(px(4.0))
+                .text_color(palette.text_muted)
+                .child(source)
+                .children(reset),
+        )
+        .id(label)
+        .group(label)
+        .debug_selector(move || format!("shortcut-{label}"))
+        .min_h(px(24.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .hover(move |line| line.bg(palette.row_hover))
+        .when_some(row.command, |line, command| {
+            line.on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                let was_pressed = this.last_pressed_row.replace(label) == Some(label);
+                if was_pressed && click.click_count() == 2 {
+                    this.record(command, window, cx);
+                }
+            }))
+        })
+    }
+}
+
+impl Render for ShortcutsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.state.read(cx).palette();
+        let head = line(None, "Command".into(), "Shortcut", "Source")
+            .h(px(32.0))
+            .border_b_1()
+            .border_color(palette.hairline)
+            .font_weight(gpui::FontWeight::SEMIBOLD);
+        let rows = self
+            .rows
+            .iter()
+            .map(|row| self.render_row(row, palette, cx));
+        v_flex()
+            .gap(px(12.0))
+            .child(section_header(
+                "Keyboard Shortcuts",
+                "Every command and the keys that run it. Double-click a row to change its keys.",
+                palette,
+            ))
+            .child(
+                search_box(&self.search, palette).debug_selector(|| "shortcut-search".to_owned()),
+            )
+            .child(
+                v_flex()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_primary)
+                    .child(head)
+                    .children(rows)
+                    .when(self.rows.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .p(px(8.0))
+                                .text_color(palette.text_muted)
+                                .child("No shortcut matches your search."),
+                        )
+                    }),
+            )
+            .children(self.render_record_box(palette, window, cx))
+    }
+}
+
+fn line(
+    button: Option<Stateful<Div>>,
+    label: SharedString,
+    keys: impl IntoElement,
+    source: impl IntoElement,
+) -> Div {
+    h_flex()
+        .w_full()
+        .pr(px(8.0))
+        .gap(px(8.0))
+        .child(
+            h_flex()
+                .w(px(30.0))
+                .flex_shrink_0()
+                .justify_center()
+                .children(button),
+        )
+        .child(div().flex_1().min_w(px(110.0)).child(label))
+        .child(div().w(px(KEYS_WIDTH)).min_w(px(110.0)).child(keys))
+        .child(div().w(px(SOURCE_WIDTH)).min_w(px(70.0)).child(source))
 }

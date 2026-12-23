@@ -77,7 +77,9 @@ impl CommitGraph {
             .aria_expanded(is_shown)
             .pr(px(6.0))
             .gap(px(2.0))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .when(self.menu.is_none(), |row| {
+                row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_commit(&oid, cx)))
             .on_mouse_down(
                 MouseButton::Right,

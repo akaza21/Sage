@@ -26,41 +26,11 @@ impl TargetPlatform {
     }
 }
 
-pub const MOD_KEY: &str = label("Cmd", "Ctrl");
 pub const fn choose(p: TargetPlatform, mac: &'static str, other: &'static str) -> &'static str {
     if p.is_macos() { mac } else { other }
 }
 pub const fn label(mac: &'static str, other: &'static str) -> &'static str {
     choose(TargetPlatform::CURRENT, mac, other)
-}
-
-pub fn format_shortcut_for(platform: TargetPlatform, windows_label: &str) -> String {
-    if !platform.is_macos() {
-        return windows_label.to_owned();
-    }
-    match windows_label {
-        "Alt+Left" => return "Cmd+[".to_owned(),
-        "Alt+Right" => return "Cmd+]".to_owned(),
-        "Ctrl+H" => return "Cmd+Alt+F".to_owned(),
-        _ => {}
-    }
-    [
-        ("Ctrl+Shift+C", "Cmd+C"),
-        ("Ctrl+Shift+V", "Cmd+V"),
-        ("Ctrl+W / Ctrl+F4", "Cmd+W"),
-        ("Ctrl+L / Alt+D / F6", "Cmd+L / F6"),
-        ("F2 / Delete", "F2 / Cmd+Backspace"),
-        ("Ctrl+", "Cmd+"),
-    ]
-    .into_iter()
-    .fold(windows_label.to_owned(), |acc, (a, b)| acc.replace(a, b))
-}
-
-pub fn back_to_chat_tooltip(chat_title: &str, platform: TargetPlatform) -> String {
-    format!(
-        "Back to {chat_title} ({})",
-        choose(platform, "Cmd+[", "Alt+Left")
-    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

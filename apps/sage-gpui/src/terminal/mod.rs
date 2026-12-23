@@ -7,6 +7,7 @@ pub mod events;
 pub mod find;
 mod grid_paint;
 mod header;
+mod header_menu;
 mod input;
 mod keys_input;
 pub mod links;
@@ -18,6 +19,7 @@ mod render;
 pub mod selection;
 mod session;
 mod sleep;
+mod tab_list;
 mod tab_ops;
 pub mod vt_keys;
 
@@ -33,17 +35,21 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::popover::BoundsCell;
 use crate::state::{RightPaneLens, WorkbenchState};
 
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::events::{TerminalEventListener, TerminalUiEvent};
 use self::find::TerminalFindMatch;
+use self::header_menu::HeaderMenu;
+use self::keys_input::runs_panel_command;
 pub use self::output::OutputCommand;
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
     TerminalCapacityError, TerminalTabRegistry,
 };
 use self::session::TerminalTab;
+pub use self::tab_ops::TerminalCommand;
 use self::vt_keys::should_intercept_before_workbench;
 
 const DEFAULT_COLS: u16 = 120;
@@ -112,7 +118,9 @@ pub struct TerminalDock {
     pub(super) pending_focus: bool,
     pub(super) terminal_focused: bool,
     pub(super) last_osc52_write: Option<Instant>,
-    pub(super) other_projects_menu_open: bool,
+    header_menu: Option<HeaderMenu>,
+    menu_focus: FocusHandle,
+    pub(super) shell_menu_button: BoundsCell,
     pub(super) auto_started_projects: HashSet<String>,
     pub(super) ime_marked_text: Option<String>,
     /// Editor-spawned tabs with no user input yet; retired when leaving Editor mode.
@@ -152,6 +160,7 @@ impl TerminalDock {
         let interceptor_focus = focus_handle.clone();
         let key_sub = cx.intercept_keystrokes(move |event, window, cx| {
             if !interceptor_focus.is_focused(window)
+                || runs_panel_command(&event.keystroke, cx)
                 || !should_intercept_before_workbench(&event.keystroke)
             {
                 return;
@@ -206,7 +215,7 @@ impl TerminalDock {
             if project_switched {
                 this.pending_focus = false;
                 this.status = None;
-                this.other_projects_menu_open = false;
+                this.header_menu = None;
                 this.context_menu_pos = None;
                 this.pending_paste = None;
             }
@@ -254,7 +263,7 @@ impl TerminalDock {
             if !visible && this.was_visible {
                 this.pending_focus = false;
                 this.context_menu_pos = None;
-                this.other_projects_menu_open = false;
+                this.header_menu = None;
                 this.pending_paste = None;
                 this.find_matches.clear();
             }
@@ -320,7 +329,9 @@ impl TerminalDock {
             pending_focus: false,
             terminal_focused: false,
             last_osc52_write: None,
-            other_projects_menu_open: false,
+            header_menu: None,
+            menu_focus: cx.focus_handle(),
+            shell_menu_button: BoundsCell::default(),
             auto_started_projects: HashSet::new(),
             ime_marked_text: None,
             sleepable_tabs: HashSet::new(),
@@ -372,6 +383,7 @@ impl Render for TerminalDock {
         if self.pending_focus {
             self.output_feed = None;
         }
+        self.return_focus_from_closed_menu(window, cx);
         if self.pending_find_focus {
             self.pending_find_focus = false;
             self.pending_focus = false;

@@ -17,8 +17,7 @@ use super::rail::{EditorRail, active_tab_resource};
 use super::rail_git::GitRailState;
 use super::rail_git_branches::render_branch_drawer;
 use super::rail_git_chrome::{
-    render_changes_header, render_discard_all_confirm, render_more_button,
-    render_truncated_cap_strip,
+    render_changes_header, render_more_button, render_truncated_cap_strip,
 };
 use super::rail_git_commit::render_commit;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
@@ -42,7 +41,7 @@ impl GitRailState {
         &self,
         rail: &EditorRail,
         palette: SagePalette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) -> AnyElement {
         let state = rail.state.read(cx);
@@ -188,7 +187,7 @@ impl GitRailState {
         root_idx: usize,
         root: &RootRepositoryStatus,
         look: &RootLook<'_>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) -> Div {
         let p = look.palette;
@@ -220,15 +219,6 @@ impl GitRailState {
             ));
         }
         section = section.child(render_commit(self, root_idx, root, p, window, cx));
-        if self.confirm_discard_all_root.as_ref() == Some(&root.root_id) {
-            section = section.child(render_discard_all_confirm(
-                self,
-                root_idx,
-                root.root_id.clone(),
-                p,
-                cx,
-            ));
-        }
         let is_cut = is_root_truncated(root);
         if is_cut {
             section = section.child(render_truncated_cap_strip(p));
