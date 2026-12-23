@@ -16,7 +16,7 @@ use std::{
 /// Longer than Claude Code's own wait (about 8.5 s) for an in-flight refresh
 /// on exit.
 pub const EXIT_GRACE: Duration = Duration::from_secs(10);
-const EXIT_POLL: Duration = Duration::from_millis(50);
+pub(super) const EXIT_POLL: Duration = Duration::from_millis(50);
 const OUTPUT_SETTLE: Duration = Duration::from_millis(500);
 
 /// The longest an intentional close of a harness may take: the grace it is

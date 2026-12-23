@@ -83,6 +83,21 @@ fn cooperative_supervisor_terminates_the_admitted_root_before_releasing_capacity
 }
 
 #[test]
+fn an_agent_is_watched_for_as_long_as_it_runs() {
+    let _serial = sage_test_support::test_wait::serial_process_guard();
+    let mut spec = shell_spec("exec sleep 0.5");
+    spec.deadlines.terminate_ms = 100;
+    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
+    let (_, _, control) = tree.into_parts();
+    assert!(matches!(
+        control.observe_root_exit(),
+        Ok(TreeExit::Exited { code: Some(0) })
+    ));
+    assert_eq!(pool.usage(), (0, 0));
+}
+
+#[test]
 fn a_process_that_keeps_the_agents_output_open_does_not_keep_the_agent_from_closing() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     let spec = shell_spec("sleep 5 & echo '{}'; exec sleep 5");

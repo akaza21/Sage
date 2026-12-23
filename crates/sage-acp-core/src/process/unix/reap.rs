@@ -11,12 +11,13 @@ use sage_process::{error::LaunchError, process_group::ProcessGroup};
 
 use super::{
     super::{
-        graceful_exit::settle_output_before,
+        graceful_exit::{EXIT_POLL, ExitingProcess, settle_output_before},
         platform::LaunchFailure,
         supervisor::{LaunchFailureTracker, TreeExit, ZeroProcessToken},
     },
     RunningTree,
     containment::TreeControl,
+    grace::Root,
 };
 
 impl TreeControl {
@@ -25,7 +26,10 @@ impl TreeControl {
     }
 
     pub fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
-        self.wait_before(self.native_wait_deadline()?)
+        while !Root(self).exited() {
+            thread::sleep(EXIT_POLL);
+        }
+        self.wait_root_exit()
     }
 
     pub fn wait_before(&self, deadline: Instant) -> Result<TreeExit, LaunchError> {

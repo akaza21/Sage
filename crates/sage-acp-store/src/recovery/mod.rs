@@ -112,16 +112,12 @@ fn replay_recovered_runtime(
             resource: "runtimeRecovery",
         });
     };
-    let parked = session == "ready"
-        && epoch == "exited"
-        && has_head
-        && crate::store::pending_thread_rewind(connection, command.session_id.as_str())?.is_some();
-    let retired = session == "failed" && epoch == "failed" && !has_head;
-    if !(parked || retired)
-        || residency != "cold"
-        || exit.as_deref() != Some("restartRecovery")
-        || has_live_turn
-    {
+    let parked = session == "ready" && epoch == "exited" && has_head;
+    let retired = session == "failed"
+        && epoch == "failed"
+        && !has_head
+        && exit.as_deref() == Some("restartRecovery");
+    if !(parked || retired) || residency != "cold" || has_live_turn {
         return Err(StoreError::Corrupt("runtime recovery postcondition"));
     }
     let projection_revision = u64::try_from(revision)

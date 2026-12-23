@@ -4,7 +4,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptIntent, RuntimeHost};
 use sage_acp_store::{ActivateSessionCommand, CloseSessionCommand};
 
-use super::{AcpService, CodexSessionError};
+use super::{AcpService, CodexSessionError, codex_live::recovery_required};
 use sage_acp_core::PromptSendError;
 
 impl AcpService {
@@ -72,7 +72,7 @@ impl AcpService {
             .await?;
         }
         self.restore_session_config(&owner)
-            .map_err(|_| CodexSessionError::Recovery)?;
+            .map_err(|_| recovery_required("the session settings could not be restored"))?;
         Ok(owner)
     }
 

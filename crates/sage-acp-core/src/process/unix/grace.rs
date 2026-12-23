@@ -84,7 +84,7 @@ impl TreeControl {
     }
 }
 
-struct Root<'a>(&'a TreeControl);
+pub(super) struct Root<'a>(pub(super) &'a TreeControl);
 
 impl ExitingProcess for Root<'_> {
     fn exited(&mut self) -> bool {

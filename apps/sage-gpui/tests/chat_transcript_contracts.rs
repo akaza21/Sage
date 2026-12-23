@@ -3040,6 +3040,7 @@ const root = {root_js};
 const logPath = path.join(root, 'rpc.jsonl');
 const modePath = path.join(root, 'mode.txt');
 const seqPath = path.join(root, 'seq.txt');
+const effortPath = path.join(root, 'effort.txt');
 const nextSeq = () => {{
   const n = Number(fs.readFileSync(seqPath, 'utf8').trim() || '0') + 1;
   fs.writeFileSync(seqPath, String(n));
@@ -3077,9 +3078,11 @@ rl.on('line', (line) => {{
     }} else if (mode === 'signed_out' && tid.startsWith('thr-fork-')) {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
-      send({{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4' }} }});
+      const reasoningEffort = fs.existsSync(effortPath) ? fs.readFileSync(effortPath, 'utf8') : null;
+      send({{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }});
     }}
   }} else if (msg.method === 'turn/start') {{
+    if (msg.params?.effort) fs.writeFileSync(effortPath, msg.params.effort);
     const n = nextSeq();
     const tid = msg.params?.threadId ?? 'thr-parent';
     const turnId = `turn-${{n}}`;
@@ -3242,7 +3245,7 @@ fn codex_prompt(
 }
 
 #[test]
-fn a_message_after_a_request_the_agent_never_answered_reaches_a_fresh_agent() {
+fn a_message_after_a_request_the_agent_never_answered_continues_the_same_conversation() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
     let _shutdown = ShutdownRuntime(rt.clone());
@@ -3263,6 +3266,8 @@ fn a_message_after_a_request_the_agent_never_answered_reaches_a_fresh_agent() {
 
     rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
     codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.count_rpc("thread/start"), 1);
+    assert_eq!(codex.count_rpc("thread/resume"), 1);
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
