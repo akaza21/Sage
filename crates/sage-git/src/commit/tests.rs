@@ -92,3 +92,65 @@ fn accepts_exact_utf8_message_bound_and_rejects_plus_one_blank_and_nul() {
         ));
     }
 }
+
+#[test]
+fn commits_and_reverts_with_the_persons_own_name_and_email() {
+    use crate::process::credential_helpers::HOST_CONFIG_OVERRIDE;
+    let global = "user.name\nGlobal Person\0user.email\nglobal@example.invalid\0";
+    let system = "user.name\nSystem\0user.email\nsystem@example.invalid\0";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let as_person = |system: &str, global: &str| (system.into(), global.into());
+
+    for (own_name, system, global, expected) in [
+        (None, system, global, "Global Person global@example.invalid"),
+        (None, system, "", "System system@example.invalid"),
+        (Some("Own"), "", global, "Own global@example.invalid"),
+    ] {
+        let repo = TestRepository::new();
+        let workspace = repo.workspace();
+        for (n, text) in ["one\n", "two\n", "three\n"].into_iter().enumerate() {
+            fs::write(repo.root.join("a.txt"), text).unwrap();
+            git(&repo.root, &["add", "."]);
+            git(&repo.root, &["commit", "-qm", &n.to_string()]);
+        }
+        git(&repo.root, &["config", "--unset", "user.name"]);
+        git(&repo.root, &["config", "--unset", "user.email"]);
+        if let Some(name) = own_name {
+            git(&repo.root, &["config", "user.name", name]);
+        }
+        let config = fs::read(repo.root.join(".git/config")).unwrap();
+
+        fs::write(repo.root.join("b.txt"), "new\n").unwrap();
+        git(&repo.root, &["add", "."]);
+        rt.block_on(
+            HOST_CONFIG_OVERRIDE.scope(as_person(system, global), commit_staged(&workspace, "b")),
+        )
+        .unwrap();
+        let author = ["log", "-1", "--format=%an %ae"];
+        assert_eq!(git_stdout(&repo.root, &author).trim(), expected);
+
+        let conflict = std::process::Command::new("git")
+            .args(["-c", "user.name=x", "-c", "user.email=x@example.invalid"])
+            .args(["revert", "HEAD~2"])
+            .current_dir(&repo.root)
+            .output()
+            .unwrap();
+        assert!(!conflict.status.success());
+        fs::write(repo.root.join("a.txt"), "resolved\n").unwrap();
+        git(&repo.root, &["add", "."]);
+        rt.block_on(HOST_CONFIG_OVERRIDE.scope(
+            as_person(system, global),
+            crate::revert::continue_revert(&workspace),
+        ))
+        .unwrap();
+        assert_eq!(git_stdout(&repo.root, &author).trim(), expected);
+        assert_eq!(fs::read(repo.root.join(".git/config")).unwrap(), config);
+
+        fs::write(repo.root.join("b.txt"), "newer\n").unwrap();
+        git(&repo.root, &["add", "."]);
+        let nobody = rt.block_on(
+            HOST_CONFIG_OVERRIDE.scope(as_person("", ""), commit_staged(&workspace, "c")),
+        );
+        assert!(matches!(nobody, Err(AppError::InvalidRequest(m)) if m.contains("--global user.")));
+    }
+}

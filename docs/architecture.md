@@ -77,7 +77,8 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 5. Git & Workspace Bounds
 
 - **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
-  - Sage's Git reads no global or system config, except the credential helpers for remotes, and `core.autocrlf` and `core.eol` where the repository does not set them.
+  - Sage's Git reads no global or system config, except the credential helpers for remotes, and `core.autocrlf`, `core.eol`, `user.name` and `user.email` where the repository does not set them. It never writes or logs them.
+  - Sage runs no Git filter. Staging a file that needs one, such as Git LFS, is refused, and so is committing a whole file where an LFS pointer belongs.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).

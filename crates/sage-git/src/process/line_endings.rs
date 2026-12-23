@@ -5,7 +5,7 @@
 //! `-c`, unless the repository sets them itself. They are read again when the
 //! repository's own config changes.
 
-use super::credential_helpers::host_config;
+use super::credential_helpers::{host_config, last_value};
 
 const KEYS: [&str; 2] = ["core.autocrlf", "core.eol"];
 
@@ -29,18 +29,12 @@ pub(super) async fn overrides(repository_keys: &[u8]) -> Vec<String> {
             let value = [&global, &system]
                 .into_iter()
                 .find_map(|listing| last_value(listing, key))?;
-            Some(format!("{key}={}", accepted(key, &value)?))
+            Some(format!(
+                "{key}={}",
+                accepted(key, &value.to_ascii_lowercase())?
+            ))
         })
         .collect()
-}
-
-/// A key listed without a value means `true`.
-fn last_value(listing: &[u8], key: &str) -> Option<String> {
-    let text = String::from_utf8_lossy(listing);
-    text.rsplit('\0')
-        .map(|record| record.split_once('\n').unwrap_or((record, "true")))
-        .find(|(listed, _)| listed.eq_ignore_ascii_case(key))
-        .map(|(_, value)| value.to_ascii_lowercase())
 }
 
 fn accepted(key: &str, value: &str) -> Option<&'static str> {
