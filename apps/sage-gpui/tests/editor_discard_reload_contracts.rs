@@ -1458,6 +1458,30 @@ fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
 }
 
 #[gpui::test]
+fn a_click_in_the_marks_lane_scrolls_to_the_change_there(cx: &mut TestAppContext) {
+    let text: String = (1..=600).map(|n| format!("line {n}\n")).collect();
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "marks-lane", &[("alpha.txt", &text)]);
+    fs::write(repo.join("alpha.txt"), text.replace("line 450\n", "new\n")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let alpha = ResourceRef {
+        root_id,
+        relative_path: "alpha.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    wait_until(&mut vcx, "the change is known", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-dirty").is_some()
+    });
+    assert!(vcx.debug_bounds("change-mark-0").is_none());
+    let lane = vcx.debug_bounds("marks-lane").unwrap();
+    let mark = gpui::point(lane.center().x, lane.top() + lane.size.height * 0.75);
+    vcx.simulate_click(mark, Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-mark-0").is_some());
+    let _ = fs::remove_dir_all(base);
+}
+
+#[gpui::test]
 fn a_change_opened_from_its_bar_is_staged_or_undone_alone(cx: &mut TestAppContext) {
     let text = |top: &str, changed: &[usize]| -> String {
         let line = |n| match changed.contains(&n) {
