@@ -221,7 +221,7 @@ impl Render for EditorView {
         let chat_mode = st.editor_chat_mode();
         let chat_covers_code = chat_mode == EditorChatPopoverMode::Docked && is_narrow(window);
         let side_bar_is_right = st.is_editor_side_bar_right();
-        let show_status = st.show_editor_status_bar;
+        let show_status = st.is_editor_option_on("editor.statusBar");
         let panel_open = st.terminal_open;
         let panel_fills_center = panel_open && st.editor_panel_fills_center;
 

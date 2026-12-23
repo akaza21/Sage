@@ -1,7 +1,5 @@
 //! Every code-editing option, in the order the settings screen shows them.
 
-use sage_workbench_store::EditorSettings;
-
 pub(super) enum OptionControl {
     Toggle,
     Number(&'static [(i64, &'static str)]),
@@ -17,10 +15,6 @@ pub(super) struct EditorOption {
 }
 
 impl EditorOption {
-    pub(super) fn is_modified(&self, settings: &EditorSettings, defaults: &EditorSettings) -> bool {
-        settings.get(self.key) != defaults.get(self.key)
-    }
-
     pub(super) fn matches(&self, group: &str, words: &str) -> bool {
         let text = [self.key, group, self.title, self.detail]
             .join(" ")

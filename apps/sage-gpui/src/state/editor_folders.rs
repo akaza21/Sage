@@ -387,8 +387,12 @@ impl WorkbenchState {
             self.editor_tabs.clear();
             self.active_editor_tab_id = None;
         }
-        if let Err(err) = self.runtime.settings().clear_editor_open_tabs(project_id) {
-            tracing::warn!(%err, "failed to forget the open editor tabs");
+        let settings = self.runtime.settings();
+        let forgotten = settings
+            .clear_editor_open_tabs(project_id)
+            .and_then(|()| settings.clear_project_editor_settings(project_id));
+        if let Err(err) = forgotten {
+            tracing::warn!(%err, "failed to forget the Editor of a removed project");
         }
     }
 }

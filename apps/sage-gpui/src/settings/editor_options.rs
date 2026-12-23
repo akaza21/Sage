@@ -20,6 +20,12 @@ const MODIFIED: &str = "@modified";
 const NARROW_PX: f32 = 640.0;
 const EXCLUDE: &str = "files.exclude";
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Layer {
+    User,
+    Workspace,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum OpenMenu {
     Filter,
@@ -31,6 +37,7 @@ pub(super) struct TabParts {
     pub(super) search: Entity<InputState>,
     pub(super) scroll: ScrollHandle,
     pub(super) group: usize,
+    pub(super) layer: Layer,
     focus: FocusHandle,
     is_active: bool,
     _search_sub: Subscription,
@@ -54,17 +61,12 @@ impl EditorOptions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let excluded = excluded_text(&state.read(cx).editor_settings);
+        let excluded = excluded_text(&state.read(cx).editor_setting_layers.user);
         let patterns = cx.new(|cx| InputState::new(window, cx).default_value(&excluded));
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
             let revision = state.read(cx).editor_settings_revision;
             if std::mem::replace(&mut this.shown_revision, revision) != revision {
-                let excluded = excluded_text(&state.read(cx).editor_settings);
-                if excluded != this.shown_excluded {
-                    this.shown_excluded.clone_from(&excluded);
-                    this.patterns
-                        .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
-                }
+                this.show_excluded(window, cx);
                 cx.notify();
             }
             let state = state.read(cx);
@@ -78,18 +80,9 @@ impl EditorOptions {
                 this.focus_search(window, cx);
             }
         });
-        let patterns_sub = cx.subscribe(&patterns, |this, patterns, event: &InputEvent, cx| {
+        let patterns_sub = cx.subscribe(&patterns, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                let text = patterns.read(cx).value();
-                let globs = text
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|glob| !glob.is_empty());
-                let globs: Vec<String> = globs.map(str::to_owned).collect();
-                let saved = &this.state.read(cx).editor_settings;
-                if saved.get(EXCLUDE) != Some(&EditorValue::Globs(globs.clone())) {
-                    this.save(EXCLUDE, globs.into(), cx);
-                }
+                this.save_excluded(cx);
             }
         });
         Self {
@@ -125,6 +118,7 @@ impl EditorOptions {
                 search,
                 scroll: ScrollHandle::new(),
                 group: 0,
+                layer: Layer::User,
                 focus: cx.focus_handle(),
                 is_active: true,
                 _search_sub: search_sub,
@@ -139,9 +133,77 @@ impl EditorOptions {
         }
     }
 
+    pub(super) fn layer(&self, cx: &App) -> Layer {
+        let project = self.state.read(cx).active_repo_project();
+        match &self.tab {
+            Some(tab) if project.is_some() => tab.layer,
+            _ => Layer::User,
+        }
+    }
+
+    pub(super) fn show_layer(&mut self, layer: Layer, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_excluded(cx);
+        if let Some(tab) = &mut self.tab {
+            tab.layer = layer;
+        }
+        self.shown_excluded.clear();
+        self.show_excluded(window, cx);
+        cx.notify();
+    }
+
+    fn shown_settings<'a>(&self, cx: &'a App) -> &'a EditorSettings {
+        let state = self.state.read(cx);
+        match self.layer(cx) {
+            Layer::User => &state.editor_setting_layers.user,
+            Layer::Workspace => &state.editor_settings,
+        }
+    }
+
+    fn is_modified(&self, option: &EditorOption, cx: &App) -> bool {
+        let layers = &self.state.read(cx).editor_setting_layers;
+        match self.layer(cx) {
+            Layer::User => layers.user.get(option.key) != self.defaults.get(option.key),
+            Layer::Workspace => layers.project.contains_key(option.key),
+        }
+    }
+
     pub(super) fn save(&mut self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.save_editor_setting(key, value, cx));
+        let layer = self.layer(cx);
+        self.state.update(cx, |state, cx| match layer {
+            Layer::User => state.save_user_editor_setting(key, value, cx),
+            Layer::Workspace => state.save_project_editor_setting(key, Some(&value), cx),
+        });
+    }
+
+    pub(super) fn reset(&mut self, key: &str, cx: &mut Context<Self>) {
+        match self.layer(cx) {
+            Layer::User => {
+                let default = serde_json::to_value(self.defaults.get(key));
+                self.save(key, default.unwrap_or_default(), cx);
+            }
+            Layer::Workspace => self.state.update(cx, |state, cx| {
+                state.save_project_editor_setting(key, None, cx);
+            }),
+        }
+    }
+
+    fn show_excluded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let excluded = excluded_text(self.shown_settings(cx));
+        if excluded != self.shown_excluded {
+            self.shown_excluded.clone_from(&excluded);
+            self.patterns
+                .update(cx, |patterns, cx| patterns.set_value(excluded, window, cx));
+        }
+    }
+
+    fn save_excluded(&mut self, cx: &mut Context<Self>) {
+        let text = self.patterns.read(cx).value();
+        let globs = text.split(',').map(str::trim);
+        let globs = globs.filter(|glob| !glob.is_empty()).map(str::to_owned);
+        let globs: Vec<String> = globs.collect();
+        if self.shown_settings(cx).get(EXCLUDE) != Some(&EditorValue::Globs(globs.clone())) {
+            self.save(EXCLUDE, globs.into(), cx);
+        }
     }
 
     pub(super) fn open_menu(&mut self, menu: OpenMenu, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -170,12 +232,11 @@ impl EditorOptions {
         let search = search.unwrap_or_default().to_lowercase();
         let only_modified = search.contains(MODIFIED);
         let words = search.replace(MODIFIED, "").replace(':', " ");
-        let settings = &self.state.read(cx).editor_settings;
         std::array::from_fn(|group| {
             OPTIONS[group]
                 .iter()
                 .filter(|option| option.matches(GROUPS[group], &words))
-                .filter(|option| !only_modified || option.is_modified(settings, &self.defaults))
+                .filter(|option| !only_modified || self.is_modified(option, cx))
                 .collect()
         })
     }
@@ -187,10 +248,10 @@ impl EditorOptions {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let settings = self.state.read(cx).editor_settings.clone();
+        let settings = self.shown_settings(cx).clone();
         let rows = options.iter().filter_map(|option| {
             let value = settings.get(option.key)?;
-            let is_modified = option.is_modified(&settings, &self.defaults);
+            let is_modified = self.is_modified(option, cx);
             let name = GROUPS[group];
             Some(self.render_option(option, name, value, is_modified, palette, cx))
         });
@@ -219,10 +280,10 @@ impl EditorOptions {
     ) -> Option<AnyElement> {
         let (menu, at) = self.menu?;
         let options = cx.entity();
-        let settings = &self.state.read(cx).editor_settings;
-        let json =
-            |value: Option<&EditorValue>| value.and_then(|value| serde_json::to_value(value).ok());
-        let value = |option: &EditorOption| json(settings.get(option.key)).unwrap_or_default();
+        let settings = self.shown_settings(cx);
+        let value = |option: &EditorOption| {
+            serde_json::to_value(settings.get(option.key)).unwrap_or_default()
+        };
         let (id, groups) = match menu {
             OpenMenu::Choices(option) => (
                 "editor-option-choices",
@@ -234,7 +295,7 @@ impl EditorOptions {
                     option,
                     &options,
                     &value(option),
-                    json(self.defaults.get(option.key)),
+                    self.is_modified(option, cx),
                 ),
             ),
             OpenMenu::Filter => {

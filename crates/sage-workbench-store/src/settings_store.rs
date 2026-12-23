@@ -32,6 +32,7 @@ mod last_seen;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
+mod project_editor_settings;
 pub(crate) mod pull_requests;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
@@ -109,6 +110,7 @@ impl SettingsStore {
             ui_appearance::migrate(&migration, table_has_column)?;
             editor_settings::migrate(&migration)?;
             editor_open_tabs::migrate(&migration)?;
+            project_editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_tabs::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;

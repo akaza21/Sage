@@ -148,10 +148,10 @@ impl BackendRuntime {
             root_id: root_id.to_owned(),
             relative_path: relative_path.to_owned(),
         })?;
-        let settings = self.settings().editor_settings()?;
+        let settings = self.settings().editor_settings_in(project_id)?;
         let hides_ignored =
             settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
-        let excluded = PathGlobs::new(&self.search_rules()?.files_exclude);
+        let excluded = PathGlobs::new(&self.search_rules(project_id)?.files_exclude);
         listing.entries.retain(|entry| {
             !(hides_ignored && entry.ignored)
                 && !excluded.matches(&entry.resource.relative_path)
@@ -249,7 +249,7 @@ impl BackendRuntime {
             resource: resource.clone(),
             base,
             line_ending,
-            content: self.save_format()?.format(&content),
+            content: self.save_format(project_id)?.format(&content),
             revision,
         };
         self.save_editor_text_as_typed(project_id, request)
@@ -281,8 +281,8 @@ impl BackendRuntime {
         self.after_workspace_edit(project_id, saved)
     }
 
-    fn save_format(&self) -> AppResult<SaveFormatOptions> {
-        let settings = self.settings().editor_settings()?;
+    fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
+        let settings = self.settings().editor_settings_in(project_id)?;
         let is_on = |key| settings.get(key) == Some(&EditorValue::Bool(true));
         Ok(SaveFormatOptions {
             trim_trailing_whitespace: is_on("files.trimTrailingWhitespace"),
@@ -310,7 +310,7 @@ impl BackendRuntime {
                 resource: resource.clone(),
                 expected_disk,
                 line_ending,
-                content: self.save_format()?.format(&content),
+                content: self.save_format(project_id)?.format(&content),
                 revision,
             },
         )?;
