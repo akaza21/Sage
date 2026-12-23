@@ -83,6 +83,23 @@ fn cooperative_supervisor_terminates_the_admitted_root_before_releasing_capacity
 }
 
 #[test]
+fn a_process_that_keeps_the_agents_output_open_does_not_keep_the_agent_from_closing() {
+    let _serial = sage_test_support::test_wait::serial_process_guard();
+    let spec = shell_spec("sleep 5 & echo '{}'; exec sleep 5");
+    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
+    let (_, mut stdout, control) = tree.into_parts();
+    stdout.read_frame().unwrap();
+    control.0.child.lock().unwrap().kill().unwrap();
+    assert!(
+        control
+            .wait_zero_before(Instant::now() + Duration::from_secs(2))
+            .is_ok()
+    );
+    assert_eq!(pool.usage(), (0, 0));
+}
+
+#[test]
 fn cooperative_supervisor_rejects_artifact_drift_before_spawn_and_releases_capacity() {
     let mut spec = shell_spec("exit 0");
     spec.artifact.sha256[0] ^= 0xff;

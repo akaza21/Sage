@@ -3030,6 +3030,7 @@ impl FakeCodex {
         format!(
             r#"const fs = require('node:fs');
 const readline = require('node:readline');
+const {{ spawn }} = require('node:child_process');
 const path = require('node:path');
 if (process.argv.includes('--version')) {{
   process.stdout.write('codex-cli {ver}\n');
@@ -3052,7 +3053,10 @@ rl.on('line', (line) => {{
   fs.appendFileSync(logPath, JSON.stringify({{ method: msg.method, params: msg.params }}) + '\n');
   if (msg.id === undefined) return;
   const mode = fs.readFileSync(modePath, 'utf8').trim();
-  if (mode === 'silent') return;
+  if (mode === 'silent') {{
+    spawn(process.execPath, ['-e', 'setTimeout(() => {{}}, 20000)'], {{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }}).unref();
+    return;
+  }}
   if (msg.method === 'initialize') {{
     send({{ id: msg.id, result: {{ userAgent: 'sage/{ver}', codexHome: process.env.CODEX_HOME || root, platformFamily: process.platform === 'win32' ? 'windows' : 'unix', platformOs: process.platform === 'win32' ? 'windows' : process.platform }} }});
   }} else if (msg.method === 'account/read') {{

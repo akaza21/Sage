@@ -11,6 +11,7 @@ use sage_process::{error::LaunchError, process_group::ProcessGroup};
 
 use super::{
     super::{
+        graceful_exit::settle_output_before,
         platform::LaunchFailure,
         supervisor::{LaunchFailureTracker, TreeExit, ZeroProcessToken},
     },
@@ -81,7 +82,7 @@ impl TreeControl {
         if *converged {
             return Ok(());
         }
-        self.wait_stderr_drained(deadline)?;
+        settle_output_before(deadline, |settled| self.wait_stderr_drained(settled))?;
         self.0
             .lease
             .lock()
