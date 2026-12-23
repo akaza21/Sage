@@ -1,8 +1,8 @@
 //! Contracts (real Git CLI, real `RepoStateService`, no mocks):
 //! 1. Concurrent refreshes of one project coalesce into one `git status`, and
 //!    every stored snapshot carries a strictly greater generation.
-//! 2. Focus revalidation spawns no Git while nothing outside Sage moved
-//!    `change_stamp`, and picks up an external commit/checkout once it moves.
+//! 2. Focus revalidation spawns no Git while `change_stamp` is unchanged and
+//!    picks up an external commit/checkout once it moves.
 //! 3. A branch diff runs the same Git commands for one file and for fifty.
 //! 4. Branch hints read `HEAD` without Git for normal, detached and linked
 //!    worktree checkouts, and give none for a folder nested in a repository.
@@ -53,6 +53,20 @@ fn repo(prefix: &str) -> PathBuf {
     let root = committed_repository(prefix, "initial");
     git(&root, &["branch", "-M", "main"]);
     root.canonicalize().unwrap()
+}
+
+fn refresh_index_for_good(root: &Path) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(root.join("readme.txt"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    drop(file);
+    git(root, &["update-index", "-q", "--refresh"]);
+    let fresh = change_stamp(root);
+    git(root, &["update-index", "-q", "--refresh"]);
+    assert_eq!(change_stamp(root), fresh, "a fresh index is not rewritten");
 }
 
 #[test]
@@ -134,6 +148,7 @@ fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
 fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-stamp");
+    refresh_index_for_good(&root);
     let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
     let held = change_stamp(&root);
     runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
@@ -142,11 +157,10 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let refreshed = runtime.block_on(service.revalidate("p"));
     let now = change_stamp(&root);
     assert!(!refreshed, "stamp at the refresh {held:x}, now {now:x}");
-    let own_refresh = counts.count("update-index");
-    assert_eq!(
-        counts.total() - own_refresh,
-        0,
-        "the focus check itself starts no Git"
+    let started = counts.total();
+    assert!(
+        started <= counts.count("update-index"),
+        "an unchanged stamp starts no Git but the earlier index refresh"
     );
 
     // A checkout made outside Sage (the fixture spawns its own Git, uncounted).
