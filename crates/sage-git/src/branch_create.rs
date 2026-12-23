@@ -1,32 +1,12 @@
 use sage_core::error::{AppError, AppResult};
 
 use crate::{
-    branches::{LocalBranchList, MAX_BRANCH_NAME_BYTES, list_local_branches, valid_branch_name},
+    branches::{has_local_branch, valid_branch_name},
     budget,
 };
 use sage_workspace::Workspace;
 
 const MAX_GIT_CREATE_BRANCH_OUTPUT_BYTES: usize = 64 * 1024;
-
-pub(crate) fn admit_unlisted_local_branch_create<'a>(
-    listed: &LocalBranchList,
-    requested: &'a str,
-) -> AppResult<&'a str> {
-    if requested.is_empty()
-        || requested.len() > MAX_BRANCH_NAME_BYTES
-        || !valid_branch_name(requested)
-    {
-        return Err(AppError::InvalidRequest(
-            "Git create branch identity exceeds its bounded contract".into(),
-        ));
-    }
-    if listed.names.iter().any(|name| name == requested) {
-        return Err(AppError::InvalidRequest(
-            "Git create branch requires an unlisted local name".into(),
-        ));
-    }
-    Ok(requested)
-}
 
 pub async fn create_unlisted_local_branch(
     workspace: &Workspace,
@@ -74,25 +54,19 @@ pub(crate) async fn create_unlisted_local_branch_with_policy(
             "Git create branch requires resolved conflicts".into(),
         ));
     }
-    let listed = list_local_branches(workspace).await?;
-    let admitted = admit_unlisted_local_branch_create(&listed, requested)?;
-    if listed.truncated {
-        let ref_name = format!("refs/heads/{admitted}");
-        let exists = crate::workspace::run_git(
-            workspace,
-            &["show-ref", "--verify", "--quiet", "--", &ref_name],
-            1,
-        )
-        .await?;
-        if exists.status.success() {
-            return Err(AppError::InvalidRequest(
-                "Git create branch requires an unlisted local name".into(),
-            ));
-        }
+    if !valid_branch_name(requested) {
+        return Err(AppError::InvalidRequest(
+            "Git create branch identity exceeds its bounded contract".into(),
+        ));
     }
-    let mut args = vec!["branch", "--no-track", "--", admitted];
+    if has_local_branch(workspace, requested).await? {
+        return Err(AppError::InvalidRequest(
+            "Git create branch requires an unlisted local name".into(),
+        ));
+    }
+    let mut args = vec!["branch", "--no-track", "--", requested];
     if let Some(from) = from {
-        if !listed.names.iter().any(|name| name == from) {
+        if !has_local_branch(workspace, from).await? {
             return Err(AppError::InvalidRequest(format!(
                 "There is no branch “{from}” any more."
             )));

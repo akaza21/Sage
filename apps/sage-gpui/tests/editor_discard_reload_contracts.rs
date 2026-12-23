@@ -1015,6 +1015,20 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
     });
     assert!(topic.exists());
     git(&repo, &["merge", "--ff-only", "topic"]);
+    let branches = ["one", "three", "two"].map(|name| repo.join(".git/refs/heads").join(name));
+    for name in ["one", "three", "two"] {
+        git(&repo, &["branch", name]);
+    }
+    click(&mut vcx, "editor-status-branch");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    click(&mut vcx, "quick-open-3");
+    second_click(&mut vcx, "quick-open-3");
+    settle(&mut vcx);
+    assert!(topic.exists() && branches.iter().all(|branch| branch.exists()));
+    assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
     pick(&mut vcx, &["delete", "topic"]);
     wait_until(&mut vcx, "the merged branch is gone", |_| !topic.exists());
     let _ = fs::remove_dir_all(&base);

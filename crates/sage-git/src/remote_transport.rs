@@ -151,13 +151,10 @@ async fn current_listed_named_branch(workspace: &Workspace, action: &str) -> App
     let current = branches::named_branch(status.branch.as_deref()).ok_or_else(|| {
         AppError::InvalidRequest(format!("{action} requires a current named branch"))
     })?;
-    let listed = branches::list_local_branches(workspace).await?;
-    listed
-        .names
-        .iter()
-        .find(|name| name.as_str() == current)
-        .cloned()
-        .ok_or_else(|| {
-            AppError::InvalidRequest(format!("{action} requires a current listed local branch"))
-        })
+    if !branches::has_local_branch(workspace, current).await? {
+        return Err(AppError::InvalidRequest(format!(
+            "{action} requires a current listed local branch"
+        )));
+    }
+    Ok(current.to_owned())
 }

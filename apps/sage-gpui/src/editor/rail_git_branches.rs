@@ -49,6 +49,9 @@ impl EditorRail {
         let used = elsewhere.find(|shown| shown.worktree.branch.as_ref() == Some(&branch));
         let roots = &self.state.read(cx).repositories.roots;
         let root = roots.iter().find(|root| root.root_id == root_id);
+        if root.is_some_and(|root| root.branch.as_ref() == Some(&branch)) {
+            return;
+        }
         let question = if let Some(shown) = used {
             Question::OpenWorktree(shown.clone())
         } else if root.is_some_and(|root| !root.changes.is_empty() || root.changes_overflowed) {

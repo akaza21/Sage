@@ -192,6 +192,24 @@ fn local_branch_list_create_and_checkout_contract() {
         ["feat/branch-switcher", default_branch.as_str()]
     );
 
+    let heads = root.join(".git/refs/heads");
+    for index in 0..500 {
+        fs::copy(heads.join(&default_branch), heads.join(format!("b{index}"))).expect("branch");
+    }
+    runtime
+        .block_on(sage_git::branch_create::create_unlisted_local_branch(
+            &workspace,
+            "zz-beyond-the-list",
+            Some("feat/branch-switcher"),
+        ))
+        .expect("create a branch from one beyond the listed ones");
+    runtime
+        .block_on(sage_git::checkout::checkout_listed_local_branch(
+            &workspace,
+            "zz-beyond-the-list",
+        ))
+        .expect("switch to a branch beyond the listed ones");
+
     // Invalid ref name must fail closed without mutating HEAD.
     assert!(
         runtime

@@ -15,6 +15,7 @@ use crate::file_icons::render_file_icon;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::first_click;
 
 const LIST_HEIGHT: f32 = 330.0;
 const ROOM_BELOW: f32 = 90.0;
@@ -102,9 +103,11 @@ impl QuickOpen {
             .when(index == self.picked, |row| row.bg(palette.row_selected))
             .role(Role::Button)
             .aria_label(format!("{} {}", entry.label, entry.detail))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.run(index, event.modifiers().secondary(cx), window, cx);
-            }))
+            .on_click(first_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
+                    this.run(index, event.modifiers().secondary(cx), window, cx);
+                },
+            )))
             .children(icon)
             .child(div().min_w_0().truncate().child(highlighted_text(
                 &entry.label,

@@ -94,6 +94,16 @@ pub async fn list_local_branches(workspace: &Workspace) -> AppResult<LocalBranch
     parse_local_branches(&output.stdout, output.stdout_truncated)
 }
 
+pub(crate) async fn has_local_branch(workspace: &Workspace, name: &str) -> AppResult<bool> {
+    if !valid_branch_name(name) {
+        return Ok(false);
+    }
+    let reference = format!("refs/heads/{name}");
+    let args = ["show-ref", "--verify", "--quiet", "--", &reference];
+    let output = crate::workspace::run_git(workspace, &args, 1).await?;
+    Ok(output.status.success())
+}
+
 pub async fn list_branches_by_last_commit(workspace: &Workspace) -> AppResult<Vec<BranchDetail>> {
     let count = format!("--count={MAX_LOCAL_BRANCHES}");
     let output = crate::workspace::run_git(
@@ -130,8 +140,7 @@ fn parse_branch_detail(line: &str) -> Option<BranchDetail> {
 }
 
 pub async fn delete_merged_branch(workspace: &Workspace, name: &str) -> AppResult<()> {
-    let listed = list_local_branches(workspace).await?;
-    if !listed.names.iter().any(|listed| listed == name) {
+    if !has_local_branch(workspace, name).await? {
         return Err(AppError::InvalidRequest(format!(
             "There is no branch “{name}” any more."
         )));

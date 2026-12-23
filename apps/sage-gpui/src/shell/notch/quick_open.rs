@@ -32,6 +32,7 @@ const KINDS: [(&str, ActiveOverlay); 5] = [
     ("%", ActiveOverlay::QuickSearch),
     ("?", ActiveOverlay::QuickAccess),
 ];
+const MORE_ROWS: &str = "There are more results. Type more to narrow the search.";
 const SEARCH_HINT: &str = "Search files by name, or type ? for more";
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
@@ -268,8 +269,7 @@ impl QuickOpen {
                 (this.entries, this.note) = match found {
                     Ok((entries, cut)) => {
                         let cut = cut || entries.len() >= MAX_ROWS;
-                        let note = "There are more results. Type more to narrow the search.";
-                        (entries, cut.then_some(note))
+                        (entries, cut.then_some(MORE_ROWS))
                     }
                     Err(_) => (
                         Vec::new(),

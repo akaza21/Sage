@@ -2,8 +2,8 @@ use gpui::{AppContext as _, Context, Window};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::BranchDetail;
 
-use super::QuickOpen;
-use super::entries::{Entry, EntryIcon, Run};
+use super::entries::{Entry, EntryIcon, MAX_ROWS, Run};
+use super::{MORE_ROWS, QuickOpen};
 use crate::agent::format_relative_age;
 use crate::editor::BranchAction;
 use crate::editor::git_rules::admit_local_branch_name;
@@ -164,6 +164,12 @@ fn name_entry(name: &str, from: Option<&str>, all: &[BranchDetail]) -> Entry {
 }
 
 impl QuickOpen {
+    fn show_branches(&mut self, query: &str) {
+        self.entries = self.branches.entries(query);
+        self.note = (self.entries.len() > MAX_ROWS).then_some(MORE_ROWS);
+        self.entries.truncate(MAX_ROWS);
+    }
+
     pub(super) fn find_branches(
         &mut self,
         query: &str,
@@ -171,8 +177,7 @@ impl QuickOpen {
         cx: &mut Context<Self>,
     ) {
         if self.branches.all.is_some() {
-            self.entries = self.branches.entries(query);
-            return;
+            return self.show_branches(query);
         }
         let state = self.state.read(cx);
         let project = state.active_project.as_ref().map(|it| it.id.clone());
@@ -190,7 +195,7 @@ impl QuickOpen {
                     Ok(found) => {
                         this.branches.all = Some(found);
                         let query = this.typed.trim().to_owned();
-                        this.entries = this.branches.entries(&query);
+                        this.show_branches(&query);
                     }
                     Err(_) => this.note = Some("Git could not list the branches."),
                 }
