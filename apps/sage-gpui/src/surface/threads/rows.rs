@@ -227,6 +227,7 @@ impl ThreadsPage {
                     .invisible()
                     .group_hover(row_group(id), |style| style.visible())
             })
+            .child(render_peek_button(id, look, cx))
             .child(
                 action(format!("thread-done-{id}"), icon, label, look).on_click(cx.listener(
                     move |this, event: &ClickEvent, _, cx| {
@@ -256,6 +257,24 @@ pub(super) fn thread_menu_at_pointer(
     })
 }
 
+pub(super) fn render_peek_button(
+    thread_id: &str,
+    look: &RowLook,
+    cx: &Context<ThreadsPage>,
+) -> Stateful<Div> {
+    let id = thread_id.to_owned();
+    action(
+        format!("thread-peek-{thread_id}"),
+        AssetIcon::Eye,
+        "Peek",
+        look,
+    )
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        this.toggle_peek(&id, window, cx);
+    }))
+}
+
 pub(super) fn render_more_button(
     thread_id: &str,
     look: &RowLook,
@@ -274,7 +293,7 @@ pub(super) fn render_more_button(
     }))
 }
 
-fn row_group(key: &str) -> SharedString {
+pub(super) fn row_group(key: &str) -> SharedString {
     format!("thread-row-{key}").into()
 }
 
@@ -329,7 +348,10 @@ pub(super) fn row_shell(
                     .border_color(palette.accent),
             )
         })
-        .on_click(cx.listener(move |this, _, _, cx| this.open_item(&key, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.click_item(&key, window, cx);
+        }))
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

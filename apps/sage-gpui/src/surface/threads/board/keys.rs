@@ -6,7 +6,7 @@ impl ThreadsPage {
     pub(in super::super) fn on_board_key(
         &mut self,
         event: &KeyDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let key = event.keystroke.key.as_str();
@@ -14,7 +14,7 @@ impl ThreadsPage {
             let first = self.board.lanes.iter().position(|l| !l.threads.is_empty());
             let starts = matches!(key, "down" | "up" | "left" | "right" | "home" | "end");
             if let (true, Some(lane)) = (starts, first) {
-                self.select_card(lane, 0, cx);
+                self.select_card(lane, 0, window, cx);
             }
             return starts;
         };
@@ -35,17 +35,17 @@ impl ThreadsPage {
         }
         let has_cards = |lane: &usize| !self.board.lanes[*lane].threads.is_empty();
         match key {
-            "down" => self.select_card(lane, card + 1, cx),
-            "up" => self.select_card(lane, card.saturating_sub(1), cx),
-            "home" => self.select_card(lane, 0, cx),
-            "end" => self.select_card(lane, usize::MAX, cx),
+            "down" => self.select_card(lane, card + 1, window, cx),
+            "up" => self.select_card(lane, card.saturating_sub(1), window, cx),
+            "home" => self.select_card(lane, 0, window, cx),
+            "end" => self.select_card(lane, usize::MAX, window, cx),
             "right" => {
                 let next = (lane + 1..self.board.lanes.len()).find(has_cards);
-                self.select_card(next.unwrap_or(lane), card, cx);
+                self.select_card(next.unwrap_or(lane), card, window, cx);
             }
             "left" => {
                 let previous = (0..lane).rev().find(has_cards);
-                self.select_card(previous.unwrap_or(lane), card, cx);
+                self.select_card(previous.unwrap_or(lane), card, window, cx);
             }
             "enter" if self.list_focus.is_focused(window) => {
                 let id = self.board.lanes[lane].ids[card].clone();
@@ -56,22 +56,36 @@ impl ThreadsPage {
         true
     }
 
-    pub(super) fn select_card(&mut self, lane: usize, card: usize, cx: &mut Context<Self>) {
-        let shown = &self.board.lanes[lane];
-        let Some(last) = shown.ids.len().checked_sub(1) else {
+    fn select_card(
+        &mut self,
+        lane: usize,
+        card: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = &self.board.lanes[lane].ids;
+        let Some(last) = ids.len().checked_sub(1) else {
             return;
         };
-        let card = card.min(last);
-        self.selected = Some(shown.ids[card].clone());
-        if shown.cards.bounds_for_item(card).is_some() {
-            shown.cards.scroll_to_reveal_item(card);
+        if let Some(index) = self.table.index_of(&ids[card.min(last)]) {
+            self.select(index, window, cx);
+        }
+        self.focus_list = true;
+    }
+
+    pub(in super::super) fn reveal_selected_card(&self, cx: &mut Context<Self>) {
+        let Some((lane, card)) = self.selected_card() else {
+            return;
+        };
+        let cards = &self.board.lanes[lane].cards;
+        if cards.bounds_for_item(card).is_some() {
+            cards.scroll_to_reveal_item(card);
         } else {
-            shown.cards.scroll_to(ListOffset {
+            cards.scroll_to(ListOffset {
                 item_ix: card,
                 offset_in_item: px(0.0),
             });
         }
-        self.focus_list = true;
         self.board
             .scroll
             .scroll_to_item(lane, ScrollStrategy::Nearest);

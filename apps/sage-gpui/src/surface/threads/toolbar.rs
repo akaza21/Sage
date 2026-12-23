@@ -269,7 +269,7 @@ impl ThreadsPage {
             Some(error) => format!("Couldn't refresh threads: {error}"),
             None if self.board.shown => self.board_hint(),
             None => format!(
-                "Enter to open · {} to switch threads",
+                "Space to peek · Enter to open · {} to switch threads",
                 crate::platform::label("⌘K", "Ctrl+K")
             ),
         };

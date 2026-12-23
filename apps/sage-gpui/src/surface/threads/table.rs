@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{Pixels, SharedString, Size, px, size};
+use sage_acp_store::ListedThread;
 use sage_ui_model::HarnessMark;
 
 use super::details::{ThreadDetails, open_question};
@@ -58,6 +59,15 @@ impl Item {
             Self::Subagent { .. } => SUBAGENT_ROW_PX,
         }
     }
+}
+
+pub(in crate::surface) fn thread_mark(
+    state: &WorkbenchState,
+    thread: &ListedThread,
+) -> Option<HarnessMark> {
+    let binding = thread.binding_id.as_deref()?;
+    let brand = binding_brand(binding, &state.harnesses);
+    Some(HarnessMark::from_harness(brand, binding, Some(binding)))
 }
 
 impl ThreadTable {
@@ -123,10 +133,7 @@ impl ThreadTable {
             table.threads.push(TableThread {
                 title: title.into(),
                 project: name.to_owned().into(),
-                mark: thread.binding_id.as_deref().map(|binding| {
-                    let brand = binding_brand(binding, &state.harnesses);
-                    HarnessMark::from_harness(brand, binding, Some(binding))
-                }),
+                mark: thread_mark(state, thread),
                 status,
                 status_after_move: state.status_after_done_toggle(row),
                 done: state.done_chat_ids.contains(&thread.thread_id),

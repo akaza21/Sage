@@ -81,6 +81,7 @@ impl ThreadsPage {
         &self,
         layout: Layout,
         width: f32,
+        peek: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let count = self.board.lanes.len().max(1);
@@ -92,6 +93,7 @@ impl ThreadsPage {
             .debug_selector(|| "threads-board".to_owned())
             .relative()
             .mt(px(12.0))
+            .mr(px((peek - layout.inset()).max(0.0)))
             .flex_1()
             .min_h_0()
             .track_focus(&self.list_focus)

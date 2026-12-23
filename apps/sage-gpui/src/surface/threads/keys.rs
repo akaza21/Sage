@@ -35,6 +35,13 @@ impl ThreadsPage {
             }
             return;
         }
+        if !modifiers.shift && self.on_peek_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.peek.read(cx).is_typing(window, cx) {
+            return;
+        }
         if self.board.shown && key != "/" {
             if self.on_board_key(event, window, cx) {
                 cx.stop_propagation();
@@ -48,12 +55,16 @@ impl ThreadsPage {
             "/" => self
                 .search
                 .update(cx, |search, cx| search.focus(window, cx)),
-            "down" => self.select(current.map_or(0, |index| index + 1), cx),
-            "up" => self.select(current.map_or(last, |index| index.saturating_sub(1)), cx),
-            "pagedown" => self.select(current.unwrap_or(0) + page, cx),
-            "pageup" => self.select(current.unwrap_or(0).saturating_sub(page), cx),
-            "home" => self.select(0, cx),
-            "end" => self.select(last, cx),
+            "down" => self.select(current.map_or(0, |index| index + 1), window, cx),
+            "up" => self.select(
+                current.map_or(last, |index| index.saturating_sub(1)),
+                window,
+                cx,
+            ),
+            "pagedown" => self.select(current.unwrap_or(0) + page, window, cx),
+            "pageup" => self.select(current.unwrap_or(0).saturating_sub(page), window, cx),
+            "home" => self.select(0, window, cx),
+            "end" => self.select(last, window, cx),
             "right" | "left" => self.fold_selected(key == "right", cx),
             "enter" if self.list_focus.is_focused(window) => {
                 let Some(key) = self.selected.clone() else {
@@ -66,13 +77,25 @@ impl ThreadsPage {
         cx.stop_propagation();
     }
 
-    pub(super) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(last) = self.table.items.len().checked_sub(1) else {
             return;
         };
         let index = index.min(last);
+        if self.peeked(cx).is_some() {
+            self.peek_at(self.table.items[index].thread(), window, cx);
+        } else {
+            self.show_selected(index, cx);
+        }
+    }
+
+    pub(super) fn show_selected(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(self.table.key(index).to_owned());
-        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        if self.board.shown {
+            self.reveal_selected_card(cx);
+        } else {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
         cx.notify();
     }
 

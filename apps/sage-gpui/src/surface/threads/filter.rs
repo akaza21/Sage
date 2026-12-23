@@ -98,6 +98,6 @@ impl ProjectFilter {
     }
 }
 
-pub(super) fn project_label(thread: &ListedThread) -> &str {
+pub(in crate::surface) fn project_label(thread: &ListedThread) -> &str {
     thread.project_name.as_deref().unwrap_or("No project")
 }

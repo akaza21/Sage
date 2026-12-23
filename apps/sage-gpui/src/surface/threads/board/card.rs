@@ -9,7 +9,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::super::ThreadsPage;
 use super::super::details::SubagentLine;
 use super::super::layout::Layout;
-use super::super::rows::{RowLook, render_more_button, thread_menu_at_pointer};
+use super::super::rows::{
+    RowLook, render_more_button, render_peek_button, row_group, thread_menu_at_pointer,
+};
 use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::DraggedCard;
@@ -70,7 +72,11 @@ impl ThreadsPage {
                     .when(!look.selected, |card| {
                         card.hover(move |style| style.bg(palette.row_hover))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_item(&open_id, cx)))
+                    .group(row_group(id))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.click_item(&open_id, window, cx);
+                    }))
                     .on_mouse_down(MouseButton::Right, thread_menu_at_pointer(id, cx))
                     .when_some(dragged, |card, dragged| {
                         card.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
@@ -142,6 +148,15 @@ impl ThreadsPage {
             .child("·")
             .child(icon(AssetIcon::Laptop))
             .child(div().flex_1().min_w_0().truncate().child(look.host.clone()))
+            .child(
+                render_peek_button(id, look, cx)
+                    .size(px(24.0))
+                    .when(!look.selected, |button| {
+                        button
+                            .invisible()
+                            .group_hover(row_group(id), |style| style.visible())
+                    }),
+            )
             .children(
                 thread
                     .mark
@@ -179,6 +194,7 @@ impl ThreadsPage {
         if action.is_none() && subagents == 0 && !failed {
             return None;
         }
+        let asks = thread.status == Some(Status::NeedsInput);
         let row = h_flex()
             .mt(px(11.0))
             .h(px(26.0))
@@ -203,9 +219,13 @@ impl ThreadsPage {
                     .when(look.selected, |button| button.tab_index(0))
                     .hover(|style| style.opacity(0.85))
                     .focus_visible(move |style| style.border_color(palette.accent))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.open_item(&open_id, cx);
+                        if asks {
+                            this.show_in_peek(&open_id, window, cx);
+                        } else {
+                            this.open_item(&open_id, cx);
+                        }
                     }))
                     .child(label)
                     .children(icon)

@@ -540,7 +540,10 @@ fn done_keeps_the_keyboard_in_the_list(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 3);
     bench.open_threads();
     bench.press("home");
-    bench.vcx.update(|window, cx| window.focus_next(cx));
+    bench.vcx.update(|window, cx| {
+        window.focus_next(cx);
+        window.focus_next(cx);
+    });
     bench.press("enter");
     let keystroke = Keystroke::parse("enter").unwrap();
     bench.vcx.simulate_event(KeyUpEvent { keystroke });

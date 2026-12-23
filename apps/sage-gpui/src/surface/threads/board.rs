@@ -155,6 +155,16 @@ impl Board {
         })
     }
 
+    pub(super) fn thread_beside(&self, thread: usize, forward: bool) -> Option<usize> {
+        let (lane, card) = self.position(thread)?;
+        let beside = if forward {
+            card + 1
+        } else {
+            card.checked_sub(1)?
+        };
+        self.lanes[lane].threads.get(beside).copied()
+    }
+
     fn lane_keys(&self, filter: ThreadFilter, table: &ThreadTable) -> Vec<LaneKey> {
         use ThreadFilter::{All, Done, Inbox, Interrupted, Open, Running};
         if self.grouping == Grouping::Project {
@@ -212,10 +222,8 @@ impl ThreadsPage {
                 cards,
             });
         }
-        if std::mem::take(&mut self.board.follow_selected)
-            && let Some((lane, card)) = self.selected_card()
-        {
-            self.select_card(lane, card, cx);
+        if std::mem::take(&mut self.board.follow_selected) {
+            self.reveal_selected_card(cx);
         }
     }
 
