@@ -5,7 +5,7 @@ use sage_acp_store::OpenRequest;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::PullRequestRecord;
 
-use crate::agent::thread_mark;
+use crate::agent::{thread_agent, thread_mark};
 use crate::requests::RequestCard;
 use crate::shell::display_chat_title;
 use crate::state::{HeldAnswer, ThreadSummary, WorkbenchState};
@@ -20,6 +20,8 @@ pub(super) struct Shown {
     pub(super) details: RowDetails,
     pub(super) place: SharedString,
     pub(super) mark: Option<HarnessMark>,
+    pub(super) agent: Option<SharedString>,
+    pub(super) updated_at: i64,
     pub(super) status: Option<Status>,
     pub(super) chat_ids: Vec<String>,
     pub(super) request: Option<(OpenRequest, RequestCard)>,
@@ -92,6 +94,8 @@ impl Shown {
             details,
             place: details.place(project_label(&row.thread), state.local_device_name()),
             mark: details.mark(thread_mark(state, &row.thread)),
+            agent: details.agent(thread_agent(state, &row.thread)),
+            updated_at: row.thread.updated_at,
             status,
             chat_ids: chat_ids.clone(),
             request,

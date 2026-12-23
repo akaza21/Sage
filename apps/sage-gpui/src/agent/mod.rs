@@ -68,7 +68,7 @@ pub mod artifact_surface {
     };
 }
 use self::thread_sidebar::ThreadSidebar;
-pub(crate) use self::thread_sidebar::thread_mark;
+pub(crate) use self::thread_sidebar::{thread_agent, thread_mark};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
@@ -134,6 +134,7 @@ pub struct AgentView {
     pub(super) drag_right_pane_width: Option<f32>,
     pub(super) drag_split_percent: Option<u8>,
     was_agent_mode: bool,
+    sidebar_hidden: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -151,8 +152,17 @@ impl AgentView {
         let right_pane = cx.new(|cx| AgentRightPane::new(state.clone(), terminal_dock, window, cx));
         let was_agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
 
-        let sub = cx.observe(&state, |this, state, cx| {
-            let in_agent = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
+        let sidebar_hidden = state.read(cx).sidebar_collapsed;
+
+        let sub = cx.observe_in(&state, window, |this, state, window, cx| {
+            let snap = state.read(cx);
+            let in_agent = snap.window_mode == WorkbenchWindowMode::Agent;
+            let hidden = snap.sidebar_collapsed;
+            if hidden && !std::mem::replace(&mut this.sidebar_hidden, hidden) {
+                this.sidebar
+                    .update(cx, |sidebar, cx| sidebar.give_up_focus(window, cx));
+            }
+            this.sidebar_hidden = hidden;
             if in_agent {
                 this.was_agent_mode = true;
                 cx.notify();
@@ -172,6 +182,7 @@ impl AgentView {
             drag_right_pane_width: None,
             drag_split_percent: None,
             was_agent_mode,
+            sidebar_hidden,
             _subscriptions: vec![sub, bounds_sub],
         }
     }

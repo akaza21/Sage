@@ -136,12 +136,11 @@ impl ThreadsPage {
                     .child(icon(AssetIcon::Folder).text_color(palette.text_secondary))
                     .child(div().min_w_0().truncate().child(thread.project.clone()))
             }),
-            (Grouping::Project, _) if !details.status => None,
-            (Grouping::Project, Some(status)) => {
+            (Grouping::Project, Some(status)) => details.shows(status).then(|| {
                 let id = SharedString::from(format!("card-status-{id}"));
-                Some(status_label(id, status, &palette))
-            }
-            (Grouping::Project, None) => Some(div().child("Not started")),
+                status_label(id, status, &palette)
+            }),
+            (Grouping::Project, None) => details.status.then(|| div().child("Not started")),
         };
         let dot = first.is_some() && details.computer;
         h_flex()
@@ -208,7 +207,7 @@ impl ThreadsPage {
             _ => None,
         };
         let failed = thread.status == Some(Status::Failed) && action.is_none();
-        let failed = failed && self.board.grouping == Grouping::Status && look.details.status;
+        let failed = failed && self.board.grouping == Grouping::Status;
         if action.is_none() && subagents == 0 && !failed {
             return None;
         }

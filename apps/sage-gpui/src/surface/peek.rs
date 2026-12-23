@@ -1,6 +1,7 @@
 mod answers;
 mod content;
 mod panel;
+mod pull_requests;
 mod shown;
 
 use std::time::{Duration, Instant};

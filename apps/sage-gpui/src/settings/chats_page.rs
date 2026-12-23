@@ -89,7 +89,7 @@ pub(super) fn render_chats(
         (
             "chats-sidebar-badges",
             "Status Badges",
-            "Show the status and the unread mark in Threads, Recents, and Peek.",
+            "Show the status and the unread mark in Threads, Recents, and Peek. Failed, interrupted, and done always show.",
             show_badges,
             |s| s.sidebar_show_badges = !s.sidebar_show_badges,
         ),

@@ -306,6 +306,7 @@ impl WorkbenchView {
                         && s.overlay.is_none()
                         && s.lightbox.is_none()
                         && !s.chat_find_open
+                        && !(s.right_pane_open && s.right_pane_expanded)
                         && !subagent_active
                         && (allow_composer_when_terminal_open || !focus_tracks_terminal_open(s))
                 };

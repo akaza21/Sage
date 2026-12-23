@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
@@ -13,28 +13,39 @@ use crate::surface::{PageMenu, THREAD_MENU_SIZE, thread_menu};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{Labeled as _, quiet_button, status_label};
 
-const MENU_ID: &str = "thread-heading-menu";
+fn menu_id(chat_id: &str) -> String {
+    format!("thread-sidebar-menu-{chat_id}")
+}
 
 impl ThreadSidebar {
-    fn toggle_menu(&mut self, anchor: PopoverAnchor, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shown.thread.is_none() {
-            return;
-        }
-        let was_open = self.menu.is_some();
-        let opens = PopoverDismissRegistry::should_open_on_toggle(MENU_ID, was_open, window, cx);
+    fn toggle_menu(
+        &mut self,
+        chat_id: &str,
+        anchor: PopoverAnchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_open = self.has_menu(chat_id);
+        let id = menu_id(chat_id);
+        let opens = PopoverDismissRegistry::should_open_on_toggle(&id, was_open, window, cx);
         self.menu = opens.then_some(anchor);
         if opens {
+            chat_id.clone_into(&mut self.menu_chat_id);
             window.prevent_default();
             window.focus(&self.menu_focus, cx);
         }
         cx.notify();
     }
 
-    fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn has_menu(&self, chat_id: &str) -> bool {
+        self.menu.is_some() && self.menu_chat_id == chat_id
+    }
+
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let was_open = self.menu.take().is_some();
         if was_open {
             self.refocus = true;
-            PopoverDismissRegistry::unregister(MENU_ID, cx);
+            PopoverDismissRegistry::unregister(&menu_id(&self.menu_chat_id), cx);
             cx.notify();
         }
         was_open
@@ -46,11 +57,16 @@ impl ThreadSidebar {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (thread, anchor) = (self.shown.thread.as_ref()?, self.menu?);
+        let anchor = self.menu?;
+        let side_threads = self.shown.side_chats.iter();
+        let mut threads = side_threads
+            .filter_map(|chat| chat.thread.as_ref())
+            .chain(&self.shown.thread);
+        let thread = threads.find(|thread| thread.thread_id == self.menu_chat_id)?;
         let close = Self::close_menu;
         let content = thread_menu(thread, &self.state, &self.menu_focus, close, palette, cx);
         PageMenu {
-            id: MENU_ID.to_owned(),
+            id: menu_id(&self.menu_chat_id),
             anchor,
             width: THREAD_MENU_SIZE.0,
             height: THREAD_MENU_SIZE.1,
@@ -61,23 +77,51 @@ impl ThreadSidebar {
         .render(content, window, cx)
     }
 
-    fn render_more_button(&self, palette: &SagePalette, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn open_menu_on_right_click<E: InteractiveElement>(
+        row: E,
+        chat_id: String,
+        cx: &Context<Self>,
+    ) -> E {
+        let open = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            let at = event.position;
+            let anchor = PopoverAnchor::Cursor(f32::from(at.x), f32::from(at.y));
+            this.toggle_menu(&chat_id, anchor, window, cx);
+        });
+        row.on_mouse_down(MouseButton::Right, open)
+    }
+
+    pub(super) fn render_more_button(
+        &self,
+        id: SharedString,
+        chat_id: &str,
+        group: SharedString,
+        palette: &SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let accent = palette.accent;
-        quiet_button("thread-more", IconName::Ellipsis, "More", palette)
-            .debug_selector(|| "thread-more".to_owned())
+        quiet_button(id.clone(), IconName::Ellipsis, "More", palette)
+            .debug_selector(move || id.to_string())
             .size(px(21.0))
-            .track_focus(&self.more_focus)
+            .tab_index(0)
+            .when(self.menu_chat_id == chat_id, |button| {
+                button.track_focus(&self.more_focus)
+            })
             .border_1()
             .border_color(transparent_black())
-            .when(self.menu.is_none(), |button| {
+            .when(!self.has_menu(chat_id), |button| {
                 button
                     .opacity(0.0)
-                    .group_hover("thread-heading", |style| style.opacity(1.0))
+                    .group_hover(group, |style| style.opacity(1.0))
             })
             .focus_visible(move |button| button.opacity(1.0).border_color(accent))
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                let anchor = anchor_from_button_bounds(&BoundsCell::default(), event.position());
-                this.toggle_menu(anchor, window, cx);
+            .on_click(cx.listener({
+                let chat_id = chat_id.to_owned();
+                move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let anchor =
+                        anchor_from_button_bounds(&BoundsCell::default(), event.position());
+                    this.toggle_menu(&chat_id, anchor, window, cx);
+                }
             }))
     }
 
@@ -87,6 +131,8 @@ impl ThreadSidebar {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let title = self.shown.title.clone();
+        let thread = self.shown.thread.as_ref();
+        let thread_id = thread.map(|thread| thread.thread_id.as_str());
         v_flex()
             .mx(px(13.0))
             .pt(px(17.0))
@@ -95,14 +141,9 @@ impl ThreadSidebar {
             .border_b_1()
             .border_color(palette.hairline)
             .group("thread-heading")
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    let at = event.position;
-                    let anchor = PopoverAnchor::Cursor(f32::from(at.x), f32::from(at.y));
-                    this.toggle_menu(anchor, window, cx);
-                }),
-            )
+            .when_some(thread_id, |heading, id| {
+                Self::open_menu_on_right_click(heading, id.to_owned(), cx)
+            })
             .child(
                 h_flex()
                     .gap(px(4.0))
@@ -118,17 +159,15 @@ impl ThreadSidebar {
                             .font_semibold()
                             .text_color(palette.text_primary)
                             .aria_label(title.clone())
-                            .when(self.menu.is_none(), |heading| {
+                            .when(!thread_id.is_some_and(|id| self.has_menu(id)), |heading| {
                                 heading.labeled(title.clone())
                             })
                             .child(title),
                     )
-                    .children(
-                        self.shown
-                            .thread
-                            .as_ref()
-                            .map(|_| self.render_more_button(palette, cx)),
-                    ),
+                    .children(thread_id.map(|id| {
+                        let group = "thread-heading".into();
+                        self.render_more_button("thread-more".into(), id, group, palette, cx)
+                    })),
             )
             .child(
                 h_flex()

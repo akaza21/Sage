@@ -1436,6 +1436,70 @@ fn the_heading_in_agent_opens_the_thread_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_side_thread_has_its_own_menu(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 1);
+    let side_thread = bench.rt.create_side_thread(&project_id, "t-1").unwrap();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_bootstrap();
+        assert!(s.select_chat_in_project(&project_id, "t-1".into(), cx));
+    });
+    bench.chat_changed(&project_id, "t-1");
+    let row: &'static str = format!("thread-chat-{side_thread}").leak();
+    let more: &'static str = format!("thread-more-{side_thread}").leak();
+
+    bench.right_click(row);
+    assert!(bench.shows("threads-menu-unread") && bench.shows("threads-menu-side"));
+    assert!(!bench.shows("threads-menu-pin") && !bench.shows("threads-menu-done"));
+    bench.press("escape");
+    bench.press_enter();
+    bench.click("threads-menu-rename");
+    bench.press("a enter");
+    assert_eq!(bench.listed("t-1").0, "t 1");
+    assert_eq!(bench.read(|s| s.shown_chat_title(&side_thread)), "a");
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()).as_deref(),
+        Some("t-1")
+    );
+
+    bench.click(more);
+    bench.click("threads-menu-archive");
+    bench.chat_changed(&project_id, "t-1");
+    assert!(!bench.shows(row) && bench.shows("thread-chat-t-1"));
+}
+
+#[gpui::test]
+fn hiding_the_sidebar_with_the_keyboard_in_it_keeps_the_shortcuts(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 1);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_bootstrap();
+        assert!(s.select_chat_in_project(&project_id, "t-1".into(), cx));
+    });
+    bench.chat_changed(&project_id, "t-1");
+    let sidebar_key = label("cmd-b", "ctrl-b");
+
+    for (closes_menu, right_pane_fills) in [(true, false), (false, false), (true, true)] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.set_right_pane(right_pane_fills, right_pane_fills, cx);
+        });
+        bench.settle();
+        bench.click("thread-more");
+        if closes_menu {
+            bench.press("escape");
+        }
+        bench.press(sidebar_key);
+        assert!(!bench.shows("thread-heading"));
+        bench.press(sidebar_key);
+        assert!(bench.shows("thread-heading") && !bench.shows("threads-menu-rename"));
+    }
+    bench.press(label("cmd-1", "ctrl-1"));
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Surface);
+}
+
+#[gpui::test]
 fn row_detail_switches_change_threads_and_peek_after_a_restart(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
@@ -1459,6 +1523,7 @@ fn row_detail_switches_change_threads_and_peek_after_a_restart(cx: &mut TestAppC
     bench.state.update(bench.vcx, |s, cx| {
         let linked = PullRequestRecord {
             number: 7,
+            body_preview: Some("What it does".into()),
             ..Default::default()
         };
         s.chat_pull_requests.insert("t-2".into(), vec![linked]);
@@ -1467,7 +1532,11 @@ fn row_detail_switches_change_threads_and_peek_after_a_restart(cx: &mut TestAppC
     });
     bench.open_threads();
     bench.click_on_thread("t-2", "peek");
-    let details = ["thread-unread-t-2", "peek-pull-request-7"];
+    let details = [
+        "thread-unread-t-2",
+        "peek-pull-request-7",
+        "peek-pull-request-text-7",
+    ];
     assert!(details.iter().all(|detail| bench.shows(detail)));
 
     bench.state.update(bench.vcx, |s, cx| {

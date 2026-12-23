@@ -2573,6 +2573,26 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_failed_thread_stays_in_the_inbox_and_keeps_its_mark(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    seed_turn(&bench.rt, &bench.project, &chat, "failed", 10);
+    bench.requests_changed();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.sidebar_show_badges = false;
+        assert!(s.select_chat_in_project(&bench.project, chat.clone(), cx));
+        cx.notify();
+    });
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("threads-filter-inbox");
+    bench.play(SETTLED);
+    let shown =
+        ["row", "mark", "unread"].map(|part| bench.shows(format!("thread-{part}-{chat}").leak()));
+    assert_eq!(shown, [true, true, false]);
+}
+
+#[gpui::test]
 fn moving_a_thread_reads_nothing_and_keeps_the_project_of_now(cx: &mut TestAppContext) {
     let (mut chat, mut home) = (String::new(), String::new());
     let mut bench = open_seeded(cx, SurfacePage::Threads, |rt, project, chats| {

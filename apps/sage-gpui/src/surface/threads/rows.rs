@@ -82,6 +82,16 @@ impl ThreadsPage {
         let place = look.details.place(&thread.project, &look.host);
         let age = look.details.age(thread.row.thread.updated_at, look.now_ms);
         let mark = look.details.mark(thread.mark);
+        let status = thread
+            .status
+            .filter(|status| !look.details.status && look.details.shows(*status))
+            .map(|status| {
+                let selector = format!("thread-mark-{id}");
+                div()
+                    .debug_selector(move || selector)
+                    .flex_shrink_0()
+                    .child(status.icon(&palette))
+            });
         row_shell(id, THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
@@ -99,6 +109,7 @@ impl ThreadsPage {
                             .min_w_0()
                             .child(
                                 thread_title(thread, look.details, &palette)
+                                    .children(status)
                                     .text_size(px(14.0))
                                     .line_height(px(21.0)),
                             )

@@ -216,7 +216,14 @@ impl ThreadMenu {
             ("copy", AssetIcon::Copy, "Copy title", run(copy_title)),
             ("archive", AssetIcon::Archive, "Archive", run(archive)),
         ];
-        commands.retain(|(name, ..)| can_open_beside || *name != "side");
+        let is_side_thread = snap
+            .thread_of_chat(&thread.thread_id)
+            .is_some_and(|row| row.thread.thread_id != thread.thread_id);
+        commands.retain(|(name, ..)| match *name {
+            "side" => can_open_beside,
+            "pin" | "done" | "reopen" => !is_side_thread,
+            _ => true,
+        });
         commands
     }
 

@@ -7,8 +7,8 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::time::now_millis;
 use sage_domain::repository::FileChange;
-use sage_workbench_store::PullRequestRecord;
 
 use super::Peek;
 use super::answers::Reading;
@@ -16,12 +16,10 @@ use super::shown::{SentAnswer, Shown};
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{choice_row, is_cut, request_text, tick};
-use crate::shell::overview_git_model::{pr_state_color, pr_state_icon, pr_state_label};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{outlined_button, status_label, text_button};
 
 const MAX_FILES: usize = 6;
-const MAX_PULL_REQUESTS: usize = 6;
 const CLOSED_TEXT_HEIGHT: f32 = 200.0;
 
 impl Peek {
@@ -158,7 +156,7 @@ impl Peek {
     }
 }
 
-fn muted(text: &'static str, palette: &SagePalette) -> Div {
+pub(super) fn muted(text: &'static str, palette: &SagePalette) -> Div {
     v_flex()
         .flex_shrink_0()
         .mt(px(20.0))
@@ -168,17 +166,21 @@ fn muted(text: &'static str, palette: &SagePalette) -> Div {
 }
 
 pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
+    let status = match shown.status {
+        Some(status) => {
+            (shown.details.shows(status)).then(|| status_label("peek-status", status, palette))
+        }
+        None => shown.details.status.then(|| div().child("Not started")),
+    };
+    let has_status = status.is_some();
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
         .text_size(px(12.0))
         .text_color(palette.text_muted)
-        .when(shown.details.status, |row| match shown.status {
-            Some(status) => row.child(status_label("peek-status", status, palette)),
-            None => row.child("Not started"),
-        })
+        .children(status)
         .when(!shown.place.is_empty(), |row| {
-            row.when(shown.details.status, |row| row.child("·"))
+            row.when(has_status, |row| row.child("·"))
                 .child(div().min_w_0().truncate().child(shown.place.clone()))
         })
         .children(shown.branch.clone().map(|branch| {
@@ -186,9 +188,7 @@ pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
                 .debug_selector(|| "peek-branch".to_owned())
                 .min_w_0()
                 .gap(px(4.0))
-                .when(shown.details.status || !shown.place.is_empty(), |row| {
-                    row.child("·")
-                })
+                .when(has_status || !shown.place.is_empty(), |row| row.child("·"))
                 .child(
                     Icon::new(AssetIcon::GitBranch)
                         .size(px(12.0))
@@ -202,6 +202,18 @@ pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
                 .mark
                 .as_ref()
                 .map(|mark| harness_mark(mark, 14.0, palette)),
+        )
+        .children(shown.agent.clone().map(|agent| {
+            div()
+                .debug_selector(|| "peek-agent".to_owned())
+                .flex_shrink_0()
+                .child(agent)
+        }))
+        .children(
+            shown
+                .details
+                .age(shown.updated_at, now_millis())
+                .map(|age| div().flex_shrink_0().child(format!("· {age}"))),
         )
 }
 
@@ -234,77 +246,7 @@ fn render_sent(sent: &SentAnswer, palette: &SagePalette, cx: &Context<Peek>) -> 
         )
 }
 
-pub(super) fn render_pull_requests(
-    shown: &Shown,
-    palette: &SagePalette,
-    cx: &Context<Peek>,
-) -> Option<Div> {
-    if shown.pull_requests.is_empty() {
-        return None;
-    }
-    let linked = shown.pull_requests.iter().take(MAX_PULL_REQUESTS);
-    Some(
-        muted("Pull requests", palette).child(
-            v_flex()
-                .mt(px(7.0))
-                .border_t_1()
-                .border_color(palette.hairline)
-                .children(linked.map(|linked| render_pull_request(linked, palette, cx))),
-        ),
-    )
-}
-
-fn render_pull_request(
-    linked: &PullRequestRecord,
-    palette: &SagePalette,
-    cx: &Context<Peek>,
-) -> impl IntoElement + use<> {
-    let (state, number, url) = (linked.state, linked.number, linked.url.clone());
-    let title = linked.title.as_deref().unwrap_or("Pull request");
-    let state_label = pr_state_label(state);
-    let branches = match (&linked.head_ref, &linked.base_ref) {
-        (Some(head), Some(base)) => Some(format!("{head} → {base}")),
-        (head, base) => head.as_ref().or(base.as_ref()).cloned(),
-    };
-    let details = [
-        Some(state_label.to_owned()),
-        Some(linked.repo.clone()),
-        branches,
-        linked.author.clone(),
-    ];
-    let details = details.into_iter().flatten().collect::<Vec<_>>();
-    let id = SharedString::from(format!("peek-pull-request-{url}"));
-    let selector = format!("peek-pull-request-{number}");
-    clickable_row(id, palette)
-        .debug_selector(move || selector.clone())
-        .h(px(50.0))
-        .aria_label(format!(
-            "Open pull request {number}, {title}, {state_label}"
-        ))
-        .on_click(cx.listener(move |this, _, _, cx| this.open_url(url.clone(), cx)))
-        .child(
-            Icon::new(pr_state_icon(state))
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(pr_state_color(state, palette)),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .child(format!("#{number} {title}")),
-                )
-                .child(div().truncate().child(details.join(" · "))),
-        )
-}
-
-fn clickable_row(id: SharedString, palette: &SagePalette) -> Stateful<Div> {
+pub(super) fn clickable_row(id: SharedString, palette: &SagePalette) -> Stateful<Div> {
     let (hover, accent) = (palette.row_hover, palette.accent);
     h_flex()
         .id(id)

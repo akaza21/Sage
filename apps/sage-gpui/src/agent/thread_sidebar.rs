@@ -1,10 +1,9 @@
 //! The open thread's place in Agent: its heading, its main chat, and its side threads.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -14,9 +13,11 @@ use sage_ui_model::HarnessMark;
 use sage_workbench_store::UiTheme;
 
 use super::binding_brand;
-use crate::loading::render_load_error_box;
+use crate::loading::{
+    DelayedLoadTracker, RetryCallback, render_delayed_loading_box, render_load_error_box,
+};
 use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
-use crate::state::WorkbenchState;
+use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::{DarkThemePreset, SagePalette};
 use crate::ui::{Labeled as _, Status, quiet_button, unread_dot};
 
@@ -26,11 +27,14 @@ pub(super) struct ThreadSidebar {
     state: Entity<WorkbenchState>,
     shown: Shown,
     side_threads_folded: bool,
+    focus: FocusHandle,
     menu: Option<PopoverAnchor>,
+    menu_chat_id: String,
     menu_focus: FocusHandle,
     more_focus: FocusHandle,
     refocus: bool,
     bounds: BoundsCell,
+    load_delay: DelayedLoadTracker,
     _subscription: Subscription,
 }
 
@@ -47,6 +51,7 @@ struct Shown {
     active_chat_id: Option<String>,
     workspace_error: Option<String>,
     error: Option<String>,
+    loading: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -55,12 +60,32 @@ struct ChatRow {
     chat_id: Option<String>,
     title: SharedString,
     unread: bool,
+    thread: Option<ListedThread>,
+}
+
+fn side_thread(state: &WorkbenchState, main_chat: &ListedThread, side: &SideChat) -> ListedThread {
+    let mut chats = state
+        .all_chat_containers()
+        .flat_map(|project| &project.rail_chats);
+    let chat = chats.find(|chat| chat.id == side.chat_id);
+    ListedThread {
+        thread_id: side.chat_id.clone(),
+        title: chat.map_or(&side.title, |chat| &chat.title).clone(),
+        binding_id: chat.and_then(|chat| chat.last_binding_id.clone()),
+        ..main_chat.clone()
+    }
 }
 
 pub(crate) fn thread_mark(state: &WorkbenchState, thread: &ListedThread) -> Option<HarnessMark> {
     let binding = thread.binding_id.as_deref()?;
     let brand = binding_brand(binding, &state.harnesses);
     Some(HarnessMark::from_harness(brand, binding, Some(binding)))
+}
+
+pub(crate) fn thread_agent(state: &WorkbenchState, thread: &ListedThread) -> Option<SharedString> {
+    let id = resolve_harness_id_for_binding(&state.harnesses, thread.binding_id.as_deref()?)?;
+    let harness = state.harnesses.iter().find(|harness| harness.id == id)?;
+    Some(harness.name.clone().into())
 }
 
 impl Shown {
@@ -75,6 +100,7 @@ impl Shown {
             chat_id: chat_id.map(str::to_owned),
             title,
             unread,
+            thread: None,
         };
         let main_chat_id = row.map(|row| row.thread.thread_id.as_str()).or(active);
         Self {
@@ -91,15 +117,19 @@ impl Shown {
             thread: row.map(|row| row.thread.clone()),
             side_chats: row
                 .iter()
-                .flat_map(|row| &row.side_chats)
-                .map(|side| {
+                .flat_map(|row| row.side_chats.iter().map(|side| (&row.thread, side)))
+                .map(|(main_chat, side)| {
                     let title = state.shown_chat_title(&side.chat_id);
-                    chat(Some(&side.chat_id), title.into(), side.work.unread)
+                    ChatRow {
+                        thread: Some(side_thread(state, main_chat, side)),
+                        ..chat(Some(&side.chat_id), title.into(), side.work.unread)
+                    }
                 })
                 .collect(),
             active_chat_id: state.active_chat_id.clone(),
             workspace_error: state.bootstrap_error.clone(),
             error: state.thread_list().error().map(str::to_owned),
+            loading: !(state.bootstrap_loaded && state.thread_list().loaded()),
         }
     }
 }
@@ -109,11 +139,14 @@ impl ThreadSidebar {
         Self {
             shown: Shown::new(state.read(cx)),
             side_threads_folded: false,
+            focus: cx.focus_handle(),
             menu: None,
+            menu_chat_id: String::new(),
             menu_focus: cx.focus_handle(),
             more_focus: cx.focus_handle().tab_stop(true),
             refocus: false,
             bounds: BoundsCell::default(),
+            load_delay: DelayedLoadTracker::default(),
             _subscription: cx.observe(&state, |this, state, cx| {
                 if state.read(cx).window_mode != WorkbenchWindowMode::Agent {
                     return;
@@ -126,6 +159,14 @@ impl ThreadSidebar {
                 }
             }),
             state,
+        }
+    }
+
+    pub(super) fn give_up_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        self.refocus = false;
+        if self.focus.contains_focused(window, cx) {
+            window.blur(cx);
         }
     }
 
@@ -146,7 +187,13 @@ impl ThreadSidebar {
             chat_id,
             title,
             unread,
+            thread,
         } = chat.clone();
+        let group = SharedString::from(format!("row-{selector}"));
+        let more = thread.as_ref().map(|thread| {
+            let id = format!("thread-more-{}", thread.thread_id).into();
+            self.render_more_button(id, &thread.thread_id, group.clone(), palette, cx)
+        });
         let dot = unread_dot(chat_id.as_deref().unwrap_or_default(), unread, palette);
         focusable_row(SharedString::from(selector.clone()), palette)
             .debug_selector(move || selector)
@@ -162,7 +209,12 @@ impl ThreadSidebar {
                 palette.text_secondary
             })
             .when(selected, |row| row.bg(palette.row_selected))
-            .labeled(title.clone())
+            .map(|row| match &chat.chat_id {
+                Some(chat_id) if self.has_menu(chat_id) => {
+                    row.role(Role::Button).aria_label(title.clone())
+                }
+                _ => row.labeled(title.clone()),
+            })
             .aria_selected(selected)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let (Some(project_id), Some(chat_id)) = (&project_id, &chat_id) {
@@ -174,6 +226,12 @@ impl ThreadSidebar {
             .child(Icon::new(icon).size(px(15.0)).flex_shrink_0())
             .child(div().min_w_0().truncate().child(title))
             .children(dot)
+            .when_some(thread.zip(more), |row, (thread, more)| {
+                Self::open_menu_on_right_click(row, thread.thread_id, cx)
+                    .group(group)
+                    .child(div().flex_1())
+                    .child(more)
+            })
             .into_any_element()
     }
 
@@ -270,22 +328,21 @@ fn focusable_row(id: impl Into<SharedString>, palette: &SagePalette) -> Stateful
         .focus_visible(move |row| row.border_color(focus))
 }
 
-fn error_box(
-    id: &'static str,
-    message: String,
+fn retry_with(
     state: &Entity<WorkbenchState>,
     retry: fn(&mut WorkbenchState, &mut Context<WorkbenchState>),
-    palette: SagePalette,
-) -> impl IntoElement + use<> {
+) -> Option<RetryCallback> {
     let state = state.clone();
-    let retry = move |cx: &mut App| {
+    Some(Box::new(move |cx| {
         state.update(cx, |state, cx| {
             retry(state, cx);
             cx.notify();
         });
-    };
-    let error = render_load_error_box(id, message, palette, Some(Box::new(retry)));
-    div().mt(px(14.0)).px(px(13.0)).child(error)
+    }))
+}
+
+fn load_box(content: AnyElement) -> impl IntoElement {
+    div().mt(px(14.0)).px(px(13.0)).child(content)
 }
 
 impl Render for ThreadSidebar {
@@ -298,24 +355,30 @@ impl Render for ThreadSidebar {
                 }
             });
         }
+        let reload = || retry_with(&self.state, |state, _| state.reload_bootstrap());
         let workspace_error = self.shown.workspace_error.as_ref().map(|error| {
-            error_box(
+            load_box(render_load_error_box(
                 "workspace-error",
                 format!("Couldn't load workspace: {error}"),
-                &self.state,
-                |state, _| state.reload_bootstrap(),
                 palette,
-            )
+                reload(),
+            ))
         });
         let thread_error = self.shown.error.as_ref().map(|error| {
-            error_box(
+            load_box(render_load_error_box(
                 "thread-sidebar-error",
                 format!("Couldn't load this thread's chats: {error}"),
-                &self.state,
-                WorkbenchState::ensure_thread_list,
                 palette,
-            )
+                retry_with(&self.state, WorkbenchState::ensure_thread_list),
+            ))
         });
+        let loading = self.shown.loading
+            && self.shown.workspace_error.is_none()
+            && self.shown.error.is_none();
+        let id = "thread-sidebar-loading";
+        let phase = (self.load_delay).sync(loading, Some(id), cx, |this| &mut this.load_delay);
+        let loading =
+            loading.then(|| load_box(render_delayed_loading_box(id, 3, phase, palette, reload())));
         let menu = self.render_menu(&palette, window, cx);
         let chat = self.render_chat(
             &self.shown.main_chat,
@@ -332,9 +395,11 @@ impl Render for ThreadSidebar {
             .child(div().h(px(12.0)).flex_shrink_0())
             .child(chat)
             .children(self.render_side_threads(&palette, cx))
+            .children(loading)
             .children(workspace_error)
             .children(thread_error);
         div()
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .child(bounds_tracker(self.bounds.clone()))

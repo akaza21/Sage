@@ -237,10 +237,13 @@ impl RecentsPage {
                         .child(format!("{dot}{update}")),
                 )
             });
-        let status = thread.status.filter(|_| details.status).map(|status| {
-            let id = SharedString::from(format!("recent-status-{id}"));
-            status_mark(id, status, &palette)
-        });
+        let status = thread
+            .status
+            .filter(|status| details.shows(*status))
+            .map(|status| {
+                let id = SharedString::from(format!("recent-status-{id}"));
+                status_mark(id, status, &palette)
+            });
         let (pin_label, pin_color) = if listed.pinned {
             ("Unpin", palette.accent_text)
         } else {
