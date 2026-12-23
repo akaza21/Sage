@@ -1,5 +1,5 @@
 {
-  "total": 112,
+  "total": 128,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -162,24 +162,39 @@
       "pairs": []
     },
     "sage-git": {
-      "count": 1,
+      "count": 2,
       "pairs": [
+        "sage_git::block_undo <-> sage_git::blocks",
         "sage_git::status <-> sage_git::status_cache"
       ]
     },
     "sage-gpui": {
-      "count": 10,
+      "count": 24,
       "pairs": [
         "sage_gpui::agent::chat_pane <-> sage_gpui::agent::composer",
+        "sage_gpui::editor::change_marks <-> sage_gpui::editor::code_tab",
+        "sage_gpui::editor::change_peek <-> sage_gpui::editor::code_tab",
+        "sage_gpui::editor::code_document <-> sage_gpui::editor::code_tab",
         "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_bar",
         "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_find",
+        "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_place",
+        "sage_gpui::editor::diff_blocks <-> sage_gpui::editor::diff_tab",
         "sage_gpui::editor::diff_inline <-> sage_gpui::editor::diff_tab",
+        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_activity",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_explorer",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_git",
-        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_outline",
+        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_git_branches",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_search",
-        "sage_gpui::shell::commands <-> sage_gpui::shell::overlays",
-        "sage_gpui::shell::overlays <-> sage_gpui::shell::quick_open"
+        "sage_gpui::editor::rail_explorer <-> sage_gpui::editor::rail_explorer_move",
+        "sage_gpui::editor::rail_git <-> sage_gpui::editor::rail_git_groups",
+        "sage_gpui::editor::rail_git <-> sage_gpui::editor::rail_git_questions",
+        "sage_gpui::editor::rail_git <-> sage_gpui::editor::rail_git_repositories",
+        "sage_gpui::editor::rail_git <-> sage_gpui::editor::rail_git_worktrees",
+        "sage_gpui::editor::rail_git_graph <-> sage_gpui::editor::rail_git_graph_rows",
+        "sage_gpui::editor::rail_search <-> sage_gpui::editor::rail_search_replace",
+        "sage_gpui::editor::rail_search <-> sage_gpui::editor::rail_search_rows",
+        "sage_gpui::editor::sides <-> sage_gpui::editor::tab_strip",
+        "sage_gpui::shell::notch::quick_open::branches <-> sage_gpui::shell::notch::quick_open::entries"
       ]
     },
     "sage-harness-catalog": {
@@ -240,9 +255,10 @@
       ]
     },
     "sage-workspace-notify": {
-      "count": 2,
+      "count": 3,
       "pairs": [
         "sage_workspace_notify::batch <-> sage_workspace_notify::git_relevance",
+        "sage_workspace_notify::unix <-> sage_workspace_notify::watch",
         "sage_workspace_notify::watch <-> sage_workspace_notify::windows"
       ]
     }

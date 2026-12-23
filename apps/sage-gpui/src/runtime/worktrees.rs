@@ -4,17 +4,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use sage_acp_core::ChatRuntimeRelease;
 use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_store::{list_threads, load_thread_members};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
-use sage_git::worktrees::{Worktree, add_worktree, list_worktrees, remove_worktree};
+use sage_git::worktrees::{
+    RemovedWorktree, Worktree, add_worktree, list_worktrees, remove_worktree,
+};
 use sage_project::conservative_overlap_key;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
-use sage_workbench_store::{EditorBufferStore as _, ProjectRegistryStore as _};
+use sage_workbench_store::{
+    CleanupOutcome, CleanupScope, DataCleanupStore as _, EditorBufferStore as _,
+    ProjectRegistryStore as _,
+};
 
 use super::BackendRuntime;
 
+pub const AGENT_IS_WORKING: &str = "An agent is still working in it. Stop the chat first.";
 const CLONE_CANCEL_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -127,12 +134,35 @@ impl BackendRuntime {
         root_id: &str,
         shown: &ProjectWorktree,
         users: &WorktreeUsers,
-    ) -> AppResult<()> {
+    ) -> AppResult<RemovedWorktree> {
         self.refuse_worktree_in_use(shown, users)?;
+        for project_id in &shown.used_by {
+            self.end_idle_agents(project_id)?;
+        }
         let path = shown.worktree.path.clone();
         self.git_side_work(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
         })
+    }
+
+    pub fn remove_empty_folder(&self, folder: &Path) -> RemovedWorktree {
+        let removed = sage_git::worktrees::remove_empty_folder(folder);
+        self.inner.tokio.block_on(removed)
+    }
+
+    pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
+        self.end_idle_agents(project_id)?;
+        self.database().clean_up(project_id, CleanupScope::Project)
+    }
+
+    fn end_idle_agents(&self, project_id: &str) -> AppResult<()> {
+        let project = parse_project(project_id)?;
+        let ended = self.inner.acp.release_project_runtimes(&project);
+        match self.inner.tokio.block_on(ended) {
+            Ok(()) => Ok(()),
+            Err(ChatRuntimeRelease::TurnRunning) => refuse(AGENT_IS_WORKING.into()),
+            Err(_) => refuse("The agent of a chat in it did not end yet. Try again.".into()),
+        }
     }
 
     pub fn refuse_worktree_in_use(
@@ -148,8 +178,7 @@ impl BackendRuntime {
                 .iter()
                 .filter(|thread| thread.project_id == *project_id && thread.binding_id.is_some());
             let ids: Vec<&str> = started.clone().map(|t| t.thread_id.as_str()).collect();
-            let project = SageProjectId::parse(project_id)
-                .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+            let project = parse_project(project_id)?;
             let chats = load_thread_members(self.database(), &project, &ids).map_err(store)?;
             let is_working = chats.iter().any(|chat| {
                 let rail = project_chat_rail_status(chat.status.latest_turn.as_ref());
@@ -159,7 +188,7 @@ impl BackendRuntime {
                 )
             });
             if is_working {
-                return refuse("An agent is still working in it. Stop the chat first.".into());
+                return refuse(AGENT_IS_WORKING.into());
             }
             if let Some(open) = started
                 .clone()
@@ -198,6 +227,10 @@ impl BackendRuntime {
         }
         Ok(())
     }
+}
+
+fn parse_project(project_id: &str) -> AppResult<SageProjectId> {
+    SageProjectId::parse(project_id).map_err(|error| AppError::InvalidRequest(error.to_string()))
 }
 
 fn refuse<T>(why: String) -> AppResult<T> {

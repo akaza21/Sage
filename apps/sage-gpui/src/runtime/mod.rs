@@ -24,7 +24,7 @@ pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
 };
 pub use self::turn_ops::build_command_prompt;
-pub use self::worktrees::{ProjectWorktree, WorktreeUsers};
+pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
 mod model_discovery;
