@@ -98,7 +98,7 @@ pub async fn save_stash(
         ));
     }
     let before = list_stashes(workspace).await?;
-    let mut args = vec!["stash", "push", "--quiet"];
+    let mut args = vec!["stash", "push"];
     if include_untracked {
         args.push("--include-untracked");
     }
@@ -112,7 +112,12 @@ pub async fn save_stash(
         });
     }
     ensure_success(&saved)?;
-    Err(AppError::InvalidRequest("There is nothing to stash".into()))
+    // Saving the same changes twice within a second gives the same commit, so
+    // an unchanged list alone does not mean that nothing was saved.
+    if String::from_utf8_lossy(&saved.stdout).contains("No local changes to save") {
+        return Err(AppError::InvalidRequest("There is nothing to stash".into()));
+    }
+    Ok(())
 }
 
 /// Brings the changes back and keeps the stash.

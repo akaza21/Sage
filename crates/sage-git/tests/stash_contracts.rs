@@ -298,6 +298,19 @@ fn a_pop_that_cannot_drop_says_the_changes_are_back() {
 }
 
 #[test]
+fn the_same_changes_can_be_saved_again_at_once() {
+    let repository = Repository::new();
+    for _ in 0..4 {
+        repository.write("a.txt", "again\n");
+        repository.save(Some("again"), false).unwrap();
+        assert_eq!(repository.read("a.txt"), "one\n");
+        assert_eq!(repository.list()[0].message, "On main: again");
+    }
+    let message = refusal(repository.save(None, false));
+    assert!(message.contains("nothing to stash"), "{message}");
+}
+
+#[test]
 fn stashing_needs_a_first_commit() {
     let dir = TestTempDir::new("sage-git-stash-unborn");
     git(dir.path(), &["init", "-q"]);
