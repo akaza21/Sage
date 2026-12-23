@@ -16,7 +16,7 @@ pub(super) enum NavOutcome {
     DownloadStarted,
 }
 
-fn is_real_nav_url(url: &str) -> bool {
+pub(super) fn is_real_nav_url(url: &str) -> bool {
     let u = url.trim();
     !u.is_empty() && !u.eq_ignore_ascii_case("about:blank")
 }

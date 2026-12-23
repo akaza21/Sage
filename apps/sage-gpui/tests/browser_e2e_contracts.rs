@@ -2086,6 +2086,12 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                         "Content-Disposition: attachment; filename=\"../../evil name.txt\"\r\n",
                         "hello-world",
                     )
+                } else if req.starts_with("GET /emptied ") {
+                    (
+                        "text/html",
+                        "",
+                        "<html><head><title>Emptied</title></head><body onload=\"setTimeout(()=>location='about:blank',500)\"></body></html>",
+                    )
                 } else if req.starts_with("GET /prev ") {
                     (
                         "text/html",
@@ -2149,6 +2155,22 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         }
         panic!("timed out waiting for tab_title == {want:?}");
     };
+    let emptied = format!("http://127.0.0.1:{port}/emptied");
+    bp.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(emptied.clone(), window, cx);
+    });
+    wait_title(&mut vcx, &bp, "Emptied");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while bp.read_with(&vcx, |b, _| b.tab_title()).as_deref() == Some("Emptied") {
+        assert!(Instant::now() < deadline, "the page never emptied itself");
+        thread::sleep(Duration::from_millis(60));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
+        Some(emptied),
+        "an empty page must not replace the address"
+    );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/prev"), window, cx);
     });
