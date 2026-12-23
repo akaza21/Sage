@@ -781,8 +781,12 @@ fn capacity_large_batch_and_rescan_bounds() {
             })
     });
     // R5-N2 + R6-N2: a link made live before restore finishes must remain newer than restored rows.
+    let race_runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let race_svc = RepoStateService::new(RepoStateConfig {
-        runtime: cap.runtime.handle().clone(),
+        runtime: race_runtime.handle().clone(),
         roots: Arc::new(|_| Ok(Vec::new())),
         settings: Some(cap.settings.clone()),
         gh: GhConfig {
@@ -802,8 +806,15 @@ fn capacity_large_batch_and_rescan_bounds() {
         vec!["launch-active".to_owned()],
         "launch-active must be the only linked chat before restore completes"
     );
-    wait_until("race restore finished", || {
-        race_svc.linked_pull_requests().contains_key("new")
+    race_runtime.block_on(async {
+        let restored = async {
+            while !race_svc.linked_pull_requests().contains_key("new") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), restored)
+            .await
+            .expect("race restore finished");
     });
     assert!(race_svc.link_chat_pull_requests(
         "post-launch",

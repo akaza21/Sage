@@ -230,7 +230,7 @@ impl WorkbenchState {
                 );
                 // Replace the error flag on the cancellation toast so it reads calmly.
                 if let Some(last) = self.toasts.last_mut()
-                    && last.message == "Cancelled starting session."
+                    && last.message.ends_with("Cancelled starting session.")
                 {
                     last.is_error = false;
                 }
@@ -360,6 +360,9 @@ impl WorkbenchState {
                         state.pending_send_turns.remove(&req.pending_key);
                         let draft_key = req.arrival.draft_key();
                         if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
+                            if snap.chips.iter().any(|chip| chip.is_carried()) {
+                                state.continue_with_agent_again(&req.selection);
+                            }
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
                         state

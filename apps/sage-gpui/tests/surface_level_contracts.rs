@@ -1,6 +1,6 @@
 use gpui::{
-    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
@@ -752,8 +752,21 @@ fn projects_open_their_threads_and_can_be_removed(cx: &mut TestAppContext) {
     assert!(bench.shows(&menu));
     bench.press("escape");
     assert!(!bench.shows(&menu));
+    bench.press("shift-f10");
+    assert!(bench.shows(&menu));
+    bench.press("up");
+    bench.press("enter");
+    let keystroke = Keystroke::parse("enter").unwrap();
+    bench.vcx.simulate_event(KeyUpEvent { keystroke });
+    bench.settle();
+    assert!(bench.shows("proj-rm-ok"), "Up starts at the last command");
+    bench.press("escape");
     bench.press("enter");
     assert_eq!(bench.place().1, SurfacePage::Threads, "the row kept focus");
+    bench.press("down");
+    bench.press("shift-f10");
+    assert!(bench.shows("threads-menu-open"));
+    bench.press("escape");
     bench.press(label("cmd-[", "alt-left"));
     bench.click(format!("surface-more-{empty}").leak());
     bench.click("pa-rm");
@@ -792,6 +805,17 @@ fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppCont
     bench.wait_for_refresh();
     assert_eq!(order(&mut bench), ["t-3", "t-2", "t-1", "t-4"]);
     assert!(bench.shows("surface-rail-pin-t-3"));
+
+    bench.press("end");
+    bench.press("shift-f10");
+    bench.press("enter");
+    let archive = SurfacePage::Archive;
+    assert_eq!(
+        bench.place().1,
+        archive,
+        "a row without a menu keeps the keys"
+    );
+    bench.press(label("cmd-[", "alt-left"));
 
     for chat in ["t-1", "t-2"] {
         bench.click(format!("surface-more-{chat}").leak());
@@ -927,6 +951,9 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
     bench.press("shift-right");
     assert_eq!(bench.done(), ["t-2"]);
     assert!(bench.is_card_in("t-2", "lane-Done"));
+    bench.press("shift-f10");
+    assert!(bench.shows("threads-menu-reopen"));
+    bench.press("escape");
 
     bench.click("threads-grouping");
     bench.click("threads-grouping-By project");
