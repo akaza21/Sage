@@ -64,6 +64,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 3. Native Host vs. WebView Boundary
 
 - **Durable Truth in Rust & SQLite:** Projects, multi-root resource identities, sessions, turns, transcripts, file snapshots, dirty-buffer recovery, settings, and provider usage ledgers persist in SQLite (WAL) owned by Rust.
+- **Unsent Work:** Unsent text, attachments, context chips and queued messages of each chat are saved in `settings.db` (`unsent_work`) about one second after a change, in the background, and once more when Sage quits. They return to their chats at the next start. A mark written just before a send, compared with the chat's turns at the next start, keeps text the agent already has from coming back. Bodies over `1 MiB` are kept only while the table stays under `64 MiB`.
 - **Disposable WebView:** The WebView reads bounded projections over typed Tauri IPC commands and listens to normalized projection events (`acp-projection-changed-v1`). Heavy inactive views unmount or sleep automatically.
 - **No Generic Shell/FS IPC:** Every IPC command is narrowly typed, registered in `src-tauri/capabilities/main.json` for the `main` WebView only, and validates canonical path containment.
 

@@ -231,9 +231,11 @@ impl WorkbenchView {
         let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let root_fh = focus_handle.clone();
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
-        state.update(cx, |s, _| s.root_focus_handle = Some(root_fh));
+        state.update(cx, |s, cx| {
+            s.root_focus_handle = Some(focus_handle.clone());
+            s.keep_unsent_work(cx);
+        });
         cx.spawn(async move |this, cx| {
             let removed = cx
                 .background_executor()
@@ -243,12 +245,8 @@ impl WorkbenchView {
                 .await;
             if removed {
                 let _ = this.update(cx, |view, cx| {
-                    toast(
-                        &view.state,
-                        crate::browser::LEGACY_PROFILE_RESET_TOAST,
-                        false,
-                        cx,
-                    );
+                    let message = crate::browser::LEGACY_PROFILE_RESET_TOAST;
+                    toast(&view.state, message, false, cx);
                 });
             }
         })

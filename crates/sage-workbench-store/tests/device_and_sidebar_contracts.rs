@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use sage_acp_core::sanitize_device_name;
 use sage_workbench_store::{
-    DeviceEntry, DeviceKind, PersistedBrowserTab, SettingsStore, SidebarEnrichment,
+    DeviceEntry, DeviceKind, PersistedBrowserTab, SettingsStore, SidebarEnrichment, UnsentWorkRow,
 };
 use uuid::Uuid;
 
@@ -492,5 +492,40 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
     );
     assert!(reopened.list_downloads().unwrap().is_empty());
 
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsent_work_keeps_typed_text_when_attachments_fill_the_space() {
+    let (dir, db_path) = temp_store_path("unsent");
+    let store = SettingsStore::open(&db_path).expect("open settings");
+    let row = |part: &str, body: Option<String>| UnsentWorkRow {
+        chat_id: "chat".to_owned(),
+        part: part.to_owned(),
+        body,
+    };
+    let attachment = || Some("a".repeat(40 * 1024 * 1024));
+    store
+        .save_unsent_work([
+            row("extras-1", attachment()),
+            row("extras-2", attachment()),
+            row("text", Some("half a thought".to_owned())),
+            row("queued", Some("later".to_owned())),
+        ])
+        .expect("save");
+    store
+        .save_unsent_work([row("queued", None)])
+        .expect("remove");
+    drop(store);
+
+    let reopened = SettingsStore::open(&db_path).expect("reopen settings");
+    let kept: Vec<_> = reopened
+        .unsent_work()
+        .expect("read")
+        .into_iter()
+        .map(|row| row.part)
+        .collect();
+    assert_eq!(kept, ["extras-1", "text"]);
+    drop(reopened);
     let _ = fs::remove_dir_all(dir);
 }

@@ -178,7 +178,8 @@ impl WorkbenchState {
             self.pending_send_turns.remove(&evict);
         }
         self.pending_sends.insert(key.clone(), snap);
-        self.pending_send_turns.insert(key, turn);
+        self.pending_send_turns.insert(key.clone(), turn);
+        self.mark_sending(&key, None);
     }
 
     /// Reconciles `PendingSendTurn` against the freshly loaded `chat_pages` entry for `chat_id`.

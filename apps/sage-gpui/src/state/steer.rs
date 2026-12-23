@@ -76,6 +76,7 @@ impl WorkbenchState {
         {
             entry.steering = true;
         }
+        self.forget_steered_prompt(chat_id, queue_id);
         self.runtime
             .steer_turn_async(crate::runtime::SteerTurnRequest {
                 project_id,
@@ -112,6 +113,7 @@ impl WorkbenchState {
                 chips: Vec::new(),
             },
         );
+        self.mark_sending(&chat_id, Some(queued.clone()));
         self.runtime
             .send_prompt_async(crate::runtime::SendPromptRequest {
                 project_id,
@@ -141,7 +143,7 @@ impl WorkbenchState {
             cx.notify();
             return false;
         }
-        let Some(queued) = self
+        let Some(mut queued) = self
             .queued_prompts
             .get(chat_id)
             .and_then(|list| list.iter().find(|q| q.id == queue_id))
@@ -149,6 +151,9 @@ impl WorkbenchState {
         else {
             return false;
         };
+        if queued.held {
+            queued.access_mode = self.effective_access_mode_for(chat_id, queued.plan_mode);
+        }
         let project_id = self.project_id_for_chat(chat_id);
         if self
             .dispatch_queued_entry(project_id, chat_id.to_owned(), &queued, cx)
@@ -238,10 +243,11 @@ impl WorkbenchState {
         );
     }
 
-    fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
+    pub(super) fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
         self.queued_prompts
             .get(chat_id)?
-            .first()
+            .iter()
+            .find(|queued| !queued.held)
             .filter(|queued| !queued.steering)
     }
 

@@ -6,6 +6,7 @@ use gpui::{
     VisualTestContext, px, size,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::hex_digest;
 use sage_core::time::now_millis;
@@ -15,8 +16,9 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ANSWER_HOLD, ActiveOverlay, PermissionTarget, SurfacePage, WorkbenchState,
-    open_request_attention,
+    ANSWER_HOLD, ActiveOverlay, CitationSource, ComposerAttachment, ComposerCitationMeta,
+    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SurfacePage, UnsentPrompt,
+    WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
@@ -575,7 +577,7 @@ fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
         for _ in 0..2 {
             let reopened = WorkbenchState::new(s.runtime.clone());
             assert_eq!(
-                reopened.restored_drafts, s.restored_drafts,
+                reopened.composer_drafts, s.restored_drafts,
                 "a start that ends in a crash keeps the text"
             );
         }
@@ -1221,4 +1223,174 @@ fn closing_the_search_gives_the_keyboard_back(cx: &mut TestAppContext) {
     bench.play(SETTLED);
     assert_eq!(bench.size(), (280, 28));
     assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+}
+
+impl NotchBench<'_> {
+    fn reopened(&mut self) -> WorkbenchState {
+        WorkbenchState::new(self.rt.clone())
+    }
+
+    fn type_in(&mut self, chat: usize, text: &str) {
+        let (project, chat) = (self.project.clone(), self.chats[chat].clone());
+        self.state.update(self.vcx, |s, cx| {
+            s.open_chat_in_agent(&project, chat, cx);
+            install_codex(s);
+        });
+        self.play(SETTLED);
+        self.vcx.simulate_input(text);
+        self.play(SETTLED);
+    }
+
+    fn send(&mut self, chat: usize, text: &str) {
+        let chat = self.chats[chat].clone();
+        self.state.update(self.vcx, |s, cx| {
+            let draft = PendingSendSnapshot {
+                raw_draft: text.to_owned(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            };
+            s.dispatch_prompt_with_snapshot(
+                Some(chat),
+                text.to_owned(),
+                false,
+                Vec::new(),
+                Some(draft),
+                cx,
+            )
+            .expect("the send starts");
+        });
+    }
+}
+
+fn install_codex(state: &mut WorkbenchState) {
+    state.harnesses = state.runtime.harness_definitions();
+    state.selected_harness_id = Some("codex".into());
+    for harness in &mut state.harnesses {
+        harness.install_state = "available".into();
+    }
+}
+
+#[gpui::test]
+fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let image = (ImageMediaType::Png, vec![137, 80, 78, 71]);
+    let [chat, other, _] = bench.chats.clone();
+    bench.type_in(0, "half a thought");
+    let citation = ComposerCitationMeta {
+        source: CitationSource::Artifact,
+        quote: "the quote".into(),
+        comment: Some("why?".into()),
+        source_label: None,
+        message_id: None,
+        artifact_id: Some("plan".into()),
+        occurrence: 2,
+        anchor_pos: None,
+        anchor_scroll_y: None,
+    };
+    bench.state.update(bench.vcx, |s, cx| {
+        let attachment = ComposerAttachment {
+            id: s.next_attachment_id(),
+            label: "shot.png".into(),
+            kind: "image".into(),
+            content: String::new(),
+            byte_len: 4,
+            image_media_type: Some(image.0),
+            image_bytes: Some(image.1.clone()),
+            image_preview: None,
+        };
+        assert!(s.push_attachment(&other, attachment, cx));
+        s.upsert_citation_chip(&other, citation.clone(), cx);
+        for text in ["first", "second"] {
+            let images = vec![image.clone()];
+            assert!(s.queue_prompt_with_plan_and_images(&chat, text.into(), true, images, cx));
+        }
+    });
+    bench.play(SETTLED);
+
+    let reopened = bench.reopened();
+    assert_eq!(reopened.composer_drafts[&chat], "half a thought");
+    let [attachment] = reopened.attachments_for(&other) else {
+        panic!("one attachment");
+    };
+    assert_eq!(attachment.label, "shot.png");
+    assert_eq!(attachment.image_bytes.as_ref(), Some(&image.1));
+    assert!(attachment.image_preview.is_some());
+    let [chip] = reopened.context_chips_for(&other) else {
+        panic!("one chip");
+    };
+    assert_eq!(chip.citation.as_ref(), Some(&citation));
+    let queued = reopened.queued_prompts_for(&chat);
+    let texts: Vec<_> = queued.iter().map(|q| q.text.as_str()).collect();
+    assert_eq!(texts, ["first", "second"]);
+    assert!(
+        queued
+            .iter()
+            .all(|q| q.held && q.plan_mode && q.images == [image.clone()])
+    );
+
+    let project = bench.project.clone();
+    let state = bench.vcx.update(|_, cx| cx.new(|_| reopened));
+    state.update(bench.vcx, |s, cx| {
+        install_codex(s);
+        s.open_chat_in_agent(&project, chat.clone(), cx);
+    });
+    bench.vcx.run_until_parked();
+    state.update(bench.vcx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+        assert!(s.pending_sends.is_empty(), "nothing is sent by itself");
+        let first = s.queued_prompts_for(&chat)[0].id;
+        install_codex(s);
+        assert!(s.send_queued_now(&chat, first, cx));
+        assert_eq!(s.queued_prompts_for(&chat).len(), 1);
+    });
+}
+
+#[gpui::test]
+fn sent_text_never_comes_back(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let typed = |bench: &mut NotchBench| bench.reopened().composer_drafts.get(&chat).cloned();
+    bench.type_in(0, "ship it");
+    assert_eq!(typed(&mut bench).as_deref(), Some("ship it"));
+    bench.send(0, "ship it");
+    assert_eq!(
+        typed(&mut bench).as_deref(),
+        Some("ship it"),
+        "the agent does not have it yet"
+    );
+    bench.type_in(0, "and then");
+    seed_turn(&bench.rt, &bench.project, &chat, "running", i64::MAX);
+    assert_eq!(typed(&mut bench).as_deref(), Some("and then"));
+}
+
+#[gpui::test]
+fn a_new_thread_that_was_not_created_yet_is_typed_text_again(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let project = bench.project.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        install_codex(s);
+        s.choose_new_thread_project(Some(&project), cx);
+        let unsent = UnsentPrompt {
+            prompt: "a new idea".into(),
+            plan_mode: false,
+            images: Vec::new(),
+            snapshot: PendingSendSnapshot {
+                raw_draft: "a new idea".into(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            },
+        };
+        s.start_thread(unsent, false, cx)
+            .expect("the thread starts");
+        s.send_held_answers_before_quit();
+        let reopened = WorkbenchState::new(s.runtime.clone());
+        assert_eq!(reopened.composer_drafts[NEW_THREAD_KEY], "a new idea");
+    });
+    bench.play(SETTLED);
+    let chat = bench.state.read_with(bench.vcx, |s, _| {
+        s.pending_sends.keys().next().cloned().expect("a chat")
+    });
+    let reopened = bench.reopened();
+    assert!(!reopened.composer_drafts.contains_key(NEW_THREAD_KEY));
+    assert_eq!(reopened.composer_drafts[&chat], "a new idea");
 }

@@ -104,7 +104,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - User message bubble (`#2B2B29`, `14px` radius; hover shows `Copy` + `Undo to this point`, `C10`).
   - `Worked 2m 14s ›` collapsible step rollup + unboxed `14px/23px` editorial prose (hover shows `Copy` + `···` → `Branch in new chat`, `C11`).
   - `Files edited in this turn` (`#201F1E`, `10px` radius) clickable rows opening per-file diffs; `Shell` command output card; native **Mermaid** GPU diagram cards; keyboard-numbered **Approval Card** (`1 Allow once` / `2 Allow similar commands` / `3 Deny` + alternative instruction input, `C09`).
-- **Queued Messages Drawer (`C08`):** Docked seamlessly on top of composer (`14px 14px 0 0`, `#201F1E`) with `Send now`, `Edit`, `Delete`.
+- **Queued Messages Drawer (`C08`):** Docked seamlessly on top of composer (`14px 14px 0 0`, `#201F1E`) with `Send now`, `Edit`, `Delete`. A message still queued when Sage quits returns as `Queued · not sent` and waits for `Send now`.
 - **Composer Pill (`#232321`, `24px` radius, `max-width: 704px`, `C02–C07`, `C15–C18`):**
   - Attachment strip (`C16`: `64×64` image/file/uploading tiles with circular remove `×`, `150×64` `Pasted text · N lines` card) + inline context chip (`Comment · file:line ×`, `C02`).
   - Auto-grow text input capped at `132px` (`C17`) with `#4C9DF3` `@mention` highlight tokens.

@@ -319,7 +319,7 @@ impl WorkbenchState {
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
         let id = self.next_queue_id;
         self.next_queue_id += 1;
-        let is_first = entry.is_empty();
+        let is_first = entry.iter().all(|queued| queued.held);
         entry.push(QueuedPrompt {
             id,
             text: text.clone(),
@@ -330,6 +330,7 @@ impl WorkbenchState {
             effort: sel.effort,
             images,
             steering: false,
+            held: false,
         });
         if is_first && !text.trim_start().starts_with('/') {
             self.try_steer_queued_entry(chat_id, id);

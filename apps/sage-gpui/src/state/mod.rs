@@ -34,6 +34,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
 
@@ -250,7 +251,6 @@ impl WorkbenchState {
         let sidebar_enrichment = runtime.sidebar_enrichment();
         let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
-        let restored_drafts = settings.unsent_text().unwrap_or_default();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
@@ -258,13 +258,13 @@ impl WorkbenchState {
             Some(EditorValue::Bool(false))
         );
         let rail_view = settings.agent_rail_view().unwrap_or_default();
-        let onboarding_completed = settings.onboarding_completed().unwrap_or(false);
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
         let mut this = Self {
+            onboarding_completed: settings.onboarding_completed().unwrap_or(false),
             runtime,
             window_mode: layout.window_mode,
             theme: appearance.theme,
@@ -362,7 +362,7 @@ impl WorkbenchState {
             queued_prompts: HashMap::new(),
             composer_context_chips: HashMap::new(),
             composer_attachments: HashMap::new(),
-            restored_drafts,
+            restored_drafts: HashMap::new(),
             last_send_errors: HashMap::new(),
             projection_revision: 0,
             artifacts_revision: 0,
@@ -385,7 +385,6 @@ impl WorkbenchState {
             requested_settings_section: None,
             requested_browser_target: None,
             settings_section_rev: 0,
-            onboarding_completed,
             voice_state: VoiceUiState::default(),
             voice_dictation_insert: None,
             voice_started_at: None,
@@ -412,6 +411,7 @@ impl WorkbenchState {
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();
+        this.restore_unsent_work();
         this
     }
 }

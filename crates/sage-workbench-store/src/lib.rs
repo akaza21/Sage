@@ -166,6 +166,7 @@ pub use settings_store::ui_appearance::{
     ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
     UiFontFamily, UiTheme,
 };
+pub use settings_store::unsent_work::UnsentWorkRow;
 pub use settings_store::voice_preferences::VoicePreferences;
 pub use settings_store::window_placement::WindowPlacement;
 pub use side_chat_storage::SideChatStore;

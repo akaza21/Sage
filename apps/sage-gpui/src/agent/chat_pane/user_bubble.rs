@@ -277,7 +277,7 @@ pub(super) fn render_pending_followup_bubble(
     let send_cid = chat_id.to_owned();
     let send_st = st.clone();
     let hover_bg = palette.row_hover;
-    let status_caption = if !chat_running {
+    let status_caption = if !chat_running || queued.held {
         "↳ Queued · not sent"
     } else if queued.steering {
         "↳ Sending follow-up…"

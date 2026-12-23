@@ -29,7 +29,8 @@ impl ComposerView {
         let key = self.active_chat_key.clone();
         let text = self.textarea.read(cx).value().to_string();
         self.last_synced_draft = text.clone();
-        self.state.update(cx, |s, _| {
+        self.state.update(cx, |s, cx| {
+            s.save_unsent_work_soon(cx);
             if text.is_empty() {
                 s.composer_drafts.remove(&key);
                 return;

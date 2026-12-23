@@ -146,6 +146,19 @@ pub fn load_thread_members(
         .collect()
 }
 
+pub fn turn_started_since(
+    database: &Database,
+    chat_id: &str,
+    since: i64,
+) -> Result<bool, StoreError> {
+    let started = database.read_connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE chat_id=?1 AND created_at>=?2)",
+        params![chat_id, since],
+        |row| row.get(0),
+    )?;
+    Ok(started)
+}
+
 pub fn load_thread(
     database: &Database,
     project_id: &SageProjectId,

@@ -135,9 +135,6 @@ impl WorkbenchState {
                 self.merge_restored_draft(target.chat_id.as_str().to_owned(), text);
             }
         }
-        let settings = self.runtime.settings();
-        if let Err(error) = settings.save_unsent_text(&self.restored_drafts) {
-            tracing::warn!(%error, "unsent text could not be saved before closing");
-        }
+        self.save_unsent_work_now();
     }
 }
