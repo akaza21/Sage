@@ -151,9 +151,7 @@ impl ToolFamily {
     }
 }
 
-pub use super::super::composer::attachment_names::{
-    AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES,
-};
+pub use super::super::composer::attachment_names::AttachmentNameCache;
 pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };
