@@ -34,7 +34,9 @@ pub struct UnsentPrompt {
 
 impl WorkbenchState {
     pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
-        !is_reusable_empty_rail_draft(chat) || self.pending_send_turns.contains_key(&chat.id)
+        !is_reusable_empty_rail_draft(chat)
+            || self.pending_send_turns.contains_key(&chat.id)
+            || self.last_send_errors.contains_key(&chat.id)
     }
 
     pub fn has_threads(&self) -> bool {

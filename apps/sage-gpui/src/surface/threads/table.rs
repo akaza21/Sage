@@ -78,16 +78,13 @@ impl TableThread {
         } else if self.status == Some(Status::Running) {
             result().unwrap_or_else(|| "Working…".into())
         } else {
-            let draft = || {
-                let text = state.composer_drafts.get(&self.row.thread.thread_id);
-                text.filter(|text| !text.trim().is_empty())
-            };
+            let draft = || state.typed_text(&self.row.thread.thread_id);
             result()
                 .or_else(|| {
                     let never_sent = self.status.is_none() && self.row.loaded;
-                    never_sent.then(|| match draft() {
-                        Some(text) => format!("Not sent: {}", first_line(text)).into(),
-                        None => "Not sent".into(),
+                    never_sent.then(|| match first_line(&draft()) {
+                        text if text.is_empty() => "Not sent".into(),
+                        text => format!("Not sent: {text}").into(),
                     })
                 })
                 .unwrap_or_default()
