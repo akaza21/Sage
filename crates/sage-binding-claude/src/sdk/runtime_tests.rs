@@ -10,8 +10,11 @@ mod parity;
 mod pr6;
 use sage_acp_core::{Prompt, test_support::prompt_command};
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode, contract::RequiredText, intent::NormalizedPayload,
-    lifecycle::TurnState, permissions::PermissionDecision,
+    access_mode::SessionAccessMode,
+    contract::RequiredText,
+    intent::NormalizedPayload,
+    lifecycle::{ServerRequestState, TurnState},
+    permissions::PermissionDecision,
 };
 
 fn ask(text: &str) -> AdapterCommand {
@@ -358,10 +361,12 @@ fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
         &request_id,
         PermissionDecision::Deny(reason),
     ));
-    assert_eq!(
-        sdk["response"]["response"],
-        json!({"behavior":"deny","message":"Run only the parser tests"})
-    );
+    let response = &sdk["response"]["response"];
+    assert_eq!(response["behavior"], "deny");
+    let message = response["message"].as_str().unwrap();
+    let (attribution, reply) = message.split_once('\n').expect("says who wrote it");
+    assert!(attribution.ends_with("the user said:"), "{message}");
+    assert_eq!(reply, "Run only the parser tests");
 }
 
 #[test]
@@ -461,6 +466,111 @@ fn a_turn_that_ends_with_an_approval_still_open_cancels_its_card_first() {
         .expect("the open card is cancelled");
     assert!(resolved < ended.len() - 1);
     assert!(completed(&ended));
+}
+
+fn subagent_asks(runtime: &mut ClaudeSdkRuntime, key: &str, tool: &str, input: Value) {
+    let launch = json!({"description":"Write a file","prompt":"Go","run_in_background":true});
+    feed(runtime, tool_use(&format!("m-{key}"), key, "Agent", launch));
+    feed(
+        runtime,
+        json!({"type":"system","subtype":"task_started","task_id":format!("agent-{key}"),"tool_use_id":key}),
+    );
+    let mut request = can_use_tool(&format!("ask-{key}"), tool, &format!("tool-{key}"), input);
+    request["request"]["agent_id"] = json!(format!("agent-{key}"));
+    card(&feed(runtime, request), "the subagent's card");
+}
+
+fn answered(runtime: &mut ClaudeSdkRuntime, egress: AdapterEgress) -> Value {
+    let (sdk, token) = (body(&egress), egress.into_token());
+    if token.deny_request().is_some() {
+        runtime.commit_mandatory_egress(&token).unwrap();
+    }
+    for resolution in [EgressResolution::Queued, EgressResolution::Written] {
+        runtime.resolve_egress(token.clone(), resolution).unwrap();
+    }
+    sdk
+}
+
+fn adopt(runtime: &mut ClaudeSdkRuntime) -> Vec<AdapterEvent> {
+    let client = RequiredText::new("client", "harness-turn").unwrap();
+    runtime.adopt_turn(client, &Mapper).unwrap().into_parts().0
+}
+
+#[test]
+fn a_background_subagent_still_asking_when_the_turn_ends_is_asked_about_again() {
+    let mut runtime = prompted();
+    subagent_asks(&mut runtime, "one", "Bash", json!({"command":"ls"}));
+    let questions = json!({"questions":[{"question":"Which?","header":"Pick","multiSelect":false,
+        "options":[{"label":"A","description":""},{"label":"B","description":""}]}]});
+    subagent_asks(&mut runtime, "two", "AskUserQuestion", questions);
+    feed(
+        &mut runtime,
+        can_use_tool("main", "Bash", "tool-main", json!({"command":"pwd"})),
+    );
+
+    let ended = feed(&mut runtime, finished());
+    let cancelled = ended.iter().filter(|event| {
+        matches!(
+            event,
+            AdapterEvent::PermissionResolved {
+                state: ServerRequestState::Cancelled,
+                ..
+            }
+        )
+    });
+    assert_eq!(cancelled.count(), 3, "the ended turn keeps no open card");
+    let [
+        ..,
+        AdapterEvent::Turn { state, .. },
+        AdapterEvent::TurnStarted { .. },
+    ] = &ended[..]
+    else {
+        panic!("a new turn follows the ended one: {ended:?}");
+    };
+    assert_eq!(*state, TurnState::Completed);
+
+    let asked = adopt(&mut runtime);
+    let cards: Vec<_> = asked
+        .iter()
+        .filter_map(|event| card_of(std::slice::from_ref(event)))
+        .collect();
+    let [command, question] = &cards[..] else {
+        panic!("only the subagents ask again: {asked:?}");
+    };
+    let allow = resolve(&mut runtime, command, PermissionDecision::AllowOnce);
+    let allow = answered(&mut runtime, allow);
+    assert_eq!(allow["response"]["request_id"], "ask-one");
+    assert_eq!(allow["response"]["response"]["behavior"], "allow");
+    let deny = resolve(&mut runtime, question, PermissionDecision::Deny(None));
+    assert_eq!(
+        answered(&mut runtime, deny)["response"]["request_id"],
+        "ask-two"
+    );
+    let settled = runtime.answers_delivered(&Mapper).unwrap().unwrap();
+    assert!(completed(settled.events()), "{:?}", settled.events());
+}
+
+#[test]
+fn a_subagent_that_ends_while_asking_takes_its_card_with_it() {
+    let mut runtime = prompted();
+    subagent_asks(&mut runtime, "one", "Bash", json!({"command":"ls"}));
+    feed(&mut runtime, finished());
+    adopt(&mut runtime);
+    let ended = feed(
+        &mut runtime,
+        json!({"type":"system","subtype":"task_notification","task_id":"agent-one",
+            "tool_use_id":"one","status":"stopped","summary":"Stopped"}),
+    );
+    assert!(ended.iter().any(|event| {
+        matches!(
+            event,
+            AdapterEvent::PermissionResolved {
+                state: ServerRequestState::Cancelled,
+                ..
+            }
+        )
+    }));
+    assert!(completed(&ended), "{ended:?}");
 }
 
 #[test]

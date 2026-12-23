@@ -92,6 +92,7 @@ struct Permission {
     plan_exit: bool,
     tool: String,
     agent: Option<String>,
+    request: Value,
     form: Option<Box<UserInputRequest>>,
 }
 
@@ -120,6 +121,7 @@ pub(super) struct SdkBridge {
     interrupted: bool,
     auth_error: Option<AuthFailureKind>,
     permissions: BTreeMap<String, Permission>,
+    outlived: Vec<(String, Value)>,
     answering: BTreeSet<String>,
     after_answer: BTreeMap<String, AfterAnswer>,
     delivered_updates: Vec<BridgeEvent>,
@@ -167,6 +169,7 @@ impl SdkBridge {
             interrupted: false,
             auth_error: None,
             permissions: BTreeMap::new(),
+            outlived: Vec::new(),
             answering: BTreeSet::new(),
             after_answer: BTreeMap::new(),
             delivered_updates: Vec::new(),
