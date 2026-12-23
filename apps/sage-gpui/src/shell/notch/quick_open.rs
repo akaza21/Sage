@@ -2,10 +2,12 @@ mod entries;
 mod files;
 mod view;
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, Focusable as _, ScrollHandle, Subscription, Task, Window,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, ScrollHandle, Subscription,
+    Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -17,9 +19,17 @@ use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
-use crate::shell::commands::execute_command;
+use crate::shell::commands::CommandPlaces;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
+const MAX_RECENT_COMMANDS: usize = 6;
+const KINDS: [(&str, ActiveOverlay); 5] = [
+    (">", ActiveOverlay::CommandPalette),
+    (":", ActiveOverlay::GoToLine),
+    ("@", ActiveOverlay::GoToSymbol),
+    ("%", ActiveOverlay::QuickSearch),
+    ("?", ActiveOverlay::QuickAccess),
+];
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
 pub(super) struct QuickOpen {
@@ -39,6 +49,8 @@ pub(super) struct QuickOpen {
     rails: Rails,
     task: Option<Task<()>>,
     enter_when_found: Option<bool>,
+    return_focus: Option<FocusHandle>,
+    recent_commands: VecDeque<&'static str>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -90,6 +102,8 @@ impl QuickOpen {
             rails: Rails::new(),
             task: None,
             enter_when_found: None,
+            return_focus: None,
+            recent_commands: VecDeque::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -97,9 +111,11 @@ impl QuickOpen {
     pub(super) fn open(
         &mut self,
         overlay: ActiveOverlay,
+        return_focus: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.return_focus = return_focus;
         self.session = next_file_search();
         self.files.clear();
         self.entries.clear();
@@ -142,21 +158,42 @@ impl QuickOpen {
         });
         self.close();
         (self.note, self.is_listing) = (None, false);
-        let prefix = prefix_in(&text);
-        if prefix_in(&std::mem::replace(&mut self.typed, text.clone())) != prefix {
+        let overlay = overlay_of(&text);
+        if overlay_of(&std::mem::replace(&mut self.typed, text.clone())) != overlay {
             self.files.clear();
             self.entries.clear();
         }
         let rest = text.get(1..).unwrap_or_default();
-        match prefix {
-            Some('>') => self.entries = Entry::commands(rest.trim(), self.state.read(cx)),
-            Some(':') => self.entries = vec![Entry::line(rest.trim(), self.active_code(cx))],
-            Some('?') => self.entries = Entry::help(),
-            Some('@') => self.find_symbols(rest.trim().to_owned(), window, cx),
-            Some('%') => self.find_text(rest.to_owned(), window, cx),
+        match overlay {
+            ActiveOverlay::CommandPalette => {
+                self.entries = self.places(window, cx).map_or_else(Vec::new, |places| {
+                    let state = self.state.read(cx);
+                    Entry::commands(rest.trim(), &self.recent_commands, &places, state, window)
+                });
+            }
+            ActiveOverlay::GoToLine => {
+                self.entries = vec![Entry::line(rest.trim(), self.active_code(cx))]
+            }
+            ActiveOverlay::QuickAccess => {
+                self.entries = self
+                    .places(window, cx)
+                    .map_or_else(Vec::new, |places| Entry::help(&places, window));
+            }
+            ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
+            ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
         }
         self.pick(0, cx);
+    }
+
+    fn places(&self, window: &Window, cx: &Context<Self>) -> Option<CommandPlaces> {
+        let root = self.state.read(cx).root_focus_handle.clone()?;
+        let shown = |place: &FocusHandle| root.contains(place, window);
+        Some(CommandPlaces {
+            field_in_use: self.return_focus.clone().filter(shown),
+            open_file: self.active_code(cx).map(|code| code.focus).filter(shown),
+            window: root,
+        })
     }
 
     fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
@@ -288,7 +325,18 @@ impl QuickOpen {
             cx.notify();
         });
         match run {
-            Run::Command(command) => execute_command(command, &self.state, window, cx),
+            Run::Command(command) => {
+                self.recent_commands.retain(|it| *it != command.label);
+                self.recent_commands.push_front(command.label);
+                self.recent_commands.truncate(MAX_RECENT_COMMANDS);
+                if let Some(places) = self.places(window, cx)
+                    && let Some(place) = places.place_of(command.action, window).cloned()
+                {
+                    window.defer(cx, move |window, cx| {
+                        place.dispatch_action(command.action, window, cx);
+                    });
+                }
+            }
             Run::GoToLine(line) => self
                 .editor
                 .update(cx, |editor, cx| editor.jump_to_line(line, cx)),
@@ -301,23 +349,11 @@ impl QuickOpen {
 }
 
 fn prefix_of(overlay: ActiveOverlay) -> &'static str {
-    match overlay {
-        ActiveOverlay::CommandPalette => ">",
-        ActiveOverlay::GoToLine => ":",
-        ActiveOverlay::GoToSymbol => "@",
-        _ => "",
-    }
-}
-
-fn prefix_in(text: &str) -> Option<char> {
-    text.chars().next().filter(|first| ">:?@%".contains(*first))
+    let kind = KINDS.iter().find(|(_, it)| *it == overlay);
+    kind.map_or("", |(prefix, _)| prefix)
 }
 
 fn overlay_of(text: &str) -> ActiveOverlay {
-    match text.chars().next() {
-        Some('>') => ActiveOverlay::CommandPalette,
-        Some(':') => ActiveOverlay::GoToLine,
-        Some('@') => ActiveOverlay::GoToSymbol,
-        _ => ActiveOverlay::QuickOpen,
-    }
+    let kind = KINDS.iter().find(|(prefix, _)| text.starts_with(prefix));
+    kind.map_or(ActiveOverlay::QuickOpen, |(_, overlay)| *overlay)
 }

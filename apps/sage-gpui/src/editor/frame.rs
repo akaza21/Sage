@@ -153,7 +153,7 @@ impl Render for EditorView {
         let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
-        let tab_menu = render_file_menu(self, window, cx);
+        let file_menu = render_file_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
 
         let editor_card = frame_card(palette)
@@ -232,7 +232,7 @@ impl Render for EditorView {
                     )
                 },
             )
-            .children(tab_menu)
+            .children(file_menu)
             .children(self.render_side_menu(palette, window, cx))
     }
 }
