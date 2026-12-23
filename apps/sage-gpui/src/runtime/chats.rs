@@ -20,20 +20,21 @@ impl BackendRuntime {
     /// active project in SQLite changes, so live projection events are never suppressed or
     /// tripped into `TupleContention` across multi-project switches.
     pub fn sync_active_project_to_acp(&self) {
-        let Some(active) = self.inner.database.active_project_id().ok().flatten() else {
-            return;
-        };
-        let mut guard = self
-            .inner
-            .last_acp_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.as_deref() == Some(active.as_str()) {
-            return;
-        }
-        if let Ok(pid) = sage_acp_protocol::contract::SageProjectId::parse(&active)
-            && self.inner.acp.project_switched(&pid).is_ok()
-        {
+        while let Ok(Some(active)) = self.inner.database.active_project_id() {
+            let mut guard = self
+                .inner
+                .last_acp_project_id
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard.as_deref() == Some(active.as_str()) {
+                return;
+            }
+            let Ok(pid) = sage_acp_protocol::contract::SageProjectId::parse(&active) else {
+                return;
+            };
+            if self.inner.acp.project_switched(&pid).is_err() {
+                return;
+            }
             self.inner.acp.acknowledge_projection_bootstrap();
             *guard = Some(active);
         }
