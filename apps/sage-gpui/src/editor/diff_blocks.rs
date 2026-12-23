@@ -110,6 +110,7 @@ impl DiffTabView {
         match self.scope {
             _ if !self.changes_can_be_used_alone => &[],
             Some(GitDiffScope::Staged) => &[BlockAction::Unstage],
+            Some(GitDiffScope::Commit(_)) => &[],
             Some(GitDiffScope::Unstaged) | None => &[BlockAction::Undo, BlockAction::Stage],
         }
     }
@@ -239,7 +240,7 @@ impl DiffTabView {
 
     pub(super) fn ask_to_discard_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Ok(shown)) = &self.diff {
-            self.ask_to_undo(Undo::File(shown.clone(), self.scope), window, cx);
+            self.ask_to_undo(Undo::File(shown.clone(), self.scope.clone()), window, cx);
         }
     }
 

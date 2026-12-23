@@ -57,8 +57,8 @@ impl DiffCommand {
 /// What the strip and the More menu offer for an open Diff tab.
 pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     let (.., change_count) = change_totals(view);
-    let shows_unstaged = view.scope != Some(GitDiffScope::Staged);
-    let shows_staged = view.scope != Some(GitDiffScope::Unstaged);
+    let shows_unstaged = matches!(view.scope, None | Some(GitDiffScope::Unstaged));
+    let shows_staged = matches!(view.scope, None | Some(GitDiffScope::Staged));
     let previous = DiffCommand {
         tag: "diff-previous-change",
         is_for_reading: true,
@@ -180,7 +180,7 @@ pub(super) fn render_diff_path_line(
             .ghost()
             .selected(view.scope == scope)
             .label(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope.clone(), cx)))
     };
 
     let is_review = view.is_review();
@@ -216,17 +216,19 @@ pub(super) fn render_diff_path_line(
         .child(div().flex_1())
         .child(
             words(1.0)
-                .child(scope_button("diff-sc-all", "All", None))
-                .child(scope_button(
-                    "diff-sc-stg",
-                    "Staged",
-                    Some(GitDiffScope::Staged),
-                ))
-                .child(scope_button(
-                    "diff-sc-uns",
-                    "Unstaged",
-                    Some(GitDiffScope::Unstaged),
-                ))
+                .when(view.commit().is_none(), |line| {
+                    line.child(scope_button("diff-sc-all", "All", None))
+                        .child(scope_button(
+                            "diff-sc-stg",
+                            "Staged",
+                            Some(GitDiffScope::Staged),
+                        ))
+                        .child(scope_button(
+                            "diff-sc-uns",
+                            "Unstaged",
+                            Some(GitDiffScope::Unstaged),
+                        ))
+                })
                 .child(
                     ghost_icon_button(("diff-refresh", eid), IconName::RefreshCw, "Refresh diff")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),

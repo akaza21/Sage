@@ -62,7 +62,7 @@ impl EditorRail {
     ) -> Self {
         let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
-        let git = GitRailState::new(window, cx);
+        let git = GitRailState::new(&state, window, cx);
         let explorer_crud_sub = cx.subscribe_in(
             &explorer.crud_input,
             window,

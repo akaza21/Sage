@@ -174,7 +174,7 @@ impl ChangeRows<'_> {
             .on_click(cx.listener(move |rail, _, _, cx| {
                 let resource = resource.clone();
                 if scope.is_some() {
-                    cx.emit(EditorRailEvent::OpenScopedDiff(resource, scope));
+                    cx.emit(EditorRailEvent::OpenScopedDiff(resource, scope.clone()));
                 } else {
                     rail.state
                         .update(cx, |state, cx| state.open_file_tab(resource, cx));

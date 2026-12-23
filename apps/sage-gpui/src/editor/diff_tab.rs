@@ -17,7 +17,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
 use crate::runtime::BackendRuntime;
-use crate::state::{EditorTab, WorkbenchState};
+use crate::state::{EditorTab, WorkbenchState, short_oid};
 
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
@@ -104,7 +104,9 @@ impl DiffTabView {
             if next_git != this.last_git_rev || next_save != this.last_save_rev {
                 this.last_git_rev = next_git;
                 this.last_save_rev = next_save;
-                this.reload(cx);
+                if this.commit().is_none() {
+                    this.reload(cx);
+                }
             }
             cx.notify();
         });
@@ -195,7 +197,7 @@ impl DiffTabView {
         let pid = self.project_id.clone();
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
-        let scope = self.scope;
+        let scope = self.scope.clone();
         self.code_theme = cx.theme().highlight_theme.clone();
         let theme = self.code_theme.clone();
         self.diff_task = Some(cx.spawn(async move |this, cx| {
@@ -217,6 +219,7 @@ impl DiffTabView {
         self.surface.follow_comment(old, diff.as_ref().ok());
         self.diff = Some(diff);
         self.surface.syntax = syntax;
+        let is_of_commit = self.commit().is_some();
         let change = self
             .state
             .read(cx)
@@ -224,11 +227,11 @@ impl DiffTabView {
             .roots
             .iter()
             .flat_map(|root| &root.changes)
-            .find(|change| change.resource == self.resource);
+            .find(|change| !is_of_commit && change.resource == self.resource);
         self.file_can_be_discarded = change.is_some_and(is_safe_discard);
         self.changes_can_be_used_alone = change.is_some_and(|change| match self.scope {
             Some(GitDiffScope::Staged) => change.index_status == "modified",
-            Some(GitDiffScope::Unstaged) | None => change.worktree_status == "modified",
+            _ => change.worktree_status == "modified",
         });
         self.rebuild_prepared();
     }
@@ -257,7 +260,7 @@ impl DiffTabView {
         let pid = self.project_id.clone();
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
-        let scope = self.scope;
+        let scope = self.scope.clone();
         let theme = self.code_theme.clone();
         self.busy = true;
         self.git_task = Some(cx.spawn(async move |this, cx| {
@@ -290,6 +293,13 @@ impl DiffTabView {
 
     pub(super) fn is_unfinished(&self, cx: &App) -> bool {
         self.busy || !self.surface.comment_input.read(cx).value().is_empty()
+    }
+
+    pub(super) fn commit(&self) -> Option<&str> {
+        match &self.scope {
+            Some(GitDiffScope::Commit(oid)) => Some(oid),
+            _ => None,
+        }
     }
 
     pub(super) fn is_review(&self) -> bool {
@@ -342,9 +352,14 @@ impl DiffHost for DiffTabView {
     }
 
     fn comment_path(&self, cx: &App) -> String {
-        self.state
+        let path = self
+            .state
             .read(cx)
-            .agent_comment_path(&self.project_id, &self.resource)
+            .agent_comment_path(&self.project_id, &self.resource);
+        match self.commit() {
+            Some(oid) => format!("{path} (commit {})", short_oid(oid)),
+            None => path,
+        }
     }
 
     fn comment_label(&self, cx: &App) -> String {
@@ -360,9 +375,10 @@ impl Render for DiffTabView {
         let palette = self.state.read(cx).palette();
         let mono_font = cx.theme().mono_font_family.clone();
 
-        let empty_msg = match self.scope {
+        let empty_msg = match &self.scope {
             Some(GitDiffScope::Staged) => "No staged diff hunks for this file.",
             Some(GitDiffScope::Unstaged) => "No unstaged diff hunks for this file.",
+            Some(GitDiffScope::Commit(_)) => "The text of this file did not change in this commit.",
             None => "No working-tree diff hunks for this file.",
         };
         let chrome = DiffListChrome {

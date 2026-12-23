@@ -11,11 +11,17 @@ use std::{
 };
 
 use sage_core::error::{AppError, AppResult};
+use sage_domain::{repository::FileChange, resource::ResourceRef};
 use sage_workspace::Workspace;
 
 use crate::{
-    GitProcessPolicy, budget, ensure_success,
+    GitProcessPolicy,
+    branch_diff_parse::{MAX_NAME_STATUS_BYTES, parse_name_status},
+    budget,
+    diff::ONE_COMMIT,
+    ensure_success,
     history::admit_subject,
+    oid::admit_oid,
     workspace::{run_git, run_git_with_policy},
 };
 
@@ -123,6 +129,28 @@ pub async fn commit_graph(
         read_ahead,
     });
     Ok(GraphPage { commits, next })
+}
+
+pub async fn commit_files(workspace: &Workspace, oid: &str) -> AppResult<(Vec<FileChange>, bool)> {
+    admit_oid(oid)?;
+    let mut args = vec![
+        "log",
+        "--max-count=1",
+        "--name-status",
+        "--find-renames",
+        "-z",
+    ];
+    args.extend(ONE_COMMIT);
+    args.extend([oid, "--"]);
+    let output = run_git(workspace, &args, MAX_NAME_STATUS_BYTES).await?;
+    ensure_success(&output)?;
+    let resource_of = |path: &str| {
+        Some(ResourceRef {
+            root_id: workspace.root_id().into(),
+            relative_path: path.into(),
+        })
+    };
+    parse_name_status(resource_of, &output.stdout, output.stdout_truncated)
 }
 
 /// The first `count` commits, each below its children, and the others as read.

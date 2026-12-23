@@ -8,8 +8,10 @@ use sage_acp_store::FileEdit;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
+use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
+use sage_git::commit_graph::{GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph};
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
 use sage_workspace::Workspace;
@@ -56,6 +58,28 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let history = file_history(&workspace, &resource.relative_path, count);
         self.inner.tokio.block_on(history)
+    }
+
+    pub fn commit_graph(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        from: Option<GraphCursor>,
+    ) -> AppResult<GraphPage> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let page = commit_graph(&workspace, from, MAX_GRAPH_PAGE);
+        self.inner.tokio.block_on(page)
+    }
+
+    pub fn commit_files(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        oid: &str,
+    ) -> AppResult<(Vec<FileChange>, bool)> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let files = commit_files(&workspace, oid);
+        self.inner.tokio.block_on(files)
     }
 
     pub fn file_edits(

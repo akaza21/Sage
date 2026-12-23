@@ -182,6 +182,21 @@ pub fn visible_remotes(remotes: &[String]) -> Vec<String> {
     out
 }
 
+pub fn usual_remote(root: &RootRepositoryStatus) -> Option<String> {
+    let mut remotes = visible_remotes(&root.remotes);
+    let upstream = root.upstream.as_deref().unwrap_or_default();
+    let of_upstream = |remote: &String| {
+        let branch = upstream.strip_prefix(remote.as_str());
+        branch.is_some_and(|branch| branch.starts_with('/'))
+    };
+    let usual = remotes
+        .iter()
+        .position(of_upstream)
+        .or_else(|| remotes.iter().position(|remote| remote == "origin"))
+        .or_else(|| (remotes.len() == 1).then_some(0))?;
+    Some(remotes.swap_remove(usual))
+}
+
 pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTransport> {
     if root.state != "repository" || exclusive_sequence(root).is_some() || has_conflicts(root) {
         return None;
@@ -219,12 +234,8 @@ pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTr
         return None;
     }
     if root.upstream.is_none() && named.is_some() && !root.truncated {
-        let remote = remotes
-            .iter()
-            .find(|r| r.as_str() == "origin")
-            .or_else(|| (remotes.len() == 1).then(|| &remotes[0]))?;
         return Some(PrimaryTransport::Publish {
-            remote: remote.clone(),
+            remote: usual_remote(root)?,
         });
     }
     None

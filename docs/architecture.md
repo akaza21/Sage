@@ -17,7 +17,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
   - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
-  - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace, and Source Control. A click on the open view hides the side bar.
+  - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace, and Source Control (repositories, changes, and the Graph of all commits). A click on the open view hides the side bar.
   - Center: one side, or two side by side, each with its own File / Diff / Settings tab strip. Only the user splits; Sage never does. Tabs are reordered, moved or copied between sides by dragging or by shortcut (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
   - The same file on both sides is one document: one text, one unsaved state, and undo follows the side that was edited last. In a narrow window only the active side shows, with a button to the other. Tabs move and change order by keyboard, menu, and Command Palette.
   - A path bar above each file opens the folders along its path.

@@ -46,6 +46,10 @@ mod rail_git_branches;
 mod rail_git_chrome;
 mod rail_git_commit;
 mod rail_git_discard;
+mod rail_git_graph;
+mod rail_git_graph_lanes;
+mod rail_git_graph_rows;
+mod rail_git_graph_view;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
@@ -172,7 +176,7 @@ impl EditorView {
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
                 let res = resource.clone();
-                let sc = *scope;
+                let sc = scope.clone();
                 let state = this.state.read(cx);
                 let at = state.active_editor_side();
                 let pid = state.active_project.as_ref().map(|p| p.id.clone());

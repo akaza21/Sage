@@ -1500,3 +1500,51 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     assert_eq!(searched.as_deref(), Some("zero"));
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn a_commit_of_the_graph_shows_its_changes_and_stays_open_when_a_new_one_arrives(
+    cx: &mut TestAppContext,
+) {
+    let files = [("keep.txt", "one\n")];
+    let (base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "graph", &files);
+    let row = |repo: &Path| -> &'static str {
+        let out = Command::new("git")
+            .current_dir(repo)
+            .args(["rev-parse", "HEAD"])
+            .output();
+        let oid = String::from_utf8(out.unwrap().stdout).unwrap();
+        format!("graph-commit-{}", oid.trim()).leak()
+    };
+    fs::write(repo.join("keep.txt"), "two\n").unwrap();
+    git(&repo, &["commit", "-am", "second"]);
+    let second = row(&repo);
+    fs::write(repo.join("keep.txt"), "unsaved work\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the commit is listed", |vcx| {
+        vcx.debug_bounds(second).is_some()
+    });
+    click(&mut vcx, second);
+    let file = "graph-file-keep.txt";
+    wait_until(&mut vcx, "its file is listed", |vcx| {
+        vcx.debug_bounds(file).is_some()
+    });
+    click(&mut vcx, file);
+    let title = format!("keep.txt ({})", &second["graph-commit-".len()..][..7]);
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.editor_tabs[0].title.clone()),
+        title
+    );
+    assert!(vcx.debug_bounds("diff-next-change").is_some());
+    assert!(vcx.debug_bounds("diff-stage").is_none());
+    assert!(vcx.debug_bounds("diff-discard").is_none());
+
+    git(&repo, &["commit", "-am", "third"]);
+    let third = row(&repo);
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the new commit is listed", |vcx| {
+        vcx.debug_bounds(third).is_some()
+    });
+    let [third, second, file] = [third, second, file].map(|it| vcx.debug_bounds(it).unwrap().top());
+    assert!(third < second && second < file);
+    let _ = fs::remove_dir_all(&base);
+}

@@ -18,6 +18,7 @@ use crate::ui::toast;
 
 use super::git_rules::current_local_branch;
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_git_graph::CommitGraph;
 use super::rail_git_tree::ScmViewMode;
 
 const SECOND_CLICK: Duration = Duration::from_secs(1);
@@ -36,6 +37,7 @@ pub(super) struct GitWorkMeta {
 }
 
 pub(super) struct GitRailState {
+    pub(super) graph: Entity<CommitGraph>,
     pub(super) commit_boxes: HashMap<String, CommitBox>,
     pub(super) repositories_open: bool,
     pub(super) changes_open: bool,
@@ -63,7 +65,12 @@ pub(super) struct GitRailState {
 }
 
 impl GitRailState {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
+    pub(super) fn new(
+        state: &Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) -> Self {
+        let rail = cx.weak_entity();
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         let _filter_sub = cx.subscribe_in(&filter_input, window, |_, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -73,6 +80,7 @@ impl GitRailState {
         let branch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter or create branch…"));
         Self {
+            graph: cx.new(|cx| CommitGraph::new(rail, state.clone(), cx)),
             commit_boxes: HashMap::new(),
             repositories_open: true,
             changes_open: true,
