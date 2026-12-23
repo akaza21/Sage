@@ -83,7 +83,7 @@ fn macos_and_windows_keybindings_contract(cx: &mut gpui::TestAppContext) {
         ("cmd-f", &composer, FindInChat.name()),
         ("cmd-[", &editor, FakeOutdent.name()),
         ("cmd-]", &editor, FakeIndent.name()),
-        ("cmd-f", &editor, FakeSearch.name()),
+        ("cmd-f", &editor, "sage_code_editor::FindInFile"),
     ] {
         assert_eq!(top(chord, stack), want);
     }

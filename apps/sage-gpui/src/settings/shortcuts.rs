@@ -8,7 +8,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 
 use super::ui::{search_box, section_header};
-use crate::shell::{COMMANDS, all_keys_of};
+use crate::shell::{all_commands, all_keys_of};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::key_caps;
@@ -59,7 +59,7 @@ impl ShortcutsPage {
 
     fn list_commands(&mut self, cx: &mut Context<Self>) {
         let wanted = self.search.read(cx).value().to_lowercase();
-        let commands = COMMANDS.iter().map(|command| ShortcutRow {
+        let commands = all_commands().map(|command| ShortcutRow {
             label: command.label,
             keys: all_keys_of(command.action, cx),
         });

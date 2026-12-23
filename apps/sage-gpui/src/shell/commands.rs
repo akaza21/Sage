@@ -5,7 +5,7 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use sage_domain::chat::WorkbenchWindowMode::Editor;
 
 use super::WorkbenchView;
-use super::command_list::{COMMANDS, Command};
+use super::command_list::{Command, all_commands};
 use super::keybindings::*;
 use crate::editor::RunSideCommand;
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
@@ -36,7 +36,7 @@ impl CommandPlaces {
 
 pub(super) fn commands_for(state: &WorkbenchState) -> impl Iterator<Item = &'static Command> {
     let has_right_side = state.window_mode != Editor || state.editor_chat().is_some();
-    COMMANDS.iter().filter(move |command| {
+    all_commands().filter(move |command| {
         command.levels.contains(&state.window_mode)
             && (has_right_side || !ToggleRightPane.partial_eq(command.action))
             && side_of(command).is_none_or(|side| state.can_run_side_command(side))
@@ -49,9 +49,7 @@ fn side_of(command: &Command) -> Option<SideCommand> {
 }
 
 pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str)> {
-    COMMANDS
-        .iter()
-        .filter_map(|command| Some((side_of(command)?, command.label)))
+    all_commands().filter_map(|command| Some((side_of(command)?, command.label)))
 }
 
 impl WorkbenchView {

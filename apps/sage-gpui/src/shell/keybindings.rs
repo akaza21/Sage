@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString, actions};
 use gpui_component::kbd::Kbd;
 
-use super::command_list::COMMANDS;
+use super::command_list::all_commands;
 use crate::editor::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar};
 use crate::platform::TargetPlatform;
 
@@ -48,7 +48,7 @@ actions!(
 
 /// Builds the bindings of all commands for `platform`.
 pub fn command_bindings_for(platform: TargetPlatform, cx: &App) -> Vec<KeyBinding> {
-    let commands = COMMANDS.iter().flat_map(|command| {
+    let commands = all_commands().flat_map(|command| {
         let keys = command.keys.iter();
         keys.filter_map(|keys| Some((command.action, keys.on(platform)?, keys.place)))
     });

@@ -57,7 +57,7 @@ pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
-pub(crate) use self::command_list::COMMANDS;
+pub(crate) use self::command_list::all_commands;
 pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
