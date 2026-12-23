@@ -15,6 +15,25 @@ pub(crate) struct RawPatch {
     pub(crate) blocks: Vec<Block>,
 }
 
+impl RawPatch {
+    /// The changed file as Git read it, built from the unchanged one in one pass.
+    pub(crate) fn changed_content(&self, original: &[u8]) -> Option<Vec<u8>> {
+        let mut content = Vec::with_capacity(original.len());
+        let mut rest = original;
+        let mut line = 0;
+        for Block { old, new } in &self.blocks {
+            let first = old.first_line()?;
+            let kept = line_offset(rest, first.checked_sub(line)?)?;
+            content.extend_from_slice(&rest[..kept]);
+            rest = rest[kept..].strip_prefix(old.text.as_slice())?;
+            content.extend_from_slice(&new.text);
+            line = first + old.count;
+        }
+        content.extend_from_slice(rest);
+        Some(content)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Block {
     pub(crate) old: Side,
@@ -30,9 +49,12 @@ pub(crate) struct Side {
 }
 
 impl Side {
+    fn first_line(&self) -> Option<usize> {
+        self.start.checked_sub(usize::from(self.count > 0))
+    }
+
     pub(crate) fn range(&self, content: &[u8]) -> Option<Range<usize>> {
-        let first = self.start.checked_sub(usize::from(self.count > 0))?;
-        let start = line_offset(content, first)?;
+        let start = line_offset(content, self.first_line()?)?;
         let end = start + line_offset(&content[start..], self.count)?;
         Some(start..end)
     }

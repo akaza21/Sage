@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     GitProcessPolicy, RepositoryBoundary,
-    block_patch::{Block, RawPatch, parse, splice},
+    block_patch::{Block, parse, splice},
     budget,
     diff::{GitDiffScope, MAX_DIFF_BYTES},
     diff_parse::parse_unified_diff,
@@ -26,6 +26,7 @@ use crate::{
 };
 
 const MAX_BLOB_BYTES: usize = MAX_EDITABLE_BYTES as usize;
+const MAX_ATTRIBUTE_BYTES: usize = 64 * 1024;
 const MAX_RENAME_LIST_BYTES: usize = 4 * 1024 * 1024;
 
 /// Each hunk of `diff` is one block, in the order `change_block` counts them.
@@ -96,19 +97,48 @@ pub async fn change_block(
         ));
     }
     let selected = patch.blocks.get(block).ok_or_else(changed)?;
-    match action {
-        BlockAction::Stage => {
-            let staged = read_blob(workspace, &patch.old_oid).await?;
-            let next = selected.old.replaced(&staged, &selected.new.text);
-            write_index(workspace, resource, &patch.old_mode, next).await
-        }
-        BlockAction::Unstage => {
-            let staged = read_blob(workspace, &patch.new_oid).await?;
-            let next = selected.new.replaced(&staged, &selected.old.text);
-            write_index(workspace, resource, &patch.new_mode, next).await
-        }
-        BlockAction::Undo => undo_on_disk(workspace, resource, &patch, selected).await,
+    if has_filter(workspace, resource).await? {
+        return Err(converted());
     }
+    if action == BlockAction::Unstage {
+        let staged = read_blob(workspace, &patch.new_oid).await?;
+        let next = selected.new.replaced(&staged, &selected.old.text);
+        let entry = (patch.new_mode.as_str(), patch.new_oid.as_str());
+        return write_index(workspace, resource, entry, next).await;
+    }
+    let staged = read_blob(workspace, &patch.old_oid).await?;
+    let compared = patch.changed_content(&staged).ok_or_else(changed)?;
+    if has_crlf(&compared) && !has_crlf(&staged) {
+        return Err(converted());
+    }
+    if action == BlockAction::Undo {
+        return undo_on_disk(workspace, resource, &compared, selected);
+    }
+    let next = selected.old.replaced(&staged, &selected.new.text);
+    let entry = (patch.old_mode.as_str(), patch.old_oid.as_str());
+    write_index(workspace, resource, entry, next).await
+}
+
+/// Sage's Git does not load the person's own config, where Git LFS and line
+/// ending conversion are usually set up. What it reads from disk can then
+/// differ from what the person's Git would store.
+fn converted() -> AppError {
+    AppError::InvalidRequest(
+        "Git stores this file in another form than on disk, so one block of it cannot be used"
+            .into(),
+    )
+}
+
+fn has_crlf(content: &[u8]) -> bool {
+    content.windows(2).any(|pair| pair == b"\r\n")
+}
+
+async fn has_filter(workspace: &Workspace, resource: &ResourceRef) -> AppResult<bool> {
+    let args = ["check-attr", "-z", "filter", "--", &resource.relative_path];
+    let output = run_git(workspace, &args, MAX_ATTRIBUTE_BYTES).await?;
+    ensure_success(&output)?;
+    let value = output.stdout.split(|byte| *byte == 0).nth(2);
+    Ok(!matches!(value, Some(b"unspecified" | b"unset")))
 }
 
 fn changed() -> AppError {
@@ -220,7 +250,7 @@ fn too_large() -> AppError {
 async fn write_index(
     workspace: &Workspace,
     resource: &ResourceRef,
-    mode: &str,
+    (mode, shown_oid): (&str, &str),
     content: Option<Vec<u8>>,
 ) -> AppResult<()> {
     let policy = GitProcessPolicy::mutation(budget::MUTATION);
@@ -235,7 +265,18 @@ async fn write_index(
     .await?;
     ensure_success(&stored)?;
     let oid = bounded_oid(&stored, "file")?;
-    let entry = format!("{mode} {oid}\t{}\0", resource.relative_path);
+    let path = &resource.relative_path;
+    let listed = run_git(
+        workspace,
+        &["ls-files", "--stage", "-z", "--", path],
+        MAX_ATTRIBUTE_BYTES,
+    )
+    .await?;
+    ensure_success(&listed)?;
+    if listed.stdout != format!("{mode} {shown_oid} 0\t{path}\0").into_bytes() {
+        return Err(changed());
+    }
+    let entry = format!("{mode} {oid}\t{path}\0");
     let output = run_git_with_policy(
         workspace,
         &["update-index", "-z", "--index-info"],
@@ -246,40 +287,37 @@ async fn write_index(
     ensure_success(&output)
 }
 
-async fn undo_on_disk(
+fn undo_on_disk(
     workspace: &Workspace,
     resource: &ResourceRef,
-    patch: &RawPatch,
+    compared: &[u8],
     block: &Block,
 ) -> AppResult<()> {
-    let staged = read_blob(workspace, &patch.old_oid).await?;
-    let compared = patch
-        .blocks
-        .iter()
-        .rev()
-        .try_fold(staged, |content, block| {
-            block.old.replaced(&content, &block.new.text)
-        })
-        .ok_or_else(changed)?;
     let on_disk = read_file(workspace, resource)?;
-    let next = without_block(&on_disk, &compared, block).ok_or_else(|| {
+    let next = without_block(&on_disk, compared, block).ok_or_else(|| {
         AppError::InvalidRequest(
             "The file changed, or Git stores it in another form than on disk. Undo the whole \
              file instead"
                 .into(),
         )
     })?;
-    write_checked(
+    let written = write_checked(
         workspace,
         &resource.relative_path,
         &next,
         Existing::Replace,
         || read_file(workspace, resource).is_ok_and(|now| now == on_disk),
-    )
-    .map_err(|error| match error.kind() {
-        std::io::ErrorKind::PermissionDenied => changed(),
-        _ => error.into(),
-    })
+    );
+    let Err(error) = written else {
+        return Ok(());
+    };
+    match read_file(workspace, resource) {
+        Ok(now) if now == next => Ok(()),
+        Ok(now) if now == on_disk => Err(AppError::InvalidRequest(format!(
+            "This file could not be written, so nothing changed: {error}"
+        ))),
+        _ => Err(changed()),
+    }
 }
 
 fn read_file(workspace: &Workspace, resource: &ResourceRef) -> AppResult<Vec<u8>> {

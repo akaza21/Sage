@@ -242,6 +242,82 @@ fn text_git_converts_in_another_way_is_never_guessed() {
     repository.write("a.txt", edited);
     refusal(repository.change_now("a.txt", 0, BlockAction::Undo));
     assert_eq!(repository.on_disk("a.txt"), edited.as_bytes());
+
+    let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:12\nsize 3\n";
+    let repository = Repository::with(&[
+        (".gitattributes", b"*.csv filter=lfs diff=lfs merge=lfs\n"),
+        ("data.csv", pointer.as_bytes()),
+        ("lines.txt", SEED.as_bytes()),
+    ]);
+    let crlf = EDITED.replace('\n', "\r\n");
+    let mostly_crlf = crlf.replacen("\r\n", "\n", 1);
+    for (name, edited, staged) in [
+        ("data.csv", "a;b\n1;2\n", pointer),
+        ("lines.txt", crlf.as_str(), SEED),
+        ("lines.txt", mostly_crlf.as_str(), SEED),
+    ] {
+        repository.write(name, edited);
+        for action in [BlockAction::Undo, BlockAction::Stage] {
+            let message = refusal(repository.change_now(name, 0, action));
+            assert!(message.contains("another form"), "{message}");
+        }
+        assert_eq!(repository.on_disk(name), edited.as_bytes());
+        assert_eq!(repository.staged(name), staged);
+    }
+}
+
+#[test]
+fn undo_in_a_file_with_very_many_blocks_does_not_hang() {
+    let seed = (0..60_000)
+        .map(|n| format!("line {n}\n"))
+        .collect::<String>();
+    let edited = (0..60_000)
+        .map(|n| format!("{} {n}\n", if n % 2 == 0 { "LINE" } else { "line" }))
+        .collect::<String>();
+    let repository = Repository::with(&[("a.txt", seed.as_bytes())]);
+    repository.write("a.txt", &edited);
+    let started = std::time::Instant::now();
+    repository
+        .change_now("a.txt", 29_999, BlockAction::Undo)
+        .unwrap();
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let left = edited.replace("LINE 59998\n", "line 59998\n");
+    assert_eq!(repository.on_disk("a.txt"), left.as_bytes());
+}
+
+#[test]
+fn staging_a_block_never_drops_what_another_program_staged_meanwhile() {
+    let repository = Repository::with(&[("a.txt", SEED.as_bytes())]);
+    let index = repository.root().join(".git/index");
+    let others_index = repository.root().join(".git/others-index");
+    let own_index = fs::read(&index).unwrap();
+    repository.write("a.txt", "staged by another program\n");
+    git(repository.root(), &["add", "a.txt"]);
+    fs::rename(&index, &others_index).unwrap();
+    fs::write(&index, own_index).unwrap();
+
+    repository.write("a.txt", SEED.replace("five", "FIVE"));
+    let oid = git_stdout(repository.root(), &["hash-object", "a.txt"]);
+    let (folder, name) = oid.trim().split_at(2);
+    let object = repository
+        .root()
+        .join(".git/objects")
+        .join(folder)
+        .join(name);
+    let shown = repository.blocks("a.txt", GitDiffScope::Unstaged);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let started = std::time::Instant::now();
+            while !object.exists() && started.elapsed().as_secs() < 20 {
+                std::hint::spin_loop();
+            }
+            fs::rename(&others_index, &index).unwrap();
+        });
+        repository.change("a.txt", &shown, 0, BlockAction::Stage)
+    });
+    let message = refusal(result);
+    assert!(message.contains("changed since"), "{message}");
+    assert_eq!(repository.staged("a.txt"), "staged by another program\n");
 }
 
 #[test]
