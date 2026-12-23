@@ -38,17 +38,20 @@ impl TerminalDock {
         if state.window_mode != WorkbenchWindowMode::Editor {
             return;
         }
+        let is_open = state.terminal_open;
+        if is_open {
+            self.output_feed = None;
+        }
         match (command, self.active_tab_id()) {
             (TerminalCommand::New, _) => {
                 self.spawn_session(None, true, cx);
                 self.state
                     .update(cx, |state, cx| state.show_editor_panel(cx));
             }
-            _ if !state.terminal_open => {}
+            _ if !is_open => {}
             (TerminalCommand::Clear, _) => self.clear_active(cx),
             (TerminalCommand::Kill, Some(tab_id)) => self.close_tab(tab_id, cx),
             (TerminalCommand::Rename, Some(tab_id)) => {
-                self.output_feed = None;
                 self.start_rename_tab(tab_id, window, cx);
             }
             (TerminalCommand::MoveUp, Some(tab_id)) => self.move_tab(tab_id, false, cx),
@@ -167,6 +170,13 @@ impl TerminalDock {
         self.context_menu_pos = None;
         self.pending_paste = None;
         self.status = None;
+        if self
+            .renaming_tab
+            .take_if(|renamed| *renamed == tab_id)
+            .is_some()
+        {
+            self.pending_focus = true;
+        }
         if self.registry.project_count(&active_key) == 0 {
             self.state.update(cx, |s, cx| {
                 if s.window_mode == WorkbenchWindowMode::Agent {

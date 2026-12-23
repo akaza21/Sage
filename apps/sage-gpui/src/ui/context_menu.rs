@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, KeystrokeEvent, Pixels, Point, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, KeystrokeEvent, SharedString, Subscription, Window, div, prelude::*,
+    px,
 };
 
 use crate::popover::{
@@ -94,7 +94,7 @@ pub struct ContextMenu<'a> {
     pub id: &'static str,
     pub width: f32,
     pub groups: Vec<Vec<ContextMenuItem>>,
-    pub at: Point<Pixels>,
+    pub at: PopoverAnchor,
     pub host_bounds: &'a BoundsCell,
 }
 
@@ -113,7 +113,7 @@ impl ContextMenu<'_> {
         let viewport = window.viewport_size();
         let host = self.host_bounds.get().unwrap_or_default();
         let position = clamp_popover_rect(PopoverPlacement {
-            anchor: PopoverAnchor::Cursor(f32::from(self.at.x), f32::from(self.at.y)),
+            anchor: self.at,
             width: self.width,
             height: rows as f32 * ROW_HEIGHT + separators as f32 * SEPARATOR_HEIGHT + EDGE_HEIGHT,
             viewport_w: f32::from(viewport.width),
