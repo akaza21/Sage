@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
-    VisualTestContext, px, size,
+    AppContext as _, ClipboardItem, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::intent::ImageMediaType;
@@ -723,6 +723,42 @@ fn a_digit_typed_for_a_summary_answers_no_request(cx: &mut TestAppContext) {
         now.cx.simulate_keystrokes("backspace");
         now.click("carried-summary");
     }
+}
+
+#[gpui::test]
+fn a_digit_typed_after_dictating_answers_no_request(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    let dictate = |now: &mut NowBench, on: bool| {
+        now.state.update(now.cx, |s, cx| {
+            if on {
+                s.voice_state.dictating_chat_id = Some(NEW_THREAD_KEY.into());
+            } else {
+                let ended = BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                };
+                s.handle_backend_event(ended, cx);
+            }
+            cx.notify();
+        });
+        now.settle(350);
+    };
+    dictate(&mut now, true);
+    let frame = now.cx.debug_bounds("composer-new-thread").unwrap();
+    let edge = frame.origin + point(px(3.0), px(3.0));
+    now.cx.simulate_click(edge, Modifiers::default());
+    now.press("1");
+    dictate(&mut now, false);
+    now.cx.simulate_input("1 more");
+    now.cx
+        .write_to_clipboard(ClipboardItem::new_string(" line".into()));
+    now.cx.simulate_keystrokes(label("cmd-v", "ctrl-v"));
+    now.settle(350);
+    assert!(now.held().is_empty());
+    now.state.read_with(now.cx, |s, _| {
+        let draft = s.composer_drafts.get(NEW_THREAD_KEY);
+        assert_eq!(draft.map(String::as_str), Some("1 more line"));
+    });
 }
 
 #[gpui::test]
