@@ -1,19 +1,17 @@
-use std::{path::Path, sync::Arc, time::Duration};
-#[cfg(feature = "fixture")]
 use std::{
+    path::Path,
     sync::{
+        Arc,
         atomic::{AtomicUsize, Ordering},
-        mpsc,
     },
-    time::Instant,
+    time::Duration,
 };
-
-use sage_acp_core::IntentSnapshot;
 #[cfg(feature = "fixture")]
-use sage_acp_core::{
-    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, EgressTransport,
-    FrameWriteOutcome, OutboundFrame, TreeExit,
-};
+use std::{sync::mpsc, time::Instant};
+
+#[cfg(feature = "fixture")]
+use sage_acp_core::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken};
+use sage_acp_core::{EgressTransport, FrameWriteOutcome, IntentSnapshot, OutboundFrame, TreeExit};
 #[cfg(feature = "fixture")]
 use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_protocol::{
@@ -27,11 +25,11 @@ use sage_acp_store::{
     StartSessionCommand, load_chat_page,
 };
 use sage_db::{database::Database, error::SqliteResultExt};
-#[cfg(feature = "fixture")]
 use sage_process::error::LaunchError;
 
 #[cfg(feature = "fixture")]
-use super::super::super::{DriverClock, DriverMailbox, ProcessTreeControl, StdinTransport};
+use super::super::super::{DriverClock, DriverMailbox};
+use super::super::super::{ProcessTreeControl, StdinTransport};
 use crate::{
     ActivationJournal, BoundedThread, CoordinatorActivationJournal, JournalHandle,
     ProjectIntentAuthority, ProjectionMailbox, SessionCoordinator,
@@ -74,15 +72,12 @@ pub(super) fn cancel_adapter(
         .on_ingest(|_, _| AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]))
 }
 
-#[cfg(feature = "fixture")]
 pub(crate) use sage_acp_core::NoResources as Mapper;
 
-#[cfg(feature = "fixture")]
 pub(crate) struct CancelTransport {
     pub(crate) writes: Arc<AtomicUsize>,
 }
 
-#[cfg(feature = "fixture")]
 impl EgressTransport for CancelTransport {
     fn write(&mut self, _: &OutboundFrame) -> FrameWriteOutcome {
         self.writes.fetch_add(1, Ordering::SeqCst);
@@ -90,17 +85,14 @@ impl EgressTransport for CancelTransport {
     }
 }
 
-#[cfg(feature = "fixture")]
 impl StdinTransport for CancelTransport {
     fn close(&mut self) {}
 }
 
-#[cfg(feature = "fixture")]
-pub(super) struct NoChildProcessControl {
-    pub(super) zero_checks: Arc<AtomicUsize>,
+pub(crate) struct NoChildProcessControl {
+    pub(crate) zero_checks: Arc<AtomicUsize>,
 }
 
-#[cfg(feature = "fixture")]
 impl ProcessTreeControl for NoChildProcessControl {
     type ZeroProof = ();
 

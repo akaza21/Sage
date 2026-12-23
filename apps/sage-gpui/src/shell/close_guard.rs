@@ -11,7 +11,7 @@ use crate::ui::{ButtonTone, Dialog};
 
 use super::tray::{
     TrayController, ensure_native_window_visible_on_launch, extract_window_hwnd,
-    hide_native_window, restore_native_window,
+    hide_native_window, hide_native_window_at_once, restore_native_window,
 };
 
 /// Pure outcome of a window-close (`X`) or explicit-quit (`Ctrl+Q` / tray Quit) request.
@@ -72,8 +72,12 @@ pub(crate) fn hide_window_to_tray(window: &Window, active_turns: usize, cx: &App
 }
 
 fn quit(window: &Window, cx: &App) {
-    hide_native_window(extract_window_hwnd(window));
-    cx.quit();
+    let hwnd = extract_window_hwnd(window);
+    cx.spawn(async move |cx| {
+        hide_native_window_at_once(hwnd);
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
 }
 
 /// Pure startup window presentation policy: a fresh launch must never remain

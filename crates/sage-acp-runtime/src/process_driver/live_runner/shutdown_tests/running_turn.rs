@@ -1,4 +1,7 @@
-use std::sync::{Arc, Weak};
+use std::{
+    io::Write,
+    sync::{Arc, Weak},
+};
 
 use sage_acp_core::{
     AdapterCommand, AdapterEgress, EgressToken, IncrementalFrameDecoder, NoResources,
@@ -22,8 +25,22 @@ use crate::{
     },
 };
 
-const WORKS_ON_UNLESS_TOLD_TO_STOP_AND_READ_TO_THE_END: &str = "trap '' PIPE; read -r prompt; \
-    if read -r stop && head -c 1000000 /dev/zero 2>/dev/null; then exit 1; fi; exec sleep 30";
+const AGENT: &str = "SAGE_TEST_AGENT";
+const STOPPED: i32 = 42;
+
+#[test]
+fn an_agent_that_works_on_unless_told_to_stop_and_read_to_the_end() {
+    if std::env::var_os(AGENT).is_none() {
+        return;
+    }
+    let mut commands = std::io::stdin().lines().map_while(Result::ok).skip(1);
+    if commands.next().as_deref() == Some("stop")
+        && std::io::stdout().write_all(&[0; 1_000_000]).is_ok()
+    {
+        std::process::exit(STOPPED);
+    }
+    std::thread::sleep(WAIT * 3);
+}
 
 fn line_per_command() -> ScriptedAdapter {
     ScriptedAdapter::new().on_command(|_, command| {
@@ -56,11 +73,28 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
         |db| DatabaseAcpStore::new(db.clone()),
     ));
     let owner = seeded.owner;
-    let (stdin, stdout, control) = sage_acp_core::launch_shell_for_test(
+    let agent = format!(
+        "{} {}::an_agent_that_works_on_unless_told_to_stop_and_read_to_the_end --exact",
+        std::env::current_exe().unwrap().display(),
+        module_path!().split_once("::").unwrap().1,
+    );
+    #[cfg(windows)]
+    let agent = sage_acp_core::launch_script_for_test(
         owner.runtime_epoch.get(),
-        WORKS_ON_UNLESS_TOLD_TO_STOP_AND_READ_TO_THE_END,
-    )
-    .into_parts();
+        &format!("set {AGENT}=1&& {agent}"),
+    );
+    #[cfg(not(windows))]
+    let agent = sage_acp_core::launch_shell_for_test(
+        owner.runtime_epoch.get(),
+        &format!("{AGENT}=1 exec {agent}"),
+    );
+    let (stdin, mut stdout, control) = agent.into_parts();
+    let mut started = Vec::new();
+    while !started.ends_with(b"running 1 test\n") {
+        let mut byte = [0];
+        assert_eq!(stdout.read(&mut byte).unwrap(), 1);
+        started.extend(byte);
+    }
     let clock = Arc::new(SystemDriverClock) as Arc<dyn DriverClock>;
     let mailbox = Arc::new(DriverMailbox::new().unwrap());
     let context = FirstTurnWorkerContext {
@@ -153,6 +187,7 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
         asked.elapsed() < EXIT_GRACE,
         "the agent was not told to stop, or not read to the end, and worked on until it was killed"
     );
+    assert_eq!(control.native_exit_code_if_exited().unwrap(), Some(STOPPED));
     assert!(retained.is_none());
     assert!(recovered);
     let reason: String = seeded
