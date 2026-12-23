@@ -172,7 +172,7 @@ pub(super) fn tool_call(params: &Map<String, Value>) -> Option<SafeText<SUMMARY_
         Some(values) if !values.is_empty() => lines.extend(
             values
                 .iter()
-                .map(|(name, value)| format!("{name}: {value}")),
+                .map(|(name, value)| format!("{}: {value}", Value::from(name.as_str()))),
         ),
         _ => lines.push("Codex named no values for this tool.".to_owned()),
     }

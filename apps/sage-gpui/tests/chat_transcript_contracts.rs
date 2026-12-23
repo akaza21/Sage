@@ -2191,7 +2191,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     .unwrap(),
                     source: sage_acp_store::PermissionRequestSource::Harness,
                     reason: Some(
-                        SafeText::new("reason", "command failed; retry without sandbox?").unwrap(),
+                        SafeText::new("reason", "retry without sandbox?\n".repeat(80)).unwrap(),
                     ),
                     state: ServerRequestState::Asked,
                     offered_option_kinds: Some(
@@ -2352,10 +2352,13 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(
         vcx.debug_bounds("perm-opt-deny-selected").is_some()
             && vcx.debug_bounds("perm-opt-allow-idle").is_some()
-            && vcx.debug_bounds("perm-hidden-deny-warning").is_some()
-            && vcx.debug_bounds("perm-reason").is_some(),
+            && vcx.debug_bounds("perm-hidden-deny-warning").is_some(),
         "L-S1: hidden command approval must default selection to Deny with warning"
     );
+    let reason = vcx
+        .debug_bounds("perm-reason")
+        .expect("the reason is shown");
+    assert!(reason.size.height <= px(72.0), "a long reason scrolls");
     let write_in = vcx
         .debug_bounds("perm-writein-idle")
         .expect("L-S2: approval write-in input bounds");

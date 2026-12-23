@@ -167,7 +167,7 @@ fn a_tool_of_an_mcp_server_is_approved_with_its_values_in_sight() {
     let payload = serde_json::to_value(asked(&mut adapter, &frame)).unwrap();
     assert_eq!(
         payload["payload"]["summary"],
-        "Allow the probe MCP server to run tool \"wipe\"?\nforce: true\npath: \"/everything\""
+        "Allow the probe MCP server to run tool \"wipe\"?\n\"force\": true\n\"path\": \"/everything\""
     );
     assert_eq!(
         payload["payload"]["offeredOptionKinds"],
