@@ -24,6 +24,8 @@ const MODEL_BYTES: usize = 512;
 const PART_BYTES: usize = 448;
 const FILE_NAME_BYTES: usize = 96;
 const SAMPLE_FOLDERS: usize = 3;
+const REVIEW_TIMED_OUT: &str =
+    "Automatic approval review timed out while evaluating the requested approval.";
 
 pub(super) fn warning(
     adapter: &mut CodexAdapter,
@@ -98,7 +100,9 @@ pub(super) fn guardian_warning(
         record_unprojected("guardianWarning");
         return Ok(IngressDisposition::IgnoredLate);
     };
-    if message.starts_with("Automatic approval review ") && message.contains(" (risk: ") {
+    if message.starts_with("Automatic approval review ") && message.contains(" (risk: ")
+        || message == REVIEW_TIMED_OUT
+    {
         return Ok(IngressDisposition::IgnoredLate);
     }
     let notice = notice(

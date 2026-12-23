@@ -533,9 +533,15 @@ fn each_reviewer_decision_is_one_plain_line_in_its_turn() {
         ),
     ] {
         let review = json!({"reviewId":line,"targetItemId":target,"action":action,"review":{"status":status,"riskLevel":"high","rationale":"because C:\\a\\b"}});
-        let warning = json!({"message":format!("Automatic approval review {status} (risk: high, authorization: high): because C:\\a\\b")});
+        let warning = if status == "timedOut" {
+            "Automatic approval review timed out while evaluating the requested approval.".into()
+        } else {
+            format!(
+                "Automatic approval review {status} (risk: high, authorization: high): because C:\\a\\b"
+            )
+        };
         assert_eq!(
-            say("guardianWarning", warning),
+            say("guardianWarning", json!({"message":warning})),
             IngressDisposition::IgnoredLate
         );
         let IngressDisposition::Events(events) =
