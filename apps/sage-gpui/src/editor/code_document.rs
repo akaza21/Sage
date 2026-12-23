@@ -131,6 +131,10 @@ impl CodeDocument {
         let old = std::mem::replace(&mut self.resource, resource);
         self.disk_sync_task = None;
         self.refresh_git_gutter(cx);
+        if self.loading || self.load_error.is_some() {
+            self.spawn_load_document(cx);
+            return;
+        }
         if self.saving {
             return;
         }

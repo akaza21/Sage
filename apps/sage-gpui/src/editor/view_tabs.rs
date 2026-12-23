@@ -117,11 +117,7 @@ impl EditorView {
         Some(view)
     }
 
-    pub(super) fn keep_unsaved_view_of_moved_file(
-        &mut self,
-        moved: &MovedFile,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn keep_view_of_moved_file(&mut self, moved: &MovedFile, cx: &mut Context<Self>) {
         let MovedFile {
             project_id,
             from,
@@ -133,11 +129,7 @@ impl EditorView {
         if state.every_editor_tab().any(|tab| tab.id == old_id) {
             return;
         }
-        let is_unsaved = state.has_dirty_editor_tab(project_id, to);
         self.code_tabs.retain(|(_, id), _| *id != new_id);
-        if !is_unsaved {
-            return;
-        }
         if let Some(document) = self.document_of(&old_id, cx) {
             document.update(cx, |document, cx| {
                 document.follow_moved_file(new_id.clone(), to.clone(), cx);

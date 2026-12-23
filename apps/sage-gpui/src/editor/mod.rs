@@ -155,7 +155,7 @@ impl EditorView {
                 this.file_menu = Some(menu.clone());
                 cx.notify();
             }
-            EditorRailEvent::FileMoved(moved) => this.keep_unsaved_view_of_moved_file(moved, cx),
+            EditorRailEvent::FileMoved(moved) => this.keep_view_of_moved_file(moved, cx),
             EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {

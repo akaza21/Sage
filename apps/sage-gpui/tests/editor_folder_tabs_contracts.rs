@@ -900,3 +900,23 @@ fn text_typed_and_saved_while_its_file_moves_goes_along(cx: &mut TestAppContext)
     let stored = rt.database().unsaved_editor_files(&api.project_id);
     assert!(stored.unwrap().is_empty());
 }
+
+#[gpui::test]
+fn an_open_folder_lists_its_files_when_a_refresh_follows_at_once(cx: &mut TestAppContext) {
+    let (_base, _rt, _api, web, state, mut vcx) = two_folders(cx);
+    fs::create_dir_all(web.path.join("docs")).unwrap();
+    fs::write(web.path.join("docs/notes.txt"), "notes").unwrap();
+    state.update(&mut vcx, |state, cx| {
+        state.create_chat_in_project(&web.project_id, cx);
+    });
+    state.update(&mut vcx, |state, cx| {
+        state.open_file_tab(web.file("docs/notes.txt"), cx);
+    });
+    state.update(&mut vcx, |state, cx| {
+        state.git_revision += 1;
+        cx.notify();
+    });
+    settle(&mut vcx);
+    let notes = "explorer-entry-docs/notes.txt";
+    wait_until(&mut vcx, notes, |vcx| vcx.debug_bounds(notes).is_some());
+}
