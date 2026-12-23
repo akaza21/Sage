@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use super::cdp_wire::wipe_string;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
-use super::chromium_nav::is_real_nav_url;
 use super::dom_scripts::{
     AutofillOutcome, build_autofill_script, encode_json_string_prealloc, parse_autofill_outcome,
 };
@@ -122,8 +121,7 @@ impl ChromiumSession {
             return None;
         }
         let next = self.nav_meta_tuple();
-        let still_empty = !is_real_nav_url(&prev.1) && !is_real_nav_url(&next.1);
-        (next != prev && !still_empty).then_some(next)
+        (next != prev && !next.1.is_empty()).then_some(next)
     }
 
     /// Parks a hidden tab (stops its screencast; the worker then idles without polling) or wakes
