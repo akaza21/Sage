@@ -20,6 +20,7 @@ use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
     ImageFormat, TestAppContext,
 };
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
     SageChatId, SageItemId, SageProjectId, SageTurnId,
@@ -1194,6 +1195,71 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
                 .is_some_and(|t| t.is_error && t.message.contains("Unsupported clipboard image"))
         );
     });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("unsent-profile");
+    let repo = temp_dir("unsent-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let other_chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.active_chat_id = None;
+        s.harnesses = vec![stub_available_harness()];
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+    });
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    let shown = |vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        window.read_with(vcx, |view, cx| view.composer_snapshot(false, cx).1)
+    };
+    let leave_and_open_a_new_chat = |vcx: &mut gpui::VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            assert!(s.select_chat_in_project(&pid, other_chat.clone(), cx));
+        });
+        assert_eq!(shown(vcx), "");
+        state.update(vcx, |s, cx| s.create_projectless_new_chat(cx));
+    };
+
+    vcx.update(|win, cx| {
+        let composer = window.read(cx).primary_composer_textarea(cx);
+        composer.focus_handle(cx).focus(win, cx);
+    });
+    vcx.simulate_input("first idea");
+    assert_eq!(shown(vcx), "first idea");
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea");
+
+    vcx.simulate_input(" grows");
+    let full = Some(SessionAccessMode::FullAccess);
+    state.update(vcx, |s, cx| {
+        s.select_access_mode_for_chat(&other_chat, full, cx);
+        s.chat_selections.retain(|chat, _| *chat == other_chat);
+    });
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea grows");
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.selected_access_mode, None);
+        let unsent_chat = s.active_chat_key();
+        s.select_access_mode_for_chat(&unsent_chat, full, cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.selected_access_mode, full, "New chat keeps the choice");
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Typed without a chat".into());
+        s.select_chat_in_project(&pid, other_chat.clone(), cx);
+        assert_eq!(s.selected_access_mode, full);
+        s.create_chat_in_project(&pid, cx).expect("project chat");
+        assert_eq!(s.selected_access_mode, None);
+    });
+    assert_eq!(shown(vcx), "", "a project's new chat starts blank");
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
