@@ -255,11 +255,12 @@ where
     C: ProcessTreeControl,
     C::ZeroProof: CoordinatorZeroToken,
 {
-    pub(crate) async fn commit_unfinished_replies(&mut self) {
+    pub(crate) async fn save_and_stop_unfinished_turn(&mut self) {
         if let Self::Active(active) = self
             && !active.has_durable_terminal()
         {
             let _ = active.turn.driver.commit_unfinished_replies().await;
+            active.stop_unfinished_turn().await;
         }
     }
 

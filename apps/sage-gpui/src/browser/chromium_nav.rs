@@ -16,7 +16,7 @@ pub(super) enum NavOutcome {
     DownloadStarted,
 }
 
-pub(super) fn is_real_nav_url(url: &str) -> bool {
+fn is_real_nav_url(url: &str) -> bool {
     let u = url.trim();
     !u.is_empty() && !u.eq_ignore_ascii_case("about:blank")
 }
@@ -297,7 +297,9 @@ impl ChromiumSession {
         self.audio.nav_meta_dirty = false;
         self.audio.title_dirty = false;
         self.last_title.clone_from(&title);
-        self.last_url.clone_from(&url);
+        if is_real_nav_url(&url) || !self.last_url.is_empty() {
+            self.last_url.clone_from(&url);
+        }
         self.last_can_go_back = back;
         self.last_can_go_forward = fwd;
         self.last_is_error_page = is_error_page;
