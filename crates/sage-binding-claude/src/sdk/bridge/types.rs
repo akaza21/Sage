@@ -209,6 +209,7 @@ pub(in crate::sdk) enum BridgeEvent {
         name: String,
         input: Value,
         display_title: Option<String>,
+        asked_again: bool,
     },
     ToolInputStart {
         id: String,

@@ -3,6 +3,7 @@
 pub mod annotations;
 pub(crate) mod approval;
 mod approval_card;
+mod approval_keys;
 mod approval_ui;
 pub mod artifact_card;
 mod cards;
@@ -59,6 +60,7 @@ mod user_bubble_body;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
@@ -146,6 +148,7 @@ pub(super) struct ChatPane {
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
     pub(super) question_input_subs: Vec<Subscription>,
     last_approval_request_id: Option<String>,
+    approval_shown_at: Instant,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
     pub(super) thought_overrides: HashMap<String, bool>,
@@ -249,6 +252,7 @@ impl ChatPane {
             question_inputs: HashMap::new(),
             question_input_subs: Vec::new(),
             last_approval_request_id: None,
+            approval_shown_at: cx.background_executor().now(),
             last_chat_id: None,
             follow_bottom: FollowBottomState::new(),
             thought_overrides: HashMap::new(),

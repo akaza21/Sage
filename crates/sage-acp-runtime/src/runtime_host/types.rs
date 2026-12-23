@@ -78,6 +78,8 @@ pub enum HostError {
     NotDispatched,
     #[error("the Steer acknowledgement timed out; the message may have been delivered")]
     SteerOutcomeUnknown,
+    #[error("the agent closed this request before your answer arrived, so nothing was sent")]
+    PermissionWithdrawn,
     #[error("the runtime host is closed")]
     Closed,
 }

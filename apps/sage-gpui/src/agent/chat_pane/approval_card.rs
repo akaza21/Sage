@@ -158,7 +158,16 @@ pub(super) fn render_docked_approval_card(
                     win.focus(&click_focus, cx);
                 })
                 .on_key_down(move |ev: &KeyDownEvent, win, cx| {
-                    if !key_focus.is_focused(win) || ev.is_held || ev.keystroke.modifiers.modified()
+                    if !key_focus.is_focused(win) {
+                        return;
+                    }
+                    if key_pane.update(cx, |pane, cx| pane.write_refusal(ev, win, cx)) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key_pane.update(cx, |pane, cx| pane.too_soon_to_answer(cx))
+                        || ev.is_held
+                        || ev.keystroke.modifiers.modified()
                     {
                         return;
                     }

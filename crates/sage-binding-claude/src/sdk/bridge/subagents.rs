@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{
     BridgeChildEvent, BridgeEvent, BridgeToolFinish, ChildOutcome, Inbound, MAX_TRACKED_TOOLS,
-    SdkBridge, notices::prose,
+    Permission, SdkBridge, notices::prose,
 };
 use crate::OPEN_CHILDREN;
 use crate::sdk::tools_result::result_text;
@@ -212,6 +212,7 @@ impl SdkBridge {
         final_text: Option<String>,
         inbound: &mut Inbound,
     ) {
+        self.withdraw_subagent(key, inbound);
         let Some(subagent) = self.subagents.remove(key) else {
             return;
         };
@@ -261,7 +262,7 @@ impl SdkBridge {
                 let delegated = allowed
                     .get(&tool)
                     .and_then(|agent| self.asking_subagent(agent.as_deref(), &tool))
-                    .is_some_and(|subagent| subagent.background);
+                    .is_some_and(|(_, subagent)| subagent.background);
                 if self.interrupted && !delegated {
                     return None;
                 }
@@ -272,17 +273,28 @@ impl SdkBridge {
             .collect()
     }
 
-    fn asking_subagent(&self, agent: Option<&str>, tool: &str) -> Option<&Subagent> {
+    pub(super) fn outlives_turn(&self, permission: &Permission) -> bool {
+        self.asking_subagent(permission.agent.as_deref(), &permission.tool)
+            .map_or(permission.agent.is_some(), |(_, subagent)| {
+                subagent.background
+            })
+    }
+
+    pub(super) fn asking_subagent(
+        &self,
+        agent: Option<&str>,
+        tool: &str,
+    ) -> Option<(&String, &Subagent)> {
         agent
             .and_then(|agent| {
                 self.subagents
-                    .values()
-                    .find(|subagent| subagent.task_id.as_deref() == Some(agent))
+                    .iter()
+                    .find(|(_, subagent)| subagent.task_id.as_deref() == Some(agent))
             })
             .or_else(|| {
                 self.child_tools
                     .get(tool)
-                    .and_then(|(owner, _)| self.subagents.get(owner))
+                    .and_then(|(owner, _)| self.subagents.get_key_value(owner))
             })
     }
 

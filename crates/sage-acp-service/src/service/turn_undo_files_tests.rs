@@ -31,6 +31,8 @@ struct Written {
     owner: RuntimeOwner,
     turn: SageTurnId,
     file: PathBuf,
+    locked: PathBuf,
+    planned: Vec<PathBuf>,
     undo: TurnUndo,
 }
 
@@ -72,25 +74,29 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     .unwrap()
     .remove(0);
     let file = root.absolute_path.join("a.rs");
+    let locked = root.absolute_path.join("b.rs");
     std::fs::write(&file, on_disk).unwrap();
+    std::fs::write(&locked, AGENT).unwrap();
     let mut connection = fixture.database.write_connection().unwrap();
     let transaction = connection.transaction().unwrap();
-    record_agent_write(
-        &transaction,
-        &AdapterStoreOwner {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            turn_id: turn.clone(),
-            binding_digest: "c2".repeat(32),
-            external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),
-        },
-        &SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), "a.rs").unwrap(),
-        Some(&sha2::Sha256::digest(AGENT.as_bytes()).into()),
-        1,
-    )
-    .unwrap();
+    for name in ["a.rs", "b.rs"] {
+        record_agent_write(
+            &transaction,
+            &AdapterStoreOwner {
+                project_id: owner.project_id.clone(),
+                chat_id: owner.chat_id.clone(),
+                session_id: owner.session_id.clone(),
+                runtime_epoch: owner.runtime_epoch,
+                turn_id: turn.clone(),
+                binding_digest: "c2".repeat(32),
+                external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),
+            },
+            &SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), name).unwrap(),
+            Some(&sha2::Sha256::digest(AGENT.as_bytes()).into()),
+            1,
+        )
+        .unwrap();
+    }
     transaction.commit().unwrap();
     drop(connection);
     Written {
@@ -98,7 +104,9 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
         service,
         owner,
         turn,
+        planned: vec![file.clone()],
         file,
+        locked,
         undo: TurnUndo::from_capability(rewind).unwrap(),
     }
 }
@@ -117,14 +125,17 @@ impl Written {
             let (step, reply) = match control {
                 SessionControl::RewindFiles { dry_run: true, .. } => (
                     "dry run",
-                    Ok(NativeRpcReply::FileRewindPlan(vec![file.clone()])),
+                    Ok(NativeRpcReply::FileRewindPlan(
+                        self.planned
+                            .iter()
+                            .filter(|path| std::fs::read_to_string(path).unwrap() != BEFORE)
+                            .cloned()
+                            .collect(),
+                    )),
                 ),
                 SessionControl::RewindFiles { .. } => {
                     std::fs::write(file, BEFORE).unwrap();
-                    (
-                        "restore",
-                        Ok(NativeRpcReply::FileRewindPlan(vec![file.clone()])),
-                    )
+                    ("restore", Ok(NativeRpcReply::Controlled(None)))
                 }
                 SessionControl::RewindConversation { before } => {
                     assert_eq!(&before.turn_id, turn);
@@ -201,9 +212,20 @@ fn undo_with_clean_files_restores_them_then_cuts_the_turn() {
     let written = written(AGENT, PREVIEWS, false);
     let (outcome, steps) = written.rewind(UNDO, CUT);
     let (command, summary, restored) = outcome.unwrap();
-    assert_eq!(steps, ["dry run", "restore", "cut"]);
+    assert_eq!(steps, ["dry run", "restore", "dry run", "cut"]);
     assert!(restored);
     assert_eq!(summary.unwrap().as_str(), "Restored 1 file");
+    written.cut(&command);
+}
+
+#[test]
+fn undo_names_the_files_that_could_not_be_restored() {
+    let mut written = written(AGENT, PREVIEWS, false);
+    written.planned.push(written.locked.clone());
+    let (outcome, _) = written.rewind(UNDO, CUT);
+    let (command, summary, restored) = outcome.unwrap();
+    assert!(restored);
+    assert_eq!(summary.unwrap().as_str(), "Restored 1 of 2 files");
     written.cut(&command);
 }
 
@@ -238,7 +260,7 @@ fn a_cut_failing_after_files_are_restored_says_the_files_were_restored() {
         outcome,
         Err(SessionControlError::Refused(Some(text))) if text.as_str() == RESTORED_NOT_CUT
     ));
-    assert_eq!(steps, ["dry run", "restore", "cut"]);
+    assert_eq!(steps, ["dry run", "restore", "dry run", "cut"]);
     written.untouched();
     std::fs::write(&written.file, AGENT).unwrap();
     let (outcome, steps) = written.rewind(Rewind::Conversation { files: true }, || {
@@ -249,5 +271,5 @@ fn a_cut_failing_after_files_are_restored_says_the_files_were_restored() {
         Err(SessionControlError::RecoveryRequired(Some(text)))
             if text.as_str() == RESTORED_RECOVERING
     ));
-    assert_eq!(steps, ["dry run", "restore", "cut"]);
+    assert_eq!(steps, ["dry run", "restore", "dry run", "cut"]);
 }

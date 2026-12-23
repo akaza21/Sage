@@ -363,7 +363,7 @@ impl PiRuntime {
         self.translator.take_pending_ui();
         let refusal = decision.deny_reason().map_or_else(
             || Refusal::Denied.message().to_owned(),
-            |reason| format!("{}: {reason}", Refusal::Denied.message()),
+            |reason| format!("{}. The user said:\n{reason}", Refusal::Denied.message()),
         );
         let response = reply(
             request_id.as_str(),

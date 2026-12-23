@@ -66,6 +66,7 @@ impl SdkBridge {
                 plan_exit: false,
                 tool: row.clone(),
                 agent: None,
+                request: Value::Null,
                 form: Some(Box::new(form.clone())),
             },
         );

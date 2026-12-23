@@ -66,6 +66,7 @@ impl TurnIds<'_> {
 
 #[derive(Debug, Clone)]
 pub(super) struct TrackedTool {
+    pub row: ExternalId,
     pub state: ToolState,
     pub category: ToolCategory,
     pub label: SafeText<512>,
