@@ -24,7 +24,7 @@ impl GitRailState {
             return;
         }
         self.confirm_discard = None;
-        self.confirm_discard_all_root = None;
+        self.question = None;
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
@@ -38,8 +38,6 @@ impl GitRailState {
         let meta = GitWorkMeta {
             success_toast: None,
             err_prefix: "Git action failed",
-            clear_commit_root: None,
-            trashes: None,
         };
         self.spawn_git_work(
             meta,
@@ -77,10 +75,9 @@ impl GitRailState {
                 files => Some(format!("Moved {} files to Trash", files.len())),
             },
             err_prefix: "Discard failed",
-            clear_commit_root: None,
-            trashes: Some((pid.clone(), new.clone())),
         };
-        self.spawn_git_work(
+        let (trashed_in, trashed) = (pid.clone(), new.clone());
+        self.spawn_git_work_then(
             meta,
             move || {
                 if !changed.is_empty() {
@@ -93,6 +90,13 @@ impl GitRailState {
                         .trash_workspace_resource(&pid, file, false)
                         .map_err(|err| err.to_string())
                 })
+            },
+            move |rail, (), cx| {
+                rail.state.update(cx, |state, cx| {
+                    for file in &trashed {
+                        state.close_resource_tabs(&trashed_in, file, cx);
+                    }
+                });
             },
             cx,
         );

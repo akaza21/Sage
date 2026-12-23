@@ -49,6 +49,7 @@ mod rail_git_discard;
 mod rail_git_groups;
 mod rail_git_menus;
 mod rail_git_ops;
+mod rail_git_questions;
 mod rail_git_row_actions;
 mod rail_git_rows;
 mod rail_git_sections;
