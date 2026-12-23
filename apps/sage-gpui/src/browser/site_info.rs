@@ -88,7 +88,7 @@ pub(super) fn render_site_info_popover(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(p.text_muted)
-                                    .child("Clears sign-in and reloads this site"),
+                                    .child("Signs you out here and on related sites, and reloads"),
                             ),
                     )
                     .child(

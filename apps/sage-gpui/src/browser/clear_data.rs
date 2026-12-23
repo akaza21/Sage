@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::shared_host::{live_shared_host_profile_dir, run_on_live_shared_host};
+use super::shared_host::{
+    live_shared_host_profile_dir, run_on_live_shared_host, shared_host_is_alive,
+};
 
 const HISTORY_PAGE: u32 = 100;
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -199,11 +201,18 @@ pub fn clear_browsing_data(
 }
 
 /// Clears cookies and site storage for one normalized HTTP(S) origin via CDP (`BP-7`, `P3-9`).
-/// Returns `Err` when no live shared Chromium host is running so callers never report false success.
+/// Returns `Err` when no live shared Chromium host is running, or when it runs on a temporary
+/// profile, so callers never report false success.
 pub fn clear_site_data_for_origin(raw_url_or_origin: &str) -> Result<(), String> {
     let origin = origin_of_url(raw_url_or_origin)
         .ok_or_else(|| "Only http:// and https:// sites have clearable site data.".to_owned())?;
     let profile_dir = live_shared_host_profile_dir();
+    if profile_dir.is_none() && shared_host_is_alive() {
+        return Err(
+            "Another Sage window is using the browser profile. Clear this site in that window."
+                .to_owned(),
+        );
+    }
     let ran = run_on_live_shared_host(|bus, sid| {
         clear_origin_storage(bus, sid, &origin)?;
         clear_parent_domain_cookies(bus, sid, &origin)
