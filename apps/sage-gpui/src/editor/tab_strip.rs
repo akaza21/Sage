@@ -332,7 +332,7 @@ impl EditorView {
                 .border_color(palette.hairline)
                 .child(
                     BackButton::new("editor-back-to-chat", title, palette)
-                        .icon(IconName::ArrowLeft)
+                        .arrow()
                         .max_w_px(max_width)
                         .tooltip(tip)
                         .on_click(move |_, _, cx| {
