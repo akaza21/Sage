@@ -241,6 +241,11 @@ impl EditorView {
     }
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
+        let tabs = &self.state.read(cx).editor_tabs;
+        let is_asked = |closing: &ClosingTabs| tabs.iter().any(|tab| tab.id == closing.asked);
+        if !self.closing_tabs.as_ref().is_none_or(is_asked) {
+            self.end_close_question(cx);
+        }
         let state = self.state.read(cx);
         let review = state.editor_review.session.as_ref();
         let review_chat = review.map(|review| &review.chat_id);
@@ -263,8 +268,6 @@ impl EditorView {
         let open = state.editor_tabs_with_live_views();
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);
-        self.closing_tabs
-            .take_if(|closing| !state.editor_tabs.iter().any(|tab| tab.id == closing.asked));
         self.side_menu_open &= !state.editor_tabs.is_empty() && at == self.keyboard_side;
         self.hovered_tab.take_if(|tab| !is_open(tab));
         keep_views_of_moved_tabs(&mut self.code_tabs, is_open, |(view, _), at| {

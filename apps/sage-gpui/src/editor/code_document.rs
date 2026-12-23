@@ -4,7 +4,7 @@ use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
 
-use super::auto_save::SaveReason;
+use super::auto_save::{SaveReason, auto_save_rules};
 use super::code_tab::CodeTabView;
 
 pub(super) enum DocumentEvent {
@@ -44,8 +44,8 @@ pub(super) struct CodeDocument {
     pub(super) auto_save_task: Option<Task<()>>,
     pub(super) auto_save_failed: bool,
     pub(super) asked_to_close: bool,
-    seen_settings_rev: u64,
-    _settings_sub: Subscription,
+    auto_save_rules: (u64, bool),
+    _state_sub: Subscription,
 }
 
 impl EventEmitter<DocumentEvent> for CodeDocument {}
@@ -58,17 +58,17 @@ impl CodeDocument {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev, seen_settings_rev) = {
+        let (last_git_rev, last_save_rev, seen_rules) = {
             let state = state.read(cx);
             (
                 state.git_revision,
                 state.editor_save_revision,
-                state.editor_settings_revision,
+                auto_save_rules(state),
             )
         };
-        let settings_sub = cx.observe(&state, |document, state, cx| {
-            let revision = state.read(cx).editor_settings_revision;
-            if std::mem::replace(&mut document.seen_settings_rev, revision) != revision {
+        let state_sub = cx.observe(&state, |document, state, cx| {
+            let rules = auto_save_rules(state.read(cx));
+            if std::mem::replace(&mut document.auto_save_rules, rules) != rules {
                 document.auto_save_soon(cx);
             }
         });
@@ -104,8 +104,8 @@ impl CodeDocument {
             auto_save_task: None,
             auto_save_failed: false,
             asked_to_close: false,
-            seen_settings_rev,
-            _settings_sub: settings_sub,
+            auto_save_rules: seen_rules,
+            _state_sub: state_sub,
         };
         document.spawn_load_document(cx);
         document.refresh_git_gutter(cx);
