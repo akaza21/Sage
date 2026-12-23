@@ -44,19 +44,16 @@ pub(super) fn expect_thread_and_turn<'a>(
     adapter
         .expect_thread(text(params, "threadId", 512)?)
         .map_err(identity)?;
-    let turn = params
-        .get("turnId")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            params
-                .get("turn")
-                .and_then(Value::as_object)
-                .and_then(|turn| turn.get("id"))
-                .and_then(Value::as_str)
-        })
-        .ok_or(IngressError::Malformed)?;
+    let turn = turn_of(params).ok_or(IngressError::Malformed)?;
     adapter.expect_turn(turn).map_err(identity)?;
     Ok(turn)
+}
+
+pub(super) fn turn_of(params: &Map<String, Value>) -> Option<&str> {
+    params
+        .get("turnId")
+        .and_then(Value::as_str)
+        .or_else(|| params.get("turn")?.get("id")?.as_str())
 }
 
 pub(super) fn parse_usage(params: &Map<String, Value>) -> Result<NormalizedPayload, IngressError> {

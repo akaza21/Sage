@@ -31,7 +31,9 @@ $env:SAGE_PROFILE_DIR = "<new folder>\sample"
 cargo run -p sage-gpui --bin sage-gpui
 ```
 
-Without `SAGE_PROFILE_DIR`, Sage opens your real profile.
+Without `SAGE_PROFILE_DIR`, Sage opens your real profile. If it is set but empty, or
+names something that cannot be a folder, Sage refuses to start. PowerShell before
+7.5 removes a variable that you set to an empty text, so check the path in scripts.
 
 Run the `ask` command while Sage is open. It adds running turns and open requests
 with no agent behind them, so answering one reaches nobody. They hold 6 of the 8
@@ -70,6 +72,8 @@ The Cargo target directory is your choice and is never tracked: set
 - Keep production modules focused and ordinarily below 400 non-comment lines.
 - Keep tests lean and contract-focused (black-box public API, SQLite invariants,
   wire translation, security/bounds regressions — never mocks).
+- A test never starts an agent that is installed on the machine. Sage finds none in
+  a test, so name a stand-in with `set_harness_override`.
 - Do not skip, delete, or loosen a test to make a gate pass.
 - Do not add a dependency without stating its size and runtime impact.
 - Pull requests run the pure-Rust CI workflow (`.github/workflows/ci.yml`).

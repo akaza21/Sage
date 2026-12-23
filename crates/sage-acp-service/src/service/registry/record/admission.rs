@@ -182,6 +182,11 @@ impl BindingRecord {
         }
     }
 
+    pub fn refuses_edits(&self) -> bool {
+        matches!(&self.admission, Admission::Codex(admission)
+            if admission.admitted().is_some_and(|binding| binding.refuses_edits()))
+    }
+
     pub fn bound_build(&self) -> Option<BoundBuild> {
         match &self.admission {
             #[cfg(all(windows, feature = "fixture", debug_assertions))]

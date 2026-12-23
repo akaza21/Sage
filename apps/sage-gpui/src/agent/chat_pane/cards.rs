@@ -273,6 +273,7 @@ pub(super) fn render_tool_item(
                     detail: input_summary,
                     tool_state,
                     plan_decision,
+                    action: None,
                 },
                 palette,
             )

@@ -10,9 +10,6 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::resource::ResourceRef;
 
-use super::super::composer::native_picker::{
-    lookup_attached_image_name, lookup_attached_image_name_for_data_url,
-};
 use super::ChatPane;
 use crate::state::WorkbenchState;
 
@@ -303,8 +300,8 @@ pub(super) fn resolve_chronological_turn_media(
                     let name =
                         name_cache.resolve_or_insert(aid.as_str(), idx, url_str.len(), || {
                             match decoded.as_ref() {
-                                Some(img) => lookup_attached_image_name(img.bytes()),
-                                None => lookup_attached_image_name_for_data_url(url_str),
+                                Some(img) => s.runtime.attached_image_name(img.bytes()),
+                                None => s.runtime.attached_image_name_for_data_url(url_str),
                             }
                         });
                     turn_atts.push(decoded);

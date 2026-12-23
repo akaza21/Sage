@@ -15,18 +15,11 @@ use super::apps::{app_name, load_app_early, open_app_in_agent};
 use super::quota_ring::{
     QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
 };
-use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView};
+use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
 use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
-
-const RAIL_CLOSED_PX: f32 = 56.0;
-const RAIL_OPEN_PX: f32 = 228.0;
-
-pub(super) const fn rail_width(open: bool) -> f32 {
-    if open { RAIL_OPEN_PX } else { RAIL_CLOSED_PX }
-}
 
 fn page_items() -> [(SurfacePage, &'static str, Icon, &'static str); 5] {
     [

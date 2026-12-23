@@ -123,7 +123,7 @@ fn cooperative_wsl_supervisor_rejects_windows_tree_requirement_before_artifact_a
         .unwrap()
         .join("definitely-missing-acp-fixture");
     let spec = launch_spec(missing.clone());
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let failure =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .err()
@@ -161,11 +161,7 @@ fn containment_and_deadline_unknown_never_mint_zero_proof() {
 
 #[test]
 fn capacity_lease_is_mandatory_bounded_and_fail_closed_after_activation() {
-    assert!(std::sync::Arc::ptr_eq(
-        &TreeCapacityPool::global(),
-        &TreeCapacityPool::global()
-    ));
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let trees = sage_core::limits::LIMITS.process.operational_live_trees as u32;
     let leases: Vec<_> = (0..trees).map(|_| pool.try_acquire(32).unwrap()).collect();
     assert_eq!(pool.usage(), (trees, 32 * trees));
@@ -184,7 +180,7 @@ fn capacity_lease_is_mandatory_bounded_and_fail_closed_after_activation() {
 
 #[test]
 fn zero_release_is_exactly_once_for_prelaunch_and_active_leases() {
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let mut prelaunch = pool.try_acquire(32).unwrap();
     assert_eq!(prelaunch.release_prelaunch_after_zero(), Ok(()));
     assert_eq!(
@@ -289,7 +285,7 @@ fn windows_batch_launcher_rejects_a_non_npm_script_before_execution() {
         test_project_root(),
         RequiredContainment::EnforcedTree,
     );
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let failure =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .err()
@@ -348,7 +344,7 @@ fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
     spec.set_test_after_artifact_verified(Box::new(move || {
         std::fs::write(&replacement_path, replacement).unwrap();
     }));
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
 
     let failure =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
@@ -435,7 +431,7 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
         test_project_root(),
         RequiredContainment::EnforcedTree,
     );
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .expect("the npm Codex launcher starts node");
@@ -481,7 +477,7 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
 )]
 fn windows_verified_fixture_streams_and_exits_cleanly() {
     let spec = verified_fixture_spec("frame-lf-split-every-byte", 42);
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .unwrap();
@@ -533,7 +529,7 @@ fn windows_verified_fixture_streams_and_exits_cleanly() {
 )]
 fn windows_cancel_and_parent_exit_converge_descendants() {
     let spec = verified_fixture_spec("descendants-exact-32", 30_000);
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .unwrap();
@@ -561,7 +557,7 @@ fn windows_retained_artifact_handle_denies_replacement() {
     std::fs::copy(source, &copy).unwrap();
     let spec =
         verified_fixture_spec_at("stale-project-generation-completion", 30_000, copy.clone());
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .unwrap();
@@ -592,7 +588,7 @@ fn windows_stderr_stdout_and_cancel_are_independent() {
     use std::time::{Duration, Instant};
 
     let spec = verified_fixture_spec("stderr-ring-bytes-262145", 0);
-    let pool = TreeCapacityPool::isolated_ade_0006a();
+    let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .unwrap();

@@ -148,7 +148,15 @@ pub(super) fn render_composer_pill(
         .border_1()
         .border_color(card_border)
         .shadow_sm()
-        .children(render_carried_rows(props, state, composer, palette))
+        .children(render_carried_rows(
+            props.workbench,
+            props.chat_key,
+            props.chips,
+            props.carried_load,
+            state,
+            composer,
+            palette,
+        ))
         .when(has_citation_chips, |d| {
             d.child(render_citation_chips_row(
                 &CitationChipsRowProps {

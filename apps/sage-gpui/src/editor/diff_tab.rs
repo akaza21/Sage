@@ -139,7 +139,7 @@ impl DiffTabView {
                 .spawn(async move {
                     runtime
                         .git_scoped_file_diff(&pid, &resource, scope)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.public_message())
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -170,11 +170,11 @@ impl DiffTabView {
                     } else {
                         runtime.git_unstage(&pid, &resource)
                     };
-                    op.map_err(|e| e.to_string())?;
+                    op.map_err(|e| e.public_message())?;
                     Ok::<_, String>(
                         runtime
                             .git_scoped_file_diff(&pid, &resource, scope)
-                            .map_err(|e| e.to_string()),
+                            .map_err(|e| e.public_message()),
                     )
                 })
                 .await;

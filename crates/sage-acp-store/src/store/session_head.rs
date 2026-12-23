@@ -3,7 +3,7 @@ use sage_db::database::Database;
 
 use sage_acp_protocol::contract::{ProjectionRevision, SageAgentSessionId};
 
-use super::{StoreError, sessions::increment_session_usage};
+use super::{StoreError, facts::ensure_one};
 
 pub(super) struct HeadSession<'a> {
     pub(super) project: &'a str,
@@ -75,6 +75,11 @@ pub(super) fn install_head_session(
         ],
     )?;
     Ok(session_id)
+}
+
+fn increment_session_usage(transaction: &Transaction<'_>, project: &str) -> Result<(), StoreError> {
+    ensure_one(transaction.execute("UPDATE acp_project_usage SET session_count=session_count+1,revision=revision+1 WHERE project_id=?1",[project])?,"project usage")?;
+    ensure_one(transaction.execute("UPDATE acp_store_usage SET session_count=session_count+1,revision=revision+1 WHERE singleton=1",[])?,"global usage")
 }
 
 /// A Chat's last session once it has no head, with what a started session

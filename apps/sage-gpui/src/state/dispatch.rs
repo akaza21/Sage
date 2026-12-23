@@ -117,14 +117,11 @@ impl WorkbenchState {
                 self.selected_model_id = None;
                 self.selected_effort = None;
                 if let Some(prev_mode) = self.selected_access_mode {
-                    let (admitted, name) = next_id
+                    let target = next_id
                         .as_deref()
-                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-                        .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
-                        .unwrap_or((&[], ""));
-                    let outcome = super::composer::resolve_harness_switch_access_mode(
-                        prev_mode, admitted, name,
-                    );
+                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id));
+                    let outcome =
+                        super::composer::resolve_harness_switch_access_mode(prev_mode, target);
                     self.selected_access_mode = Some(outcome.resolved_mode);
                 }
             }
@@ -160,41 +157,42 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn holds_unsent_content(&self, chat_key: &str) -> bool {
+        self.composer_drafts
+            .get(chat_key)
+            .is_some_and(|text| !text.trim().is_empty())
+            || !self.attachments_for(chat_key).is_empty()
+            || !self.context_chips_for(chat_key).is_empty()
+    }
+
+    pub(super) fn move_unsent_content_to(&mut self, chat_id: &str) -> bool {
+        let chat = || chat_id.to_owned();
+        if let Some(true) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY) {
+            self.composer_plan_modes.insert(chat(), true);
+        }
+        if let Some(text) = self.composer_drafts.remove(DRAFT_CHAT_KEY) {
+            self.composer_drafts.insert(chat(), text);
+        }
+        if let Some(attachments) = self.composer_attachments.remove(DRAFT_CHAT_KEY) {
+            self.composer_attachments.insert(chat(), attachments);
+        }
+        if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY) {
+            self.composer_context_chips.insert(chat(), chips);
+        }
+        let Some(selection) = self.chat_selections.remove(DRAFT_CHAT_KEY) else {
+            return false;
+        };
+        self.insert_chat_selection(chat(), selection);
+        true
+    }
+
     pub(super) fn finish_created_chat(
         &mut self,
         from_draft: bool,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
-        if from_draft {
-            if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
-                && plan
-            {
-                self.composer_plan_modes.insert(chat_id.clone(), true);
-            }
-            if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
-                && !draft.is_empty()
-            {
-                self.composer_drafts.insert(chat_id.clone(), draft);
-            }
-            if let Some(atts) = self.composer_attachments.remove(DRAFT_CHAT_KEY)
-                && !atts.is_empty()
-            {
-                self.composer_attachments.insert(chat_id.clone(), atts);
-            }
-            if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY)
-                && !chips.is_empty()
-            {
-                self.composer_context_chips.insert(chat_id.clone(), chips);
-            }
-        }
-        let had_draft_sel = from_draft
-            && if let Some(sel) = self.chat_selections.remove(DRAFT_CHAT_KEY) {
-                self.insert_chat_selection(chat_id.clone(), sel);
-                true
-            } else {
-                false
-            };
+        let had_draft_sel = from_draft && self.move_unsent_content_to(&chat_id);
         self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);
         self.select_chat(chat_id.clone(), cx);
@@ -375,7 +373,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
+        let access_mode = self.turn_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         if sends_the_box {

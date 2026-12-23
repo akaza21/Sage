@@ -88,13 +88,7 @@ pub(super) fn decode_item(
         .map(super::state::parse_tool_state)
         .transpose()?;
     retain_live_progress(&mut normalized, lifecycle, tool_state);
-    let content = content(
-        normalized,
-        lifecycle,
-        legacy_role,
-        activity_id.as_ref(),
-        permission,
-    )?;
+    let content = content(normalized, legacy_role, activity_id.as_ref(), permission)?;
     if content.requires_tool_state() != tool_state.is_some() {
         return Err(StoreError::Corrupt("item tool state"));
     }
@@ -124,7 +118,6 @@ pub(super) fn decode_item(
 
 pub(super) fn content(
     value: NormalizedPayload,
-    lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle,
     legacy_role: Option<TextRole>,
     activity: Option<&SageActivityId>,
     permission: Option<(
@@ -159,18 +152,7 @@ pub(super) fn content(
             estimated_tokens,
         },
         NormalizedPayload::Plan { summary } => ItemContent::Plan {
-            entries: BoundedVec::new(
-                "planEntries",
-                vec![PlanEntry {
-                    label: bounded_text("planLabel", summary.as_str())?,
-                    state: if lifecycle.is_terminal() {
-                        PlanEntryState::Completed
-                    } else {
-                        PlanEntryState::InProgress
-                    },
-                }],
-            )
-            .map_err(contract)?,
+            entries: BoundedVec::new("planEntries", Vec::new()).map_err(contract)?,
             markdown: Some(bounded_text("planMarkdown", summary.as_str())?),
         },
         NormalizedPayload::PlanEntries { entries } => {

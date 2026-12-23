@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use sage_acp_core::{HarnessTurnAccessRegistry, session_mode};
+use sage_acp_core::{HarnessTurnAccessRegistry, plans_in_read_only, session_mode};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::AppResult;
@@ -50,7 +50,11 @@ pub(super) fn install_harness_turn_access(inner: &Arc<RuntimeInner>) {
     let weak = Arc::downgrade(inner);
     inner.acp.set_harness_turn_access(Arc::new(move |owner| {
         let rt = weak.upgrade()?;
-        resolve_live_harness_turn_access(&rt, owner)
+        let (access, native) = resolve_live_harness_turn_access(&rt, owner)?;
+        let key = Arc::as_ptr(&rt) as usize;
+        let chosen =
+            grants().chosen_since_message(key, owner.project_id.as_str(), owner.chat_id.as_str());
+        Some((access, native, chosen))
     }));
 }
 
@@ -66,9 +70,15 @@ pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, b
     install_harness_turn_access(&rt.inner);
 }
 
+pub(super) fn record_delivery(rt: &BackendRuntime, req: &SendPromptRequest) {
+    let key = Arc::as_ptr(&rt.inner) as usize;
+    grants().message_delivered(key, &req.project_id, &req.chat_id);
+}
+
 pub(super) fn keep_chat_access_choice(
     rt: &BackendRuntime,
     owner: &RuntimeOwner,
+    binding_id: &str,
     sent: SessionAccessMode,
 ) {
     let _persist_guard = access_persist_lock()
@@ -76,11 +86,11 @@ pub(super) fn keep_chat_access_choice(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let chat_id = owner.chat_id.as_str();
     let kept = saved_access(&rt.inner, owner.project_id.as_str(), chat_id).and_then(|saved| {
-        persist_session_access(
-            &rt.inner.settings,
-            owner.session_id.as_str(),
-            saved.unwrap_or(sent),
-        )?;
+        let only_planning = sent == SessionAccessMode::Plan && plans_in_read_only(binding_id);
+        let Some(mode) = saved.or((!only_planning).then_some(sent)) else {
+            return Ok(false);
+        };
+        persist_session_access(&rt.inner.settings, owner.session_id.as_str(), mode)?;
         rt.inner.settings.clear_chat_draft_access(chat_id)
     });
     if let Err(error) = kept {
@@ -157,8 +167,15 @@ pub(super) fn resolve_delegated_turn_access_mode(
     chat_id: &str,
     binding_id: &str,
     requested: Option<SessionAccessMode>,
-) -> SessionAccessMode {
+) -> AppResult<SessionAccessMode> {
     let base = match requested {
+        Some(SessionAccessMode::AcceptEdits | SessionAccessMode::Auto)
+            if binding_id == "codex-app-server" =>
+        {
+            return Err(sage_core::error::AppError::InvalidRequest(
+                "A Codex child agent can't use this access mode.".into(),
+            ));
+        }
         Some(mode) => mode,
         None => live_access(
             &rt.inner,
@@ -169,8 +186,12 @@ pub(super) fn resolve_delegated_turn_access_mode(
         .unwrap_or(SessionAccessMode::ReadOnly),
     };
     let native_modes = sage_acp_core::native_access_modes(binding_id);
+    if base == SessionAccessMode::Plan && native_modes.is_empty() && !plans_in_read_only(binding_id)
+    {
+        return Ok(SessionAccessMode::ReadOnly);
+    }
     if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
-        return base;
+        return Ok(base);
     }
     let candidates: &[SessionAccessMode] = match base {
         SessionAccessMode::ReadOnly => &[SessionAccessMode::Plan, SessionAccessMode::Ask],
@@ -181,11 +202,11 @@ pub(super) fn resolve_delegated_turn_access_mode(
         SessionAccessMode::Auto => &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask],
         _ => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
     };
-    candidates
+    Ok(candidates
         .iter()
         .copied()
         .find(|cand| native_modes.iter().any(|m| m.id == *cand))
-        .unwrap_or(SessionAccessMode::Ask)
+        .unwrap_or(SessionAccessMode::Ask))
 }
 
 impl BackendRuntime {
@@ -193,10 +214,12 @@ impl BackendRuntime {
         &self,
         project_id: &str,
         chat_id: &str,
+        binding: &str,
     ) -> Option<SessionAccessMode> {
         saved_access(&self.inner, project_id, chat_id)
             .ok()
             .flatten()
+            .map(|saved| sage_acp_core::usable_saved_mode(binding, saved))
     }
 
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
@@ -206,7 +229,7 @@ impl BackendRuntime {
         chat_id: &str,
         binding_id: &str,
         requested: Option<SessionAccessMode>,
-    ) -> SessionAccessMode {
+    ) -> AppResult<SessionAccessMode> {
         resolve_delegated_turn_access_mode(self, project_id, chat_id, binding_id, requested)
     }
     /// Atomically assigns the next click-order sequence number and updates the in-memory live

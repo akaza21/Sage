@@ -23,7 +23,9 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         AppError::Database(_) => messages.database,
         AppError::Unsupported(_) => messages.unsupported,
         AppError::GitEffectUnknown(_) => messages.effect_unknown,
-        AppError::GitContainment { .. } => containment(),
+        AppError::GitTimedOut { .. } | AppError::GitContainment { .. } => {
+            return error.public_message();
+        }
         AppError::MixedLineEndings
         | AppError::TaskInterrupted(_)
         | AppError::NewerProfile { .. }
@@ -140,10 +142,6 @@ const REVERT: OperationMessages = OperationMessages {
     effect_unknown: "The Git revert outcome is uncertain. Refresh Source Control before continuing.",
     fallback: "Sage could not complete the revert continue.",
 };
-
-pub fn containment() -> &'static str {
-    "A prior Git process has not finished exiting. Wait for Source Control recovery before retrying."
-}
 
 fn bounded(message: &str) -> String {
     if message.len() <= MAX_PUBLIC_REPOSITORY_ERROR_BYTES {

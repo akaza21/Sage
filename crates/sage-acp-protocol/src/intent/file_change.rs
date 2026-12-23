@@ -27,13 +27,8 @@ impl FileChangeOperation {
             Self::Updated => "Edited",
             Self::Deleted => "Deleted",
         };
-        let resource = match location {
-            SafeResourceLocation::Resource { resource } => Some(resource),
-            SafeResourceLocation::Unavailable {
-                display_resource, ..
-            } => display_resource.as_ref(),
-        };
-        let display = resource
+        let display = location
+            .named()
             .map(|resource| resource.relative_path.as_str())
             .filter(|path| path.len() <= 480 && !path.chars().any(char::is_control))
             .unwrap_or("file");

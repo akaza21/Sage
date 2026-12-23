@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -15,10 +15,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::agent::{
     archive_chat_with_undo, mark_chat_unread_action, open_chat_to_side_in_project, toggle_pin_chat,
 };
-use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_surface,
-    render_anchored_popover,
-};
+use crate::popover::popover_surface;
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
@@ -30,63 +27,6 @@ pub(super) const MENU_EDGE: f32 = 12.0;
 pub(crate) const THREAD_MENU_SIZE: (f32, f32) = (MENU_W, 9.0 * MENU_ROW_H + MENU_EDGE);
 const PROJECTS_H: f32 = 7.0 * MENU_ROW_H;
 const MAX_PROJECTS: usize = 64;
-
-pub(crate) struct PageMenu<'a, V> {
-    pub(crate) id: String,
-    pub(crate) anchor: PopoverAnchor,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-    pub(crate) page: &'a BoundsCell,
-    pub(crate) focus: &'a FocusHandle,
-    pub(crate) close: fn(&mut V, &mut Context<V>) -> bool,
-}
-
-impl<V: 'static> PageMenu<'_, V> {
-    pub(crate) fn render(
-        self,
-        content: Div,
-        window: &Window,
-        cx: &mut Context<V>,
-    ) -> Option<AnyElement> {
-        let page = self.page.get()?;
-        let viewport = window.viewport_size();
-        let placed = clamp_popover_rect(PopoverPlacement {
-            anchor: self.anchor,
-            width: self.width,
-            height: self.height,
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(page.origin.x), f32::from(page.origin.y)),
-            min_left: 8.0,
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 4.0,
-            gap_below: 4.0,
-        });
-        let (view, close, menu) = (cx.weak_entity(), self.close, self.focus.clone());
-        Some(render_anchored_popover(
-            self.id,
-            div().absolute().left(px(placed.left)).top(px(placed.top)),
-            content
-                .track_focus(self.focus)
-                .on_key_down(move |event, window, cx| {
-                    let before = window.focused(cx);
-                    match event.keystroke.key.as_str() {
-                        "down" => window.focus_next(cx),
-                        "up" => window.focus_prev(cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
-                        window.focus(&before, cx);
-                    }
-                })
-                .into_any_element(),
-            move |cx: &mut App| view.update(cx, close).unwrap_or(false),
-            cx,
-        ))
-    }
-}
 
 #[derive(Default)]
 enum Step {
@@ -408,15 +348,4 @@ pub(super) fn toggle_done(state: &Entity<WorkbenchState>, thread_id: &str, cx: &
         let done = state.done_chat_ids.contains(thread_id);
         state.set_done(thread_id, !done, cx);
     });
-}
-
-pub(super) fn menu_item<V: 'static>(
-    row: MenuRow,
-    order: usize,
-    palette: &SagePalette,
-    cx: &Context<V>,
-    run: impl Fn(&mut V, &mut Context<V>) + 'static,
-) -> Stateful<Div> {
-    row.build_focusable(order, palette)
-        .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
 }

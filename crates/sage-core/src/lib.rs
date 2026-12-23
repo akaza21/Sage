@@ -1,6 +1,6 @@
 //! Foundation shared by every Sage crate: the application error type, the
 //! process's async runtime, blocking work from async code, wall-clock time,
-//! Win32 path spelling, JSON size counting and the numeric limit ledger.
+//! the chosen profile folder, Win32 path spelling, JSON size counting and the numeric limit ledger.
 //!
 //! Invariant: this crate depends on no other Sage crate and never on Tauri or
 //! a webview. `rt` holds the app's shared Tokio runtime, which the app hands to
@@ -14,6 +14,7 @@ pub mod encoded_len;
 pub mod error;
 pub mod files;
 pub mod limits;
+pub mod profile_dir;
 pub mod rt;
 pub mod text;
 pub mod time;

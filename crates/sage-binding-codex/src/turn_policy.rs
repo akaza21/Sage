@@ -1,5 +1,6 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessCharacterisation;
+use serde_json::{Value, json};
 
 use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -8,6 +9,41 @@ use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 pub(crate) struct TurnSettings<'a> {
     pub model: Option<&'a sage_acp_protocol::intent::ModelId>,
     pub effort: Option<&'a sage_acp_protocol::contract::RequiredText<512>>,
+    pub thread_model: Option<&'a sage_acp_protocol::intent::ModelId>,
+    pub collaboration: Option<Collaboration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Collaboration {
+    Plan,
+    Default,
+}
+
+impl TurnSettings<'_> {
+    pub(super) fn write_into(&self, params: &mut Value) -> Result<(), RequestError> {
+        if let Some(model) = self.model {
+            params["model"] = json!(model.as_str());
+        }
+        if let Some(effort) = self.effort {
+            params["effort"] = json!(effort.as_str());
+        }
+        if let Some(collaboration) = self.collaboration {
+            let model = self
+                .thread_model
+                .ok_or(RequestError::UnsupportedAccessMode)?;
+            params["collaborationMode"] = json!({
+                "mode": match collaboration {
+                    Collaboration::Plan => "plan",
+                    Collaboration::Default => "default",
+                },
+                "settings": {
+                    "model": model.as_str(),
+                    "reasoning_effort": self.effort.map(|effort| effort.as_str()),
+                },
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,27 +76,45 @@ impl TurnPolicySurface {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TurnRequestPolicy {
     pub(super) approval: &'static str,
+    pub(super) reviewer: &'static str,
     pub(super) sandbox: &'static str,
     pub(super) network_access: Option<bool>,
 }
 
+pub(super) const ASK_APPROVAL: &str = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+    "untrusted"
+} else {
+    "on-request"
+};
 const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
+    reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
 };
 const ASK: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "on-request",
+    approval: ASK_APPROVAL,
+    reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
 };
 const WORKSPACE_WRITE: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
+    reviewer: "user",
     sandbox: "workspaceWrite",
     network_access: Some(false),
 };
+const ACCEPT_EDITS: TurnRequestPolicy = TurnRequestPolicy {
+    approval: "on-request",
+    ..WORKSPACE_WRITE
+};
+const AUTO: TurnRequestPolicy = TurnRequestPolicy {
+    reviewer: "auto_review",
+    ..ACCEPT_EDITS
+};
 const FULL_ACCESS: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
+    reviewer: "user",
     sandbox: "dangerFullAccess",
     network_access: None,
 };
@@ -70,9 +124,12 @@ pub(super) fn turn_policy(
     mode: SessionAccessMode,
 ) -> Result<TurnRequestPolicy, RequestError> {
     let policy = match (surface, mode) {
-        (_, SessionAccessMode::ReadOnly) => READ_ONLY,
+        (_, SessionAccessMode::ReadOnly)
+        | (TurnPolicySurface::Supported, SessionAccessMode::Plan) => READ_ONLY,
         (TurnPolicySurface::Supported, SessionAccessMode::Ask) => ASK,
         (TurnPolicySurface::Supported, SessionAccessMode::WorkspaceWrite) => WORKSPACE_WRITE,
+        (TurnPolicySurface::Supported, SessionAccessMode::AcceptEdits) => ACCEPT_EDITS,
+        (TurnPolicySurface::Supported, SessionAccessMode::Auto) => AUTO,
         (TurnPolicySurface::Supported, SessionAccessMode::FullAccess) => FULL_ACCESS,
         _ => return Err(RequestError::UnsupportedAccessMode),
     };
@@ -96,7 +153,6 @@ mod tests {
     use super::*;
     use sage_acp_core::Prompt;
     use sage_acp_protocol::contract::RequiredText;
-    use serde_json::Value;
 
     #[test]
     fn the_turn_policy_admits_floor_versions_and_blocks_uncharacterised_builds() {
@@ -186,22 +242,32 @@ mod tests {
     }
 
     #[test]
-    fn pinned_ask_turn_uses_read_only_sandbox() {
-        let request = super::super::request::OutgoingRequest::turn_start_with_access_mode(
-            2,
-            &RequiredText::new("thread", "thread-1").unwrap(),
-            &Prompt::new("prompt", "inspect").unwrap(),
-            &RequiredText::new("client", "client-ask").unwrap(),
-            SessionAccessMode::Ask,
-            TurnPolicySurface::Supported,
-            TurnSettings::default(),
-        )
-        .unwrap();
-        let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
-        assert_eq!(wire["params"]["approvalPolicy"], "on-request");
-        assert_eq!(wire["params"]["sandboxPolicy"]["type"], "readOnly");
-        assert_eq!(wire["params"]["sandboxPolicy"]["networkAccess"], false);
-        assert!(wire["params"].get("collaborationMode").is_none());
+    fn each_asking_mode_sends_its_own_approval_policy_reviewer_and_sandbox() {
+        use SessionAccessMode::{AcceptEdits, Ask, Auto};
+        for (mode, approval, reviewer, sandbox) in [
+            (Ask, ASK_APPROVAL, "user", "readOnly"),
+            (AcceptEdits, "on-request", "user", "workspaceWrite"),
+            (Auto, "on-request", "auto_review", "workspaceWrite"),
+        ] {
+            let request = super::super::request::OutgoingRequest::turn_start_with_access_mode(
+                2,
+                &RequiredText::new("thread", "thread-1").unwrap(),
+                &Prompt::new("prompt", "inspect").unwrap(),
+                &RequiredText::new("client", "client-ask").unwrap(),
+                mode,
+                TurnPolicySurface::Supported,
+                TurnSettings::default(),
+            )
+            .unwrap();
+            let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
+            assert_eq!(wire["params"]["approvalPolicy"], approval);
+            assert_eq!(wire["params"]["approvalsReviewer"], reviewer);
+            assert_eq!(
+                wire["params"]["sandboxPolicy"],
+                serde_json::json!({"type":sandbox,"networkAccess":false})
+            );
+            assert!(wire["params"].get("collaborationMode").is_none());
+        }
     }
 
     #[test]
@@ -212,6 +278,7 @@ mod tests {
                 SessionAccessMode::Ask,
                 TurnRequestPolicy {
                     approval: "on-request",
+                    reviewer: "user",
                     sandbox: "workspaceWrite",
                     network_access: Some(false),
                 },

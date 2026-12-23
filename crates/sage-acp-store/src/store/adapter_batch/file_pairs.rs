@@ -1,7 +1,7 @@
 use rusqlite::Transaction;
 
 use super::{AdapterInboundEvent, AdapterStoreOwner, StoreError};
-use crate::store::EncodedItemPayload;
+use crate::store::{EncodedItemPayload, snapshots::rows::OTHER_FILE};
 use sage_acp_protocol::intent::NormalizedPayload;
 
 const TURN_RETENTION_LIMITED_KIND: &str = "turnRetentionLimited";
@@ -149,15 +149,17 @@ where
             Ok(applied)
         }
         Err(error) => {
+            let rolled_back = transaction
+                .execute_batch("ROLLBACK TO SAVEPOINT obs_event; RELEASE SAVEPOINT obs_event");
             if let Some((resource, limit)) = is_turn_retention_capacity(&error) {
-                transaction.execute_batch(
-                    "ROLLBACK TO SAVEPOINT obs_event; RELEASE SAVEPOINT obs_event",
-                )?;
+                rolled_back?;
                 retention.record(resource, limit, approx_bytes, now_millis);
                 Ok(false)
+            } else if matches!(error, StoreError::Conflict { resource } if resource == OTHER_FILE) {
+                rolled_back?;
+                tracing::warn!("kept the saved file change, its update names another file");
+                Ok(false)
             } else {
-                let _ = transaction
-                    .execute_batch("ROLLBACK TO SAVEPOINT obs_event; RELEASE SAVEPOINT obs_event");
                 Err(error)
             }
         }

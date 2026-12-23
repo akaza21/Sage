@@ -73,7 +73,9 @@ impl NowPage {
             card.update(cx, |card, cx| {
                 if card.answers_by_number() {
                     cx.stop_propagation();
-                    card.choose(number - 1, cx);
+                    if self.state.read(cx).open_requests.numbers.counts() {
+                        card.choose(number - 1, true, cx);
+                    }
                 }
             });
         }

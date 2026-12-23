@@ -22,7 +22,16 @@ where
 
     pub(crate) fn teardown_outcome(&self) -> Option<TurnTerminalOutcome> {
         match self {
-            Self::Active(active) => active.turn.driver.terminal_outcome(),
+            Self::Active(active) => active.turn.driver.terminal_outcome().filter(|_| {
+                !active
+                    .turn
+                    .driver
+                    .latest_durable_turn_cursor()
+                    .is_some_and(|cursor| {
+                        cursor.turn_id() == active.turn.dispatch.turn_id()
+                            && cursor.state().is_terminal()
+                    })
+            }),
             _ => None,
         }
     }
