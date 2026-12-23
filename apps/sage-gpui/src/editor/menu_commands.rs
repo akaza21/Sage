@@ -20,6 +20,7 @@ impl EditorView {
 
     pub(crate) fn revert_active_file(&self, cx: &mut Context<Self>) {
         if let Some(code) = self.active_code_view(cx) {
+            self.show_center(cx);
             let document = code.read(cx).document.clone();
             document.update(cx, |document, cx| document.ask_to_revert(true, cx));
         }
