@@ -814,6 +814,7 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
         vcx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse("enter").expect("a key"),
         });
+        vcx.executor().advance_clock(Duration::from_millis(50));
         settle(vcx);
     };
     let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);

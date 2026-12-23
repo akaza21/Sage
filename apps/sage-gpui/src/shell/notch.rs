@@ -95,7 +95,7 @@ pub(crate) struct Notch {
     room: Option<NotchRoom>,
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
-    enter_at: Option<Instant>,
+    enter_held_until: Option<Instant>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -173,7 +173,7 @@ impl Notch {
             room: None,
             springs: (GROW_WIDTH, GROW_HEIGHT),
             measured: Rc::default(),
-            enter_at: None,
+            enter_held_until: None,
             _subscriptions: subscriptions,
         };
         notch.sync(window, cx);
