@@ -13,11 +13,14 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 
+use sage_domain::editor::FileDiff;
+
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
 use super::diff_syntax::DiffSyntax;
+use super::line_comment::LineComment;
 
 const ROWS_ABOVE_CHANGE: usize = 5;
 
@@ -114,7 +117,7 @@ pub(crate) struct DiffSurface {
     pub(crate) current_change: Option<usize>,
     pub(crate) list_state: ListState,
     pub(crate) selected_row: Option<usize>,
-    pub(crate) comment_line: Option<(usize, u32)>,
+    pub(crate) comment: Option<LineComment>,
     pub(crate) comment_input: Entity<InputState>,
     focus_comment_pending: bool,
 }
@@ -134,7 +137,7 @@ impl DiffSurface {
             current_change: None,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             selected_row: None,
-            comment_line: None,
+            comment: None,
             comment_input: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
             focus_comment_pending: false,
         }
@@ -151,11 +154,14 @@ impl DiffSurface {
     }
 
     pub(crate) fn sync_list_len(&mut self) {
-        let len = self
-            .prepared
-            .as_ref()
-            .map_or(0, |p| p.virtual_len(self.comment_line));
-        let top = self.list_state.logical_scroll_top();
+        let mut top = self.list_state.logical_scroll_top();
+        let mut len = self.prepared.as_ref().map_or(0, |p| p.rows.len());
+        if let (Some(prepared), Some(comment)) = (&self.prepared, &mut self.comment) {
+            len += 1;
+            if let Some(left) = comment.place(prepared) {
+                top.item_ix = (top.item_ix + comment.row).saturating_sub(left);
+            }
+        }
         self.list_state.reset(len);
         self.list_state.scroll_to(top);
     }
@@ -181,18 +187,24 @@ impl DiffSurface {
         });
     }
 
-    pub(crate) fn toggle_comment(&mut self, row_key: usize, line_no: u32) {
-        if self.comment_line == Some((row_key, line_no)) {
-            self.comment_line = None;
-        } else {
-            self.comment_line = Some((row_key, line_no));
+    pub(crate) fn toggle_comment(&mut self, row: usize) {
+        let open = self.comment.take().map(|comment| comment.row);
+        if open != Some(row) {
+            let prepared = self.prepared.as_ref();
+            self.comment = prepared.and_then(|prepared| LineComment::at_row(prepared, row));
             self.focus_comment_pending = true;
         }
         self.sync_list_len();
     }
 
+    pub(crate) fn follow_comment(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
+        if let Some(comment) = &mut self.comment {
+            comment.follow(old, new);
+        }
+    }
+
     pub(crate) fn clear_comment(&mut self) {
-        if self.comment_line.take().is_some() {
+        if self.comment.take().is_some() {
             self.sync_list_len();
         }
     }
@@ -259,15 +271,12 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let Some((_, line_no)) = host.diff_surface().comment_line else {
+    let surface = host.diff_surface();
+    let Some(comment) = &surface.comment else {
         return;
     };
-    let body = host
-        .diff_surface()
-        .comment_input
-        .read(cx)
-        .value()
-        .to_string();
+    let line_no = comment.line;
+    let body = comment.message(&surface.comment_input.read(cx).value());
     let payload_path = host.comment_path(cx);
     let chip_name = host.comment_label(cx);
     let state = host.workbench().clone();
@@ -289,12 +298,36 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     }
 }
 
+pub(super) fn with_open_comment<V: DiffHost>(
+    host: &V,
+    ent: &Entity<V>,
+    notice: AnyElement,
+    palette: SagePalette,
+) -> AnyElement {
+    if host.diff_surface().comment.is_none() {
+        return notice;
+    }
+    v_flex()
+        .size_full()
+        .bg(palette.card)
+        .child(render_inline_comment_box(host, ent, palette))
+        .child(notice)
+        .into_any_element()
+}
+
 pub(crate) fn render_inline_comment_box<V: DiffHost>(
     host: &V,
     ent: &Entity<V>,
-    line_no: u32,
     p: SagePalette,
 ) -> AnyElement {
+    let comment = host.diff_surface().comment.as_ref();
+    let line_no = comment.map_or(1, |comment| comment.line);
+    let lines_changed = comment.is_some_and(LineComment::lines_changed);
+    let hint = if lines_changed {
+        format!("Line {line_no} · these lines changed")
+    } else {
+        host.comment_destination().hint(line_no)
+    };
     // Bound the card to the visible pane (PR06-LIVE-P2): a narrow pane drops the gutter indent
     // and the fixed width keeps long typed text from pushing `Comment` past the pane edge.
     let vw = Some(host.diff_surface().viewport_w.get())
@@ -346,8 +379,15 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .min_w_0()
                         .truncate()
                         .text_size(px(11.5))
-                        .text_color(p.text_muted)
-                        .child(host.comment_destination().hint(line_no)),
+                        .text_color(if lines_changed {
+                            p.warning
+                        } else {
+                            p.text_muted
+                        })
+                        .when(lines_changed, |hint| {
+                            hint.debug_selector(|| "diff-comment-lines-changed".into())
+                        })
+                        .child(hint),
                 )
                 .child(
                     button("diff-comment-cancel", "Cancel")

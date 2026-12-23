@@ -27,6 +27,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
 - Output tab in the Editor's bottom panel (`Ctrl/Cmd+Shift+U`): the Git commands Sage runs, with their folder and time. Passwords and tokens in addresses and headers and commit messages are hidden, and nothing is saved to disk.
 - Menus in the Editor's title bar: File, Edit, Selection, View, Go, Terminal, and Help, opened with the mouse or `F10`, and buttons that show or hide the side bar and the panel. Narrow windows show one menu button.
+- A line comment on a diff moves with its code when the file changes while it is written. If that code is gone, the comment says so and sends the lines it was about.
 - A file's changes in the Editor: unchanged lines fold into "N hidden lines", `Alt+F5` and `Shift+Alt+F5` step through the changes, and each change can be staged, unstaged, or undone on its own.
 - The Diff tab shows code colors, a sign for each changed line side by side, and a button that discards the file's unstaged changes after a question. Its buttons moved to the right end of the tab strip, and the line below shows the file's path.
 - A click on the colored bar beside a changed line of an open file, or `Alt+F5` and `Shift+Alt+F5`, opens a small view of that change with its old and new lines. It can stage or undo the change and go to the next one.

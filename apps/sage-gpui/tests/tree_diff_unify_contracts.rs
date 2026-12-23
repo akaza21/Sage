@@ -583,3 +583,67 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
     assert!(vcx.debug_bounds("Revert Block-0").is_none());
     let _ = fs::remove_dir_all(&fx.base);
 }
+
+#[gpui::test]
+fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext) {
+    for mode in [WorkbenchWindowMode::Editor, WorkbenchWindowMode::Agent] {
+        let fx = fixture(cx, mode);
+        let path = fx.repo_a.join("src/lib.rs");
+        let saved = fs::read_to_string(&path).unwrap();
+        let chat = fx
+            .state
+            .read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
+        fs::write(&path, format!("{saved}one\ntwo\nthree\n")).unwrap();
+        let resource = ResourceRef {
+            root_id: fx.proj_a.roots[0].id.clone(),
+            relative_path: "src/lib.rs".into(),
+        };
+        let first = saved.lines().count();
+        let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+        refresh_repo(&fx, vcx);
+        fx.state.update(vcx, |s, cx| match mode {
+            WorkbenchWindowMode::Editor => s.open_diff_tab(resource, cx),
+            _ => {
+                s.set_overview_open(false, cx);
+                s.open_diff_in_right_pane(resource, cx);
+            }
+        });
+        draw_settle(vcx);
+        let comment_on_two = |vcx: &mut VisualTestContext| {
+            click(vcx, format!("diff-cmt-{}", first + 1).leak());
+            vcx.simulate_keystrokes("n o");
+        };
+        let change = |text: String, vcx: &mut VisualTestContext| {
+            fs::write(&path, text).unwrap();
+            refresh_repo(&fx, vcx);
+            draw_settle(vcx);
+        };
+        let send = |vcx: &mut VisualTestContext| {
+            click(vcx, "diff-comment-submit");
+            fx.state.read_with(vcx, |s, _| {
+                s.context_chips_for(&chat).last().unwrap().payload.clone()
+            })
+        };
+
+        comment_on_two(vcx);
+        fs::write(fx.repo_a.join("a_new_file.rs"), "new\n").unwrap();
+        change(format!("top\n{saved}zero\none\ntwo\nthree\n"), vcx);
+        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
+        vcx.simulate_keystrokes("t e");
+        assert_eq!(send(vcx), format!("src/lib.rs:{}\nnote", first + 4));
+
+        change(format!("{saved}one\ntwo\nthree\n"), vcx);
+        comment_on_two(vcx);
+        change(format!("{saved}one\nother\nthree\n"), vcx);
+        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_some());
+        change(format!("{saved}one\ntwo\nthree\n"), vcx);
+        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
+        change(saved.clone(), vcx);
+        if mode == WorkbenchWindowMode::Editor {
+            let sent = send(vcx);
+            assert!(sent.contains("  +one\n> +two\n  +three\n"), "{sent}");
+            assert!(sent.ends_with("\nno"), "{sent}");
+        }
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+}

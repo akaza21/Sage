@@ -30,6 +30,7 @@ pub mod dir_tree;
 mod frame;
 pub mod git_rules;
 pub mod image_tab;
+mod line_comment;
 mod menu_commands;
 mod path_bar;
 mod rail;

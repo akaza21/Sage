@@ -131,7 +131,15 @@ impl AgentRightPane {
                 s.runtime.clone(),
             )
         };
-        if follow_latest && changes.len() > self.last_change_count {
+        let shown = self.diff_cache.as_ref().map(|(key, _)| (&key.1, &key.2));
+        let commented = shown.filter(|_| self.diff_surface.comment.is_some());
+        let commented = commented.and_then(|file| {
+            let mut files = changes.iter().map(|change| &change.resource);
+            files.position(|shown| (&shown.root_id, &shown.relative_path) == file)
+        });
+        if let Some(index) = commented {
+            self.selected_change_idx = index;
+        } else if follow_latest && changes.len() > self.last_change_count {
             self.selected_change_idx = changes.len() - 1;
         }
         self.last_change_count = changes.len();
@@ -161,6 +169,7 @@ impl AgentRightPane {
             .is_some_and(|(k, _)| same_target_file(k, &key))
         {
             self.diff_cache = None;
+            self.diff_surface.clear_comment();
             self.diff_surface.set_prepared(None);
         }
 
@@ -177,6 +186,8 @@ impl AgentRightPane {
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.diff_requested_key.as_ref() == Some(&key) {
+                    let old = pane.diff_cache.take().and_then(|(_, diff)| diff.ok());
+                    pane.diff_surface.follow_comment(old, result.as_ref().ok());
                     pane.diff_cache = Some((key, result));
                     pane.diff_surface.prepared = None;
                     pane.diff_loading = false;
@@ -188,7 +199,10 @@ impl AgentRightPane {
     }
 
     pub(super) fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        self.clear_diff_cache();
+        self.diff_requested_key = None;
+        if let Some((shown, _)) = &mut self.diff_cache {
+            shown.3 = u64::MAX;
+        }
         self.open_popover = None;
         let s = self.state.read(cx);
         if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
