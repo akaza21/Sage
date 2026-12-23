@@ -204,7 +204,10 @@ impl Render for EditorRail {
         let activity_bar =
             render_activity_bar((!collapsed).then_some(active_tab), dirty_count, palette, cx);
         let view = (!collapsed).then(|| match active_tab {
-            EditorRailTab::Explorer => self.explorer.render(self, palette, cx),
+            EditorRailTab::Explorer => {
+                let has_focus = self.explorer.focus.is_focused(window);
+                self.explorer.render(self, has_focus, palette, cx)
+            }
             EditorRailTab::Search => self.search.render(palette, cx),
             EditorRailTab::Git => self.git.render(self, palette, cx),
         });

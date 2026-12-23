@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Pixels, Point, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, KeystrokeEvent, Pixels, Point, Subscription, Window, div, prelude::*,
+    px,
+};
 
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, PopoverPlacement, clamp_popover_rect,
@@ -50,6 +53,43 @@ impl ContextMenuItem {
     }
 }
 
+struct MenuKeys {
+    commands: Vec<Command>,
+    highlighted: Option<usize>,
+    _pressed: Subscription,
+}
+
+impl MenuKeys {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let menu = cx.weak_entity();
+        Self {
+            commands: Vec::new(),
+            highlighted: None,
+            _pressed: cx.intercept_keystrokes(move |event, window, cx| {
+                let pressed = menu.update(cx, |menu, cx| menu.press(event, cx));
+                if let Ok(Some(command)) = pressed {
+                    cx.stop_propagation();
+                    command(window, cx);
+                }
+            }),
+        }
+    }
+
+    fn press(&mut self, event: &KeystrokeEvent, cx: &mut Context<Self>) -> Option<Command> {
+        let last = self.commands.len().checked_sub(1)?;
+        self.highlighted = Some(match (event.keystroke.key.as_str(), self.highlighted) {
+            ("enter", Some(index)) => return self.commands.get(index).cloned(),
+            ("down", Some(index)) if index < last => index + 1,
+            ("down" | "home", _) => 0,
+            ("up", Some(index)) if index > 0 => index - 1,
+            ("up" | "end", _) => last,
+            _ => return None,
+        });
+        cx.notify();
+        Some(Rc::new(|_, _| {}))
+    }
+}
+
 pub struct ContextMenu<'a> {
     pub id: &'static str,
     pub width: f32,
@@ -62,7 +102,7 @@ impl ContextMenu<'_> {
     pub fn render(
         self,
         palette: SagePalette,
-        window: &Window,
+        window: &mut Window,
         on_close: impl Fn(&mut App) + Clone + 'static,
         cx: &mut App,
     ) -> AnyElement {
@@ -85,6 +125,9 @@ impl ContextMenu<'_> {
             gap_above: 2.0,
             gap_below: 2.0,
         });
+        let keys = window.use_keyed_state(menu_id, cx, |_, cx| MenuKeys::new(cx));
+        let highlighted = keys.read(cx).highlighted;
+        let mut commands: Vec<Command> = Vec::new();
         let mut card = context_menu_surface(&palette).w(px(self.width));
         for (index, group) in groups.into_iter().enumerate() {
             card = card
@@ -92,21 +135,30 @@ impl ContextMenu<'_> {
                     card.child(context_menu_separator(&palette))
                 })
                 .children(group.into_iter().map(|item| {
+                    let is_highlighted = item.enabled && highlighted == Some(commands.len());
                     let close = on_close.clone();
-                    let row = MenuRow::new(item.id, item.label)
+                    let command: Command = Rc::new(move |window, cx| {
+                        PopoverDismissRegistry::unregister(menu_id, cx);
+                        close(cx);
+                        (item.run)(window, cx);
+                    });
+                    if item.enabled {
+                        commands.push(command.clone());
+                    }
+                    MenuRow::new(item.id, item.label)
                         .disabled(!item.enabled)
                         .when(!item.keys.is_empty(), |row| row.shortcut(item.keys))
-                        .build_compact(&palette);
-                    row.when(item.enabled, |row| {
-                        row.on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            PopoverDismissRegistry::unregister(menu_id, cx);
-                            close(cx);
-                            (item.run)(window, cx);
+                        .build_compact(&palette)
+                        .when(is_highlighted, |row| row.bg(palette.row_pressed))
+                        .when(item.enabled, |row| {
+                            row.on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                command(window, cx);
+                            })
                         })
-                    })
                 }));
         }
+        keys.update(cx, |keys, _| keys.commands = commands);
         render_anchored_popover(
             menu_id,
             div()

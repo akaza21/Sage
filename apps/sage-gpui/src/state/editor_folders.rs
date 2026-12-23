@@ -7,6 +7,7 @@ use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
 
+mod moved_files;
 mod side_commands;
 mod sides;
 mod unsaved;

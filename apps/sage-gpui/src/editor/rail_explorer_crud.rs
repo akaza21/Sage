@@ -145,7 +145,7 @@ impl ExplorerState {
                         rail.state.update(cx, |st, cx| {
                             st.push_toast(msg, false);
                             if let Some(src) = renamed_from {
-                                st.close_resource_tabs(&expected_pid, &src, cx);
+                                st.follow_moved_file(&expected_pid, &src, &res, cx);
                             }
                             if !is_folder {
                                 st.open_file_tab(res.clone(), cx);
@@ -345,7 +345,7 @@ fn dir_display(res: &ResourceRef) -> &str {
 }
 
 /// Refuses an Explorer rename or trash of a file whose open tab holds unsaved edits.
-fn refuse_if_dirty(
+pub(super) fn refuse_if_dirty(
     state: &Entity<WorkbenchState>,
     project_id: &str,
     res: &ResourceRef,

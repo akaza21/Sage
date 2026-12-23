@@ -26,7 +26,7 @@ const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
 
 pub(super) fn render_files_tree_context_menu(
     pane: &AgentRightPane,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AgentRightPane>,
 ) -> Option<AnyElement> {
     let target = pane.file_context_menu.clone()?;

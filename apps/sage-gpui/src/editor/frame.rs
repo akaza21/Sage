@@ -12,10 +12,10 @@ use crate::shell::splitter::{
 };
 use crate::theme::SagePalette;
 
-use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
+use super::{EditorView, FindInFile};
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -188,6 +188,12 @@ impl Render for EditorView {
             .text_color(palette.text_primary)
             .overflow_hidden()
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
+            .on_action(cx.listener(|this, find: &FindInFile, window, cx| {
+                if let Some(code) = this.active_code_view(cx) {
+                    this.show_center(cx);
+                    code.update(cx, |code, cx| code.on_find_in_file(find, window, cx));
+                }
+            }))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
                 this.drag_side_bar(event, cx);
             }))

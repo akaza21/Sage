@@ -1,6 +1,6 @@
 //! Async workspace file explorer panel for Pure Editor Mode with multi-root headers & CRUD.
 
-use gpui::{Context, Entity, FocusHandle, Task, Window, actions, prelude::*};
+use gpui::{Context, Entity, FocusHandle, ScrollHandle, Task, Window, actions, prelude::*};
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
 
@@ -8,8 +8,12 @@ use crate::state::WorkbenchState;
 
 use super::dir_tree::{DirTreeCache, RootErrorPolicy};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_explorer_move::FolderLanding;
 
-actions!(sage_editor, [OpenToTheSide]);
+actions!(
+    sage_editor,
+    [OpenToTheSide, CutFile, PasteFile, RenameFile, DeleteEntry]
+);
 
 #[derive(Clone)]
 pub(super) enum ExplorerCrudMode {
@@ -21,6 +25,9 @@ pub(super) enum ExplorerCrudMode {
 pub(super) struct ExplorerState {
     pub(super) focus: FocusHandle,
     pub(super) question_focus: FocusHandle,
+    pub(super) scroll: ScrollHandle,
+    pub(super) landing: Option<FolderLanding>,
+    pub(super) cut_file: Option<ResourceRef>,
     pub(super) tree: DirTreeCache,
     pub(super) files_open: bool,
     pub(super) selected_resource: Option<ResourceRef>,
@@ -43,6 +50,9 @@ impl ExplorerState {
         Self {
             focus: cx.focus_handle(),
             question_focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            landing: None,
+            cut_file: None,
             tree: DirTreeCache::new(RootErrorPolicy::ClearOnAnyListing),
             files_open: true,
             selected_resource: None,
@@ -108,6 +118,7 @@ impl ExplorerState {
         cx: &mut Context<EditorRail>,
     ) {
         self.selected_resource = None;
+        self.cut_file = None;
         self.crud_mode = None;
         self.confirm_trash = None;
         self.tree.reset(pid);

@@ -192,6 +192,16 @@ impl BackendRuntime {
         self.after_workspace_edit(project_id, commit.map(|commit| commit.target))
     }
 
+    pub fn move_workspace_file(
+        &self,
+        project_id: &str,
+        source: &ResourceRef,
+        folder: &ResourceRef,
+    ) -> AppResult<ResourceRef> {
+        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
+        self.after_workspace_edit(project_id, workspace.move_file(source, folder))
+    }
+
     pub fn trash_workspace_resource(
         &self,
         project_id: &str,

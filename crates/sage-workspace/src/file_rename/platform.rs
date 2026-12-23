@@ -95,11 +95,22 @@ mod windows;
 #[cfg(windows)]
 pub(crate) use windows::open_parent;
 #[cfg(windows)]
-pub(super) use windows::{observe_recovery, rename_file_noreplace};
+pub(super) use windows::{move_file_noreplace, observe_recovery, rename_file_noreplace};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use unix::{observe_recovery, rename_file_noreplace};
+pub(super) use unix::{move_file_noreplace, observe_recovery, rename_file_noreplace};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(super) fn move_file_noreplace(
+    _from: ParentAuthority<'_>,
+    _to: ParentAuthority<'_>,
+    _name: &str,
+) -> AppResult<()> {
+    Err(AppError::Unsupported(
+        "moving a file safely is unavailable on this platform".into(),
+    ))
+}
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(super) fn rename_file_noreplace<C, P, S, L>(

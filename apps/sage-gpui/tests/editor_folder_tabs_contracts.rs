@@ -774,3 +774,61 @@ fn messages_stay_in_the_list_until_they_are_cleared(cx: &mut TestAppContext) {
     click(format!("message-dismiss-{id}").leak(), &mut vcx);
     assert_eq!(listed(&vcx), (0, 0));
 }
+
+#[gpui::test]
+fn a_moved_file_keeps_its_tabs_and_never_replaces_another(cx: &mut TestAppContext) {
+    let (_base, _rt, api, web, state, mut vcx) = two_folders(cx);
+    fs::create_dir_all(api.path.join("docs")).unwrap();
+    fs::write(api.path.join("docs/two.txt"), "other").unwrap();
+    switch(&state, &web, &mut vcx);
+    switch(&state, &api, &mut vcx);
+    for name in ["two.txt", "one.txt"] {
+        open(&state, api.file(name), &mut vcx);
+    }
+    press("\\", &mut vcx);
+    let place = |path: &'static str, vcx: &mut VisualTestContext| {
+        wait_until(vcx, path, |vcx| vcx.debug_bounds(path).is_some());
+        vcx.debug_bounds(path).unwrap().center()
+    };
+    let docs = place("explorer-entry-docs", &mut vcx);
+
+    drag("explorer-entry-two.txt", docs, &mut vcx);
+    drop_at(docs, &mut vcx);
+    wait_until(&mut vcx, "the refusal", |vcx| {
+        state.read_with(vcx, |state, _| state.message_list.has_unread)
+    });
+    let text = |path: &str| fs::read_to_string(api.path.join(path)).unwrap();
+    assert_eq!(
+        (text("two.txt"), text("docs/two.txt")),
+        ("two\n".into(), "other".into())
+    );
+
+    drag("explorer-entry-one.txt", docs, &mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    drop_at(docs, &mut vcx);
+    let empty = point(docs.x, px(500.0));
+    drag("explorer-entry-one.txt", empty, &mut vcx);
+    drop_at(empty, &mut vcx);
+    assert!(api.path.join("one.txt").exists());
+
+    click("explorer-entry-two.txt", &mut vcx);
+    vcx.simulate_keystrokes("up");
+    press("x", &mut vcx);
+    vcx.simulate_keystrokes("home");
+    press("v", &mut vcx);
+    let moved = "explorer-entry-docs/one.txt";
+    wait_until(&mut vcx, moved, |vcx| vcx.debug_bounds(moved).is_some());
+    assert!(!api.path.join("one.txt").exists());
+    let paths = state.read_with(&vcx, |state, _| {
+        let sides = state.shown_editor_sides().into_iter();
+        let tabs = sides.flat_map(|side| side.tabs);
+        let files = tabs.filter_map(|tab| Some(tab.kind.project_resource()?.1.clone()));
+        files.map(|file| file.relative_path).collect::<Vec<_>>()
+    });
+    assert_eq!(
+        paths.iter().filter(|path| *path == "docs/one.txt").count(),
+        2
+    );
+    assert!(!paths.contains(&"one.txt".to_owned()));
+}

@@ -61,7 +61,7 @@ fn copy_rows(
 impl EditorView {
     pub(super) fn render_file_menu(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.file_menu.clone()?;
@@ -137,17 +137,39 @@ impl EditorView {
         let is_root = resource.relative_path.is_empty();
         let mut editing = Vec::new();
         if !is_dir {
-            editing.push(in_rail("file-ctx-rename", "Rename…", |rail, file, cx| {
-                let path = &file.relative_path;
-                let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-                rail.explorer.start_rename(file.clone(), name, cx);
-            }));
+            editing.push(
+                in_rail("file-ctx-cut", "Cut", |rail, _, cx| {
+                    rail.explorer.cut_selected(cx)
+                })
+                .keys(label("Cmd+X", "Ctrl+X")),
+            );
+        }
+        let has_cut_file = self.rail.read(cx).explorer.cut_file.is_some();
+        editing.push(
+            in_rail("file-ctx-paste", "Paste", |rail, _, cx| {
+                rail.explorer.paste(&rail.state, cx);
+            })
+            .keys(label("Cmd+V", "Ctrl+V"))
+            .only_if(has_cut_file),
+        );
+        if !is_dir {
+            editing.push(
+                in_rail("file-ctx-rename", "Rename…", |rail, file, cx| {
+                    let path = &file.relative_path;
+                    let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                    rail.explorer.start_rename(file.clone(), name, cx);
+                })
+                .keys("F2"),
+            );
         }
         if !is_root {
-            editing.push(in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
-                let is_dir = rail.explorer.tree.is_dir(entry);
-                rail.explorer.request_trash(entry.clone(), is_dir, cx);
-            }));
+            editing.push(
+                in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
+                    let is_dir = rail.explorer.tree.is_dir(entry);
+                    rail.explorer.request_trash(entry.clone(), is_dir, cx);
+                })
+                .keys(label("Cmd+Backspace", "Delete")),
+            );
         }
         Some(vec![
             opening,

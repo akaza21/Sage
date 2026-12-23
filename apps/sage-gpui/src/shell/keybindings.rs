@@ -44,7 +44,9 @@ actions!(
     ]
 );
 
-use crate::editor::{OpenToTheSide, RunSideCommand};
+use crate::editor::{
+    CutFile, DeleteEntry, FindInFile, OpenToTheSide, PasteFile, RenameFile, RunSideCommand,
+};
 use crate::platform::{TargetPlatform, choose};
 use crate::state::SideCommand;
 
@@ -118,6 +120,11 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
             OpenToTheSide,
             Some("FileTree"),
         ),
+        KeyBinding::new(c("cmd-x", "ctrl-x"), CutFile, Some("FileTree")),
+        KeyBinding::new(c("cmd-v", "ctrl-v"), PasteFile, Some("FileTree")),
+        KeyBinding::new("f2", RenameFile, Some("FileTree")),
+        KeyBinding::new(c("cmd-backspace", "delete"), DeleteEntry, Some("FileTree")),
+        KeyBinding::new(c("cmd-f", "ctrl-f"), FindInFile, Some("FileTree")),
         KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
         KeyBinding::new("alt-f5", NextChange, diff),
         KeyBinding::new("shift-alt-f5", PreviousChange, diff),

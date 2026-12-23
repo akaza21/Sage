@@ -43,6 +43,12 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Left", "Move the tab to the left side"),
     ("Ctrl+Shift+PageDown", "Move the tab forward"),
     ("Ctrl+Shift+PageUp", "Move the tab back"),
+    ("Arrows / Enter", "Move in the file tree / open"),
+    (
+        "Ctrl+X, Ctrl+V",
+        "Move a file to another folder (file tree)",
+    ),
+    ("F2 / Delete", "Rename / delete (file tree)"),
     ("Ctrl+F", "Find in active file"),
     ("Ctrl+H", "Replace in active file"),
     ("F3 / Shift+F3", "Next / previous match"),
