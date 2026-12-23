@@ -23,6 +23,7 @@ pub const MAX_CHAT_SELECTIONS: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     Appearance,
+    Surface,
     Shortcuts,
     Resources,
     Data,
@@ -100,6 +101,7 @@ pub enum SurfacePage {
     Projects,
     Recents,
     Apps,
+    Settings,
 }
 
 /// Sidebar chat grouping mode (`S09`, `S11`).
@@ -309,7 +311,6 @@ pub enum ActiveOverlay {
     QuickOpen,
     CommandPalette,
     ChatSearch,
-    SettingsModal,
     Onboarding,
     ConfirmQuit,
 }

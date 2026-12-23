@@ -25,8 +25,8 @@ use sage_gpui::agent::annotations::{
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{
-    ActiveOverlay, CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, SettingsSection,
-    VoiceTarget, WorkbenchState,
+    CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, SettingsSection, VoiceTarget,
+    WorkbenchState,
 };
 use uuid::Uuid;
 
@@ -73,7 +73,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
     state.update(cx, |s, cx| {
         s.start_annotation_voice_dictation("art-1".into(), cx);
         assert_eq!(s.requested_settings_section, Some(SettingsSection::Voice));
-        assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+        assert!(s.settings_page_open());
         assert!(
             s.toasts
                 .last()

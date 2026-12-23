@@ -1,18 +1,17 @@
-//! Transient shell overlays (Quick Open, Command Palette, Chat Search, Overview, Settings)
+//! Transient shell overlays (Quick Open, Command Palette, Chat Search, Overview)
 //! plus the bottom-right Toast notification stack.
 
 use std::collections::HashMap;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, Window,
-    div, hsla, prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, hsla,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{IconName, v_flex};
 use sage_domain::project::WorkspaceEntry;
 
-use crate::settings::SettingsView;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -22,15 +21,13 @@ use super::commands::{CommandId, execute_command, filter_commands_for_mode};
 use super::lightbox::render_image_lightbox;
 use super::onboarding::OnboardingView;
 use super::overlay_parts::{
-    empty_hint, palette_row, render_palette_shell, render_toasts, settings_modal_shell,
-    sync_toast_timers,
+    empty_hint, palette_row, render_palette_shell, render_toasts, sync_toast_timers,
 };
 use super::quick_open::QuickOpenState;
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
     query_input: Entity<InputState>,
-    settings_view: Entity<SettingsView>,
     onboarding_view: Entity<OnboardingView>,
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
@@ -48,7 +45,6 @@ impl OverlayHost {
         cx: &mut Context<Self>,
     ) -> Self {
         let query_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search…"));
-        let settings_view = cx.new(|cx| SettingsView::new(state.clone(), window, cx));
         let onboarding_view = cx.new(|cx| OnboardingView::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
@@ -81,7 +77,6 @@ impl OverlayHost {
         Self {
             state,
             query_input,
-            settings_view,
             onboarding_view,
             dialog_focus,
             last_overlay: None,
@@ -217,7 +212,6 @@ impl OverlayHost {
     fn render_overlay_modal(
         &self,
         overlay: ActiveOverlay,
-        viewport: Size<Pixels>,
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -244,13 +238,6 @@ impl OverlayHost {
                 self.render_command_palette(palette, cx).into_any_element()
             }
             ActiveOverlay::ChatSearch => self.render_chat_search(palette, cx).into_any_element(),
-            ActiveOverlay::SettingsModal => settings_modal_shell(
-                self.settings_view.clone(),
-                viewport,
-                palette,
-                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-            )
-            .into_any_element(),
             ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
             ActiveOverlay::ConfirmQuit => {
                 let s = self.state.read(cx);
@@ -265,11 +252,8 @@ impl OverlayHost {
             }
         };
 
-        let centered = matches!(
-            overlay,
-            ActiveOverlay::SettingsModal | ActiveOverlay::ConfirmQuit
-        );
-        // S-012: dim the full window (including title bar and left rail) beneath Settings and modals.
+        let centered = overlay == ActiveOverlay::ConfirmQuit;
+        // S-012: dim the full window (including title bar and left rail) beneath modals.
         let scrim_alpha = if palette.is_dark { 0.80 } else { 0.50 };
         div()
             .id("overlay-backdrop")
@@ -379,7 +363,7 @@ impl OverlayHost {
 }
 
 impl Render for OverlayHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
         let (overlay, lightbox, toasts, undo_archive) = (
             snap.overlay,
@@ -388,14 +372,13 @@ impl Render for OverlayHost {
             snap.undo_archive.clone(),
         );
         let palette = snap.palette();
-        let viewport = window.viewport_size();
 
         if overlay.is_none() && lightbox.is_none() && toasts.is_empty() && undo_archive.is_none() {
             return div().into_any_element();
         }
         let mut root = div().size_full().relative();
         if let Some(active) = overlay {
-            root = root.child(self.render_overlay_modal(active, viewport, palette, cx));
+            root = root.child(self.render_overlay_modal(active, palette, cx));
         }
         if let Some(lb) = lightbox.as_ref() {
             let snap_ref = self.state.read(cx);

@@ -86,6 +86,8 @@ pub struct WorkbenchView {
     overlay_host: Entity<OverlayHost>,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
+    pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
+    pub(super) was_settings_open: bool,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -110,6 +112,7 @@ impl WorkbenchView {
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
+        let was_settings_open = initial.settings_page_open();
         let last_composer_focus_seq = initial.composer_focus_seq;
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
@@ -144,26 +147,18 @@ impl WorkbenchView {
             }
         });
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
-            let (
-                overlay,
-                terminal_open,
-                chat_find_open,
-                lightbox_open,
-                mode,
-                overview_chat,
-                proj_rev,
-                tray_turn_sig,
-                composer_focus_seq,
-                next_shell_sig,
-                popover_sig,
-            ) = {
+            let (focus, overview_chat, proj_rev, tray_turn_sig, next_shell_sig, popover_sig) = {
                 let snap = state.read(cx);
                 (
-                    snap.overlay,
-                    focus_tracks_terminal_open(snap),
-                    snap.chat_find_open,
-                    snap.lightbox.is_some(),
-                    snap.window_mode,
+                    FocusTransition {
+                        overlay: snap.overlay,
+                        terminal_open: focus_tracks_terminal_open(snap),
+                        chat_find_open: snap.chat_find_open,
+                        lightbox_open: snap.lightbox.is_some(),
+                        mode: snap.window_mode,
+                        composer_focus_seq: snap.composer_focus_seq,
+                        settings_open: snap.settings_page_open(),
+                    },
                     (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
@@ -173,7 +168,6 @@ impl WorkbenchView {
                         snap.rail_revision,
                         snap.pending_send_turns.len(),
                     ),
-                    snap.composer_focus_seq,
                     ShellRenderSig::capture(snap),
                     crate::popover::PopoverContextSig::capture(snap),
                 )
@@ -196,18 +190,7 @@ impl WorkbenchView {
                 overview_actions::refresh_overview_terminals(&state, cx);
                 this.last_overview_proj_rev = proj_rev;
             }
-            this.sync_focus_transitions(
-                FocusTransition {
-                    overlay,
-                    terminal_open,
-                    chat_find_open,
-                    lightbox_open,
-                    mode,
-                    composer_focus_seq,
-                },
-                window,
-                cx,
-            );
+            this.sync_focus_transitions(focus, window, cx);
             this.last_overview_chat_id = overview_chat;
             if this.last_shell_sig != next_shell_sig {
                 this.last_shell_sig = next_shell_sig;
@@ -219,7 +202,7 @@ impl WorkbenchView {
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
         let editor_view =
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
-        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), cx));
+        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -260,6 +243,8 @@ impl WorkbenchView {
             overlay_host,
             focus_handle,
             saved_focus: None,
+            focus_before_settings: None,
+            was_settings_open,
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,

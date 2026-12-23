@@ -35,9 +35,9 @@ use sage_gpui::agent::{split_voice_display_segments, voice_active_word_color};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ActiveOverlay, ClipboardPastePayload, ComposerAttachment, DRAFT_CHAT_KEY, LoadedChat,
-    PendingSendSnapshot, SettingsSection, WorkbenchState, append_voice_transcript,
-    classify_clipboard_paste, pending_turn_reconciled,
+    ClipboardPastePayload, ComposerAttachment, DRAFT_CHAT_KEY, LoadedChat, PendingSendSnapshot,
+    SettingsSection, WorkbenchState, append_voice_transcript, classify_clipboard_paste,
+    pending_turn_reconciled,
 };
 use sage_gpui::theme::SagePalette;
 use sage_ui_model::ChatViewModelCache;
@@ -449,14 +449,12 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.select_chat(cid.clone(), cx);
             s.start_or_toggle_voice_dictation(cid.clone(), cx);
             assert_eq!(s.requested_settings_section, Some(SettingsSection::Voice));
-            assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+            assert!(s.settings_page_open());
             assert!(
                 s.toasts
                     .last()
                     .is_some_and(|t| t.message.contains("Settings -> Voice"))
             );
-            s.overlay = None;
-            cx.notify();
         });
     });
 
@@ -506,6 +504,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             );
         });
     });
+    state.update(vcx, |s, cx| s.navigate_back(cx));
     vcx.run_until_parked();
 
     vcx.update(|_, cx| {

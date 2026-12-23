@@ -13,7 +13,7 @@ pub(super) fn render_empty_page(
     page: SurfacePage,
     state: &Entity<WorkbenchState>,
     palette: SagePalette,
-) -> impl IntoElement {
+) -> Option<impl IntoElement> {
     let (name, title, line, action) = match page {
         SurfacePage::Now => (
             "now",
@@ -45,9 +45,10 @@ pub(super) fn render_empty_page(
             "Nothing here yet. Your apps are in the Agent side pane.",
             "Open apps",
         ),
+        SurfacePage::Settings => return None,
     };
     let state = state.clone();
-    div()
+    let page = div()
         .debug_selector(move || format!("surface-page-{name}"))
         .size_full()
         .px(px(24.0))
@@ -97,9 +98,11 @@ pub(super) fn render_empty_page(
                                         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
                                         s.open_right_pane_lens(RightPaneLens::NewTab, cx);
                                     }
+                                    SurfacePage::Settings => {}
                                 });
                             },
                         )),
                 ),
-        )
+        );
+    Some(page)
 }

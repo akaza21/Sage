@@ -2,16 +2,17 @@ mod empty_page;
 mod rail;
 
 use gpui::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
-use sage_workbench_store::UiTheme;
+use sage_workbench_store::{SurfacePreferences, UiTheme};
 
 use self::empty_page::render_empty_page;
+use crate::settings::SettingsView;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
@@ -19,6 +20,7 @@ const FRAME_PAD_PX: f32 = 8.0;
 
 pub struct SurfaceView {
     state: Entity<WorkbenchState>,
+    settings: Entity<SettingsView>,
     open_usage: Option<HarnessBrand>,
     last_sig: Option<SurfaceRenderSig>,
     _state_sub: Subscription,
@@ -27,7 +29,7 @@ pub struct SurfaceView {
 #[derive(PartialEq)]
 struct SurfaceRenderSig {
     page: SurfacePage,
-    rail_open: bool,
+    prefs: SurfacePreferences,
     theme: UiTheme,
     dark_preset: DarkThemePreset,
     device_name: String,
@@ -39,7 +41,7 @@ impl SurfaceRenderSig {
     fn capture(s: &WorkbenchState) -> Option<Self> {
         (s.window_mode == WorkbenchWindowMode::Surface).then(|| Self {
             page: s.surface_page,
-            rail_open: s.surface_rail_open,
+            prefs: s.surface_prefs,
             theme: s.theme,
             dark_preset: s.dark_preset,
             device_name: s.local_device_name().to_owned(),
@@ -61,7 +63,7 @@ impl SurfaceRenderSig {
 }
 
 impl SurfaceView {
-    pub fn new(state: Entity<WorkbenchState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _state_sub = cx.observe(&state, |this, state, cx| {
             let sig = SurfaceRenderSig::capture(state.read(cx));
             if this.last_sig != sig {
@@ -71,6 +73,7 @@ impl SurfaceView {
         });
         Self {
             last_sig: SurfaceRenderSig::capture(state.read(cx)),
+            settings: cx.new(|cx| SettingsView::new(state.clone(), window, cx)),
             state,
             open_usage: None,
             _state_sub,
@@ -100,7 +103,10 @@ impl Render for SurfaceView {
                     .border_1()
                     .border_color(palette.hairline)
                     .overflow_hidden()
-                    .child(render_empty_page(page, &self.state, palette)),
+                    .children(render_empty_page(page, &self.state, palette))
+                    .when(page == SurfacePage::Settings, |card| {
+                        card.child(self.settings.clone())
+                    }),
             )
             .children(self.render_usage_popover(window, cx))
     }

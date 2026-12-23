@@ -16,7 +16,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 use uuid::Uuid;
 
@@ -310,18 +310,17 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(s.chat_pages.len() <= 1);
     });
 
-    // 2. Settings opens modal in Agent mode, tab in Editor mode.
+    // 2. Settings opens in Surface from Agent mode, and as a tab in Editor mode.
     entity.update(cx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.open_settings(cx);
     });
     entity.read_with(cx, |s, _| {
-        assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+        assert!(s.settings_page_open());
         assert!(s.editor_tabs.is_empty());
     });
 
     entity.update(cx, |s, cx| {
-        s.overlay = None;
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
         s.open_settings(cx);
     });
@@ -629,7 +628,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check escape restore");
 
-    // 2. 7a: Terminal focused -> direct SettingsModal open -> real Escape closes Settings & restores terminal.
+    // 2. 7a: Terminal focused -> Settings opens -> real Escape goes back & restores terminal.
     state.update(&mut vcx, |s, cx| {
         s.terminal_open = true;
         cx.notify();
@@ -638,10 +637,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     window
         .update(&mut vcx, |_, window, cx| window.focus(&term_focus, cx))
         .expect("focus terminal");
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     window
         .update(&mut vcx, |_, window, cx| {
@@ -650,7 +646,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         .expect("check settings moved focus off terminal");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    assert!(!state.read_with(&vcx, |s, _| s.settings_page_open()));
     window
         .update(&mut vcx, |_, window, cx| {
             assert_eq!(window.focused(cx), Some(term_focus.clone()));
@@ -705,7 +701,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check closed-under-overlay find falls back to root");
 
-    // 5. Mode switch while closing overlay or while SettingsModal stays open lands on root.
+    // 5. Mode switch while closing overlay lands on root.
     window
         .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
         .expect("focus external");
@@ -725,21 +721,18 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check mode switch focus");
 
-    // 6. Swapping QuickOpen -> SettingsModal focuses root so Escape closes Settings.
+    // 6. Settings replaces QuickOpen and focuses root so Escape goes back.
     state.update(&mut vcx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.overlay = Some(ActiveOverlay::QuickOpen);
         cx.notify();
     });
     vcx.run_until_parked();
-    state.update(&mut vcx, |s, cx| {
-        s.overlay = Some(ActiveOverlay::SettingsModal);
-        cx.notify();
-    });
+    state.update(&mut vcx, |s, cx| s.open_settings(cx));
     vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    assert!(!state.read_with(&vcx, |s, _| s.settings_page_open()));
 
     // 7. Closing unfocused terminal preserves external focus; closing chat find restores root.
     state.update(&mut vcx, |s, cx| {

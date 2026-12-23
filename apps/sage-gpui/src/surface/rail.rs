@@ -104,10 +104,19 @@ fn usage_popover_id(brand: HarnessBrand) -> String {
 impl SurfaceView {
     pub(super) fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let snap = self.state.read(cx);
-        let (palette, open, current) = (snap.palette(), snap.surface_rail_open, snap.surface_page);
+        let (palette, open, current) = (
+            snap.palette(),
+            snap.surface_prefs.show_labels,
+            snap.surface_page,
+        );
         let device_name = snap.local_device_name().to_owned();
         let now_ms = now_millis();
-        let rings = QUOTA_RING_BRANDS.map(|brand| {
+        let shown_rings: &[HarnessBrand] = if snap.surface_prefs.usage_rings {
+            &QUOTA_RING_BRANDS
+        } else {
+            &[]
+        };
+        let rings = shown_rings.iter().copied().map(|brand| {
             render_quota_ring(
                 brand,
                 &snap.harnesses,
@@ -117,6 +126,7 @@ impl SurfaceView {
                 palette,
             )
             .ml(px(1.0))
+            .debug_selector(move || format!("surface-usage-{brand:?}"))
             .labeled(format!("{brand:?} usage"))
             .tab_index(0)
             .border_1()
@@ -177,7 +187,7 @@ impl SurfaceView {
                     Icon::new(IconName::Settings),
                     "Settings",
                     crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)"),
-                    false,
+                    current == SurfacePage::Settings,
                     open,
                     palette,
                 )
@@ -193,7 +203,7 @@ impl SurfaceView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let brand = self.open_usage?;
-        let rail_px = if self.state.read(cx).surface_rail_open {
+        let rail_px = if self.state.read(cx).surface_prefs.show_labels {
             RAIL_OPEN_PX
         } else {
             RAIL_CLOSED_PX

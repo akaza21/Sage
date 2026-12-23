@@ -1,4 +1,4 @@
-//! Unified Sage Settings view shared by Editor's `Settings` tab and Agent's `SettingsModal`.
+//! Sage's Settings page in Surface, and the editing options Editor shows in its Settings tab.
 
 mod actions;
 mod appearance_actions;
@@ -15,7 +15,9 @@ mod curated_themes;
 mod custom_acp;
 mod data_ops;
 mod data_page;
-mod general_pages;
+mod editor_choices;
+mod editor_options;
+mod editor_tab;
 mod harness_actions;
 mod harness_card;
 mod harness_drawer;
@@ -34,14 +36,16 @@ mod probes;
 mod resources;
 mod sections;
 mod shortcuts;
+mod surface_page;
 mod ui;
 mod ui_metrics;
 mod voice;
 
-pub use self::actions::{is_settings_visible, should_poll_resources};
+pub use self::actions::should_poll_resources;
 pub use self::curated_themes::{
     CURATED_THEMES, CuratedTheme, active_curated_theme_id, curated_theme_by_id,
 };
+pub use self::editor_tab::EditorSettingsTab;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
     HarnessAuthDisplay, HarnessCardState, HarnessReadinessGroup, HarnessSummaryCounts,
@@ -51,12 +55,6 @@ pub use self::harness_readiness::{
     resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
 };
 
-/// Responsive `(width, height)` for the centered Agent-mode Settings modal at any viewport size.
-pub fn settings_modal_dimensions(viewport_width: f32, viewport_height: f32) -> (f32, f32) {
-    let width = (viewport_width * 0.78).round().clamp(760.0, 1120.0);
-    let height = (viewport_height * 0.84).round().clamp(560.0, 920.0);
-    (width, height)
-}
 pub use self::onboarding_flow::OnboardingStep;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
@@ -65,9 +63,8 @@ pub use self::shortcuts::{
 };
 
 use gpui::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
 };
 use gpui_component::{
     h_flex,
@@ -81,19 +78,18 @@ use sage_domain::harness::ModelOption;
 use sage_resource_monitor::ResourceSnapshot;
 use sage_voice::VoiceInputDevice;
 use sage_workbench_store::{
-    ArtifactPreferences, BrowserPreferences, EditorSettings, HarnessOverride,
-    NotificationPreference, PinnedAppRecord, TranscriptDisplayPrefs, UiAppearance,
-    VoicePreferences,
+    ArtifactPreferences, BrowserPreferences, HarnessOverride, NotificationPreference,
+    PinnedAppRecord, TranscriptDisplayPrefs, UiAppearance, VoicePreferences,
 };
 
 use self::actions::HarnessSignatureKey;
+use self::editor_options::EditorOptions;
 use self::init::{InitialSettingsSnapshot, SettingsInputs, render_section_body};
 use self::nav::{ALL_SECTIONS, SettingsSection, render_settings_nav_rail, section_matches_query};
 use self::voice::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::WorkbenchState;
 
-/// Interactive Settings view rendered inside Editor's `Settings` tab or Agent's `SettingsModal`.
 pub struct SettingsView {
     pub state: Entity<WorkbenchState>,
     active_section: SettingsSection,
@@ -136,7 +132,7 @@ pub struct SettingsView {
     pub(super) custom_acp_env_input: Entity<InputState>,
     pub(super) ui_appearance: UiAppearance,
     pub(super) theme_grid_cols: u16,
-    pub(super) editor_settings: EditorSettings,
+    editor_options: Entity<EditorOptions>,
     pub(super) title_prefs: TitlePreferences,
     pub(super) title_model_harness_id: Option<String>,
     pub(super) notification_pref: NotificationPreference,
@@ -226,6 +222,7 @@ impl SettingsView {
             custom_acp_env_input,
         } = inputs;
 
+        let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), cx));
         let mut view = Self {
             state,
             active_section: snap.section,
@@ -268,7 +265,7 @@ impl SettingsView {
             custom_acp_env_input,
             ui_appearance: snap.ui_appearance,
             theme_grid_cols: 3,
-            editor_settings: snap.editor_settings,
+            editor_options,
             title_prefs: snap.title_prefs,
             title_model_harness_id: None,
             notification_pref: snap.notification_pref,
@@ -344,10 +341,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (palette, in_modal) = {
-            let s = self.state.read(cx);
-            (s.palette(), s.overlay == Some(ActiveOverlay::SettingsModal))
-        };
+        let palette = self.state.read(cx).palette();
         let query = self.search_input.read(cx).value().to_string();
         let visible: Vec<SettingsSection> = ALL_SECTIONS
             .into_iter()
@@ -364,17 +358,16 @@ impl Render for SettingsView {
                 .history_search_input
                 .update(cx, |inp, cx| inp.focus(window, cx));
         }
-        let nav =
-            render_settings_nav_rail(&self.search_input, &visible, section, in_modal, palette, cx)
-                .into_any_element();
+        let nav = render_settings_nav_rail(&self.search_input, &visible, section, palette, cx)
+            .into_any_element();
         let body = render_section_body(self, section, palette, cx);
         let content = v_flex()
             .w_full()
-            .max_w(px(740.0))
+            .max_w(px(836.0))
             .mx_auto()
             .min_w_0()
             .px(px(32.0))
-            .py(px(22.0))
+            .py(px(36.0))
             .child(body);
         let scroll = v_flex()
             .id("settings-section-scroll")
@@ -401,8 +394,6 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .bg(palette.card)
-                    .when(in_modal, |el| el.rounded_br(px(11.0)))
                     .py(px(6.0))
                     .pr(px(4.0))
                     .child(pane),

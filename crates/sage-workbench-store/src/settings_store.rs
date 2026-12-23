@@ -33,6 +33,7 @@ pub(crate) mod review_snapshots;
 mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
+pub(crate) mod surface_preferences;
 mod terminal_dock;
 mod theme_colors;
 mod title_preferences;
@@ -135,6 +136,7 @@ impl SettingsStore {
             pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
+            surface_preferences::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the

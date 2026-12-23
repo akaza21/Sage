@@ -8,7 +8,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -201,13 +201,12 @@ fn surface_keeps_its_own_rail_opens_settings_and_survives_a_restart(cx: &mut Tes
     assert_eq!(bench.read(|s| s.sidebar_collapsed), agent_sidebar_collapsed);
 
     bench.click("surface-rail-settings");
-    assert_eq!(
-        bench.read(|s| s.overlay),
-        Some(ActiveOverlay::SettingsModal)
-    );
+    assert!(bench.read(|s| s.settings_page_open()));
     bench.press("escape");
-    assert_eq!(bench.read(|s| s.overlay), None);
-    assert_eq!(bench.place().0, WorkbenchWindowMode::Surface);
+    assert_eq!(
+        bench.place(),
+        (WorkbenchWindowMode::Surface, SurfacePage::Now)
+    );
 
     bench.read(|s| s.flush_layout_persistence());
     let reopened = WorkbenchState::new(bench.rt.clone());
@@ -254,4 +253,114 @@ fn returning_to_agent_marks_the_chat_it_shows_read(cx: &mut TestAppContext) {
     let read_before = bench.read_through();
     bench.press(label("cmd-2", "ctrl-2"));
     assert!(bench.read_through() > read_before);
+}
+
+#[gpui::test]
+fn settings_open_from_every_level_and_escape_goes_back(cx: &mut TestAppContext) {
+    use WorkbenchWindowMode::{Agent, Editor, Surface};
+    let mut bench = open_bench(cx);
+    let settings = label("cmd-,", "ctrl-,");
+
+    bench.press(settings);
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press(settings);
+    bench.press("escape");
+    assert_eq!(bench.place().0, Agent);
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()),
+        Some(bench.chat_a.clone())
+    );
+
+    bench.press(label("cmd-shift-p", "ctrl-shift-p"));
+    assert_eq!(
+        bench.read(|s| s.overlay),
+        Some(ActiveOverlay::CommandPalette)
+    );
+    bench.press(settings);
+    assert_eq!(bench.read(|s| s.overlay), None);
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press("escape");
+    assert_eq!(bench.place().0, Agent);
+
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+    bench.press(settings);
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press("escape");
+    assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
+
+    bench.press(label("cmd-3", "ctrl-3"));
+    bench.press(settings);
+    assert_eq!(bench.place().0, Editor);
+    assert_eq!(
+        bench.read(|s| s.active_editor_tab_id.clone()).as_deref(),
+        Some("settings")
+    );
+    bench.click("editor-sage-settings");
+    assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    bench.press("escape");
+    assert_eq!(bench.place().0, Editor);
+}
+
+#[gpui::test]
+fn surface_settings_change_the_sidebar_and_survive_a_restart(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-,", "ctrl-,"));
+    bench.click("settings-nav-surface");
+
+    let closed = bench.vcx.debug_bounds("surface-rail-now").unwrap();
+    bench.click("surface-show-labels-knob");
+    let open = bench.vcx.debug_bounds("surface-rail-now").unwrap();
+    assert!(open.size.width > closed.size.width * 4.0);
+
+    assert!(bench.vcx.debug_bounds("surface-usage-Claude").is_some());
+    bench.click("surface-usage-rings-knob");
+    assert!(bench.vcx.debug_bounds("surface-usage-Claude").is_none());
+
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert!(reopened.surface_prefs.show_labels);
+    assert!(!reopened.surface_prefs.usage_rings);
+
+    bench.press(label("cmd-b", "ctrl-b"));
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    assert!(!reopened.surface_prefs.show_labels);
+}
+
+#[gpui::test]
+fn every_settings_page_opens_in_surface_and_search_finds_it(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-,", "ctrl-,"));
+    for page in [
+        "settings-nav-appearance",
+        "settings-nav-surface",
+        "settings-nav-shortcuts",
+        "settings-nav-resources",
+        "settings-nav-data",
+        "settings-nav-harnesses",
+        "settings-nav-chats",
+        "settings-nav-voice",
+        "settings-nav-browser",
+        "settings-nav-passwords",
+        "settings-nav-editor",
+    ] {
+        bench.click(page);
+        assert!(bench.read(|s| s.settings_page_open()), "{page}");
+    }
+
+    bench.click("settings-search");
+    bench.vcx.simulate_input("usage rings");
+    bench.settle();
+    assert!(bench.vcx.debug_bounds("settings-nav-surface").is_some());
+    assert!(bench.vcx.debug_bounds("settings-nav-voice").is_none());
+    assert!(bench.vcx.debug_bounds("surface-usage-rings-knob").is_some());
+    bench.press("escape");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+
+    let state = bench.state.clone();
+    state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.open_settings_section(SettingsSection::Voice, cx);
+    });
+    bench.settle();
+    assert!(bench.read(|s| s.settings_page_open()));
 }

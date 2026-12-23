@@ -1,6 +1,6 @@
 //! Keyboard and global workbench action handlers for `WorkbenchView`.
 
-use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -55,6 +55,7 @@ pub(super) struct FocusTransition {
     pub lightbox_open: bool,
     pub mode: WorkbenchWindowMode,
     pub composer_focus_seq: u64,
+    pub settings_open: bool,
 }
 
 impl WorkbenchView {
@@ -81,6 +82,10 @@ impl WorkbenchView {
                 return true;
             }
             if s.window_mode == WorkbenchWindowMode::Agent && s.pop_subagent_transcript(cx) {
+                return true;
+            }
+            if s.settings_page_open() && s.can_navigate_back() {
+                s.navigate_back(cx);
                 return true;
             }
             if s.chat_find_open {
@@ -283,6 +288,7 @@ impl WorkbenchView {
             lightbox_open,
             mode,
             composer_focus_seq,
+            settings_open,
         } = tr;
         let mode_changed = self.last_mode != mode;
         let terminal_closed = self.was_terminal_open && !terminal_open;
@@ -290,9 +296,7 @@ impl WorkbenchView {
         let lightbox_opened = !self.was_lightbox_open && lightbox_open;
         let overlay_opened = self.last_overlay.is_none() && overlay.is_some();
         let overlay_closed = self.last_overlay.is_some() && overlay.is_none();
-        let overlay_swapped =
-            self.last_overlay.is_some() && overlay.is_some() && self.last_overlay != overlay;
-        let settings_open = overlay == Some(ActiveOverlay::SettingsModal);
+        let settings_toggled = self.was_settings_open != settings_open;
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
         }
@@ -302,25 +306,24 @@ impl WorkbenchView {
         if find_closed && overlay.is_some() {
             self.saved_focus = None;
         }
-        if mode_changed {
-            self.saved_focus = None;
-            if overlay.is_none() || settings_open {
-                window.focus(&self.focus_handle, cx);
+        if mode_changed || settings_toggled {
+            let before = self.saved_focus.take();
+            let restored = if settings_open {
+                self.focus_before_settings = before
+                    .or_else(|| window.focused(cx))
+                    .map(|handle| (self.last_mode, handle));
+                None
+            } else {
+                self.focus_before_settings
+                    .take()
+                    .and_then(|(level, handle)| (level == mode).then_some(handle))
+            };
+            if overlay.is_none() {
+                self.focus_saved_or_root(restored, terminal_open, window, cx);
             }
         } else if overlay_closed {
             let saved = self.saved_focus.take();
-            let saved_is_closed_terminal = !terminal_open
-                && saved
-                    .as_ref()
-                    .is_some_and(|h| self.terminal_dock.read(cx).is_focus_handle(h));
-            let target = if saved_is_closed_terminal {
-                self.focus_handle.clone()
-            } else {
-                saved.unwrap_or_else(|| self.focus_handle.clone())
-            };
-            window.focus(&target, cx);
-        } else if (overlay_opened || overlay_swapped) && settings_open {
-            window.focus(&self.focus_handle, cx);
+            self.focus_saved_or_root(saved, terminal_open, window, cx);
         } else if terminal_closed {
             if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
                 window.focus(&self.focus_handle, cx);
@@ -339,5 +342,19 @@ impl WorkbenchView {
         self.was_lightbox_open = lightbox_open;
         self.last_overlay = overlay;
         self.last_mode = mode;
+        self.was_settings_open = settings_open;
+    }
+
+    fn focus_saved_or_root(
+        &self,
+        saved: Option<FocusHandle>,
+        terminal_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = saved
+            .filter(|h| terminal_open || !self.terminal_dock.read(cx).is_focus_handle(h))
+            .unwrap_or_else(|| self.focus_handle.clone());
+        window.focus(&target, cx);
     }
 }

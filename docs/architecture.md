@@ -9,6 +9,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 - **Surface**
   - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings.
   - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
+  - Settings is a Surface page with its own search and page list. `Ctrl/Cmd+,` opens it from Surface and Agent; Escape returns to where you were.
 - **Agent Mode**
   - Left rail: project switcher and persistent chat navigation.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
@@ -16,7 +17,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
 - **Editor Mode**
   - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
-  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted).
+  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted; it holds the editing options and links to the full Settings page).
   - Bottom dock: integrated PTY terminal.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**

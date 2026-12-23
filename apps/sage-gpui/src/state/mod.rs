@@ -155,7 +155,7 @@ pub struct WorkbenchState {
     pub editor_tool_rail_width: f32,
     pub sidebar_rail_tab: SidebarRailTab,
     pub surface_page: SurfacePage,
-    pub surface_rail_open: bool,
+    pub surface_prefs: sage_workbench_store::SurfacePreferences,
     pub sidebar_group_by: SidebarGroupBy,
     pub sidebar_sort_by: SidebarSortBy,
     pub sidebar_show_subtitle: bool,
@@ -266,6 +266,7 @@ impl WorkbenchState {
         crate::browser::sync_download_preferences(&browser_prefs);
         let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
+            surface_prefs: settings.surface_preferences().unwrap_or_default(),
             runtime,
             window_mode: layout.window_mode,
             theme,
@@ -325,7 +326,6 @@ impl WorkbenchState {
             editor_tool_rail_width: layout.editor_tool_rail_width,
             sidebar_rail_tab: SidebarRailTab::Home,
             surface_page: SurfacePage::Now,
-            surface_rail_open: false,
             sidebar_group_by: match rail_view.organize {
                 AgentRailOrganize::Project => SidebarGroupBy::Project,
                 AgentRailOrganize::Status => SidebarGroupBy::Status,

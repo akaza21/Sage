@@ -2,7 +2,7 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
-use sage_workbench_store::{SidebarEnrichment, UiTheme};
+use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
@@ -151,7 +151,11 @@ impl WorkbenchState {
             self.requested_browser_target = None;
         }
         self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
-        self.open_settings(cx);
+        if section == SettingsSection::Editor {
+            self.open_settings(cx);
+        } else {
+            self.open_settings_page(cx);
+        }
     }
 
     /// Completes an optional tracked refresh progress toast with either success or error (`P2-6`).
@@ -204,8 +208,7 @@ impl WorkbenchState {
             command: command.clone(),
             hint: hint.clone(),
         });
-        self.overlay
-            .take_if(|o| matches!(o, ActiveOverlay::SettingsModal | ActiveOverlay::Onboarding));
+        self.overlay.take_if(|o| *o == ActiveOverlay::Onboarding);
         let msg = if hint.trim().is_empty() {
             format!("Running `{command}` in Terminal…")
         } else {
@@ -312,6 +315,16 @@ impl WorkbenchState {
             auto_pin: self.sidebar_auto_pin,
         };
         let _ = self.runtime.settings().set_agent_rail_view(view);
+    }
+
+    pub fn set_surface_prefs(&mut self, prefs: SurfacePreferences, cx: &mut Context<Self>) {
+        match self.runtime.settings().set_surface_preferences(prefs) {
+            Ok(()) => self.surface_prefs = prefs,
+            Err(err) => {
+                self.push_toast(format!("Could not save the Surface setting: {err}"), true);
+            }
+        }
+        cx.notify();
     }
 
     pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
