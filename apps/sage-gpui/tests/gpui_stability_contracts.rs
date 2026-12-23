@@ -383,6 +383,7 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
     let chat_b1 = runtime.create_chat(&proj_b.id).expect("chat b1");
 
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
     let cap = |id: SessionAccessMode, label: &str, fallback: bool| AccessModeCapability {
         id,
         label: label.into(),

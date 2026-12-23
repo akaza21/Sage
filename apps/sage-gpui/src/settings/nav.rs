@@ -116,7 +116,9 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
              density compact comfortable surface colors device hostname laptop name sidebar \
              enrichment hover overview motion width context tray background close quit minimize"
         }
-        SettingsSection::Surface => "surface sidebar labels names usage rings limits",
+        SettingsSection::Surface => {
+            "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you"
+        }
         SettingsSection::Editor => {
             "editor font size family line height tab spaces word wrap line numbers indent guides \
              whitespace brackets folding git gutter status bar autosave newline trim terminal"

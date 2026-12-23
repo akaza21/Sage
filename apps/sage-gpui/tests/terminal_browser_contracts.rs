@@ -243,7 +243,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
-        s.window_mode = WorkbenchWindowMode::Agent;
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.projects = vec![list_item];
         s.active_project = None;
         s.right_pane_open = true;
@@ -521,6 +521,9 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
         .project
         .unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     state.update(cx, |s, cx| {
         s.active_project = Some(proj);
         s.right_pane_open = true;
@@ -717,6 +720,9 @@ fn w48_b1_address_bar_sync_select_all_ll8_padlock_and_ll2_title_carryover(
     std::fs::create_dir_all(&profile).unwrap();
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
     let mut bp_slot = None;
     let win = cx.add_window(|window, cx| {
@@ -1337,6 +1343,9 @@ fn o1_new_tab_open_tiles_stay_uniform_when_the_pane_narrows(cx: &mut gpui::TestA
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let project = runtime.create_project(&repo).unwrap().project.unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     state.update(cx, |s, cx| {
         s.active_project = Some(project);
         s.right_pane_open = true;

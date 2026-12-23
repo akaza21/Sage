@@ -91,7 +91,7 @@ impl AgentSidebar {
     }
 }
 
-pub(super) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> String {
+pub(crate) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> String {
     let Some(ts) = updated_at else {
         return String::new();
     };
@@ -169,7 +169,7 @@ pub(super) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &s
     });
 }
 
-pub(super) fn archive_chat_with_undo(
+pub(crate) fn archive_chat_with_undo(
     state: &Entity<WorkbenchState>,
     pid: &str,
     cid: &str,
@@ -309,7 +309,7 @@ pub(super) fn remove_project_with_cleanup(
     });
 }
 
-pub(super) fn mark_chat_unread_action(state: &Entity<WorkbenchState>, cid: &str, cx: &mut App) {
+pub(crate) fn mark_chat_unread_action(state: &Entity<WorkbenchState>, cid: &str, cx: &mut App) {
     state.update(cx, |s, cx| {
         if let Err(err) = s.runtime.settings().mark_chat_unread(cid) {
             s.push_toast(format!("Mark unread failed: {err}"), true);

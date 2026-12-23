@@ -77,17 +77,6 @@ pub(super) fn replace_mention_in_draft(cur: &str, rel_path: &str) -> String {
     replace_mention_at_cursor(cur, cur.len(), rel_path).0
 }
 
-pub(super) fn resolve_location_labels(s: &WorkbenchState) -> (bool, String, Option<String>) {
-    if s.is_active_project_private() {
-        return (false, "Choose project".to_owned(), None);
-    }
-    let Some(project) = s.active_project.as_ref() else {
-        return (false, "Choose project".to_owned(), None);
-    };
-    let branch_name = s.repositories.roots.first().and_then(|r| r.branch.clone());
-    (true, project.name.clone(), branch_name)
-}
-
 pub(super) fn composer_popover_id(slot_tag: &str, kind: ComposerPopover, hero: bool) -> String {
     if hero && kind == ComposerPopover::Project {
         format!("composer-pop-{slot_tag}-hero-project")

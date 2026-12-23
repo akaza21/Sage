@@ -122,6 +122,7 @@ pub use notifications::receipts::{
 };
 pub use private_chat::{
     cleanup_empty as cleanup_empty_private_chats, create as create_private_chat,
+    create_in_background as create_background_private_chat,
     require_movable_source as require_movable_private_source,
     require_user_target as require_user_move_target, set_project as set_private_chat_project,
 };

@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageRootId};
 use sage_db::database::Database;
+use serde_json::json;
 
 use super::{
     StoreError, history::load_project_roots, item_rows, legacy_welcome,
@@ -12,26 +13,65 @@ const MAX_THREAD_CHATS: i64 = 128;
 const MAX_CHAT_TURNS: i64 = 500;
 const MAX_CHAT_WORK_ITEMS: usize = 2_000;
 
+const LISTED_THREADS: &str = "WITH RECURSIVE open_chats(id,project_id) AS MATERIALIZED (
+       SELECT t.chat_id,t.project_id FROM chat_tabs t
+       JOIN projects p ON p.id=t.project_id AND p.kind IN ('user','privateChat')
+       JOIN workbench_tabs w ON w.id=t.tab_id
+       WHERE COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0
+         AND NOT EXISTS(SELECT 1 FROM delegated_subthreads d WHERE d.child_chat_id=t.chat_id)
+     ), family(chat_id,ancestor_id) AS (
+       SELECT id,id FROM open_chats
+     UNION
+       SELECT f.chat_id,l.parent_chat_id FROM family f
+       JOIN chat_lineage l ON l.child_chat_id=f.ancestor_id
+         AND l.parent_project_id=l.child_project_id
+     UNION
+       SELECT f.chat_id,d.parent_chat_id FROM family f
+       JOIN delegated_subthreads d ON d.child_chat_id=f.ancestor_id
+     UNION
+       SELECT f.chat_id,json_extract(w.metadata_json,'$.parentChatId') FROM family f
+       JOIN workbench_tabs w ON w.id=f.ancestor_id
+         AND json_extract(w.metadata_json,'$.ephemeral')=1
+     )
+     SELECT c.project_id,IIF(p.kind='user',p.name,NULL),c.id,c.title,c.updated_at,
+       (SELECT s.binding_id FROM agent_sessions s
+        WHERE s.project_id=c.project_id AND s.chat_id=c.id
+        ORDER BY s.ordinal DESC,s.id DESC LIMIT 1)
+     FROM open_chats o JOIN chats c ON c.id=o.id JOIN projects p ON p.id=c.project_id
+     WHERE (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1)))
+       AND c.id NOT IN (SELECT f.chat_id FROM family f JOIN open_chats a ON a.id=f.ancestor_id
+                        WHERE f.ancestor_id<>f.chat_id)
+     ORDER BY c.updated_at DESC,c.id";
+
 const THREAD_CHATS: &str = "WITH RECURSIVE side_chats(chat_id,parent_chat_id) AS MATERIALIZED (
        SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
        WHERE project_id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1
-     ), thread(chat_id,parent_chat_id,subagent,attached) AS (
-       SELECT id,NULL,0,1 FROM chats WHERE project_id=?1 AND id=?2
+     ), thread(thread_id,chat_id,parent_chat_id,subagent,attached) AS (
+       SELECT id,id,NULL,0,1 FROM chats
+       WHERE project_id=?1 AND id IN (SELECT value FROM json_each(?2))
      UNION
-       SELECT l.child_chat_id,l.parent_chat_id,t.subagent,
+       SELECT t.thread_id,l.child_chat_id,l.parent_chat_id,t.subagent,
          EXISTS(SELECT 1 FROM chat_tabs c WHERE c.project_id=?1 AND c.chat_id=l.child_chat_id)
        FROM thread t
        CROSS JOIN chat_lineage l ON l.parent_project_id=?1 AND l.parent_chat_id=t.chat_id
      UNION
-       SELECT s.chat_id,t.chat_id,t.subagent,t.attached FROM thread t
+       SELECT t.thread_id,s.chat_id,t.chat_id,t.subagent,t.attached FROM thread t
        JOIN side_chats s ON s.parent_chat_id=t.chat_id
      UNION
-       SELECT d.child_chat_id,d.parent_chat_id,1,t.attached FROM thread t
+       SELECT t.thread_id,d.child_chat_id,d.parent_chat_id,1,t.attached FROM thread t
        CROSS JOIN delegated_subthreads d ON d.project_id=?1 AND d.parent_chat_id=t.chat_id
+     ), ranked AS (
+       SELECT t.*,d.lifecycle,d.wait_reason,ROW_NUMBER() OVER (
+         PARTITION BY t.thread_id
+         ORDER BY t.chat_id=t.thread_id DESC,
+           COALESCE(d.lifecycle IN ('queued','starting','running','waiting'),0) DESC,
+           c.updated_at DESC,c.id
+       ) AS place
+       FROM thread t JOIN chats c ON c.id=t.chat_id
+       LEFT JOIN delegated_subthreads d ON d.child_chat_id=t.chat_id WHERE t.attached
      )
-     SELECT t.chat_id,t.parent_chat_id,t.subagent
-     FROM thread t JOIN chats c ON c.id=t.chat_id WHERE t.attached
-     ORDER BY t.chat_id=?2 DESC,c.updated_at DESC LIMIT ?3";
+     SELECT thread_id,chat_id,parent_chat_id,subagent,lifecycle,wait_reason
+     FROM ranked WHERE place<=?3 ORDER BY thread_id,place";
 
 const NEWEST_TURNS: &str = concat!(
     "SELECT t.session_id,t.id FROM turns t JOIN agent_sessions s ON s.id=t.session_id
@@ -47,13 +87,63 @@ const WORK_ITEMS: &str = "(kind IN ('fileChangeDiff','collaboration') OR (kind='
          IN ('edit','diff','create','delete','move','subagent')))
      ORDER BY ordinal";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedThread {
+    pub project_id: String,
+    pub project_name: Option<String>,
+    pub thread_id: String,
+    pub title: String,
+    pub updated_at: i64,
+    pub binding_id: Option<String>,
+}
+
 #[derive(Debug)]
-pub struct ThreadChat {
+pub struct ThreadMember {
+    pub thread_id: String,
     pub parent_chat_id: Option<String>,
     pub subagent: bool,
+    pub lifecycle: Option<String>,
+    pub wait_reason: Option<String>,
     pub status: queries::ChatStatus,
+}
+
+#[derive(Debug)]
+pub struct ThreadChat {
+    pub member: ThreadMember,
     pub result: Option<ItemProjection>,
     pub work: Vec<Vec<ItemProjection>>,
+}
+
+pub fn list_threads(
+    database: &Database,
+    only: Option<&[String]>,
+) -> Result<Vec<ListedThread>, StoreError> {
+    let threads = database
+        .read_connection()
+        .prepare_cached(LISTED_THREADS)?
+        .query_map([only.map(|ids| json!(ids).to_string())], |row| {
+            Ok(ListedThread {
+                project_id: row.get(0)?,
+                project_name: row.get(1)?,
+                thread_id: row.get(2)?,
+                title: row.get(3)?,
+                updated_at: row.get(4)?,
+                binding_id: row.get(5)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(threads)
+}
+
+pub fn load_thread_members(
+    database: &Database,
+    project_id: &SageProjectId,
+    thread_ids: &[&str],
+) -> Result<Vec<ThreadMember>, StoreError> {
+    let connection = database.read_connection();
+    thread_members(&connection, project_id, thread_ids)?
+        .map(|member| Ok(member?.0))
+        .collect()
 }
 
 pub fn load_thread(
@@ -63,45 +153,84 @@ pub fn load_thread(
 ) -> Result<Vec<ThreadChat>, StoreError> {
     let connection = database.read_connection();
     let roots = load_project_roots(&connection, project_id)?;
-    let members = connection
-        .prepare_cached(THREAD_CHATS)?
-        .query_map(
-            params![
-                project_id.as_str(),
-                thread_chat_id.as_str(),
-                MAX_THREAD_CHATS
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?
-        .collect::<Result<Vec<(String, Option<String>, bool)>, _>>()?;
-    members
-        .into_iter()
-        .map(|(chat_id, parent_chat_id, subagent)| {
-            let chat_id =
-                SageChatId::parse(chat_id).map_err(|_| StoreError::Corrupt("thread chat id"))?;
-            let welcome = legacy_welcome::turn_id(&connection, chat_id.as_str())?;
+    thread_members(&connection, project_id, &[thread_chat_id.as_str()])?
+        .map(|member| {
+            let (member, welcome) = member?;
             let (result, work) = load_outcome(
                 &connection,
                 project_id,
-                &chat_id,
+                &member.status.chat_id,
                 welcome.as_deref().unwrap_or_default(),
                 &roots,
             )?;
             Ok(ThreadChat {
-                parent_chat_id,
-                subagent,
-                status: queries::load_chat_status(
-                    &connection,
-                    project_id.clone(),
-                    chat_id,
-                    welcome.as_deref(),
-                )?,
+                member,
                 result,
                 work,
             })
         })
         .collect()
 }
+
+type MemberAndWelcome = (ThreadMember, Option<String>);
+
+fn thread_members<'a>(
+    connection: &'a Connection,
+    project_id: &'a SageProjectId,
+    thread_ids: &[&str],
+) -> Result<impl Iterator<Item = Result<MemberAndWelcome, StoreError>> + 'a, StoreError> {
+    let members = connection
+        .prepare_cached(THREAD_CHATS)?
+        .query_map(
+            params![
+                project_id.as_str(),
+                json!(thread_ids).to_string(),
+                MAX_THREAD_CHATS
+            ],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )?
+        .collect::<Result<Vec<MemberRow>, _>>()?;
+    Ok(members.into_iter().map(
+        move |(thread_id, chat_id, parent_chat_id, subagent, lifecycle, wait_reason)| {
+            let chat_id =
+                SageChatId::parse(chat_id).map_err(|_| StoreError::Corrupt("thread chat id"))?;
+            let welcome = legacy_welcome::turn_id(connection, chat_id.as_str())?;
+            let status = queries::load_chat_status(
+                connection,
+                project_id.clone(),
+                chat_id,
+                welcome.as_deref(),
+            )?;
+            let member = ThreadMember {
+                thread_id,
+                parent_chat_id,
+                subagent,
+                lifecycle,
+                wait_reason,
+                status,
+            };
+            Ok((member, welcome))
+        },
+    ))
+}
+
+type MemberRow = (
+    String,
+    String,
+    Option<String>,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
 type Outcome = (Option<ItemProjection>, Vec<Vec<ItemProjection>>);
 

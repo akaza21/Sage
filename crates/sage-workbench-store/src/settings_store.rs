@@ -24,6 +24,7 @@ pub(crate) mod editor_settings;
 mod harness_model_listings;
 pub(crate) mod harness_overrides;
 mod harness_update_check;
+mod last_seen;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 mod onboarding;
@@ -138,6 +139,7 @@ impl SettingsStore {
             sidebar_enrichment::migrate(&migration)?;
             surface_preferences::migrate(&migration)?;
             tray_preferences::migrate(&migration)?;
+            last_seen::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the
             // never-wired Overview section prefs and per-chat open state (now `agent_panel_preferences`).

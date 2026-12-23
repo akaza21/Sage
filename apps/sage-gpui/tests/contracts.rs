@@ -596,6 +596,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     let profile = temp_dir("focus");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
     let window = cx.add_window(|window, cx| WorkbenchView::new(state.clone(), window, cx));
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();

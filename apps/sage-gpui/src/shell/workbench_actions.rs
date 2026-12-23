@@ -59,6 +59,31 @@ pub(super) struct FocusTransition {
 }
 
 impl WorkbenchView {
+    /// Exposes the root workbench focus handle (used by contract tests).
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    /// Exposes the terminal dock focus handle (used by contract tests).
+    pub fn terminal_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.terminal_dock.read(cx).focus_handle()
+    }
+
+    pub fn composer_snapshot(
+        &self,
+        secondary: bool,
+        cx: &App,
+    ) -> (FocusHandle, String, bool, bool) {
+        self.agent_view.read(cx).composer_snapshot(secondary, cx)
+    }
+
+    pub fn primary_composer_textarea(
+        &self,
+        cx: &App,
+    ) -> Entity<gpui_component::input::TextareaState> {
+        self.agent_view.read(cx).primary_composer_textarea(cx)
+    }
+
     pub(super) fn on_dismiss(
         &mut self,
         _: &DismissOverlay,
@@ -69,10 +94,14 @@ impl WorkbenchView {
             self.restore_focus_after_popover(window, cx);
             return;
         }
-        let s = self.state.read(cx);
-        if s.settings_page_open()
-            && s.overlay.is_none()
-            && s.lightbox.is_none()
+        let snap = self.state.read(cx);
+        let covered = snap.overlay.is_some() || snap.lightbox.is_some();
+        let in_settings = snap.settings_page_open();
+        if !covered && self.notch.update(cx, |notch, cx| notch.dismiss(window, cx)) {
+            return;
+        }
+        if !covered
+            && in_settings
             && self
                 .surface_view
                 .update(cx, |surface, cx| surface.close_open_settings_part(cx))

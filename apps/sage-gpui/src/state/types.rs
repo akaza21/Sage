@@ -16,7 +16,6 @@ pub const MAX_EDITOR_TABS: usize = 32;
 pub const MAX_QUEUED_PROMPTS: usize = 16;
 pub const MAX_QUEUED_CHATS: usize = 32;
 pub const MAX_CONTEXT_CHIPS: usize = 8;
-pub const MAX_DONE_CHATS: usize = 200;
 pub const MAX_CHAT_SELECTIONS: usize = 64;
 
 /// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.

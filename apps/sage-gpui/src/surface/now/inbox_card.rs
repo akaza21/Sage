@@ -1,0 +1,375 @@
+mod choice_row;
+mod view;
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription,
+    Task, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
+use sage_acp_protocol::intent::user_input::UserInputRequest;
+use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::ItemContent;
+
+use super::model::InboxItem;
+use super::thread_rows::open_thread;
+use crate::agent::{SummaryBox, build_user_input_answers};
+use crate::requests::{allows, typed_answer};
+use crate::state::WorkbenchState;
+use crate::ui::toast;
+
+const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
+const SHOW_CHOSEN: Duration = Duration::from_millis(150);
+
+#[derive(Clone)]
+enum Action {
+    Decide(PermissionDecision),
+    SubmitForm,
+    ShowAll,
+    Open,
+    MarkDone,
+}
+
+struct Choice {
+    label: SharedString,
+    detail: SharedString,
+    action: Action,
+}
+
+pub(super) struct InboxCard {
+    state: Entity<WorkbenchState>,
+    item: InboxItem,
+    choices: Vec<Choice>,
+    show_all: Choice,
+    summary: SummaryBox,
+    page_scroll: ScrollHandle,
+    show_end: Rc<Cell<bool>>,
+    focus: FocusHandle,
+    picked: HashMap<String, Vec<String>>,
+    inputs: HashMap<String, Entity<InputState>>,
+    reply: Entity<InputState>,
+    shown_at: Instant,
+    turns_in_front: usize,
+    chosen: Option<usize>,
+    handled: bool,
+    pub(super) shows_numbers: bool,
+    sending: Option<Task<()>>,
+    _input_subs: Vec<Subscription>,
+}
+
+fn question(item: &InboxItem) -> Option<&UserInputRequest> {
+    let InboxItem::Request { request, .. } = item else {
+        return None;
+    };
+    match &request.item.content {
+        ItemContent::PermissionRequest {
+            user_input: Some(input),
+            ..
+        } if !input.is_confirmation() => Some(input),
+        _ => None,
+    }
+}
+
+fn form(item: &InboxItem) -> Option<&UserInputRequest> {
+    question(item).filter(|_| matches!(item, InboxItem::Request { card, .. } if !card.takes_reply))
+}
+
+fn choice(label: &str, detail: &str, action: Action) -> Choice {
+    Choice {
+        label: label.to_owned().into(),
+        detail: detail.trim().to_owned().into(),
+        action,
+    }
+}
+
+fn choices(item: &InboxItem) -> Vec<Choice> {
+    if let Some(form) = form(item) {
+        let label = if form.questions.as_slice().is_empty() {
+            "Open link"
+        } else {
+            "Send answers"
+        };
+        return vec![choice(label, "", Action::SubmitForm)];
+    }
+    let InboxItem::Request { card, .. } = item else {
+        return vec![
+            choice("Review", "", Action::Open),
+            choice("Mark as done", "", Action::MarkDone),
+        ];
+    };
+    let options = card.choices.iter();
+    options
+        .map(|option| {
+            let decision = Action::Decide(option.decision.clone());
+            choice(&option.label, &option.detail, decision)
+        })
+        .collect()
+}
+
+impl InboxCard {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        item: InboxItem,
+        page_scroll: ScrollHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let placeholder = format!("Or reply to {}…", item.thread().title);
+        let reply = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let mut input_subs =
+            vec![
+                cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.send_reply(window, cx);
+                    }
+                }),
+            ];
+        let mut inputs = HashMap::new();
+        for question in form(&item)
+            .into_iter()
+            .flat_map(|form| form.questions.as_slice())
+        {
+            if question.options.is_some() && !question.allows_other && !question.secret {
+                continue;
+            }
+            let input = cx.new(|cx| {
+                let mut input =
+                    InputState::new(window, cx).placeholder(if question.options.is_some() {
+                        "Other answer…"
+                    } else {
+                        "Type your answer…"
+                    });
+                if question.secret {
+                    input.set_masked(true, window, cx);
+                }
+                if let Some(initial) = &question.initial_text {
+                    input.set_value(initial.as_str().to_owned(), window, cx);
+                }
+                input
+            });
+            input_subs.push(cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.choose(0, cx);
+                    }
+                },
+            ));
+            inputs.insert(question.id.as_str().to_owned(), input);
+        }
+        Self {
+            choices: choices(&item),
+            show_all: choice("Show all", "", Action::ShowAll),
+            summary: SummaryBox::default(),
+            page_scroll,
+            show_end: Rc::default(),
+            focus: cx.focus_handle(),
+            state,
+            item,
+            picked: HashMap::new(),
+            inputs,
+            reply,
+            shown_at: cx.background_executor().now(),
+            turns_in_front: 0,
+            chosen: None,
+            handled: false,
+            shows_numbers: true,
+            sending: None,
+            _input_subs: input_subs,
+        }
+    }
+
+    pub(super) fn update_item(&mut self, item: &InboxItem, cx: &mut Context<Self>) {
+        if self.item != *item {
+            self.choices = choices(item);
+            self.summary = SummaryBox::default();
+            self.item = item.clone();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn came_to_front(&mut self, shows_numbers: bool, cx: &mut Context<Self>) {
+        self.shown_at = cx.background_executor().now();
+        self.turns_in_front = self.turns_in_front.wrapping_add(1);
+        self.handled = false;
+        self.summary = SummaryBox::default();
+        self.shows_numbers = shows_numbers;
+        cx.notify();
+    }
+
+    pub(super) fn answers_by_number(&self) -> bool {
+        form(&self.item).is_none()
+    }
+
+    fn offered(&self) -> impl Iterator<Item = &Choice> {
+        let hides_text = self.summary.hides_text();
+        let seen = move |choice: &&Choice| {
+            !hides_text || !matches!(&choice.action, Action::Decide(decision) if allows(decision))
+        };
+        let show_all = hides_text.then_some(&self.show_all);
+        show_all.into_iter().chain(self.choices.iter().filter(seen))
+    }
+
+    pub(super) fn is_handled(&self) -> bool {
+        self.handled
+    }
+
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn unsent_reply(&self, cx: &App) -> Option<(String, String)> {
+        let (chat, sent) = match &self.item {
+            InboxItem::Request { request, .. } => (request.item.chat_id.as_str(), self.handled),
+            InboxItem::Result(thread) => (thread.id.as_str(), false),
+        };
+        let text = self.reply.read(cx).value();
+        (!sent && !text.trim().is_empty()).then(|| (chat.to_owned(), text.to_string()))
+    }
+
+    fn takes_answers(&self, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        self.sending.is_none() && now.saturating_duration_since(self.shown_at) >= IGNORE_ANSWERS
+    }
+
+    pub(super) fn is_opened(&self) -> bool {
+        self.summary.shown_all
+    }
+
+    fn show_all(&mut self, cx: &mut Context<Self>) {
+        self.summary.show_all();
+        self.show_end.set(true);
+        self.shown_at = cx.background_executor().now();
+        cx.notify();
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.takes_answers(cx) {
+            self.send(PermissionDecision::DENY, None, None, cx);
+        }
+    }
+
+    pub(super) fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.takes_answers(cx) {
+            return;
+        }
+        let Some(action) = self
+            .offered()
+            .nth(index)
+            .map(|choice| choice.action.clone())
+        else {
+            return;
+        };
+        let decision = match action {
+            Action::Decide(decision) => Ok(decision),
+            Action::SubmitForm => self.form_answers(cx),
+            Action::ShowAll => return self.show_all(cx),
+            Action::Open => {
+                self.handled = true;
+                return open_thread(&self.state, self.item.thread(), cx);
+            }
+            Action::MarkDone => {
+                self.handled = true;
+                let thread_id = self.item.thread().id.clone();
+                return self
+                    .state
+                    .update(cx, |s, cx| s.set_done(&thread_id, true, cx));
+            }
+        };
+        match decision {
+            Ok(decision) => self.send(decision, None, Some(index), cx),
+            Err(message) => toast(&self.state, message, true, cx),
+        }
+    }
+
+    fn form_answers(&self, cx: &Context<Self>) -> Result<PermissionDecision, String> {
+        let Some(form) = form(&self.item) else {
+            return Err("This question is no longer open.".to_owned());
+        };
+        let texts = self.inputs.iter();
+        let texts = texts.map(|(id, input)| (id.clone(), input.read(cx).value().to_string()));
+        build_user_input_answers(form, &self.picked, &texts.collect())
+            .map(PermissionDecision::Answer)
+    }
+
+    fn send(
+        &mut self,
+        decision: PermissionDecision,
+        follow_up: Option<String>,
+        chosen: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let InboxItem::Request { request, .. } = &self.item else {
+            return;
+        };
+        if let Some(url) = form(&self.item)
+            .filter(|form| form.questions.as_slice().is_empty())
+            .and_then(|form| form.url.as_ref())
+            .filter(|_| matches!(decision, PermissionDecision::Answer(_)))
+        {
+            cx.open_url(url.url.as_str());
+        }
+        let request = request.clone();
+        self.chosen = chosen;
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SHOW_CHOSEN).await;
+            let _ = this.update(cx, |this, cx| {
+                this.handled = this
+                    .state
+                    .update(cx, |s, cx| s.hold_answer(&request, decision, follow_up, cx));
+                this.chosen = None;
+                this.sending = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn restore_reply(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.reply.update(cx, |reply, cx| {
+            reply.set_value(text.to_owned(), window, cx);
+        });
+    }
+
+    fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.reply.read(cx).value().trim().to_owned();
+        if text.is_empty() || self.sending.is_some() {
+            return;
+        }
+        match &self.item {
+            InboxItem::Request { request, .. } => match typed_answer(request, &text) {
+                Ok((decision, follow_up)) => self.send(decision, follow_up, None, cx),
+                Err(message) => toast(&self.state, message, true, cx),
+            },
+            InboxItem::Result(thread) => {
+                let Some(project_id) = thread.project_id.clone() else {
+                    return;
+                };
+                let thread_id = thread.id.clone();
+                self.handled = true;
+                self.restore_reply("", window, cx);
+                self.state.update(cx, |s, cx| {
+                    s.reply_to_thread(&project_id, &thread_id, text, cx);
+                });
+            }
+        }
+    }
+
+    fn toggle_option(&mut self, question: &str, label: &str, multi: bool, cx: &mut Context<Self>) {
+        let picked = self.picked.entry(question.to_owned()).or_default();
+        if let Some(at) = picked.iter().position(|picked| picked == label) {
+            picked.remove(at);
+        } else {
+            if !multi {
+                picked.clear();
+            }
+            picked.push(label.to_owned());
+        }
+        cx.notify();
+    }
+}

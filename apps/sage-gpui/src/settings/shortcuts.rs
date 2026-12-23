@@ -17,6 +17,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+B", "Toggle left sidebar"),
     ("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search chats"),
+    ("Ctrl+I", "Answer what needs you"),
     ("Ctrl+F", "Find in chat (Agent mode)"),
     ("Ctrl+P", "Quick Open file"),
     ("Ctrl+Shift+P", "Command Palette"),

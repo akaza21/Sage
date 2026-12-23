@@ -324,7 +324,7 @@ pub(super) fn resolve_chat_branch<'a>(
 
 /// Resolves a chat's true harness brand from loaded sessions or SQLite `last_binding_id`,
 /// returning `None` (generic icon) when unknown — never inheriting the composer's selected harness.
-pub(super) fn resolve_chat_brand(
+pub(crate) fn resolve_chat_brand(
     chat: &AgentRailChat,
     chat_brands: &HashMap<String, HarnessBrand>,
     harnesses: &[HarnessDefinition],
@@ -332,7 +332,10 @@ pub(super) fn resolve_chat_brand(
     if let Some(brand) = chat_brands.get(&chat.id).copied() {
         return Some(brand);
     }
-    let bid = chat.last_binding_id.as_deref()?;
+    binding_brand(chat.last_binding_id.as_deref()?, harnesses)
+}
+
+pub(crate) fn binding_brand(bid: &str, harnesses: &[HarnessDefinition]) -> Option<HarnessBrand> {
     let canonical = sage_acp_service::canonical_access_binding_key(bid);
     harnesses
         .iter()

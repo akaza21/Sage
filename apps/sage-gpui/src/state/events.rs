@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
+use sage_workbench_store::chat_tab_exists;
 
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::BackendEvent;
@@ -83,13 +84,17 @@ impl WorkbenchState {
             if prev_project.as_deref() != Some(project.id.as_str()) {
                 self.active_chat_id = None;
             }
-            let rail_ids: HashSet<&str> = self
+            let rail = self
                 .projects
                 .iter()
                 .chain(self.unscoped_chats.iter())
                 .find(|p| p.id == project.id)
-                .map(|p| p.rail_chats.iter().map(|c| c.id.as_str()).collect())
-                .unwrap_or_default();
+                .map_or(&[][..], |p| &p.rail_chats);
+            let is_open = |chat_id: &str| {
+                rail.iter().any(|chat| chat.id == chat_id)
+                    || chat_tab_exists(self.runtime.database(), &project.id, chat_id)
+                        .unwrap_or(false)
+            };
             let transient_child = same_project
                 .then(|| {
                     self.return_thread
@@ -113,8 +118,7 @@ impl WorkbenchState {
             } else {
                 match loaded_split {
                     Some(pair)
-                        if rail_ids.contains(pair.primary_chat_id.as_str())
-                            && rail_ids.contains(pair.secondary_chat_id.as_str()) =>
+                        if is_open(&pair.primary_chat_id) && is_open(&pair.secondary_chat_id) =>
                     {
                         Some(pair)
                     }
@@ -125,7 +129,7 @@ impl WorkbenchState {
                     None => None,
                 }
             };
-            let explicit_pref = preferred_chat_id.filter(|p| rail_ids.contains(p.as_str()));
+            let explicit_pref = preferred_chat_id.filter(|p| is_open(p));
             if let Some(pref) = explicit_pref.clone() {
                 self.active_chat_id = Some(pref);
             }
@@ -138,21 +142,15 @@ impl WorkbenchState {
                     || self
                         .active_chat_id
                         .as_deref()
-                        .is_some_and(|cid| !rail_ids.contains(cid)))
+                        .is_some_and(|cid| !is_open(cid)))
             {
                 let persisted_active = snap
                     .active_tab_id
                     .as_deref()
-                    .filter(|cid| rail_ids.contains(*cid))
+                    .filter(|cid| is_open(cid))
                     .map(str::to_owned);
-                self.active_chat_id = persisted_active.or_else(|| {
-                    self.projects
-                        .iter()
-                        .chain(self.unscoped_chats.iter())
-                        .find(|p| p.id == project.id)
-                        .and_then(|p| p.rail_chats.first())
-                        .map(|c| c.id.clone())
-                });
+                self.active_chat_id =
+                    persisted_active.or_else(|| rail.first().map(|chat| chat.id.clone()));
             }
             // S-94 invariant: whenever a split pair is active, `active_chat_id` must belong
             // to that pair so panes, highlight, title bar, and sidebar logos always agree.
@@ -185,6 +183,7 @@ impl WorkbenchState {
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
+        self.refresh_new_thread_defaults();
         self.sync_pull_requests_from_service();
     }
 
@@ -231,10 +230,8 @@ impl WorkbenchState {
                 if active_matches && self.visible_chat_ids().iter().any(|id| id == &chat_id) {
                     self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
                     self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
-                } else if !self.runtime.is_send_in_flight(&chat_id) {
-                    self.pending_send_turns.remove(&chat_id);
-                    self.pending_sends.remove(&chat_id);
-                    self.drain_background_queued_chat(&project_id, &chat_id, cx);
+                } else {
+                    self.settle_background_send(&project_id, &chat_id, cx);
                 }
                 self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
                 self.schedule_rail_refresh(cx);
@@ -277,6 +274,7 @@ impl WorkbenchState {
             BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
+                self.refresh_new_thread_defaults();
                 if !self.apply_default_agent_to_active_untouched_draft() {
                     let preferred = self
                         .runtime
