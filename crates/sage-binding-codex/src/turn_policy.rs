@@ -1,6 +1,6 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessCharacterisation;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -74,20 +74,45 @@ impl TurnPolicySurface {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ApprovalPolicy {
+    Never,
+    OnRequest,
+    Untrusted,
+    McpQuestionsOnly,
+}
+
+impl ApprovalPolicy {
+    pub(super) fn wire(self) -> Value {
+        match self {
+            Self::Never => json!("never"),
+            Self::OnRequest => json!("on-request"),
+            Self::Untrusted => json!("untrusted"),
+            Self::McpQuestionsOnly => json!({"granular": {
+                "mcp_elicitations": true,
+                "request_permissions": false,
+                "rules": false,
+                "sandbox_approval": false,
+                "skill_approval": false,
+            }}),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TurnRequestPolicy {
-    pub(super) approval: &'static str,
+    pub(super) approval: ApprovalPolicy,
     pub(super) reviewer: &'static str,
     pub(super) sandbox: &'static str,
     pub(super) network_access: Option<bool>,
 }
 
-pub(super) const ASK_APPROVAL: &str = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
-    "untrusted"
+pub(super) const ASK_APPROVAL: ApprovalPolicy = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+    ApprovalPolicy::Untrusted
 } else {
-    "on-request"
+    ApprovalPolicy::OnRequest
 };
 const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "never",
+    approval: ApprovalPolicy::Never,
     reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
@@ -99,13 +124,13 @@ const ASK: TurnRequestPolicy = TurnRequestPolicy {
     network_access: Some(false),
 };
 const WORKSPACE_WRITE: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "never",
+    approval: ApprovalPolicy::Never,
     reviewer: "user",
     sandbox: "workspaceWrite",
     network_access: Some(false),
 };
 const ACCEPT_EDITS: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "on-request",
+    approval: ApprovalPolicy::OnRequest,
     ..WORKSPACE_WRITE
 };
 const AUTO: TurnRequestPolicy = TurnRequestPolicy {
@@ -113,7 +138,7 @@ const AUTO: TurnRequestPolicy = TurnRequestPolicy {
     ..ACCEPT_EDITS
 };
 const FULL_ACCESS: TurnRequestPolicy = TurnRequestPolicy {
-    approval: "never",
+    approval: ApprovalPolicy::McpQuestionsOnly,
     reviewer: "user",
     sandbox: "dangerFullAccess",
     network_access: None,
@@ -134,6 +159,35 @@ pub(super) fn turn_policy(
         _ => return Err(RequestError::UnsupportedAccessMode),
     };
     Ok(policy)
+}
+
+pub(super) fn modes_forbidden_by(requirements: &Map<String, Value>) -> Vec<SessionAccessMode> {
+    let allows = |list: &str, wanted: Value| {
+        (requirements.get(list).and_then(Value::as_array))
+            .is_none_or(|allowed| allowed.contains(&wanted))
+    };
+    [
+        SessionAccessMode::ReadOnly,
+        SessionAccessMode::Ask,
+        SessionAccessMode::WorkspaceWrite,
+        SessionAccessMode::AcceptEdits,
+        SessionAccessMode::Auto,
+        SessionAccessMode::FullAccess,
+    ]
+    .into_iter()
+    .filter(|mode| {
+        turn_policy(TurnPolicySurface::Supported, *mode).is_ok_and(|policy| {
+            let sandbox = match policy.sandbox {
+                "readOnly" => "read-only",
+                "workspaceWrite" => "workspace-write",
+                _ => "danger-full-access",
+            };
+            !(allows("allowedApprovalPolicies", policy.approval.wire())
+                && allows("allowedApprovalsReviewers", policy.reviewer.into())
+                && allows("allowedSandboxModes", sandbox.into()))
+        })
+    })
+    .collect()
 }
 
 pub(super) fn validate_turn_policy(
@@ -214,11 +268,19 @@ mod tests {
             .unwrap();
             let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
             let sandbox = match capability.id {
-                SessionAccessMode::WorkspaceWrite => "workspaceWrite",
                 SessionAccessMode::FullAccess => "dangerFullAccess",
-                _ => "readOnly",
+                SessionAccessMode::ReadOnly | SessionAccessMode::Ask => "readOnly",
+                _ => "workspaceWrite",
             };
-            assert_eq!(wire["params"]["approvalPolicy"], "never");
+            let approval = match capability.id {
+                SessionAccessMode::Ask => ApprovalPolicy::Untrusted,
+                SessionAccessMode::AcceptEdits | SessionAccessMode::Auto => {
+                    ApprovalPolicy::OnRequest
+                }
+                SessionAccessMode::FullAccess => ApprovalPolicy::McpQuestionsOnly,
+                _ => ApprovalPolicy::Never,
+            };
+            assert_eq!(wire["params"]["approvalPolicy"], approval.wire());
             assert_eq!(wire["params"]["sandboxPolicy"]["type"], sandbox);
             if capability.id == SessionAccessMode::FullAccess {
                 assert_eq!(
@@ -246,8 +308,18 @@ mod tests {
         use SessionAccessMode::{AcceptEdits, Ask, Auto};
         for (mode, approval, reviewer, sandbox) in [
             (Ask, ASK_APPROVAL, "user", "readOnly"),
-            (AcceptEdits, "on-request", "user", "workspaceWrite"),
-            (Auto, "on-request", "auto_review", "workspaceWrite"),
+            (
+                AcceptEdits,
+                ApprovalPolicy::OnRequest,
+                "user",
+                "workspaceWrite",
+            ),
+            (
+                Auto,
+                ApprovalPolicy::OnRequest,
+                "auto_review",
+                "workspaceWrite",
+            ),
         ] {
             let request = super::super::request::OutgoingRequest::turn_start_with_access_mode(
                 2,
@@ -260,7 +332,7 @@ mod tests {
             )
             .unwrap();
             let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
-            assert_eq!(wire["params"]["approvalPolicy"], approval);
+            assert_eq!(wire["params"]["approvalPolicy"], approval.wire());
             assert_eq!(wire["params"]["approvalsReviewer"], reviewer);
             assert_eq!(
                 wire["params"]["sandboxPolicy"],
@@ -271,13 +343,45 @@ mod tests {
     }
 
     #[test]
+    fn managed_requirements_forbid_the_modes_codex_would_refuse() {
+        use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite};
+        for (requirements, forbidden) in [
+            (serde_json::json!({"allowedSandboxModes":null}), vec![]),
+            (
+                serde_json::json!({"allowedSandboxModes":["read-only","workspace-write"]}),
+                vec![FullAccess],
+            ),
+            (
+                serde_json::json!({
+                    "allowedApprovalPolicies":["untrusted","on-request"],
+                    "allowedApprovalsReviewers":["user"]
+                }),
+                vec![ReadOnly, WorkspaceWrite, Auto, FullAccess],
+            ),
+            (
+                serde_json::json!({"allowedApprovalPolicies":["never","on-request"]}),
+                vec![Ask, FullAccess],
+            ),
+            (
+                serde_json::json!({
+                    "allowedApprovalPolicies":[ApprovalPolicy::McpQuestionsOnly.wire()]
+                }),
+                vec![ReadOnly, Ask, WorkspaceWrite, AcceptEdits, Auto],
+            ),
+        ] {
+            let requirements = requirements.as_object().unwrap();
+            assert_eq!(modes_forbidden_by(requirements), forbidden);
+        }
+    }
+
+    #[test]
     fn pinned_policy_rejects_mixed_approval_and_write_sandbox() {
         assert_eq!(
             validate_turn_policy(
                 TurnPolicySurface::Supported,
                 SessionAccessMode::Ask,
                 TurnRequestPolicy {
-                    approval: "on-request",
+                    approval: ApprovalPolicy::OnRequest,
                     reviewer: "user",
                     sandbox: "workspaceWrite",
                     network_access: Some(false),

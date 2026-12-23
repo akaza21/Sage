@@ -300,14 +300,23 @@ fn bash_card(runtime: &mut ClaudeSdkRuntime, suggestions: Value) -> (String, Nor
 }
 
 #[test]
-fn each_suggested_rule_destination_is_its_own_always_allow_scope() {
+fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_project() {
     use sage_acp_protocol::contract::SafeText;
     let session = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test"}],
         "behavior":"allow","destination":"session"});
     let local = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
         "behavior":"allow","destination":"localSettings"});
+    let saved_in = |destination: &str| {
+        let mut rule = local.clone();
+        rule["destination"] = destination.into();
+        rule
+    };
+    let (everyone, all_projects) = (saved_in("projectSettings"), saved_in("userSettings"));
     let mut runtime = ready();
-    let (request_id, payload) = bash_card(&mut runtime, json!([session, local]));
+    let (request_id, payload) = bash_card(
+        &mut runtime,
+        json!([session, local, everyone, all_projects]),
+    );
     let NormalizedPayload::PermissionRequest {
         always_allow_scopes,
         ..
@@ -339,6 +348,43 @@ fn each_suggested_rule_destination_is_its_own_always_allow_scope() {
     assert_eq!(
         sdk["response"]["response"],
         json!({"behavior":"allow","updatedInput":{"command":"cargo test"},"updatedPermissions":[local]})
+    );
+}
+
+#[test]
+fn accepting_edits_for_this_turn_saves_no_rule_of_a_mixed_suggestion() {
+    let session = json!([
+        {"type":"addDirectories","directories":["/tmp"],"destination":"session"},
+        {"type":"setMode","mode":"acceptEdits","destination":"session"}
+    ]);
+    let mut suggestions = session.clone();
+    suggestions.as_array_mut().unwrap().insert(
+        0,
+        json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch a.txt"}],
+            "behavior":"allow","destination":"localSettings"}),
+    );
+    let mut runtime = ready();
+    let (request_id, _) = bash_card(&mut runtime, suggestions);
+    let decision = PermissionDecision::ALLOW_ALWAYS;
+    let sdk = body(&resolve(&mut runtime, &request_id, decision));
+    assert_eq!(sdk["response"]["response"]["updatedPermissions"], session);
+}
+
+#[test]
+fn a_rule_claude_would_save_can_be_allowed_for_this_session_only() {
+    let mut rule = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
+        "behavior":"allow","destination":"userSettings"});
+    let mut runtime = ready();
+    let (request_id, _) = bash_card(&mut runtime, json!([rule]));
+    let sdk = body(&resolve(
+        &mut runtime,
+        &request_id,
+        PermissionDecision::ALLOW_ALWAYS,
+    ));
+    rule["destination"] = "session".into();
+    assert_eq!(
+        sdk["response"]["response"]["updatedPermissions"],
+        json!([rule])
     );
 }
 

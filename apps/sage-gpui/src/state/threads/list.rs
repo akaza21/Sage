@@ -24,6 +24,7 @@ pub struct ThreadList {
     loaded: bool,
     error: Option<String>,
     stale: Stale,
+    drafts: HashSet<String>,
     started_at: Option<Instant>,
     load: Option<Task<()>>,
 }
@@ -84,6 +85,14 @@ impl ThreadList {
             }
             (Stale::Threads(_), None) => self.stale = Stale::All,
         }
+    }
+
+    pub(in crate::state) fn drafts_changed(&mut self, drafts: HashSet<String>) -> bool {
+        let before = std::mem::replace(&mut self.drafts, drafts.clone());
+        for chat_id in before.symmetric_difference(&drafts) {
+            self.chat_changed(chat_id);
+        }
+        before != drafts
     }
 
     pub(super) fn all_changed(&mut self) {
@@ -245,7 +254,13 @@ async fn load_threads(
         .spawn(async move { list_threads(rt.database(), ids.as_deref()) })
         .await
         .map_err(|error| error.to_string())?;
-    listed.retain(|thread| !is_untouched_draft(thread));
+    state
+        .read_with(cx, |state, _| {
+            listed.retain(|thread| {
+                !is_untouched_draft(thread) || state.holds_unsent_content(&thread.thread_id)
+            });
+        })
+        .map_err(closed)?;
     let threads: Vec<(String, String)> = listed
         .iter()
         .map(|thread| (thread.project_id.clone(), thread.thread_id.clone()))

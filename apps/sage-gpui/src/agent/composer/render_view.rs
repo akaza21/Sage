@@ -332,7 +332,10 @@ impl Render for ComposerView {
         };
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
         let send_error = s.last_send_errors.get(&chat_key).cloned();
-        let access_notice = self.access_change_notice.clone();
+        let access_notice = self
+            .access_change_notice
+            .clone()
+            .filter(|notice| s.is_access_stepped_down(&chat_key, self.plan_mode, notice));
         let target_gone = s.new_thread_target_gone().filter(|_| starts_thread);
 
         v_flex()

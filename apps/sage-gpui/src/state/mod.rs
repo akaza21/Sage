@@ -32,7 +32,7 @@ mod pinned_request;
 mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
-mod selection_access;
+pub mod selection_access;
 mod split_ops;
 mod steer;
 mod subagent_ops;
@@ -71,7 +71,7 @@ pub use changes::{
 pub use citation_format::{compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, access_mode_label,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
     access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
@@ -120,6 +120,7 @@ pub struct WorkbenchState {
     pub hovered_rail_pinned_app: Option<HoveredRailPinnedApp>,
     pub composer_drafts: HashMap<String, String>,
     pub composer_plan_modes: HashMap<String, bool>,
+    repeated_turn_access: HashMap<String, SessionAccessMode>,
     pub projects: Vec<ProjectListItem>,
     pub bootstrap_loaded: bool,
     pub bootstrap_error: Option<String>,
@@ -202,7 +203,6 @@ pub struct WorkbenchState {
     pub terminal_open: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
-    pub confirm_quit_active_turns: usize,
     pub keep_in_tray: bool,
     pub requested_settings_section: Option<SettingsSection>,
     pub requested_browser_target: Option<BrowserSettingsTarget>,
@@ -234,6 +234,7 @@ pub struct WorkbenchState {
     pub(super) next_queue_id: u64,
     next_toast_id: u64,
     access_notice: Option<u64>,
+    access_step_downs: HashMap<String, selection_access::AccessStepDown>,
 }
 
 impl WorkbenchState {
@@ -246,6 +247,8 @@ impl WorkbenchState {
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
         let done_chat_ids = runtime.done_chat_ids();
+        let planning = settings.planning_chat_ids().unwrap_or_default();
+        let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
         let show_editor_status_bar = !matches!(
@@ -289,7 +292,8 @@ impl WorkbenchState {
             pinned_apps_rev: 0,
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
-            composer_plan_modes: HashMap::new(),
+            composer_plan_modes,
+            repeated_turn_access: HashMap::new(),
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,
@@ -367,7 +371,6 @@ impl WorkbenchState {
             terminal_open: false,
             pending_terminal_command: None,
             overlay: None,
-            confirm_quit_active_turns: 0,
             keep_in_tray,
             requested_settings_section: None,
             requested_browser_target: None,
@@ -396,6 +399,7 @@ impl WorkbenchState {
             next_queue_id: 1,
             next_toast_id: 1,
             access_notice: None,
+            access_step_downs: HashMap::new(),
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();

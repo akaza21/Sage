@@ -84,7 +84,7 @@ impl BackendRuntime {
         root_id: &str,
         resources: &[ResourceRef],
         action: GitFileMutationAction,
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         let resources = resources.to_vec();
         self.git_mutation(project_id, root_id, |ws| async move {
             sage_git::batch::mutate_paths(&ws, &resources, action).await
@@ -96,7 +96,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         self.git_batch(project_id, root_id, resources, GitFileMutationAction::Stage)
     }
 
@@ -105,7 +105,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         self.git_batch(
             project_id,
             root_id,
@@ -119,7 +119,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
-    ) -> AppResult<()> {
+    ) -> AppResult<usize> {
         self.git_batch(
             project_id,
             root_id,

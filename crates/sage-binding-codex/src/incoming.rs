@@ -386,6 +386,11 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
             .then(|| params.get("thread")?.get("id")?.as_str())
             .flatten()
     });
+    if matches!(method, "item/started" | "item/completed")
+        && thread.is_some_and(|thread| adapter.asks_from_helper(thread))
+    {
+        notifications::note_child_files_to_approve(adapter, params, method, mapper);
+    }
     if thread.is_some_and(|thread| adapter.is_bound_child_thread(thread))
         && matches!(method, "item/started" | "item/completed" | "turn/completed")
     {
@@ -395,7 +400,9 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
             notifications::child_item_event(adapter, params, method, mapper)
         };
     }
-    if thread.is_some_and(|thread| adapter.ignore_unbound_thread_notification(thread)) {
+    if method != "serverRequest/resolved"
+        && thread.is_some_and(|thread| adapter.ignore_unbound_thread_notification(thread))
+    {
         return Ok(IngressDisposition::IgnoredLate);
     }
     match notification(adapter, method, params, mapper, declarations) {

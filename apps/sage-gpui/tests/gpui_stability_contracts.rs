@@ -209,7 +209,7 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         context_window: None,
     }];
     let (preserved_model, preserved_effort) =
-        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None, None);
+        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None);
     assert_eq!(preserved_model.as_deref(), Some("gpt-5.3-codex"));
     assert_eq!(preserved_effort.as_deref(), Some("high"));
 }
@@ -397,7 +397,7 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
         h_pi.name = "Pi".into();
         h_pi.access_modes = vec![
             cap(SessionAccessMode::ReadOnly, "Read-only", true),
-            cap(SessionAccessMode::Ask, "Ask each time", false),
+            cap(SessionAccessMode::Ask, "Supervised", false),
         ];
         s.harnesses = vec![h_claude, h_codex, h_pi];
         let key = s.active_chat_key();
@@ -424,6 +424,27 @@ fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut T
         );
         s.select_harness_for_chat(&key, "claude-code".into(), cx);
         assert!(s.toasts.is_empty(), "the notice is about Pi");
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::FullAccess,
+            "Claude has the chosen access again"
+        );
+        let notice = s
+            .select_harness_for_chat_with_notice(&key, "pi".into(), cx)
+            .unwrap();
+        assert!(s.is_access_stepped_down(&key, false, &notice));
+        assert!(
+            !s.is_access_stepped_down(&key, true, &notice),
+            "plan mode is Read-only, not the access in the notice"
+        );
+        s.select_access_mode_for_chat(&key, Some(SessionAccessMode::ReadOnly), cx);
+        assert!(!s.is_access_stepped_down(&key, false, &notice));
+        s.select_harness_for_chat(&key, "claude-code".into(), cx);
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::ReadOnly,
+            "a choice made on Pi stays"
+        );
     });
 
     let _ = fs::remove_dir_all(profile);

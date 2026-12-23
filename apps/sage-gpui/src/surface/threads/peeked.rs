@@ -28,6 +28,7 @@ impl ThreadsPage {
     pub(super) fn on_peek_key(
         &mut self,
         event: &KeyDownEvent,
+        selected_answer: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -40,9 +41,16 @@ impl ThreadsPage {
         if self.peek.read(cx).is_typing(window, cx) {
             return false;
         }
+        if open && event.is_held && key == "enter" {
+            return true;
+        }
         let in_list = self.list_focus.is_focused(window);
-        match key {
-            "space" if in_list && !event.is_held => {
+        match (key, selected_answer) {
+            ("enter", Some(index)) => {
+                self.peek
+                    .update(cx, |peek, cx| peek.choose(index, false, cx));
+            }
+            ("space", _) if in_list && !event.is_held => {
                 let index = self.selected_index();
                 match index.map(|index| self.table.items[index].thread()) {
                     _ if open => self.close_peek(window, cx),
@@ -50,10 +58,10 @@ impl ThreadsPage {
                     None => return false,
                 }
             }
-            "enter" if in_list && open => {
+            ("enter", _) if in_list && open => {
                 self.peek.update(cx, |peek, cx| peek.open_chat(cx));
             }
-            "up" | "down" if open => self.step_peek(key == "down", window, cx),
+            ("up" | "down", _) if open => self.step_peek(key == "down", window, cx),
             _ => match key.parse::<usize>() {
                 Ok(number @ 1..=9) if open && !event.is_held => {
                     if self.state.read(cx).open_requests.numbers.counts() {

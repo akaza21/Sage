@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_protocol::lifecycle::{ItemLifecycle, TerminalUpdate, TurnState};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TerminalUpdate, TurnState};
 
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
@@ -64,6 +64,9 @@ pub(super) fn turn_completed(
             adapter.clear_running_mcp_tools();
             let id = adapter.scoped_turn(external).map_err(identity)?;
             let mut events = cancelled_hooks(adapter, thread_id)?;
+            for request in adapter.open_permissions(external) {
+                events.extend(withdrawn_question(adapter, &request)?);
+            }
             if let Some(entries) = plan {
                 events.push(plan::event(
                     adapter,
@@ -84,4 +87,28 @@ pub(super) fn turn_completed(
         TerminalUpdate::NoOp => Ok(IngressDisposition::DuplicateTerminal),
         TerminalUpdate::Conflict => Err(IngressError::TerminalConflict),
     }
+}
+
+fn withdrawn_question(
+    adapter: &mut CodexAdapter,
+    request: &str,
+) -> Result<Vec<IncomingEvent>, IngressError> {
+    let bytes = adapter
+        .cancelled_permission_response(request)
+        .map_err(identity)?;
+    let resolved = adapter
+        .resolve_external_permission(request)
+        .map_err(identity)?;
+    Ok(
+        resolved.map_or_else(Vec::new, |(turn_id, external_request)| {
+            vec![
+                IncomingEvent::PermissionResolved {
+                    turn_id,
+                    external_request,
+                    state: ServerRequestState::Cancelled,
+                },
+                IncomingEvent::HostToolReply { bytes },
+            ]
+        }),
+    )
 }

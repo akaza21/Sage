@@ -21,11 +21,11 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ANSWER_HOLD, ActiveOverlay, CitationSource, ComposerAttachment, ComposerCitationMeta,
-    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SettingsSection, SurfacePage,
-    UnsentPrompt, WorkbenchState, open_request_attention,
+    NEW_THREAD_KEY, PendingSendSnapshot, PermissionTarget, SettingsSection,
+    SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::RailAttention;
+use sage_ui_model::{RailAttention, SubagentUiState};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
+const LASTING: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once","allow_always"],"alwaysAllowScopes":[]}}"#;
 const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
 const RESULT: &str = r#"{"kind":"text","payload":{"text":"All tests pass"}}"#;
@@ -663,7 +664,9 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
         s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Ask), cx);
+        s.choose_new_thread_project(None, cx);
         s.continue_in_surface(&old, cx);
+        assert!(s.new_thread_project().is_some());
         let unsent = UnsentPrompt {
             prompt: "Too early".into(),
             plan_mode: false,
@@ -719,6 +722,10 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         (own.harness_id.unwrap(), own.access_mode.unwrap())
     };
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Ask));
+    let project = |now: &mut NowBench| {
+        (now.state).read_with(now.cx, |s, _| s.new_thread_project().map(|p| p.id.clone()))
+    };
+    assert_eq!(project(&mut now), None, "the project chosen before");
     now.state
         .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
     now.settle(0);
@@ -733,6 +740,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.state.update(now.cx, |s, cx| {
         s.continue_in_surface(&old, cx);
         s.set_composer_draft(NEW_THREAD_KEY, "After a restart".into(), cx);
+        s.set_plan_mode(NEW_THREAD_KEY, true);
     });
     now.settle(1_500);
     now.state.update(now.cx, |s, cx| {
@@ -757,6 +765,8 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
+    let planning = rt.settings().planning_chat_ids().unwrap();
+    assert_eq!(planning.len(), 2, "the box and the new chat");
 
     let run = |sql| {
         let database = rt.database().write_connection().unwrap();
@@ -770,6 +780,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.cx.simulate_keystrokes("enter");
     now.settle(0);
     assert_eq!(own(&mut now).0, "antigravity", "a retry asks the old agent");
+    assert!(project(&mut now).is_some(), "in the old project");
     assert!(now.shows("carried-summary"));
     run("DROP TRIGGER full");
     now.cx.simulate_keystrokes("enter");
@@ -1160,9 +1171,24 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     assert!(offers_review_after_change(&mut now, side_thread));
 
     let own_subagent = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
-    seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    let item_id = seed_item(&rt, &chat, &ids, "completed", own_subagent, 14);
+    now.state.update(now.cx, |s, cx| {
+        let reader = SubagentTranscriptRequest {
+            parent_chat_id: chat.clone(),
+            item_id,
+            child_thread_id: "reader".into(),
+            role_label: "Reader".into(),
+            identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+            ui_state: SubagentUiState::Running,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent(reader, cx);
+    });
     let is_offered = offers_review_after_change(&mut now, chat.clone());
     assert!(is_offered, "nothing runs it any more");
+    let shown = (now.state).read_with(now.cx, |s, _| s.right_pane_subagents.tabs[0].1.ui_state);
+    assert_eq!(shown.label(), "Interrupted", "its own tab says so too");
     for (state, is_offered) in [("running", false), ("completed", true)] {
         change_turns(&now.state, &chat, now.cx, |turns| {
             for item in turns[0].items.as_mut_slice() {
@@ -1178,6 +1204,25 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     seed_subagent(&rt, &project, &chat, &child);
     seed_turn(&rt, &project, &child, "running", 30);
     assert!(!offers_review_after_change(&mut now, child));
+}
+
+#[gpui::test]
+fn a_thread_and_its_side_thread_wait_on_now_as_one(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let side_thread = rt.create_side_thread(&project, &chat).unwrap();
+    seed_turn(&rt, &project, &side_thread, "completed", 20);
+    now.state.update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+        s.open_surface_page(SurfacePage::Now, cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(!now.shows("now-inbox-empty"));
+    assert!(!now.shows("now-next-1"));
 }
 
 #[gpui::test]
@@ -1935,6 +1980,85 @@ fn only_a_number_on_its_own_answers_in_the_notch_and_peek(cx: &mut TestAppContex
             assert_eq!(bench.held(), answers, "{typed} after {open}");
             let refused = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
             assert_eq!(refused, 0, "{typed} after {open} was sent");
+        }
+    }
+}
+
+const SELECTED_THEN_CONFIRMED: [(&str, bool, usize); 6] = [
+    ("2", true, 0),
+    ("m", false, 0),
+    ("2", true, 0),
+    ("shift-m", false, 0),
+    ("2", true, 0),
+    ("enter", false, 1),
+];
+
+#[gpui::test]
+fn a_number_only_selects_a_lasting_answer_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[LASTING]);
+    for (typed, selected, answers) in SELECTED_THEN_CONFIRMED {
+        now.settle(400);
+        now.press(typed);
+        now.settle(400);
+        assert_eq!(now.shows("confirm-with-enter"), selected, "{typed}");
+        assert_eq!(now.held().len(), answers, "{typed}");
+    }
+    assert_eq!(now.held()[0].1, PermissionDecision::ALLOW_ALWAYS);
+}
+
+#[gpui::test]
+fn typing_or_a_search_takes_a_selected_answer_back_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[LASTING]);
+    now.settle(400);
+    now.press("2");
+    now.settle(400);
+    now.click("now-reply");
+    now.press("a");
+    now.settle(400);
+    assert!(!now.shows("confirm-with-enter"));
+
+    now.click("surface-page-now");
+    now.settle(400);
+    now.press("2");
+    now.settle(400);
+    assert!(now.shows("confirm-with-enter"));
+    now.press(label("cmd-k", "ctrl-k"));
+    now.settle(400);
+    assert!(!now.shows("confirm-with-enter"), "a search covers Now");
+}
+
+#[gpui::test]
+fn a_search_takes_a_selected_answer_back_in_peek(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, LASTING);
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.press("2");
+    bench.play(SETTLED);
+    assert!(bench.shows("confirm-with-enter"));
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(SETTLED);
+    assert!(!bench.shows("confirm-with-enter"), "a search covers Peek");
+}
+
+#[gpui::test]
+fn a_number_only_selects_a_lasting_answer_in_the_notch_and_peek(cx: &mut TestAppContext) {
+    for open in [label("cmd-i", "ctrl-i"), "home space"] {
+        let mut bench = open_notch(cx, SurfacePage::Threads);
+        bench.ask(0, LASTING);
+        bench.play(SETTLED);
+        bench.press(open);
+        for (typed, selected, answers) in SELECTED_THEN_CONFIRMED {
+            bench.play(SETTLED);
+            bench.press(typed);
+            bench.play(Duration::from_millis(400));
+            let shown = bench.shows("confirm-with-enter");
+            assert_eq!(
+                (shown, bench.held()),
+                (selected, answers),
+                "{typed} after {open}"
+            );
         }
     }
 }
@@ -3259,4 +3383,38 @@ fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAp
         s.runtime.terminals().shutdown().unwrap();
         assert!(s.toasts.is_empty(), "the new card was answered");
     });
+}
+
+#[gpui::test]
+fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    now.cx.simulate_input("Fix the login");
+    now.cx.simulate_keystrokes("enter");
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let chat = now.state.update(now.cx, |s, cx| {
+        let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        let failed = sage_gpui::runtime::BackendEvent::SendFailed {
+            chat_id: chat.clone(),
+            prompt: "Fix the login".into(),
+            error: "Send failed: Codex stopped".into(),
+        };
+        s.handle_backend_event(failed, cx);
+        chat
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let listed = now.state.read_with(now.cx, |s, _| {
+        let mut rows = s.thread_list().rows().iter();
+        rows.any(|row| row.thread.thread_id == chat)
+    });
+    assert!(listed);
+    now.settle(350);
+    now.click("now-card-open");
+    now.settle(0);
+    let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
+    assert_eq!(open, Some(chat));
 }

@@ -118,6 +118,13 @@ fn mcp_and_file_tool_display_contracts() {
         ),
         "Reading src/lib.rs"
     );
+    let new_file = [SafeResourceLocation::unavailable(
+        UnavailableResourceReason::Missing,
+    )];
+    assert_eq!(
+        format_file_tool_display("Created file", "Creating", &new_file, None),
+        "Creating file"
+    );
 }
 
 #[test]
@@ -159,7 +166,9 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
             BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageItemId, SageRootId,
             SageTurnId,
         };
-        use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
+        use sage_acp_protocol::intent::{
+            SafeResourceLocation, SafeResourceRef, UnavailableResourceReason,
+        };
         use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
         use sage_acp_store::{
             FileChangeProjection, FileOperation, FilePairState, ItemContent, ItemOrigin,
@@ -203,11 +212,16 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                     content,
                 }
             };
-        let res_loc = |rel: &str| SafeResourceLocation::Resource {
-            resource: SafeResourceRef {
+        let res_loc = |rel: &str| {
+            let resource = SafeResourceRef {
                 root_id: SageRootId::parse("root-a").unwrap(),
                 relative_path: SafeText::new("rel", rel).unwrap(),
-            },
+            };
+            if rel.starts_with("deleted/") {
+                let missing = UnavailableResourceReason::Missing;
+                return SafeResourceLocation::unavailable_with_display(missing, resource);
+            }
+            SafeResourceLocation::Resource { resource }
         };
         let make_edit =
             |ord: u64, state: ToolState, rel: &str, counts: (Option<u64>, Option<u64>)| {
@@ -322,7 +336,7 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                         8,
                         ItemLifecycle::Completed,
                         Some(ToolState::Cancelled),
-                        "src/written_cancel.rs",
+                        "deleted/written_cancel.rs",
                         2,
                         1,
                     ),
@@ -353,7 +367,10 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
             (Some(3), Some(1)),
             "Y2: tool + matching diff in same turn must not double-count"
         );
-        assert_eq!(listed[1].resource.relative_path, "src/written_cancel.rs");
+        assert_eq!(
+            listed[1].resource.relative_path,
+            "deleted/written_cancel.rs"
+        );
         assert_eq!(listed[2].resource.relative_path, "src/multi.rs");
         assert_eq!(
             (listed[2].additions, listed[2].deletions),
@@ -436,6 +453,18 @@ fn a_tool_call_that_waits_or_was_refused_is_not_reported_as_done() {
         let shown = latest_working_item_preview(&[&edit(state)], Default::default());
         assert_eq!(shown.as_deref(), Some(line));
     }
+    let mut listing = edit(ToolState::InProgress);
+    listing.content = ItemContent::ToolCall {
+        presentation: ToolPresentation::List {
+            label: SafeText::new("label", "List files in src").unwrap(),
+            resources: BoundedVec::default(),
+            entry_count: None,
+        },
+        input_summary: None,
+        output_summary: None,
+    };
+    let shown = latest_working_item_preview(&[&listing], Default::default());
+    assert_eq!(shown.as_deref(), Some("Listing files in src"));
     let items = [ToolState::Completed, ToolState::Declined].map(edit);
     assert_eq!(
         group_summary_label(&group_tool_runs(&items.each_ref())[0], false),

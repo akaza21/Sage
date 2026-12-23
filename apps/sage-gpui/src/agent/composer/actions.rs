@@ -24,11 +24,7 @@ impl ComposerView {
         let slot = self.slot;
         self.state.update(cx, |s, cx| {
             let key = slot_chat_key(s, slot);
-            if on {
-                s.composer_plan_modes.insert(key, true);
-            } else {
-                s.composer_plan_modes.remove(&key);
-            }
+            s.set_plan_mode(&key, on);
             cx.notify();
         });
         self.close_popover(window, cx);
@@ -296,18 +292,32 @@ impl ComposerView {
                 _ => {}
             }
         }
-        if execute_send_or_queue(
-            &self.state,
-            self.slot,
-            &raw,
-            &mut self.plan_mode,
-            open_in_agent,
-            cx,
-        ) {
+        if self.answers_open_question(&raw, cx)
+            || execute_send_or_queue(
+                &self.state,
+                self.slot,
+                &raw,
+                &mut self.plan_mode,
+                open_in_agent,
+                cx,
+            )
+        {
             self.access_change_notice = None;
             self.replace_draft("", win, cx);
             self.close_popover(win, cx);
         }
+    }
+
+    fn answers_open_question(&self, raw: &str, cx: &mut Context<Self>) -> bool {
+        let state = self.state.read(cx);
+        let only_text = resolve_slot_chat_id(state, self.slot).is_some_and(|chat| {
+            state.attachments_for(&chat).is_empty() && state.context_chips_for(&chat).is_empty()
+        });
+        only_text
+            && !raw.starts_with('/')
+            && (self.pane)
+                .update(cx, |pane, cx| pane.answer_question_with(raw, cx))
+                .unwrap_or(false)
     }
 
     pub(super) fn cancel_active_turn(&mut self, cx: &mut Context<Self>) {

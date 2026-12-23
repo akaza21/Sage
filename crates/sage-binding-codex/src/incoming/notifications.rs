@@ -16,6 +16,7 @@ use super::{
 mod approval_review;
 mod child_thread;
 pub(super) use child_thread::item_event as child_item_event;
+pub(super) use child_thread::note_files_to_approve as note_child_files_to_approve;
 pub(super) use child_thread::turn_completed as child_turn_completed;
 mod compaction;
 mod deltas;
@@ -319,12 +320,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         "modelProvider/authRecoveryStarted" => notices::auth_recovery(adapter, params, true),
         "modelProvider/authRecoveryCompleted" => notices::auth_recovery(adapter, params, false),
         "windows/worldWritableWarning" => notices::world_writable_warning(adapter, params),
-        "item/autoApprovalReview/started" => {
-            approval_review::approval_review(adapter, params, false)
-        }
-        "item/autoApprovalReview/completed" => {
-            approval_review::approval_review(adapter, params, true)
-        }
+        "item/autoApprovalReview/completed" => approval_review::approval_review(adapter, params),
         "thread/compacted" => compaction::thread_compacted(adapter, params),
         "thread/settings/updated" => settings::thread_settings_updated(adapter, params),
         // Additive Codex 0.177+ informational streaming previews and workspace metadata; absorb without warning.
@@ -344,6 +340,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         | "mcpServer/event/stream/notification"
         | "item/commandExecution/terminalInteraction"
         | "item/fileChange/patchUpdated"
+        | "item/autoApprovalReview/started"
         | "autoApprovalReview/strictReviewRequired" => Ok(IngressDisposition::IgnoredLate),
         other => {
             record_unprojected(other);
@@ -356,9 +353,10 @@ fn server_request_resolved(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    adapter
-        .expect_thread(text(params, "threadId", 512)?)
-        .map_err(identity)?;
+    let thread = text(params, "threadId", 512)?;
+    if !adapter.ignore_unbound_thread_notification(thread) {
+        adapter.expect_thread(thread).map_err(identity)?;
+    }
     let request_id = request_id_text(params.get("requestId").ok_or(IngressError::Malformed)?)?;
     match adapter
         .resolve_external_permission(&request_id)

@@ -11,7 +11,10 @@ use super::citation_format::{
     sanitize_single_line_bounded,
 };
 use super::composer::{MAX_ATTACHMENTS, MAX_DRAFT_CHATS, retain_nonempty};
-use super::{ComposerCitationMeta, ComposerContextChip, MAX_CONTEXT_CHIPS, WorkbenchState};
+use super::{
+    ComposerAttachment, ComposerCitationMeta, ComposerContextChip, MAX_CONTEXT_CHIPS,
+    WorkbenchState,
+};
 
 const CHIP_THUMB_EDGE: u32 = 48;
 
@@ -20,6 +23,22 @@ pub(super) const fn image_format(media_type: ImageMediaType) -> ImageFormat {
         ImageMediaType::Png => ImageFormat::Png,
         ImageMediaType::Jpeg => ImageFormat::Jpeg,
         ImageMediaType::Webp => ImageFormat::Webp,
+    }
+}
+
+impl ComposerAttachment {
+    pub fn image(id: String, label: String, media_type: ImageMediaType, bytes: Vec<u8>) -> Self {
+        let preview = Image::from_bytes(image_format(media_type), bytes.clone());
+        Self {
+            id,
+            label,
+            kind: "image".to_owned(),
+            content: String::new(),
+            byte_len: bytes.len(),
+            image_media_type: Some(media_type),
+            image_bytes: Some(bytes),
+            image_preview: Some(Arc::new(preview)),
+        }
     }
 }
 

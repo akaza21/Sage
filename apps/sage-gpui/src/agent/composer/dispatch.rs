@@ -183,13 +183,9 @@ pub(super) fn execute_slash_action(
         let on = *plan_mode;
         state.update(cx, |s, cx| {
             let key = slot_chat_key(s, slot);
-            if on {
-                s.composer_plan_modes.insert(key, true);
-                s.push_toast("Plan mode enabled", false);
-            } else {
-                s.composer_plan_modes.remove(&key);
-                s.push_toast("Plan mode disabled", false);
-            }
+            s.set_plan_mode(&key, on);
+            let now = if on { "enabled" } else { "disabled" };
+            s.push_toast(format!("Plan mode {now}"), false);
             cx.notify();
         });
         return;

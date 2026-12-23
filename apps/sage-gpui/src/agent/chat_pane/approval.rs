@@ -23,13 +23,14 @@ pub struct ApprovalOptionSpec {
     pub decision: PermissionDecision,
 }
 
-/// Returns true when a permission card's command summary was hidden/redacted by safety policy
+/// Returns true when any part of a permission card's summary was hidden/redacted by safety policy
 /// so the UI must default to Deny (never Allow once) and warn the user.
 pub(crate) fn is_hidden_command_summary(summary: &str) -> bool {
     let trimmed = summary.trim();
     trimmed.starts_with("command hidden:")
         || trimmed == "command too long to display"
         || trimmed == "command cannot be displayed safely"
+        || trimmed.contains("[redacted]")
 }
 
 /// Returns true when a permission item carries the typed `is_plan_approval` marker
@@ -71,6 +72,9 @@ pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
         always_allow_scopes.as_slice(),
         *is_plan_approval,
     );
+    if is_plan_approval_card(*is_plan_approval, summary.as_str()) {
+        return 0;
+    }
     default_approval_selection_idx(&specs, summary.as_str())
 }
 
@@ -284,11 +288,10 @@ pub fn build_user_input_answers(
     for q in req.questions.as_slice() {
         let qid = q.id.clone();
         let picked = choices.get(qid.as_str()).cloned().unwrap_or_default();
-        let accepts_text = q.options.is_none() || q.allows_other || q.secret;
         let q_text = texts
             .get(qid.as_str())
             .map(|s| s.trim())
-            .filter(|s| accepts_text && !s.is_empty());
+            .filter(|s| q.admits_text() && !s.is_empty());
 
         if q.multi_select {
             let labels: Vec<RequiredText<256>> = picked

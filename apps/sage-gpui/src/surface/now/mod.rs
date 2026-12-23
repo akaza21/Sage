@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, linear_color_stop, linear_gradient,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, linear_color_stop, linear_gradient,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
@@ -22,6 +22,7 @@ use sage_workbench_store::UiTheme;
 
 use self::away::Away;
 use self::inbox_card::InboxCard;
+pub(super) use self::model::first_line;
 use self::model::{NowModel, recent_threads};
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
@@ -98,8 +99,15 @@ impl NowPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer =
-            cx.new(|cx| ComposerView::new(state.clone(), ChatSlot::NewThread, window, cx));
+        let composer = cx.new(|cx| {
+            ComposerView::new(
+                state.clone(),
+                ChatSlot::NewThread,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
             cx.on_focus_lost(window, Self::take_focus),
@@ -140,11 +148,15 @@ impl NowPage {
         let before = std::mem::replace(&mut self.sig, sig);
         let Some(sig) = &self.sig else {
             self.picked = None;
+            self.take_selected(cx);
             if let Some(card) = self.front_card().cloned() {
                 card.update(cx, |card, _| card.hovered = false);
             }
             return;
         };
+        if sig.covered {
+            self.take_selected(cx);
+        }
         let uncovered = before.as_ref().is_none_or(|before| before.covered) && !sig.covered;
         let look_changed = before.as_ref().is_none_or(|before| before.look != sig.look);
         let rail_changed = before.is_none_or(|before| before.rail_revision != sig.rail_revision);

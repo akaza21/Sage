@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::ProjectionPublisher;
 use sage_acp_core::{
@@ -58,7 +58,10 @@ pub struct CompletedPumpParts<A, J, R> {
     next_synthetic_item: u64,
     pub(super) idle_decoder: IncrementalFrameDecoder,
     pub(super) turn_started: bool,
+    started_child_turns: HashSet<ExternalId>,
 }
+
+const STARTED_CHILD_TURNS: usize = 64;
 
 type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
 

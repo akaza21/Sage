@@ -18,7 +18,9 @@ use crate::agent::chat_pane::approval::{
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
 
-pub(crate) use self::choices::{choice_row, choice_surface, request_text, tick};
+pub(crate) use self::choices::{
+    ChoiceMark, choice_row, choice_surface, confirm_badge, request_text, tick,
+};
 pub(crate) use self::number_keys::{NumberKeys, answer_tick};
 
 pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
@@ -193,6 +195,10 @@ pub(crate) fn allows(decision: &PermissionDecision) -> bool {
         decision,
         PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_)
     )
+}
+
+pub(crate) const fn lasts(decision: &PermissionDecision) -> bool {
+    matches!(decision, PermissionDecision::AllowAlways(_))
 }
 
 pub fn typed_answer(

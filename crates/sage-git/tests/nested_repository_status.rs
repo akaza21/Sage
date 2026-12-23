@@ -101,6 +101,48 @@ fn parent_and_nested_repositories_both_report_status() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_link_to_another_place_leaves_the_other_changes_listed() {
+    use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
+    use sage_git::batch::mutate_paths;
+
+    let fixture = TempDir::new("sage-git-outside-link");
+    let (root, outside) = (fixture.path().join("root"), fixture.path().join("outside"));
+    fs::create_dir_all(root.join("docs")).expect("create folder");
+    committed(&root, "docs/guide.txt");
+    fs::create_dir_all(&outside).expect("create other folder");
+    fs::rename(root.join("docs"), outside.join("docs")).expect("move folder away");
+    std::os::unix::fs::symlink(outside.join("docs"), root.join("docs")).expect("link");
+    fs::write(root.join("new.txt"), "new\n").expect("write new file");
+    assert_eq!(
+        changes(&root),
+        pairs(&[
+            ("docs", "untracked"),
+            ("docs/guide.txt", "deleted"),
+            ("new.txt", "untracked"),
+        ])
+    );
+    let workspace = Workspace::open("project-link", "root-link", &root).expect("workspace");
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let resource = |path: &str| ResourceRef {
+        root_id: "root-link".into(),
+        relative_path: path.into(),
+    };
+    let all = [resource("docs/guide.txt"), resource("new.txt")];
+    let stage = |paths| {
+        runtime.block_on(mutate_paths(
+            &workspace,
+            paths,
+            GitFileMutationAction::Stage,
+        ))
+    };
+    assert_eq!(stage(&all).expect("stage the rest"), 1);
+    assert_eq!(changes(&root)[2], ("new.txt".into(), "unchanged".into()));
+    let refused = stage(&all[..1]).expect_err("only files behind the link");
+    assert!(refused.to_string().contains("behind a link"));
+}
+
 #[test]
 fn nested_root_with_an_unusable_git_entry_says_how_to_repair_it() {
     let fixture = TempDir::new("sage-git-invalid-nested");

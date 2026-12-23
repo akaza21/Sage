@@ -39,7 +39,7 @@ fn staged(root: &Path) -> bool {
         .success()
 }
 
-fn message(result: Result<(), AppError>) -> String {
+fn message<T: std::fmt::Debug>(result: Result<T, AppError>) -> String {
     match result {
         Err(AppError::InvalidRequest(message)) => message,
         other => panic!("expected a refusal, got {other:?}"),

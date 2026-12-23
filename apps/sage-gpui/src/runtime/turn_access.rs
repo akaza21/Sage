@@ -169,9 +169,7 @@ pub(super) fn resolve_delegated_turn_access_mode(
     requested: Option<SessionAccessMode>,
 ) -> AppResult<SessionAccessMode> {
     let base = match requested {
-        Some(SessionAccessMode::AcceptEdits | SessionAccessMode::Auto)
-            if binding_id == "codex-app-server" =>
-        {
+        Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
             return Err(sage_core::error::AppError::InvalidRequest(
                 "A Codex child agent can't use this access mode.".into(),
             ));
@@ -220,6 +218,17 @@ impl BackendRuntime {
             .ok()
             .flatten()
             .map(|saved| sage_acp_core::usable_saved_mode(binding, saved))
+    }
+
+    pub fn turn_access(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> AppResult<Option<SessionAccessMode>> {
+        let intent =
+            sage_acp_store::turn_client_intent_id(&self.inner.database, session_id, turn_id)
+                .map_err(super::session_lifecycle::invalid_request)?;
+        intent.map_or(Ok(None), |intent| self.inner.settings.turn_access(&intent))
     }
 
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.

@@ -180,8 +180,7 @@ impl OverlayHost {
             ActiveOverlay::ChatSearch => return div().into_any_element(),
             ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
             ActiveOverlay::ConfirmQuit => {
-                let s = self.state.read(cx);
-                let active = s.active_turn_count().max(s.confirm_quit_active_turns);
+                let active = self.state.read(cx).active_turn_count();
                 super::close_guard::render_confirm_quit_modal(
                     &self.state,
                     active,

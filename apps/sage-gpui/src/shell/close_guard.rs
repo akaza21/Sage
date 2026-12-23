@@ -139,9 +139,8 @@ pub fn handle_window_should_close(
             quit(window, cx);
             true
         }
-        CloseAction::ConfirmQuit { active_turns } => {
+        CloseAction::ConfirmQuit { .. } => {
             state.update(cx, |s, cx| {
-                s.confirm_quit_active_turns = active_turns;
                 s.overlay = Some(ActiveOverlay::ConfirmQuit);
                 cx.notify();
             });
@@ -164,10 +163,9 @@ pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window,
         TargetPlatform::CURRENT.has_system_tray(),
     ) {
         CloseAction::QuitNow => quit(window, cx),
-        CloseAction::ConfirmQuit { active_turns } => {
+        CloseAction::ConfirmQuit { .. } => {
             restore_window_from_tray(window);
             state.update(cx, |s, cx| {
-                s.confirm_quit_active_turns = active_turns;
                 s.overlay = Some(ActiveOverlay::ConfirmQuit);
                 cx.notify();
             });
@@ -184,14 +182,15 @@ pub(crate) fn render_confirm_quit_modal(
     focus: FocusHandle,
     palette: SagePalette,
 ) -> Dialog {
-    let count = active_turns.max(1);
-    let title = if count == 1 {
-        "1 agent is still working".to_owned()
-    } else {
-        format!("{count} agents are still working")
+    let title = match active_turns {
+        0 => "The agents have finished".to_owned(),
+        1 => "1 agent is still working".to_owned(),
+        count => format!("{count} agents are still working"),
     };
     let has_tray = TargetPlatform::CURRENT.has_system_tray();
-    let detail = if has_tray {
+    let detail = if active_turns == 0 {
+        "Quitting Sage now stops no work."
+    } else if has_tray {
         "Closing Sage completely will stop active turns. You can keep Sage running in the system tray instead."
     } else {
         "Closing Sage will stop active turns."
@@ -226,7 +225,11 @@ pub(crate) fn render_confirm_quit_modal(
     })
     .button(
         "confirm-quit-stop",
-        "Stop & quit",
+        if active_turns == 0 {
+            "Quit"
+        } else {
+            "Stop & quit"
+        },
         ButtonTone::Danger,
         move |window, cx| {
             quit_state.update(cx, |s, _| s.overlay = None);

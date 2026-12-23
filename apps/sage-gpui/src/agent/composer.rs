@@ -34,8 +34,8 @@ mod voice_bar;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window,
-    prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, WeakEntity,
+    Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
@@ -45,7 +45,7 @@ use self::carried_summary::CarriedEditor;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
 use self::target::{slot_project, slot_repositories};
-use super::{ChatSlot, resolve_slot_chat_id, slot_chat_key};
+use super::{ChatPane, ChatSlot, resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
 
@@ -58,14 +58,7 @@ pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color}
 
 pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-type SlashCacheKey = (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    String,
-    u64,
-    u64,
-);
+type SlashCacheKey = ([Option<String>; 3], String, u64, u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::agent) enum ComposerPopover {
@@ -93,6 +86,7 @@ pub(super) enum ModelFlyout {
 pub(crate) struct ComposerView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
+    pane: WeakEntity<ChatPane>,
     pub(super) focus_handle: FocusHandle,
     pub(super) textarea: Entity<TextareaState>,
     pub(super) project_filter_input: Entity<InputState>,
@@ -134,6 +128,7 @@ impl ComposerView {
     pub(crate) fn new(
         state: Entity<WorkbenchState>,
         slot: ChatSlot,
+        pane: WeakEntity<ChatPane>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -267,6 +262,7 @@ impl ComposerView {
         Self {
             state,
             slot,
+            pane,
             focus_handle: cx.focus_handle(),
             textarea,
             project_filter_input,

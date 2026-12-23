@@ -101,7 +101,8 @@ fn file_change(
     params: &Map<String, Value>,
     workspace_roots: &[&Path],
 ) -> Option<String> {
-    let files = adapter.files_awaiting_approval(present(params, "itemId")?.as_str()?)?;
+    let id = |key| present(params, key)?.as_str();
+    let files = adapter.files_awaiting_approval(id("threadId")?, id("itemId")?)?;
     let Some(root) = present(params, "grantRoot") else {
         return Some(files.to_owned());
     };
@@ -187,8 +188,14 @@ fn placeholder(error: CommandSummaryError) -> SafeText<SUMMARY_BYTES> {
     SafeText::new("permissionSummary", error.placeholder()).expect("fixed summary")
 }
 
-pub(super) fn reason(params: &Map<String, Value>) -> Option<SafeText<2048>> {
-    let reason = sanitize(params.get("reason")?.as_str()?.trim());
+pub(super) fn reason(params: &Map<String, Value>, from_helper: bool) -> Option<SafeText<2048>> {
+    let given = params.get("reason").and_then(Value::as_str).map(str::trim);
+    let reason = match given.filter(|given| !given.is_empty()) {
+        Some(given) if from_helper => sanitize(&format!("A helper agent asks: {given}")),
+        Some(given) => sanitize(given),
+        None if from_helper => "A helper agent asks.".to_owned(),
+        None => return None,
+    };
     let mut end = reason.len().min(2048);
     while !reason.is_char_boundary(end) {
         end -= 1;

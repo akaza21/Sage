@@ -94,3 +94,24 @@ fn first_codex_message_starts_after_the_user_switches_projects() {
     ))
     .unwrap();
 }
+
+#[test]
+fn a_helper_agents_question_reaches_the_chat_that_started_it() {
+    use serde_json::json;
+    let mut router = sage_acp_runtime::shared_host::HostRouter::new(sage_binding_codex::CodexScope);
+    let chat = router.admit().unwrap();
+    router.bind_thread(chat, "parent").unwrap();
+    let ask = |helper: usize| {
+        json!({"id": helper, "method": "item/commandExecution/requestApproval",
+            "params": {"threadId": format!("helper-{helper}"), "turnId": "t", "itemId": "i"}})
+    };
+    for helper in 0..20 {
+        let spawned = json!({"method": "item/completed", "params": {"threadId": "parent", "turnId": "t",
+            "item": {"type": "collabAgentToolCall", "id": "s", "tool": "spawnAgent",
+                "receiverThreadIds": [format!("helper-{helper}")]}}});
+        assert_eq!(router.inbound(spawned).unwrap().fault, None);
+    }
+    assert_eq!(router.inbound(ask(0)).unwrap().deliveries, [(chat, ask(0))]);
+    let refused = router.inbound(ask(19)).unwrap();
+    assert!(refused.deliveries.is_empty() && refused.replies.len() == 1);
+}

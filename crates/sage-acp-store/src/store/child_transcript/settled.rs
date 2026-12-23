@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::ChildTranscriptScope;
@@ -362,6 +363,27 @@ pub fn settle_lost_children(
     Ok(())
 }
 
+pub(super) fn end_with_its_runtime(snapshot: &mut ChildTranscriptSnapshot) {
+    for turn in &mut snapshot.turns {
+        if !live(turn_state(&turn.status)) {
+            continue;
+        }
+        "interrupted".clone_into(&mut turn.status);
+        for item in &mut turn.items {
+            if !item.lifecycle.is_terminal() {
+                item.lifecycle = ItemLifecycle::Cancelled;
+            }
+            if let Some(state) = item
+                .tool_state
+                .as_mut()
+                .filter(|state| !state.is_terminal())
+            {
+                *state = ToolState::Cancelled;
+            }
+        }
+    }
+}
+
 pub(in crate::store) fn settle_ended_turn(
     connection: &Connection,
     items: &mut [ItemProjection],
@@ -417,7 +439,7 @@ fn settle_lost_item(
     }
     for (_, state) in agent_states.as_mut_slice() {
         if live(state.as_str()) {
-            *state = SafeText::new("agentState", "unknown")
+            *state = SafeText::new("agentState", "interrupted")
                 .map_err(|_| StoreError::Corrupt("agent state"))?;
         }
     }

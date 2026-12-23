@@ -30,6 +30,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- On Now, in the notch, and in Peek, a typed number only selects a lasting answer to a request, such as "Allow similar actions". `Enter` confirms it. Answers that count once still go out on the number alone.
 - Settings is a page in Surface instead of a pop-up, with a new Surface page for the sidebar, what Now shows, where a new thread opens, and request notices. In Editor, `Ctrl/Cmd+,` opens a tab with the editing options and a link to all settings.
 - The Agent sidebar starts with the open thread: its name, status, computer, main chat, side threads, and a menu for each. The old list with its icon rail is gone: every thread is in Threads, Recents, and Projects in Surface. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
@@ -42,13 +43,32 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - Choosing another default agent, model, or effort counts for new chats only. An open chat keeps its agent, model, and access, also after a restart.
+- Stop pressed while an agent is still starting now ends its answer too, and the next message starts its own answer. Notices such as "The agent did not stop, so Sage ended it" go away with the next message.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 - Threads shows a finished subagent as done instead of running, also after a restart.
 - A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.
 - A subagent's saved text stays readable when its agent cannot answer, and one unanswered read no longer blocks the later ones.
 - An open subagent no longer shows a working time of millions of minutes.
 - A thread that finishes while it is open is no longer marked unread, and the notice about a changed access mode closes when the agent changes again.
+- Now and Threads count a subagent that starts or ends while its thread or project is not open.
+- When an agent stops, the tab of its subagent stops working too, and the chat, the tab, and Threads all say "Interrupted".
+- A Sage subagent that is starting or could not start says so instead of "Unknown".
+- Changing back to an agent that supports the access you chose restores that access and closes the notice about the change, also in the message box on Now. Plan mode hides the notice while it is on.
+- A Claude subagent's report shows once when it repeats its last message.
 - A chat started without a chosen model shows the model its agent runs after the first message, not only after a restart.
+- Git status keeps working when a folder in the project was replaced by a link to another place. Stage all and Discard all leave out the files behind it and say how many.
+- "This turn" in Changes also lists files the agent deleted.
+- Retry sends a message that is only a picture with its picture, and a queued message that could not be sent comes back with its pictures.
+- Going elsewhere while a new chat is being created no longer brings you back to it, and stopping it shows one notice.
+- After "Continue in Surface", the project chosen before is back for the next new thread.
+- `New side thread` opens the empty side thread again instead of making another one.
+- The question before quitting follows the agents and says when they have finished.
+- Stopping a turn no longer adds a notice that the agent sent something unreadable.
+- "Reference in chat" is no longer offered for a picture, sound, or video, where it put encoded data in the message.
+- A new chat with unsent text is listed in Threads, so it can be found again after a restart. It keeps its agent and model too. A first message that could not be sent is listed there at once, and on Now with a way to open it.
+- Now shows a thread and its side thread as one entry.
+- Changing the default agent no longer carries over the thinking level chosen for the agent before.
+- A thread name that is too long is shortened instead of refused.
 
 ## [0.1.0] - Initial Architecture Milestone
 

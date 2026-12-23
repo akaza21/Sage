@@ -3,6 +3,7 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Map, Value, json};
 
 use sage_acp_core::admit_browse_url;
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest};
 use sage_core::limits::LIMITS;
 
@@ -45,10 +46,11 @@ pub(super) fn server_request(
         json!({"decision": "decline"})
     };
     let bytes = reply(id, "result", result)?;
-    if adapter.expect_thread(thread).is_err() {
+    let asking_turn = adapter.turn_that_asks(thread, turn).map_err(identity)?;
+    let Some(turn) = asking_turn.filter(|_| adapter.turn_access() != SessionAccessMode::FullAccess)
+    else {
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
-    }
-    adapter.expect_turn(turn).map_err(identity)?;
+    };
     let always = super::super::state::always::choices(method, params);
     let offered = offered_approval_kinds(params, !always.is_empty());
     let requested_permissions = (method == "item/permissions/requestApproval")
@@ -64,7 +66,7 @@ pub(super) fn server_request(
         ),
         always_allow_scopes: super::super::state::always::scopes(method, &always),
         accepts_deny_reason: false,
-        reason: approval_text::reason(params),
+        reason: approval_text::reason(params, adapter.asks_from_helper(thread)),
         user_input: None,
         is_plan_approval: false,
     };
@@ -74,7 +76,7 @@ pub(super) fn server_request(
             object,
             method,
             always,
-            turn,
+            turn: &turn,
             item,
             bytes,
             payload,

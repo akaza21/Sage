@@ -55,6 +55,11 @@ impl BackendRuntime {
         }
     }
 
+    pub fn holds_sends(&self, chat_id: &str) -> bool {
+        let held = self.inner.chats_holding_sends.borrow();
+        held.iter().any(|held| held == chat_id)
+    }
+
     pub(super) async fn wait_until_sendable(
         &self,
         project_id: &SageProjectId,

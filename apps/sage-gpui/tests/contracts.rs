@@ -1376,14 +1376,14 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
         ),
         ("antigravity-acp", Some(M::Ask), false, M::Ask),
         ("codex-app-server", None, false, M::ReadOnly),
-        ("codex-app-server", Some(M::AcceptEdits), false, M::ReadOnly),
+        ("codex-app-server", Some(M::Ask), false, M::Ask),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
             false,
             M::WorkspaceWrite,
         ),
-        ("codex-app-server", Some(M::Auto), false, M::WorkspaceWrite),
+        ("codex-app-server", Some(M::Auto), false, M::Auto),
         (
             "codex-app-server",
             Some(M::WorkspaceWrite),
@@ -1396,6 +1396,27 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
             resolve_harness_access_mode(&admitted, requested, plan_mode),
             expected,
             "access mode resolution mismatch for {binding}"
+        );
+    }
+
+    for (binding, ran_as, current, repeated) in [
+        ("codex-app-server", M::Plan, M::WorkspaceWrite, M::Plan),
+        ("codex-app-server", M::Ask, M::FullAccess, M::Ask),
+        ("codex-app-server", M::FullAccess, M::ReadOnly, M::ReadOnly),
+        ("claude-code-sdk", M::ReadOnly, M::Auto, M::Plan),
+        ("claude-code-sdk", M::Auto, M::Auto, M::Auto),
+        ("antigravity-acp", M::Plan, M::Auto, M::Plan),
+        ("codex-app-server", M::Plan, M::ReadOnly, M::Plan),
+        ("pi-rpc", M::Plan, M::FullAccess, M::ReadOnly),
+        ("pi-rpc", M::WorkspaceWrite, M::AcceptEdits, M::Ask),
+    ] {
+        let admitted = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            sage_gpui::state::selection_access::repeated_access_mode(
+                binding, &admitted, ran_as, current
+            ),
+            repeated,
+            "a retry of {ran_as:?} in {current:?} for {binding}"
         );
     }
 
@@ -2699,7 +2720,9 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
 
     // 2c. Subagent child transcript read resolves native `external_session_id` != Sage `session_id`.
     state.read_with(cx, |s, _| {
+        use sage_acp_protocol::codex_protocol::{ChildItem, ChildTurn};
         use sage_acp_protocol::contract::RuntimeEpoch;
+        use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
         use sage_acp_service::ChildTranscriptRead;
         use sage_gpui::runtime::ChildTranscriptRequest;
 
@@ -2770,7 +2793,19 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             &sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot {
                 child_thread_id: child_id.to_owned(),
                 parent_thread_id: ext_id.to_owned(),
-                turns: Vec::new(),
+                turns: vec![ChildTurn {
+                    id: "child-turn".into(),
+                    status: "inProgress".into(),
+                    items: vec![ChildItem {
+                        id: "command".into(),
+                        role: None,
+                        observed_sequence: None,
+                        lifecycle: ItemLifecycle::Started,
+                        tool_state: Some(ToolState::InProgress),
+                        payload: serde_json::from_str(r#"{"kind":"text","payload":{"text":"ls"}}"#)
+                            .unwrap(),
+                    }],
+                }],
                 retention_limited: false,
             },
         )
@@ -2818,7 +2853,13 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
                 (sess_id, now),
             )
             .unwrap();
-        assert!(matches!(read(), ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
+        let ChildTranscriptRead::FromEarlierSession(ended) = read() else {
+            panic!("its agent has ended");
+        };
+        let (turn, command) = (&ended.turns[0], &ended.turns[0].items[0]);
+        assert_eq!(turn.status, "interrupted");
+        assert_eq!(command.lifecycle, ItemLifecycle::Cancelled);
+        assert_eq!(command.tool_state, Some(ToolState::Cancelled));
     });
 
     // 3. Referenced thread jump + return pill (clears on unrelated chat), Lightbox step/close, and lazy Browser Preview lens.

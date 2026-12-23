@@ -18,6 +18,7 @@ pub use carried_summary::CarriedLoad;
 #[derive(Default)]
 pub(super) struct NewThreadDraft {
     pub(super) chosen_project: Option<Option<String>>,
+    pub(super) own_project: Option<Option<Option<String>>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
     pub(super) own_selection: Option<ChatComposerSelection>,
     pub(super) carrying: Option<CarriedLoad>,
@@ -33,7 +34,9 @@ pub struct UnsentPrompt {
 
 impl WorkbenchState {
     pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
-        !is_reusable_empty_rail_draft(chat) || self.pending_send_turns.contains_key(&chat.id)
+        !is_reusable_empty_rail_draft(chat)
+            || self.pending_send_turns.contains_key(&chat.id)
+            || self.last_send_errors.contains_key(&chat.id)
     }
 
     pub fn has_threads(&self) -> bool {
@@ -75,6 +78,7 @@ impl WorkbenchState {
             self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
         }
         self.new_thread.chosen_project = Some(project_id.map(str::to_owned));
+        self.new_thread.own_project = None;
         cx.notify();
     }
 
@@ -102,7 +106,7 @@ impl WorkbenchState {
             known_owned.as_slice()
         };
         let (model_id, effort) =
-            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None, None);
+            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None);
         Some(ChatComposerSelection {
             harness_id: Some(hid),
             model_id,
@@ -148,9 +152,14 @@ impl WorkbenchState {
         if started.is_ok() {
             self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
+            let own_project = self.new_thread.own_project.take();
+            if let Some(own_project) = own_project.filter(|_| continues) {
+                self.new_thread.chosen_project = own_project;
+            }
             let own = self.new_thread.own_selection.take();
             if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
+                self.access_step_downs.remove(NEW_THREAD_KEY);
                 if own != self.selection_for_chat(NEW_THREAD_KEY) {
                     self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
                 }

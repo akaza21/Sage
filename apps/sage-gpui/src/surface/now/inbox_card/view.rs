@@ -12,6 +12,7 @@ use sage_acp_store::ItemContent;
 use super::choice_row::{choice_row, key_badge, reply_pill, tick};
 use super::{InboxCard, form, question};
 use crate::agent::{Summary, render_question_url_row};
+use crate::requests::{ChoiceMark, confirm_badge};
 use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
 use crate::theme::{SagePalette, harness_mark};
@@ -195,14 +196,25 @@ impl InboxCard {
             .gap(px(6.0))
             .children(self.offered().enumerate().map(|(index, choice)| {
                 let primary = index == 0 && suggests_first;
-                let badge = if self.chosen == Some(index) {
-                    Some(tick(if primary {
+                let mark = ChoiceMark::of(index, self.selected, self.chosen);
+                let badge = match mark {
+                    ChoiceMark::Picked => Some(tick(if primary {
                         palette.text_inverse
                     } else {
                         palette.accent_text
-                    }))
-                } else {
-                    (numbered && index < 9).then(|| key_badge(index + 1, primary, palette))
+                    })),
+                    ChoiceMark::Selected => Some(
+                        confirm_badge()
+                            .text_color(if primary {
+                                palette.text_inverse
+                            } else {
+                                palette.text_secondary
+                            })
+                            .into_any_element(),
+                    ),
+                    ChoiceMark::Number => {
+                        (numbered && index < 9).then(|| key_badge(index + 1, primary, palette))
+                    }
                 };
                 choice_row(
                     format!("now-choice-{}", index + 1),
@@ -215,6 +227,9 @@ impl InboxCard {
                     self.sending.is_some() && self.chosen != Some(index),
                     |row| row.opacity(0.5),
                 )
+                .when(mark == ChoiceMark::Selected, |row| {
+                    row.border_color(palette.accent)
+                })
                 .children(badge)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             }))

@@ -5,6 +5,7 @@
 //! so no surface ever falls back to a robot icon or infers child brand from the composer.
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
+use sage_acp_store::ItemProjection;
 use sage_domain::harness::{HarnessBrand, ModelOption};
 
 /// Visual mark for any harness: either a curated official brand asset or a deterministic
@@ -83,8 +84,10 @@ pub enum SubagentUiState {
     Completed,
     Failed,
     Cancelled,
+    Interrupted,
     TimedOut,
     Orphaned,
+    NotStarted,
     Unknown,
 }
 
@@ -127,9 +130,8 @@ impl SubagentUiState {
                 "waiting" | "waiting_input" | "waitinginput" | "needs_input" => Self::WaitingInput,
                 "completed" | "done" | "finished" | "succeeded" | "success" => Self::Completed,
                 "failed" | "error" | "errored" => Self::Failed,
-                "cancelled" | "canceled" | "shutdown" | "stopped" | "interrupted" => {
-                    Self::Cancelled
-                }
+                "cancelled" | "canceled" | "shutdown" | "stopped" => Self::Cancelled,
+                "interrupted" => Self::Interrupted,
                 "timed_out" | "timedout" | "timeout" => Self::TimedOut,
                 _ => Self::Unknown,
             };
@@ -153,6 +155,7 @@ impl SubagentUiState {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::NotStarted => "Not started",
             Self::Queued => "Queued",
             Self::Starting => "Starting",
             Self::Running => "Running",
@@ -164,7 +167,21 @@ impl SubagentUiState {
             Self::Cancelled => "Cancelled",
             Self::TimedOut => "Timed out",
             Self::Orphaned => "Orphaned",
+            Self::Interrupted => "Interrupted",
             Self::Unknown => "Unknown",
+        }
+    }
+
+    pub fn of_sage_run_call(child: Option<&str>, call: &ItemProjection) -> Self {
+        use ToolState::{Cancelled, Declined, Failed};
+        match (
+            Self::from_native(None, call.tool_state, Some(call.lifecycle)),
+            call.tool_state,
+        ) {
+            _ if child.is_some() => Self::Unknown,
+            (_, Some(Failed | Declined | Cancelled)) => Self::NotStarted,
+            (Self::Completed, _) => Self::Unknown,
+            (state, _) => state,
         }
     }
 
@@ -238,6 +255,7 @@ impl SubagentIdentity {
                 SubagentUiState::Completed => "Completed subagent",
                 SubagentUiState::Failed => "Failed subagent",
                 SubagentUiState::Cancelled => "Cancelled subagent",
+                SubagentUiState::Interrupted => "Interrupted subagent",
                 SubagentUiState::TimedOut => "Timed out subagent",
                 SubagentUiState::Orphaned => "Orphaned subagent",
                 SubagentUiState::Unknown => "Child subagent",
@@ -247,6 +265,7 @@ impl SubagentIdentity {
                 SubagentUiState::Completed => "Completed subagent",
                 SubagentUiState::Failed => "Failed subagent",
                 SubagentUiState::Cancelled => "Cancelled subagent",
+                SubagentUiState::Interrupted => "Interrupted subagent",
                 SubagentUiState::TimedOut => "Timed out subagent",
                 SubagentUiState::Orphaned => "Orphaned subagent",
                 _ => self.source.label(),

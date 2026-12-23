@@ -32,13 +32,40 @@ pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SageP
         })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChoiceMark {
+    Number,
+    Selected,
+    Picked,
+}
+
+impl ChoiceMark {
+    pub(crate) fn of(index: usize, selected: Option<usize>, picked: Option<usize>) -> Self {
+        if picked == Some(index) {
+            Self::Picked
+        } else if selected == Some(index) {
+            Self::Selected
+        } else {
+            Self::Number
+        }
+    }
+}
+
+pub(crate) fn confirm_badge() -> Div {
+    div()
+        .debug_selector(|| "confirm-with-enter".into())
+        .flex_shrink_0()
+        .text_size(px(11.0))
+        .child("Enter to confirm")
+}
+
 pub(crate) fn choice_row(
     id: &'static str,
     index: usize,
     label: &str,
     detail: &str,
     primary: bool,
-    picked: bool,
+    mark: ChoiceMark,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let key_border = if primary {
@@ -64,9 +91,10 @@ pub(crate) fn choice_row(
                 text.child(line.child(detail.to_owned()))
             },
         ))
-        .map(|button| match index {
-            _ if picked => button.child(tick(primary, palette)),
-            0..=8 => button.child(
+        .map(|button| match (mark, index) {
+            (ChoiceMark::Picked, _) => button.child(tick(primary, palette)),
+            (ChoiceMark::Selected, _) => button.border_color(palette.accent).child(confirm_badge()),
+            (ChoiceMark::Number, 0..=8) => button.child(
                 h_flex()
                     .justify_center()
                     .flex_shrink_0()

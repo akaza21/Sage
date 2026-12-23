@@ -248,11 +248,16 @@ pub(in super::super) fn render_subagent_tool_item(
 
     if input.origin == SubagentPresentationOrigin::SageRun {
         let child_id = input.activity_id.map(|a| a.as_str());
-        let input_summary = match &item.content {
-            ItemContent::ToolCall { input_summary, .. } => {
-                input_summary.as_ref().map(SafeText::as_str)
-            }
-            _ => None,
+        let (input_summary, output_summary) = match &item.content {
+            ItemContent::ToolCall {
+                input_summary,
+                output_summary,
+                ..
+            } => (
+                input_summary.as_ref().map(SafeText::as_str),
+                output_summary.as_ref().map(SafeText::as_str),
+            ),
+            _ => (None, None),
         };
         let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
         let props = SubagentRowProps {
@@ -267,9 +272,8 @@ pub(in super::super) fn render_subagent_tool_item(
                 input_summary,
                 input.label,
             ),
-            // D1/D2: never synthesize "Completed" from the spawn tool call before the child row loads.
-            ui_state: SubagentUiState::Unknown,
-            state_reason: None,
+            ui_state: SubagentUiState::of_sage_run_call(child_id, item),
+            state_reason: output_summary.filter(|reason| !reason.starts_with('{')),
             stalled: false,
             duration_tag: dur,
             is_followup: is_follow_up(input.label),

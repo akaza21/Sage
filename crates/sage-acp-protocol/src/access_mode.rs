@@ -18,6 +18,18 @@ pub enum SessionAccessMode {
 }
 
 impl SessionAccessMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "Read-only",
+            Self::Ask => "Supervised",
+            Self::WorkspaceWrite => "Workspace edits",
+            Self::AcceptEdits => "Auto-accept edits",
+            Self::Plan => "Plan",
+            Self::Auto => "Auto",
+            Self::FullAccess => "Full access",
+        }
+    }
+
     /// A mode requiring confirmation cannot be a stored default: it would reach every new chat without that confirmation.
     pub fn is_default_eligible(self) -> bool {
         !self.needs_confirmation()

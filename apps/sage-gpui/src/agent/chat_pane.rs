@@ -28,6 +28,7 @@ pub mod md_links;
 mod md_preprocess;
 mod md_style;
 mod md_view;
+mod message_as_answer;
 mod pane_ops;
 mod pending_turn;
 mod pinned_request;
@@ -127,7 +128,7 @@ use crate::state::WorkbenchState;
 
 type FindCacheKey = (Option<String>, u64, u64, u64, String);
 
-pub(super) struct ChatPane {
+pub(crate) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
     pub(super) composer: Entity<ComposerView>,
@@ -192,13 +193,12 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, window, cx));
+        let pane = cx.weak_entity();
+        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, pane, window, cx));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
-        let approval_focus = cx.focus_handle();
-        let selection = selection_overlay::ChatSelectionState::new(cx);
         selection_overlay::wire_composer_citation_edit(&composer, cx);
         draft::register_chat_selection_listener(slot.tag(), cx);
         register_chat_find_invalidator(slot.tag(), cx);
@@ -250,7 +250,7 @@ impl ChatPane {
             find_parse_cache: UnmountedFindParseCache::default(),
             rendered_find_rev: 0,
             was_find_open: false,
-            approval_focus,
+            approval_focus: cx.focus_handle(),
             approval_input,
             selected_approval_idx: 0,
             approval_summary: SummaryBox::default(),
@@ -285,7 +285,7 @@ impl ChatPane {
             pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             artifact_card_cache: Default::default(),
-            selection,
+            selection: selection_overlay::ChatSelectionState::new(cx),
             _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }

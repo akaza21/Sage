@@ -315,10 +315,8 @@ impl WorkbenchState {
         let (next_access, notice) = if same_harness {
             (prev_sel.access_mode, None)
         } else if had_mode {
-            let prev_mode = self.effective_access_mode_for(chat_key, false);
-            let target = self.harnesses.iter().find(|h| h.id == harness_id);
-            let outcome = super::composer::resolve_harness_switch_access_mode(prev_mode, target);
-            (Some(outcome.resolved_mode), outcome.notice)
+            let (mode, notice) = self.access_for_next_agent(chat_key, &prev_sel, &harness_id);
+            (Some(mode), notice)
         } else {
             (None, None)
         };
