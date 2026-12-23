@@ -702,3 +702,35 @@ fn newer_than_tested_codex_still_refuses_mismatched_turn_access() {
         AdapterError::Ingress(IngressError::TurnAccessRefused)
     ));
 }
+
+#[test]
+fn a_chat_says_once_that_codex_refuses_edits_when_workspace_edits_starts() {
+    use sage_acp_protocol::access_mode::SessionAccessMode::{ReadOnly, WorkspaceWrite};
+
+    let mut active = adapter();
+    ready(&mut active);
+    active.refuse_edits_for_test();
+    for (id, access, says_so) in [
+        (2, ReadOnly, false),
+        (3, WorkspaceWrite, true),
+        (4, WorkspaceWrite, false),
+    ] {
+        let turn = format!("turn-{id}");
+        let prompt = sage_acp_core::Prompt::new("prompt", "go").unwrap();
+        let client = RequiredText::new("client", turn.clone()).unwrap();
+        let _ = active
+            .prompt_with_access_mode(id, &prompt, &client, access)
+            .unwrap();
+        let _ =
+            active.feed_ok(&json!({"id":id,"result":{"turn":{"id":turn,"status":"inProgress"}}}));
+        let started = active.feed_ok(
+            &json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":turn}}}),
+        );
+        assert_eq!(
+            format!("{started:?}").contains(sage_acp_core::CODEX_REFUSES_EDITS),
+            says_so,
+            "{turn}"
+        );
+        let _ = active.feed_ok(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":turn,"status":"completed"}}}));
+    }
+}
