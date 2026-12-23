@@ -3131,7 +3131,7 @@ rl.on('line', (line) => {{
     }}
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
-  }} else if (msg.method === 'turn/interrupt') {{
+  }} else if (msg.method === 'turn/interrupt' && mode !== 'ignores_stop') {{
     send({{ id: msg.id, result: {{}} }});
     send({{ method: 'turn/completed', params: {{ threadId: msg.params.threadId, turn: {{ id: msg.params.turnId, status: 'interrupted' }} }} }});
   }} else if (msg.method === 'turn/steer') {{
@@ -3648,6 +3648,58 @@ fn stopping_while_the_models_are_read_does_not_hold_up_the_next_message() {
     std::fs::write(codex.mode_file(), "ok").unwrap();
     rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
     codex.wait_turn_complete(&rt, &project, &chat, 1);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.start_unfinished_turn(&rt, &project, &chat);
+    let turn = || rt.load_chat_page(&project, &chat).unwrap().turns.as_slice()[0].clone();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while turn().items.as_slice().len() < 2 {
+        assert!(Instant::now() < deadline, "the answer started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let stopped = turn();
+    std::fs::write(codex.mode_file(), "ignores_stop").unwrap();
+    rt.cancel_turn_async(
+        project.clone(),
+        chat.clone(),
+        stopped.session_id.as_str().into(),
+        stopped.id.as_str().into(),
+        "codex-app-server".into(),
+    );
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "next"));
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert!(
+        page.session_notices[0]
+            .text
+            .as_str()
+            .contains("did not stop")
+    );
+    assert_eq!(codex.sent_turns()[2]["threadId"], "thr-parent");
+
+    drop(shutdown);
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let mut events = rt.subscribe();
+    let lists = codex.count_rpc("model/list");
+    std::fs::write(codex.mode_file(), "silent_models").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "lost"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while codex.count_rpc("model/list") < lists + 2 {
+        assert!(Instant::now() < deadline, "the models are being read");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(codex.mode_file(), "stopped").unwrap();
+    while !matches!(events.try_recv(), Ok(BackendEvent::SendFailed { .. })) {
+        assert!(Instant::now() < deadline, "the message failed at once");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

@@ -14,6 +14,10 @@ use super::{
     },
 };
 
+const STOP_IGNORED: &str =
+    "The agent did not stop, so Sage ended it. Your next message continues this conversation.";
+const STOP_OBEY_LIMIT: Duration = Duration::from_secs(5);
+
 impl Lane<'_> {
     pub(crate) fn cancel_session_turn(
         &self,
@@ -53,17 +57,28 @@ impl Lane<'_> {
         host: Arc<RuntimeHost>,
         outcome: sage_acp_runtime::HostOutcome,
     ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
-        let deadline = Instant::now() + sage_acp_core::close_budget();
+        let obeys_until = Instant::now() + STOP_OBEY_LIMIT;
         #[cfg(all(test, windows))]
         self.record_cancel_stage("durable-wait");
         while !self.cancel_is_durable(&owner, &turn_id) {
-            if Instant::now() >= deadline {
+            if self.turn_is_terminal(&owner, &turn_id) {
+                return if self.host_failed_closed(&host) {
+                    self.settle_cancel_on_failed_host(owner, turn_id, host)
+                } else {
+                    Ok(outcome)
+                };
+            }
+            if Instant::now() >= obeys_until {
                 #[cfg(all(test, windows))]
                 self.record_cancel_stage("durable-timeout");
-                return Ok(outcome);
+                if let Err(error) = self.warn_in_chat(&owner, STOP_IGNORED.to_owned()) {
+                    tracing::warn!(?error, "the chat was not told that its agent was ended");
+                }
+                return self.settle_cancel_on_failed_host(owner, turn_id, host);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        let deadline = Instant::now() + sage_acp_core::close_budget();
         #[cfg(all(test, windows))]
         self.record_cancel_stage("converge");
         match self.converge_closed_shutdown(
