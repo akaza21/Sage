@@ -510,6 +510,29 @@ fn creating_a_chat_never_archives_the_others_when_saved_state_is_damaged() {
 }
 
 #[test]
+fn a_project_with_a_damaged_tab_list_can_still_be_left() {
+    let (profile, repo) = (temp_dir("leave-profile"), temp_dir("leave-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let other = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let damaged = rt.create_project(&profile).unwrap().project.unwrap().id;
+    rt.create_chat(&damaged).unwrap();
+    let damage = "UPDATE workbench_tabs SET metadata_json='{\"resource\":1}' WHERE project_id=?1";
+    let conn = rt.database().write_connection().unwrap();
+    conn.execute(damage, [&damaged]).unwrap();
+    drop(conn);
+    let open = attached_chats(&rt);
+
+    let left = rt.switch_project(&other).unwrap();
+    assert_eq!(left.project.unwrap().id, other);
+    rt.switch_project(&damaged).unwrap_err();
+    rt.create_private_chat().unwrap();
+    assert_eq!(attached_chats(&rt), open + 1);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn quitting_leaves_a_database_that_opens_again_at_once() {
     let profile = temp_dir("quit-profile");
     let rt = BackendRuntime::open_in(profile.clone()).unwrap();

@@ -77,11 +77,9 @@ impl BackendRuntime {
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
         let saving = self.lock_layout();
-        let active = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current_layout = self.inner.database.project_layout(&active)?;
         self.inner.database.switch_project(&ProjectSwitchRequest {
             target_project_id: target_project_id.to_owned(),
-            current_layout,
+            current_layout: None,
         })?;
         drop(saving);
         self.sync_active_project_to_acp();
@@ -109,17 +107,7 @@ impl BackendRuntime {
     pub fn create_private_chat(&self) -> AppResult<String> {
         let saving = self.lock_layout();
         let chat_id = uuid::Uuid::new_v4().to_string();
-        let current = self
-            .inner
-            .database
-            .active_project_id()?
-            .map(|pid| self.inner.database.project_layout(&pid))
-            .transpose()?;
-        sage_workbench_store::create_private_chat(
-            &self.inner.database,
-            current.as_ref(),
-            &chat_id,
-        )?;
+        sage_workbench_store::create_private_chat(&self.inner.database, &chat_id)?;
         drop(saving);
         self.sync_active_project_to_acp();
         Ok(chat_id)

@@ -231,9 +231,8 @@ impl WorkbenchView {
         let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let root_fh = focus_handle.clone();
         let profile_dir_for_cleanup = state.read(cx).runtime.profile_dir().to_path_buf();
-        state.update(cx, |s, _| s.root_focus_handle = Some(root_fh));
+        state.update(cx, |s, _| s.root_focus_handle = Some(focus_handle.clone()));
         cx.spawn(async move |this, cx| {
             let removed = cx
                 .background_executor()
@@ -257,6 +256,7 @@ impl WorkbenchView {
             this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
+                s.flush_editor_tabs();
             });
             async {}
         });

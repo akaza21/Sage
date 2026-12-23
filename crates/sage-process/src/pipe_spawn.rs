@@ -89,8 +89,6 @@ impl Drop for PipedProcess {
     }
 }
 
-pub(crate) static PIPE_SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// Spawns `program` with `args` and anonymous pipes attached to CRT fd 3 (read) and fd 4 (write),
 /// assigned to a `JobBoundary` before main-thread resume.
 pub fn spawn_with_fd34_pipes(
@@ -98,9 +96,7 @@ pub fn spawn_with_fd34_pipes(
     args: &[String],
     job_process_limit: u32,
 ) -> Result<(PipedProcess, File, File), LaunchError> {
-    let _spawn_guard = PIPE_SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _launch = crate::spawn::Launch::begin();
     let (child_read, parent_write) = create_anon_pipe()?;
     let (parent_read, child_write) = create_anon_pipe()?;
     let nul = open_nul()?;
@@ -152,7 +148,6 @@ pub fn spawn_with_fd34_pipes(
     drop(child_read);
     drop(child_write);
     drop(nul);
-    drop(_spawn_guard);
     if created == 0 {
         return Err(LaunchError::Io);
     }

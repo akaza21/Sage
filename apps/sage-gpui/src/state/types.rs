@@ -4,6 +4,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
+use sage_workbench_store::EditorPlace;
 
 use crate::runtime::VoiceProgressDto;
 
@@ -299,6 +300,18 @@ pub struct EditorTab {
     pub id: String,
     pub title: String,
     pub kind: EditorTabKind,
+    pub place: EditorPlace,
+}
+
+impl EditorTab {
+    pub fn settings() -> Self {
+        Self {
+            id: "settings".into(),
+            title: "Settings".into(),
+            kind: EditorTabKind::Settings,
+            place: EditorPlace::default(),
+        }
+    }
 }
 
 /// Transient modal overlays owned by the shell.
@@ -454,32 +467,6 @@ impl OverviewArtifactsState {
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
-}
-
-/// Coalesced background refresh tasks for sidebar snapshots, git status, and streaming pages.
-#[derive(Default)]
-pub(super) struct AsyncRefreshState {
-    pub last_rail_refresh: Option<std::time::Instant>,
-    pub rail_refresh_task: Option<gpui::Task<()>>,
-    pub rail_refresh_gen: u64,
-    pub rail_refresh_in_flight: bool,
-    /// The active project and generation of the Git snapshot held in `repositories`.
-    pub repo_project: Option<String>,
-    pub repo_generation: u64,
-    pub threads: super::threads::Threads,
-    pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
-    pub chat_page_load_gen: std::collections::HashMap<String, u64>,
-    pub pending_visible_chat_loads: Vec<(String, String)>,
-    pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
-    pub chat_page_reload_task: Option<gpui::Task<()>>,
-    pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
-    pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
-    pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
-    pub browser_tab_persist_task: Option<gpui::Task<()>>,
-    pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
-    pub pending_browser_unloads: Vec<u64>,
-    pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
-    pub pruned_removed_project_tabs: bool,
 }
 
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.

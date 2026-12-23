@@ -173,7 +173,7 @@ where
             config.complete(Err(HostError::Closed));
         }
         let mut state = state;
-        state.commit_unfinished_replies().await;
+        state.save_and_stop_unfinished_turn().await;
         return (RunnerAction::Shutdown(Box::new(state), envelope), None);
     }
     if let WorkerCommand::AbandonConfiguration { owner } = &envelope.command {
@@ -287,7 +287,7 @@ where
             Ok(DriverStep::YieldWorker { envelope, .. }) => {
                 if matches!(&envelope.command, WorkerCommand::Shutdown) {
                     let mut state = FirstTurnWorkerState::Active(active);
-                    state.commit_unfinished_replies().await;
+                    state.save_and_stop_unfinished_turn().await;
                     return (
                         RunnerAction::Shutdown(Box::new(state), envelope),
                         terminal_callback,

@@ -20,6 +20,7 @@ pub(crate) mod chat_read_marks;
 pub(crate) mod custom_acp_agents;
 pub(crate) mod device_preferences;
 mod draft_commands;
+pub(crate) mod editor_open_tabs;
 pub(crate) mod editor_settings;
 mod harness_model_listings;
 pub(crate) mod harness_overrides;
@@ -114,6 +115,7 @@ impl SettingsStore {
             }
             ui_appearance::migrate(&migration, table_has_column)?;
             editor_settings::migrate(&migration)?;
+            editor_open_tabs::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_tabs::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;

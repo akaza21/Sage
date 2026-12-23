@@ -2594,6 +2594,22 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         .can_rewind_files,
         "CC6: read-only turn must NOT offer Restore files"
     );
+    let closed_by_an_undo = TurnActionInput {
+        session_is_hot: false,
+        ..base_in
+    };
+    assert!(
+        resolve_turn_message_actions(closed_by_an_undo).can_rewind_files,
+        "a second undo offers Restore files although the first one closed the session"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            session_can_resume: false,
+            ..closed_by_an_undo
+        })
+        .can_rewind_files,
+        "a session that cannot be resumed cannot restore files"
+    );
     assert!(
         !resolve_turn_message_actions(TurnActionInput {
             rewind: claude_no_preview,

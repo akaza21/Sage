@@ -12,14 +12,14 @@ pub const DONE_TRAY_MIN_HEIGHT: f32 = 96.0;
 pub const DONE_TRAY_DEFAULT_HEIGHT: f32 = 148.0;
 pub const DONE_TRAY_MAX_HEIGHT: f32 = 340.0;
 
-pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
-    !matches!(
-        settings.get("editor.statusBar"),
-        Some(EditorValue::Bool(false))
-    )
-}
-
 impl WorkbenchState {
+    pub(super) fn status_bar_enabled(settings: &EditorSettings) -> bool {
+        !matches!(
+            settings.get("editor.statusBar"),
+            Some(EditorValue::Bool(false))
+        )
+    }
+
     pub(crate) fn request_composer_focus(&mut self) {
         self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
     }

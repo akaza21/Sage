@@ -219,6 +219,49 @@ fn par03_captured_claude_turn_parity_contracts() {
     ));
 }
 
+fn stored_texts(tool: Value, result: Value) -> (String, String) {
+    replay_frames([
+        json!({"type":"assistant","session_id":"claude-session","message":{"id":"msg","role":"assistant","content":[tool]}}),
+        json!({"type":"user","session_id":"claude-session","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"edit","content":"done"}
+        ]},"tool_use_result":result}),
+    ])
+    .into_iter()
+    .find_map(|event| match event {
+        AdapterEvent::FilePair {
+            old_text, new_text, ..
+        } => Some((old_text, new_text)),
+        _ => None,
+    })
+    .expect("stored change")
+}
+
+#[test]
+fn a_change_is_stored_with_the_whole_file_before_and_after_it() {
+    let whole = |old: &str, new: &str| (old.to_owned(), new.to_owned());
+    assert_eq!(
+        stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"a","new_string":"b","replace_all":true}}),
+            json!({"filePath":"/w/a.rs","originalFile":"a\na\nend\n","replaceAll":true}),
+        ),
+        whole("a\na\nend\n", "b\nb\nend\n")
+    );
+    assert_eq!(
+        stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"two","new_string":""}}),
+            json!({"filePath":"/w/a.rs","originalFile":"one\ntwo\nthree\n"}),
+        ),
+        whole("one\ntwo\nthree\n", "one\nthree\n")
+    );
+    assert_eq!(
+        stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Write","input":{"file_path":"/w/a.rs","content":"new\n"}}),
+            json!({"type":"update","filePath":"/w/a.rs","content":"new\n","originalFile":"old\n"}),
+        ),
+        whole("old\n", "new\n")
+    );
+}
+
 #[test]
 fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
     let events = replay_frames([

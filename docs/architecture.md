@@ -20,6 +20,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted).
   - Bottom panel: integrated PTY terminal. It can fill the center until a file is opened.
   - Status bar: branch, cursor position, indentation, encoding, line ending, and language.
+  - Every project keeps its own open tabs, their order, the active tab, and each file's cursor and scroll place, also after a restart. Unsaved text stays in memory when another project is shown. The tab strip then names the project that holds it, quitting asks first, and removing that project is refused.
   - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
 - **Shared Resources**
   - Files, per-file diffs, and previews opened from Agent mode are the exact same workbench resources used in Editor mode.

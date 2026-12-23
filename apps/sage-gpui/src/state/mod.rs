@@ -13,6 +13,7 @@ pub mod composer;
 mod composer_chips;
 mod dispatch;
 mod draft_ops;
+mod editor_folders;
 mod editor_resource_ops;
 mod editor_tabs;
 mod events;
@@ -58,6 +59,7 @@ use sage_workbench_store::{
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
+use async_refresh::AsyncRefreshState;
 pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
@@ -72,6 +74,7 @@ pub use composer::{
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
+pub use editor_folders::{EditorSide, UnsavedFiles};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
@@ -86,7 +89,6 @@ pub use subagent_ops::SubagentTranscriptRequest;
 pub use threads::*;
 pub use types::*;
 pub use voice_ops::*;
-use workbench_extras::status_bar_enabled;
 pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
 
 /// Root reactive workbench state shared across all GPUI seams.
@@ -143,6 +145,7 @@ pub struct WorkbenchState {
     pub repositories: ProjectRepositoryStatus,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
+    editor_folders: editor_folders::EditorFolders,
     pub editor_rail_tab: EditorRailTab,
     pub editor_review: EditorReviewState,
     pub sidebar_collapsed: bool,
@@ -243,7 +246,6 @@ impl WorkbenchState {
     pub fn new(runtime: BackendRuntime) -> Self {
         let settings = runtime.settings();
         let appearance = settings.ui_appearance().unwrap_or_default();
-        let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
         let transcript_display = settings.transcript_display_prefs().unwrap_or_default();
         let provider_usage = runtime.provider_usage();
         let device_prefs = runtime.device_preferences();
@@ -259,17 +261,16 @@ impl WorkbenchState {
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);
-        let (theme, disabled_harnesses) = (appearance.theme, appearance.disabled_harnesses);
         let mut this = Self {
             runtime,
             window_mode: layout.window_mode,
-            theme,
-            dark_preset,
+            theme: appearance.theme,
+            dark_preset: DarkThemePreset::from_preset_str(&appearance.dark_theme.preset),
             provider_usage,
             device_prefs,
             sidebar_enrichment,
             transcript_display,
-            disabled_harnesses,
+            disabled_harnesses: appearance.disabled_harnesses,
             done_tray_height,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,
@@ -312,6 +313,7 @@ impl WorkbenchState {
             repositories: repo_state_ops::empty_repo_status(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
+            editor_folders: Default::default(),
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
             sidebar_collapsed: false,
@@ -365,7 +367,7 @@ impl WorkbenchState {
             rail_revision: 0,
             git_revision: 0,
             editor_save_revision: 0,
-            show_editor_status_bar: status_bar_enabled(&editor_settings),
+            show_editor_status_bar: Self::status_bar_enabled(&editor_settings),
             editor_settings,
             browser_prefs,
             editor_settings_revision: 0,

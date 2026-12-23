@@ -149,6 +149,9 @@ pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom
 pub use settings_store::device_preferences::{
     DeviceEntry, DeviceKind, DevicePreferences, LOCAL_DEVICE_ID, MAX_REMOTE_DEVICES,
 };
+pub use settings_store::editor_open_tabs::{
+    EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
+};
 pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;

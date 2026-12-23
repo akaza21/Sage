@@ -26,7 +26,7 @@ use sage_gpui::settings::{
     EDITOR_SHORTCUTS, HarnessCardState, WORKBENCH_SHORTCUTS, classify_harness_readiness,
     is_settings_visible, join_multiline_args, parse_multiline_args, visible_harnesses_grouped,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTab, EditorTabKind, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorTab, WorkbenchState};
 use sage_workbench_store::{
     DataCleanupStore, PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppScope,
     PinnedAppStore, StaleChatStore, stale_scope,
@@ -206,11 +206,7 @@ fn settings_visibility_gate_contract(cx: &mut TestAppContext) {
     state.update(cx, |s, _| {
         s.overlay = None;
         s.window_mode = WorkbenchWindowMode::Editor;
-        s.editor_tabs = vec![EditorTab {
-            id: "settings".into(),
-            title: "Settings".into(),
-            kind: EditorTabKind::Settings,
-        }];
+        s.editor_tabs = vec![EditorTab::settings()];
         s.active_editor_tab_id = None;
     });
     cx.read(|cx| assert!(!is_settings_visible(state.read(cx))));

@@ -27,6 +27,11 @@ use super::BackendEvent;
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
 const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
+
+#[cfg(windows)]
+pub(crate) fn shutdown_limit() -> Duration {
+    sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
+}
 const REAP_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const REAP_POLLS_FLUSH: usize = 72; // 1.8 s budget for lossless Stop final decode
 const REAP_POLLS_CANCEL: usize = 12; // 300 ms fast exit on Cancel
