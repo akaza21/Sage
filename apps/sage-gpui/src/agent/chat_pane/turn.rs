@@ -2,6 +2,8 @@
 //! interleaved timed Thoughts, shimmering live tool rollups, viewed images, clickable Subagents,
 //! and prose. Tasks/Plans live inside Overview rather than cluttering top of transcript.
 
+mod work;
+
 use std::collections::HashMap;
 
 use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled, px};
@@ -10,6 +12,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
+use self::work::TurnWork;
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::approval::is_plan_approval_card;
@@ -25,7 +28,6 @@ use super::items::AssistantMdProps;
 use super::plan_card::{is_persistent_plan_card_item, render_plan_user_feedback_note};
 use super::shimmer::render_working_turn_indicator;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
-use super::turn_work::TurnWork;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::theme::SagePalette;
 
