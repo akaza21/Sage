@@ -111,7 +111,7 @@ pub(super) fn render_more_drawer(
         );
         panel = panel.child(pull);
         for (index, remote) in remotes.into_iter().enumerate() {
-            let mut transport = |id: &str, label: &str, can_run, transport: Transport| {
+            let transport = |id: &str, label: &str, can_run, transport: Transport| {
                 let (root_id, remote) = (rid.clone(), remote.clone());
                 let (id, label) = (format!("{id}-{index}"), format!("{label} {remote}"));
                 let button = menu_button(id, label, can_run, cx, move |rail, _, cx| {
