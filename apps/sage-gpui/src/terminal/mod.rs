@@ -107,7 +107,6 @@ pub struct TerminalDock {
     pub(super) rename_input: Entity<InputState>,
     pub(super) pending_rename_focus: bool,
     pub(super) pending_focus: bool,
-    pub(super) focus_epoch: u64,
     pub(super) terminal_focused: bool,
     pub(super) last_osc52_write: Option<Instant>,
     pub(super) other_projects_menu_open: bool,
@@ -200,7 +199,7 @@ impl TerminalDock {
                 .sync_project(active_pid.as_deref())
                 .is_some();
             if project_switched {
-                this.focus_epoch = this.focus_epoch.wrapping_add(1);
+                this.pending_focus = false;
                 this.status = None;
                 this.other_projects_menu_open = false;
                 this.context_menu_pos = None;
@@ -244,7 +243,7 @@ impl TerminalDock {
                 }
             }
             if !visible && this.was_visible {
-                this.focus_epoch = this.focus_epoch.wrapping_add(1);
+                this.pending_focus = false;
                 this.context_menu_pos = None;
                 this.other_projects_menu_open = false;
                 this.pending_paste = None;
@@ -310,7 +309,6 @@ impl TerminalDock {
             rename_input,
             pending_rename_focus: false,
             pending_focus: false,
-            focus_epoch: 0,
             terminal_focused: false,
             last_osc52_write: None,
             other_projects_menu_open: false,
@@ -339,6 +337,12 @@ impl TerminalDock {
 
     fn active_project_key(&self) -> String {
         self.project_authority.active_project_key()
+    }
+
+    fn active_shell_is_starting(&self) -> bool {
+        self.registry
+            .active_tab_id(&self.active_project_key())
+            .is_some_and(|id| self.registry.is_pending(id))
     }
 
     fn active_tab(&self) -> Option<&TerminalTab> {
@@ -375,7 +379,7 @@ impl Render for TerminalDock {
             if self.state.read(cx).overlay.is_none()
                 && !self.find_open
                 && self.renaming_tab.is_none()
-                && self.active_tab().is_some_and(|t| !t.ended)
+                && (self.active_shell_is_starting() || self.active_tab().is_some_and(|t| !t.ended))
             {
                 let handle = self.focus_handle.clone();
                 window.defer(cx, move |window, cx| window.focus(&handle, cx));
