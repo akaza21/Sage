@@ -182,6 +182,10 @@ const CHORDS: (&str, &str, &str) = ("cmd-a", "cmd-c", "cmd-s");
 #[cfg(not(target_os = "macos"))]
 const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 #[cfg(target_os = "macos")]
+const CLOSE_TAB: &str = "cmd-w";
+#[cfg(not(target_os = "macos"))]
+const CLOSE_TAB: &str = "ctrl-w";
+#[cfg(target_os = "macos")]
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const SEARCH: &str = "cmd-shift-f";
@@ -1489,7 +1493,7 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
 
 #[gpui::test]
 fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut TestAppContext) {
-    let (base, repo, _, _, root_id, state, mut vcx) =
+    let (base, repo, _, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "autosave", &[("notes.txt", "one  \ntwo  \nthree")]);
     vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     let set = |vcx: &mut VisualTestContext, key: &str, value: serde_json::Value| {
@@ -1528,6 +1532,37 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     });
     assert!(!tab_is_dirty(&state, &mut vcx, "notes.txt"));
 
+    vcx.simulate_input("a");
+    let ask_to_quit = |vcx: &mut VisualTestContext, asks: bool| {
+        state.update(vcx, |s, cx| {
+            s.overlay = asks.then_some(ActiveOverlay::ConfirmQuit);
+            cx.notify();
+        });
+        typed(vcx, "");
+    };
+    ask_to_quit(&mut vcx, true);
+    assert_eq!(on_disk(), "one\ntwo  !\nthree\n", "the question waits");
+    ask_to_quit(&mut vcx, false);
+    wait_until(&mut vcx, "saved after Cancel", |_| {
+        on_disk().contains("two  !a\n")
+    });
+
+    vcx.simulate_input("b");
+    vcx.simulate_keystrokes(CLOSE_TAB);
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("editor-close-question").is_some());
+    state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
+    typed(&mut vcx, "");
+    wait_until(&mut vcx, "saved after leaving the question", |_| {
+        on_disk().contains("two  !ab\n")
+    });
+    state.update(&mut vcx, |s, cx| {
+        s.open_project_folder(&pid, cx);
+        s.set_window_mode(Editor, cx);
+    });
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} pageup down end", CHORDS.0));
+
     fs::write(repo.join("notes.txt"), "written elsewhere").unwrap();
     typed(&mut vcx, "?");
     wait_until(&mut vcx, "told about the conflict", |vcx| {
@@ -1537,6 +1572,6 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     });
     typed(&mut vcx, "?");
     assert_eq!(on_disk(), "written elsewhere");
-    assert!(read_active_editor_text(&mut vcx).contains("two  !??"));
+    assert!(read_active_editor_text(&mut vcx).contains("two  !ab??"));
     let _ = fs::remove_dir_all(&base);
 }

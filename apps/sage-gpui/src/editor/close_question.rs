@@ -50,7 +50,7 @@ impl EditorView {
         cx.notify();
     }
 
-    fn end_close_question(&mut self, cx: &mut Context<Self>) -> Option<ClosingTabs> {
+    pub(super) fn end_close_question(&mut self, cx: &mut Context<Self>) -> Option<ClosingTabs> {
         let closing = self.closing_tabs.take()?;
         if let Some(document) = self.document_of(&closing.asked, cx) {
             document.update(cx, |document, cx| {

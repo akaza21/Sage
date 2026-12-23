@@ -5,6 +5,7 @@ use sage_editor::ABSENT_FINGERPRINT;
 use sage_workbench_store::EditorValue;
 
 use super::code_document::CodeDocument;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
 
@@ -13,6 +14,11 @@ pub(super) enum SaveReason {
     Asked,
     Closing,
     Auto,
+}
+
+pub(super) fn auto_save_rules(state: &WorkbenchState) -> (u64, bool) {
+    let asks_to_quit = state.overlay == Some(ActiveOverlay::ConfirmQuit);
+    (state.editor_settings_revision, asks_to_quit)
 }
 
 impl CodeDocument {
@@ -32,8 +38,10 @@ impl CodeDocument {
 
     /// Nothing is saved behind the back of an open question, and a deleted file is not made again.
     fn can_auto_save(&self, cx: &Context<Self>) -> bool {
-        let settings = &self.state.read(cx).editor_settings;
-        settings.get("files.autoSave") == Some(&EditorValue::Text("afterDelay"))
+        let state = self.state.read(cx);
+        let option = state.editor_settings.get("files.autoSave");
+        option == Some(&EditorValue::Text("afterDelay"))
+            && state.overlay != Some(ActiveOverlay::ConfirmQuit)
             && self.dirty
             && !self.confirm_revert
             && !self.asked_to_close
