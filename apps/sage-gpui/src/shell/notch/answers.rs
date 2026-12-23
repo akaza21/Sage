@@ -6,7 +6,7 @@ use sage_acp_store::OpenRequest;
 
 use super::arrivals::Seen;
 use super::{KeptReply, Mode, Notch, Sent};
-use crate::requests::{IGNORE_ANSWERS, SHOW_TICK, typed_answer};
+use crate::requests::{IGNORE_ANSWERS, SHOW_TICK, typed_answer, typed_text};
 
 impl Notch {
     pub(super) fn open(
@@ -247,8 +247,13 @@ impl Notch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typing = self.reply.read(cx).focus_handle(cx).is_focused(window);
-        if typing || event.is_held || event.keystroke.modifiers.modified() {
+        if self.reply.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        if typed_text(&event.keystroke).is_some() {
+            self.shown_at = cx.background_executor().now();
+        }
+        if event.is_held || event.keystroke.modifiers.modified() {
             return;
         }
         if let Ok(number @ 1..=9) = event.keystroke.key.parse::<usize>() {

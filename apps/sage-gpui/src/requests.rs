@@ -3,7 +3,7 @@ mod choices;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui::{ScrollHandle, px};
+use gpui::{Keystroke, ScrollHandle, px};
 use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -21,6 +21,16 @@ pub(crate) use self::choices::{choice_row, choice_surface, request_text, tick};
 
 pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
 pub(crate) const SHOW_TICK: Duration = Duration::from_millis(150);
+
+pub(crate) fn typed_text(keystroke: &Keystroke) -> Option<&str> {
+    let modifiers = keystroke.modifiers;
+    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        return None;
+    }
+    keystroke.key_char.as_deref().filter(|text| {
+        !text.is_empty() && !text.contains(|c: char| c.is_control() || c.is_ascii_digit())
+    })
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestChoice {

@@ -49,7 +49,7 @@ impl Peek {
         let Some(choice) = choice.cloned() else {
             self.reading.shows_all = true;
             self.reading.question.scroll_to_bottom();
-            self.asked_at = cx.background_executor().now();
+            self.wait_to_answer(cx);
             return;
         };
         self.picked = Some((index, choice));
@@ -87,6 +87,10 @@ impl Peek {
         self.picked = None;
         cx.notify();
         held
+    }
+
+    pub(in super::super) fn wait_to_answer(&mut self, cx: &Context<Self>) {
+        self.asked_at = cx.background_executor().now();
     }
 
     pub(super) fn ignores_answers(&self, cx: &Context<Self>) -> bool {

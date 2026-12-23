@@ -2,6 +2,7 @@ use gpui::{Context, KeyDownEvent, ScrollStrategy, Window};
 
 use super::ThreadsPage;
 use super::table::Item;
+use crate::requests::typed_text;
 
 impl ThreadsPage {
     pub(super) fn on_key_down(
@@ -10,6 +11,11 @@ impl ThreadsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.peek.update(cx, |peek, cx| {
+            if typed_text(&event.keystroke).is_some() && !peek.is_typing(window, cx) {
+                peek.wait_to_answer(cx);
+            }
+        });
         let modifiers = &event.keystroke.modifiers;
         if self.menu.is_some()
             || modifiers.control

@@ -1,6 +1,7 @@
 use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Window};
 
 use super::NowPage;
+use crate::requests::typed_text;
 
 fn number(keystroke: &Keystroke) -> Option<usize> {
     let number = keystroke.key.parse().ok()?;
@@ -53,7 +54,15 @@ impl NowPage {
         let key = &event.keystroke;
         let mut contexts = window.context_stack().into_iter();
         let writing = contexts.any(|context| context.contains("Input"));
-        if writing || key.modifiers.modified() {
+        if writing {
+            return;
+        }
+        if typed_text(key).is_some()
+            && let Some(card) = self.front_card()
+        {
+            card.update(cx, |card, cx| card.wait_to_answer(cx));
+        }
+        if key.modifiers.modified() {
             return;
         }
         let Some(number) = number(key) else {

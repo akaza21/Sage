@@ -18,11 +18,11 @@ use sage_acp_store::ItemContent;
 use super::model::InboxItem;
 use super::thread_rows::open_thread;
 use crate::agent::{SummaryBox, build_user_input_answers};
+use crate::requests::IGNORE_ANSWERS;
 use crate::requests::{allows, typed_answer};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
 const SHOW_CHOSEN: Duration = Duration::from_millis(150);
 
 #[derive(Clone)]
@@ -195,8 +195,12 @@ impl InboxCard {
         }
     }
 
-    pub(super) fn came_to_front(&mut self, shows_numbers: bool, cx: &mut Context<Self>) {
+    pub(super) fn wait_to_answer(&mut self, cx: &Context<Self>) {
         self.shown_at = cx.background_executor().now();
+    }
+
+    pub(super) fn came_to_front(&mut self, shows_numbers: bool, cx: &mut Context<Self>) {
+        self.wait_to_answer(cx);
         self.turns_in_front = self.turns_in_front.wrapping_add(1);
         self.handled = false;
         self.summary = SummaryBox::default();
@@ -250,7 +254,7 @@ impl InboxCard {
     fn show_all(&mut self, cx: &mut Context<Self>) {
         self.summary.show_all();
         self.show_end.set(true);
-        self.shown_at = cx.background_executor().now();
+        self.wait_to_answer(cx);
         cx.notify();
     }
 

@@ -295,7 +295,7 @@ impl NowBench<'_> {
 
     fn key(&mut self, key: &'static str, is_held: bool) {
         self.cx.simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
+            keystroke: Keystroke::parse(key).unwrap().with_simulated_ime(),
             is_held,
             prefer_character_input: false,
         });
@@ -424,6 +424,21 @@ fn numbers_answer_again_after_a_visit_to_another_page(cx: &mut TestAppContext) {
         now.settle(150);
         assert_eq!(now.held().len(), answered, "after {page:?}");
     }
+}
+
+#[gpui::test]
+fn numbers_inside_typed_words_do_not_answer(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    now.settle(350);
+    for key in ["shift-a", "d", "d", "space", "2"] {
+        now.press(key);
+        now.settle(150);
+    }
+    assert!(now.held().is_empty());
+    now.settle(350);
+    now.press("2");
+    now.settle(150);
+    assert_eq!(now.held().len(), 1);
 }
 
 #[gpui::test]
@@ -1469,6 +1484,26 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.play(Duration::from_secs(6));
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.size(), (280, 28));
+}
+
+#[gpui::test]
+fn numbers_inside_typed_words_do_not_answer_in_the_notch_or_peek(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    for open in [label("cmd-i", "ctrl-i"), "escape home space"] {
+        bench.press(open);
+        bench.play(SETTLED);
+        for key in ["shift-b", "2"] {
+            bench.press(key);
+            bench.play(Duration::from_millis(200));
+        }
+        assert_eq!(bench.held(), 0, "after {open}");
+    }
+    bench.play(SETTLED);
+    bench.press("2");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1);
 }
 
 #[gpui::test]

@@ -327,7 +327,7 @@ impl Peek {
             return;
         }
         if before.and_then(Shown::request_id) != shown.request_id() || before.is_none() {
-            self.asked_at = cx.background_executor().now();
+            self.wait_to_answer(cx);
             (self.picked, self.pick_task, self.reply_error) = (None, None, None);
             self.reading.start_question();
         }
