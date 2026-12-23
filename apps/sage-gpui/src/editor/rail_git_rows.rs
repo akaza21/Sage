@@ -276,11 +276,15 @@ impl ChangeRows<'_> {
             .gap(px(2.0))
             .map(|actions| {
                 if selected {
-                    actions.bg(p.row_selected).children(buttons)
+                    actions
+                        .bg(p.row_selected)
+                        .children(buttons.map(IntoElement::into_any_element))
                 } else {
                     actions
                         .group_hover(group.clone(), |actions| actions.bg(p.row_hover))
-                        .children(buttons.map(|button| reveal(button, &group, p)))
+                        .children(
+                            buttons.map(|button| reveal(button, &group, p).into_any_element()),
+                        )
                 }
             });
         let row = row.child(actions);
