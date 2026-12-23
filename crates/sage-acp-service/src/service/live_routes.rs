@@ -16,7 +16,10 @@ use sage_acp_store::{
     store_session_notice,
 };
 
-use super::{AcpService, CodexLaunchSetupError, CodexSessionError, codex_live::recovery_required};
+use super::{
+    AcpService, CodexLaunchSetupError, CodexSessionError, codex_live::recovery_required,
+    session::run_async_in_place,
+};
 use sage_acp_core::{ProjectionChangedV1, PromptSendError};
 
 const TURN_SETTLE_LIMIT: Duration = Duration::from_secs(5);
@@ -76,14 +79,13 @@ impl AcpService {
         let deadlines = super::codex_live::deadlines()?;
         {
             let (lane, _claim) = self.claim_activation_lane(&owner, deadlines.1)?;
-            lane.activate_session_with_full_access(
+            run_async_in_place(lane.activate_session_with_full_access(
                 admitted,
                 command,
                 project_root,
                 deadlines,
                 full_access_override,
-            )
-            .await?;
+            ))?;
         }
         self.restore_session_config(&owner)
             .map_err(|_| recovery_required("the session settings could not be restored"))?;

@@ -43,6 +43,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - Choosing another default agent, model, or effort counts for new chats only. An open chat keeps its agent, model, and access, also after a restart.
+- Stop pressed while an agent is still starting now ends its answer too, and the next message starts its own answer. Notices such as "The agent did not stop, so Sage ended it" go away with the next message.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 - Threads shows a finished subagent as done instead of running, also after a restart.
 - A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.

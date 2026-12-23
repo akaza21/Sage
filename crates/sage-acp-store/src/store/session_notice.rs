@@ -69,6 +69,24 @@ pub fn store_session_notice(
     record_session_notice(&mut connection, command)
 }
 
+pub fn clear_own_notices(database: &Database, chat: &SageChatId) -> Result<(), StoreError> {
+    database
+        .write_connection()
+        .map_err(|_| StoreError::Conflict {
+            resource: "sessionNotice",
+        })?
+        .execute(
+            "UPDATE acp_session_surfaces
+             SET revision=revision+1, surface_json=json_set(surface_json,'$.notices',
+               json((SELECT json_group_array(json(value)) FROM json_each(surface_json,'$.notices')
+                WHERE json_extract(value,'$.source') IS NOT NULL)))
+             WHERE chat_id=?1 AND EXISTS(SELECT 1 FROM json_each(surface_json,'$.notices')
+               WHERE json_extract(value,'$.source') IS NULL)",
+            [chat.as_str()],
+        )?;
+    Ok(())
+}
+
 pub(crate) fn note_agent_ended(
     transaction: &Transaction<'_>,
     candidate: &RecoveryCandidate,
