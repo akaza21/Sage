@@ -12,7 +12,7 @@ use super::filter::{ProjectFilter, ThreadFilter};
 use super::table::{TableThread, ThreadTable};
 use crate::popover::PopoverAnchor;
 use crate::state::{MAX_THREADS_PER_CALL, ThreadRow};
-use crate::surface::thread_menu::anchor_in_view;
+use crate::surface::page_menu::anchor_in_view;
 use crate::ui::Status;
 
 const CARDS_LOADED_ABOVE: isize = 4;

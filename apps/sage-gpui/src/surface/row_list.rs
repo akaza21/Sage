@@ -12,7 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::page::page_column;
-use super::thread_menu::{PageMenu, anchor_under_row, asks_for_menu};
+use super::page_menu::{PageMenu, anchor_under_row, asks_for_menu};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
 };

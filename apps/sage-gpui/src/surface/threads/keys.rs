@@ -3,7 +3,7 @@ use gpui::{Context, KeyDownEvent, ScrollStrategy, Window, px};
 use super::ThreadsPage;
 use super::menus::OpenMenu;
 use super::table::Item;
-use crate::surface::thread_menu::{anchor_under_row, asks_for_menu};
+use crate::surface::page_menu::{anchor_under_row, asks_for_menu};
 
 impl ThreadsPage {
     pub(super) fn on_key_down(

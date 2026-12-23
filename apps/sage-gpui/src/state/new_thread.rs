@@ -6,7 +6,9 @@ use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::RefreshReason;
 
-use super::draft_ops::is_reusable_empty_rail_draft;
+use super::draft_ops::{
+    is_reusable_empty_rail_draft, resolve_default_agent_harness, resolve_default_model_for_harness,
+};
 use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
 use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
@@ -80,6 +82,33 @@ impl WorkbenchState {
         self.new_thread_project()
             .and_then(|project| self.runtime.repo_state().snapshot(&project.id))
             .map_or_else(empty_repo_status, |snapshot| snapshot.status.clone())
+    }
+
+    pub(super) fn resolve_new_chat_default_selection(&self) -> Option<ChatComposerSelection> {
+        let defaults = self.runtime.settings().new_chat_defaults().ok();
+        let configured_id = defaults.as_ref().and_then(|d| d.harness_id.as_deref());
+        let harness = resolve_default_agent_harness(
+            configured_id,
+            &self.harnesses,
+            &self.disabled_harnesses,
+        )?;
+        let hid = harness.id.clone();
+        let cached = self.cached_models_for_harness(&hid);
+        let known_owned;
+        let models = if !cached.is_empty() {
+            cached
+        } else {
+            known_owned = self.runtime.known_models_for_harness(&hid);
+            known_owned.as_slice()
+        };
+        let (model_id, effort) =
+            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None, None);
+        Some(ChatComposerSelection {
+            harness_id: Some(hid),
+            model_id,
+            effort,
+            access_mode: None,
+        })
     }
 
     pub(crate) fn refresh_new_thread_defaults(&mut self) {

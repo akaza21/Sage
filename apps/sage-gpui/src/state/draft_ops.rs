@@ -7,7 +7,7 @@ use sage_domain::project::AgentRailChat;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{NewChatDefaults, SideChatStore as _};
 
-use super::{ChatComposerSelection, DRAFT_CHAT_KEY, WorkbenchState};
+use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
 /// True when `harness` is visible, enabled, installed/usable, and eligible as a Default Agent.
 pub fn is_default_harness_eligible(
@@ -118,33 +118,6 @@ pub fn is_reusable_empty_rail_draft(chat: &AgentRailChat) -> bool {
 }
 
 impl WorkbenchState {
-    pub(super) fn resolve_new_chat_default_selection(&self) -> Option<ChatComposerSelection> {
-        let defaults = self.runtime.settings().new_chat_defaults().ok();
-        let configured_id = defaults.as_ref().and_then(|d| d.harness_id.as_deref());
-        let harness = resolve_default_agent_harness(
-            configured_id,
-            &self.harnesses,
-            &self.disabled_harnesses,
-        )?;
-        let hid = harness.id.clone();
-        let cached = self.cached_models_for_harness(&hid);
-        let known_owned;
-        let models = if !cached.is_empty() {
-            cached
-        } else {
-            known_owned = self.runtime.known_models_for_harness(&hid);
-            known_owned.as_slice()
-        };
-        let (model_id, effort) =
-            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None, None);
-        Some(ChatComposerSelection {
-            harness_id: Some(hid),
-            model_id,
-            effort,
-            access_mode: None,
-        })
-    }
-
     pub(super) fn apply_new_chat_defaults_to_chat(
         &mut self,
         chat_id: &str,
@@ -199,13 +172,11 @@ impl WorkbenchState {
                     || !is_reusable_empty_rail_draft(chat)
                     || self.pending_sends.contains_key(&chat.id)
                     || self.pending_send_turns.contains_key(&chat.id)
+                    || self.chat_pages.get(&chat.id).is_some_and(|l| {
+                        !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
+                    })
                     || self.belongs_to_a_thread(&proj.id, &chat.id)
                 {
-                    continue;
-                }
-                if self.chat_pages.get(&chat.id).is_some_and(|l| {
-                    !l.view.turns.is_empty() || !l.page.sessions.as_slice().is_empty()
-                }) {
                     continue;
                 }
                 let score = (
@@ -231,14 +202,15 @@ impl WorkbenchState {
 
     fn open_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
         let open_blank_chat = self
-            .active_chat_id
-            .clone()
-            .filter(|cid| self.is_unstarted_draft_chat(cid))
-            .filter(|cid| {
-                self.active_project.as_ref().is_some_and(|project| {
-                    self.is_active_project_private() && !self.belongs_to_a_thread(&project.id, cid)
-                })
-            });
+            .active_project
+            .as_ref()
+            .zip(self.active_chat_id.clone())
+            .filter(|(project, cid)| {
+                self.is_active_project_private()
+                    && self.is_unstarted_draft_chat(cid)
+                    && !self.belongs_to_a_thread(&project.id, cid)
+            })
+            .map(|(_, cid)| cid);
         let reusable = match open_blank_chat {
             Some(cid) => Some((None, cid)),
             None => self
