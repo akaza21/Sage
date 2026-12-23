@@ -10,6 +10,7 @@ pub mod budget;
 pub mod change_stamp;
 pub mod checkout;
 mod cli;
+pub mod command_log;
 pub mod commit;
 #[cfg(test)]
 mod config_refusal_tests;

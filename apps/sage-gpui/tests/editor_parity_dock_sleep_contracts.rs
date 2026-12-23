@@ -207,3 +207,82 @@ fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut Te
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+#[gpui::test]
+fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mut TestAppContext) {
+    let (base, rt) = runtime(cx, "output");
+    cx.update(sage_gpui::shell::register_keybindings);
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&repo)
+        .status();
+    assert!(init.unwrap().success());
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let pid = proj.id.clone();
+    let file = |path: &str| ResourceRef {
+        root_id: proj.roots[0].id.clone(),
+        relative_path: path.into(),
+    };
+    let (shown, later) = (file("shown-file.rs"), file("later-file.rs"));
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.active_project, s.window_mode, s.terminal_open) = (Some(proj), Editor, true);
+        s
+    });
+    let st = state.clone();
+    let (view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(st, w, cx));
+    let click = |vcx: &mut VisualTestContext, selector| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    let copied = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        settle(vcx);
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        vcx.simulate_keystrokes("secondary-a secondary-c");
+        vcx.simulate_keystrokes("right");
+        vcx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default()
+    };
+    settle(vcx);
+    let _ = rt.git_file_diff(&pid, &shown);
+    click(vcx, "panel-tab-output");
+    assert!(copied(vcx).contains("shown-file.rs"));
+    let _ = rt.git_file_diff(&pid, &later);
+    assert!(copied(vcx).contains("later-file.rs"), "lists it while open");
+    vcx.simulate_input("typed");
+    assert!(!copied(vcx).contains("typed"));
+
+    click(vcx, "output-clear");
+    assert!(!copied(vcx).contains("file.rs"));
+
+    for (keys, shows_output) in [
+        ("secondary-shift-u", false),
+        ("secondary-j", false),
+        ("secondary-shift-u", true),
+        ("secondary-shift-u", false),
+        ("secondary-shift-u", true),
+    ] {
+        vcx.simulate_keystrokes(keys);
+        settle(vcx);
+        assert_eq!(vcx.debug_bounds("panel-output").is_some(), shows_output);
+    }
+    assert!(!copied(vcx).contains("file.rs"));
+    click(vcx, "panel-tab-terminal");
+    let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !vcx.update(|window, _| terminal.is_focused(window)) {
+        assert!(
+            Instant::now() < deadline,
+            "the shell gets the keyboard back"
+        );
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = rt.terminals().shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

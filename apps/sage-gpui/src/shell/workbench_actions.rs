@@ -379,7 +379,7 @@ impl WorkbenchView {
             let saved = self.saved_focus.take();
             self.focus_saved_or_root(saved, terminal_open, window, cx);
         } else if terminal_closed {
-            if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
+            if self.terminal_dock.read(cx).has_focus(window, cx) || window.focused(cx).is_none() {
                 self.restore_focus_before_terminal(window, cx);
             }
         } else if find_closed && overlay.is_none() {
@@ -407,7 +407,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let target = saved.unwrap_or_else(|| self.focus_handle.clone());
-        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target) {
+        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target, cx) {
             self.restore_focus_before_terminal(window, cx);
         } else {
             window.focus(&target, cx);

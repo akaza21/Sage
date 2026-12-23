@@ -51,6 +51,7 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+G", "Go to line"),
     ("Ctrl+Shift+O", "Go to symbol"),
     ("Ctrl+S", "Save active file"),
+    ("Ctrl+Shift+U", "Toggle the Output tab"),
     ("Alt+F5", "Next change"),
     ("Shift+Alt+F5", "Previous change"),
     ("Escape", "Close Find bar"),

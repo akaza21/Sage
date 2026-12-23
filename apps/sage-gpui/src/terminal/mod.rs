@@ -11,6 +11,7 @@ mod input;
 mod keys_input;
 pub mod links;
 mod menu;
+mod output;
 mod pty;
 pub mod registry;
 mod render;
@@ -26,10 +27,10 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size,
-    Subscription, Task, Window, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, Pixels, Point,
+    Render, Size, Subscription, Task, Window, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -37,6 +38,7 @@ use crate::state::{RightPaneLens, WorkbenchState};
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::events::{TerminalEventListener, TerminalUiEvent};
 use self::find::TerminalFindMatch;
+pub use self::output::OutputCommand;
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
     TerminalCapacityError, TerminalTabRegistry,
@@ -115,6 +117,8 @@ pub struct TerminalDock {
     pub(super) ime_marked_text: Option<String>,
     /// Editor-spawned tabs with no user input yet; retired when leaving Editor mode.
     pub(super) sleepable_tabs: HashSet<usize>,
+    output: Entity<TextareaState>,
+    output_feed: Option<Task<()>>,
     last_mode: WorkbenchWindowMode,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
@@ -236,13 +240,16 @@ impl TerminalDock {
             this.last_mode = mode;
             let can_auto_start = active_pid.is_some() || !is_agent;
             if visible && (!this.was_visible || project_switched) {
-                let focus_after = !project_switched;
+                let focus_after = !project_switched && !this.output_on_top();
                 if can_auto_start {
                     this.auto_start_session_for_active_project(focus_after, cx);
                 }
                 if focus_after {
                     this.pending_focus = true;
                 }
+            }
+            if !visible || is_agent {
+                this.output_feed = None;
             }
             if !visible && this.was_visible {
                 this.pending_focus = false;
@@ -317,6 +324,8 @@ impl TerminalDock {
             auto_started_projects: HashSet::new(),
             ime_marked_text: None,
             sleepable_tabs: HashSet::new(),
+            output: Self::new_output(window, cx),
+            output_feed: None,
             last_mode: initial_mode,
             was_visible,
             _subscriptions: vec![
@@ -329,12 +338,12 @@ impl TerminalDock {
         self.focus_handle.clone()
     }
 
-    pub(crate) fn has_focus(&self, window: &Window) -> bool {
-        self.focus_handle.is_focused(window)
+    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.is_focused(window) || self.output.focus_handle(cx).is_focused(window)
     }
 
-    pub(crate) fn is_focus_handle(&self, handle: &FocusHandle) -> bool {
-        self.focus_handle == *handle
+    pub(crate) fn is_focus_handle(&self, handle: &FocusHandle, cx: &App) -> bool {
+        self.focus_handle == *handle || self.output.focus_handle(cx) == *handle
     }
 
     fn active_project_key(&self) -> String {
@@ -360,6 +369,9 @@ impl TerminalDock {
 
 impl Render for TerminalDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_focus {
+            self.output_feed = None;
+        }
         if self.pending_find_focus {
             self.pending_find_focus = false;
             self.pending_focus = false;
