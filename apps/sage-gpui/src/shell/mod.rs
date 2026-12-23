@@ -338,12 +338,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)
             }))
-            .on_action(cx.listener(|this, _: &SearchInFiles, window, cx| {
-                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
-                    this.editor_view
-                        .update(cx, |editor, cx| editor.search_in_files(window, cx));
-                }
-            }))
+            .on_action(cx.listener(Self::on_search_in_files))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, _, cx| {
                 this.open_overlay(ActiveOverlay::CommandPalette, cx)
             }))

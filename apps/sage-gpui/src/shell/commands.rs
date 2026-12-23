@@ -239,6 +239,18 @@ impl WorkbenchView {
         });
     }
 
+    pub(super) fn on_search_in_files(
+        &mut self,
+        _: &SearchInFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+            self.editor_view
+                .update(cx, |editor, cx| editor.search_in_files(window, cx));
+        }
+    }
+
     pub(super) fn on_show_messages(
         &mut self,
         _: &ShowMessages,
