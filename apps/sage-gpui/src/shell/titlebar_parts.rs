@@ -4,7 +4,7 @@
 use gpui::{
     App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled,
-    Window, WindowControlArea, prelude::FluentBuilder as _, px,
+    Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
@@ -109,6 +109,41 @@ pub(super) fn svg_chrome_btn(
         tooltip,
         palette,
     )
+}
+
+pub(super) fn render_recording_sign(
+    state: &Entity<WorkbenchState>,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let state = state.clone();
+    h_flex()
+        .debug_selector(|| "titlebar-recording".into())
+        .flex_shrink_0()
+        .h(px(28.0))
+        .pl(px(10.0))
+        .pr(px(3.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(palette.danger_surface)
+        .text_size(px(12.0))
+        .text_color(palette.text_primary)
+        .child(div().size(px(7.0)).rounded_full().bg(palette.danger))
+        .child("Recording")
+        .child(
+            div()
+                .debug_selector(|| "titlebar-recording-stop".into())
+                .child(
+                    Button::new("titlebar-recording-stop")
+                        .ghost()
+                        .xsmall()
+                        .label("Stop")
+                        .labeled("Stop dictation and keep the text")
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |s, cx| s.stop_dictation_keeping_words(cx));
+                        }),
+                ),
+        )
 }
 
 pub(super) fn render_mode_toggle(

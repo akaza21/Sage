@@ -42,7 +42,7 @@
 | `interrupt` | `AdapterCommand::Cancel` | Interrupts active turn cleanly, reconciles in-flight tools |
 | `stop_task` | Overview background task Stop button | Terminates tracked background task (`task:<id>`) |
 | `rewind_files` | Turn undo / file checkpoint restore | Restores SDK checkpointed files via `sage-acp-service::turn_undo` |
-| `can_use_tool` / `elicitation` (`control_response`) | User approval / answer | Resolves `ServerRequest` approval cards or elicitation prompts |
+| `can_use_tool` / `elicitation` (`control_response`) | User approval / answer | Resolves `ServerRequest` approval cards or elicitation prompts. A typed refusal reaches Claude as the user's words. When a turn ends while a background subagent still asks, its request is asked again in a new turn, unless the user stopped the turn. An MCP form still open then is cancelled |
 
 ### 2.2 Inbound Frame Mapping (`crates/sage-binding-claude/src/sdk/bridge/`)
 

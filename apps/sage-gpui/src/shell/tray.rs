@@ -144,6 +144,23 @@ pub(crate) fn hide_native_window(hwnd: isize) {
     }
 }
 
+/// Hides the Win32 window before it returns. This runs its WndProc, so GPUI must not be updating.
+pub(crate) fn hide_native_window_at_once(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        // SAFETY: Windows rejects `hwnd` if the window is already gone.
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as _), SW_HIDE);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
 /// Restores a hidden or minimized Win32 window (preserving maximized state) and foregrounds it.
 pub(crate) fn restore_native_window(hwnd: isize) {
     #[cfg(windows)]

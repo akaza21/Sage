@@ -297,7 +297,7 @@ fn a_written_refusal_reason_reaches_the_bridge_after_sages_fixed_lead() {
 
     assert_eq!(
         deliver(&mut j.runtime, deny)["value"],
-        format!("{}: approved", Refusal::Denied.message())
+        format!("{}. The user said:\napproved", Refusal::Denied.message())
     );
     assert!(!j.root.join("a.txt").exists());
     let plain = Journey::with_bridge(SessionAccessMode::WorkspaceWrite, false);

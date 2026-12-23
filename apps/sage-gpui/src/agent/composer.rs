@@ -317,6 +317,11 @@ impl ComposerView {
         self.textarea.focus_handle(cx)
     }
 
+    pub(in crate::agent) fn is_focused_and_empty(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.textarea.focus_handle(cx).is_focused(window)
+            && self.textarea.read(cx).value().is_empty()
+    }
+
     pub(in crate::agent) fn set_on_edit_citation(&mut self, cb: EditCitationCallback) {
         self.on_edit_citation = Some(cb);
     }

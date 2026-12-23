@@ -65,47 +65,33 @@ pub(super) struct StdioSet {
     parent_stdin: File,
     parent_stdout: File,
     parent_stderr: File,
-    child_stdin: NativeHandle,
-    child_stdout: NativeHandle,
-    child_stderr: NativeHandle,
+}
+
+pub(super) struct ChildStdio([NativeHandle; 3]);
+
+impl ChildStdio {
+    pub(super) fn handles(&self) -> [HANDLE; 3] {
+        self.0.each_ref().map(NativeHandle::raw)
+    }
 }
 
 impl StdioSet {
-    pub(super) fn create() -> Result<Self, LaunchError> {
+    pub(super) fn create() -> Result<(Self, ChildStdio), LaunchError> {
         let (child_stdin, parent_stdin) = pipe(false)?;
         let (child_stdout, parent_stdout) = pipe(true)?;
         let (child_stderr, parent_stderr) = pipe(true)?;
-        Ok(Self {
-            parent_stdin,
-            parent_stdout,
-            parent_stderr,
-            child_stdin,
-            child_stdout,
-            child_stderr,
-        })
-    }
-
-    pub(super) fn child_handles(&self) -> [HANDLE; 3] {
-        [
-            self.child_stdin.raw(),
-            self.child_stdout.raw(),
-            self.child_stderr.raw(),
-        ]
+        Ok((
+            Self {
+                parent_stdin,
+                parent_stdout,
+                parent_stderr,
+            },
+            ChildStdio([child_stdin, child_stdout, child_stderr]),
+        ))
     }
 
     pub(super) fn into_parent(self) -> (File, File, File) {
-        let Self {
-            parent_stdin,
-            parent_stdout,
-            parent_stderr,
-            child_stdin,
-            child_stdout,
-            child_stderr,
-        } = self;
-        drop(child_stdin);
-        drop(child_stdout);
-        drop(child_stderr);
-        (parent_stdin, parent_stdout, parent_stderr)
+        (self.parent_stdin, self.parent_stdout, self.parent_stderr)
     }
 }
 

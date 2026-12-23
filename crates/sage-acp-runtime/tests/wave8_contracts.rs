@@ -23,21 +23,25 @@ use sage_acp_protocol::{
         BindingId, CapabilitySnapshotV1, ExternalId, NormalizedPayload, NormalizedPlanEntry,
         NormalizedPlanState,
     },
-    lifecycle::{ItemLifecycle, TurnState},
+    lifecycle::{ItemLifecycle, ServerRequestState, TurnState},
+    permissions::PermissionDecision,
     scheduler::{RuntimeOwner, Scheduler},
 };
 use sage_acp_runtime::{
-    AdapterBatchJournal, CoordinatorError, DurableAdapterEvent, JournalHandle,
-    ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
-    SendCoordinator, SqliteAdapterBatchJournal, TurnNotice, TurnScope,
+    AdapterBatchJournal, AdapterPump, CoordinatorError, DurableAdapterEvent, JournalHandle,
+    JournalLane, ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
+    ProjectionPublisher, SendCoordinator, SqliteAdapterBatchJournal, TurnNotice, TurnScope,
 };
 use sage_acp_store::{
-    ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PENDING_CAPABILITIES_JSON,
-    PrepareTurnCommand, SendObservation, StartSessionCommand, TurnMutationCommand,
-    activate_session, begin_send, complete_activation, hex_digest, insert_chat_records,
-    insert_project_row, open_migrated_database, prepare_turn, record_send_observation,
+    ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, ItemContent,
+    PENDING_CAPABILITIES_JSON, PrepareTurnCommand, RequestStateCommand, SendObservation,
+    StartSessionCommand, StoreMutation, TurnMutationCommand, activate_session, begin_send,
+    complete_activation, hex_digest, insert_chat_records, insert_project_row, load_chat_page,
+    open_migrated_database, prepare_turn, record_send_observation, recover_after_restart,
     seed_empty_project, start_session,
 };
+use sage_binding_claude::sdk::test_support::ready_for;
+use serde_json::{Value, json};
 
 struct NoopPublisher;
 impl ProjectionPublisher for NoopPublisher {
@@ -114,7 +118,7 @@ fn setup_running_turn() -> (
     }
     let project_id = SageProjectId::parse("p1").unwrap();
     let chat_id = SageChatId::parse("c1").unwrap();
-    let binding_digest = [0x11_u8; 32];
+    let binding_digest = [0x07_u8; 32];
     let digest_hex: String = binding_digest.iter().map(|b| format!("{b:02x}")).collect();
     let ext_session = ExternalId::new("externalSessionId", "parent-session-1").unwrap();
     let started = start_session(
@@ -432,11 +436,173 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
     let _ = runner_task.await;
 }
 
+struct Written;
+
+impl sage_acp_core::EgressTransport for Written {
+    fn write(&mut self, _: &sage_acp_core::OutboundFrame) -> sage_acp_core::FrameWriteOutcome {
+        sage_acp_core::FrameWriteOutcome::Complete
+    }
+}
+
+fn subagent_asks(name: &str, tool: &str, input: Value) -> [Value; 3] {
+    let agent = format!("agent-{name}");
+    [
+        json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":format!("m-{name}"),
+            "content":[{"type":"tool_use","id":name,"name":"Agent",
+                "input":{"description":"Look","prompt":"Go","run_in_background":true}}]}}),
+        json!({"type":"system","subtype":"task_started","task_id":agent,"tool_use_id":name}),
+        json!({"type":"control_request","request_id":format!("ask-{name}"),"request":{
+            "subtype":"can_use_tool","tool_name":tool,"tool_use_id":format!("tool-{name}"),
+            "input":input,"agent_id":agent}}),
+    ]
+}
+
+#[tokio::test]
+async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
+    let (db, intent, owner, turn_id) = setup_running_turn();
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let registry = Arc::new(HarnessTurnAccessRegistry::new());
+    registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Auto);
+    let coordinator = SendCoordinator::new(
+        Arc::new(RegistryAuthority {
+            registry,
+            runtime_key: 42,
+        }),
+        handle.clone(),
+        Arc::new(NoopPublisher),
+    );
+    let session_id = owner.session_id.clone();
+    let claude = tokio::task::spawn_blocking(|| ready_for(session_id, "parent-session-1"));
+    let now = sage_core::time::now_millis();
+    let mut pump = AdapterPump::new(
+        claude.await.unwrap(),
+        SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
+        sage_acp_core::NoResources,
+        Arc::new(NoopPublisher),
+        intent.clone(),
+    )
+    .unwrap();
+    pump.queue_prompt(
+        sage_acp_core::Prompt::new("prompt", "Start three subagents").unwrap(),
+        &intent.active_turn.client_message_id,
+        SessionAccessMode::Ask,
+    )
+    .unwrap();
+    pump.flush_one(&mut Written).unwrap();
+    let edit = json!({"file_path":"/w/a.txt","old_string":"a","new_string":"b"});
+    let mut frames = subagent_asks("one", "Bash", json!({"command":"ls"})).to_vec();
+    frames.extend(subagent_asks("two", "Edit", edit));
+    frames.extend(subagent_asks("three", "Bash", json!({"command":"pwd"})));
+    let mut newest_turn = turn_id;
+    for _ in 0..2 {
+        frames.push(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}));
+        for frame in frames.drain(..) {
+            pump.push_stdout_chunk(format!("{frame}\n").as_bytes(), now)
+                .await
+                .unwrap_or_else(|error| panic!("{error:?} on {frame}"));
+        }
+        let ended = pump.try_into_completed_parts().map_err(|f| f.1).unwrap();
+        assert!(ended.turn_started());
+        let tree = Scheduler::new().reserve_tree(owner.clone()).unwrap();
+        let mode = Some(HarnessTurnAuthority::SessionMode("auto"));
+        let opened = coordinator.open_harness_turn(&tree, mode, now).await;
+        let opened = opened.map_err(|failure| failure.error).unwrap();
+        newest_turn = opened.turn_id().clone();
+        let turn = ActiveTurnIntent::store_minted(newest_turn.clone()).unwrap();
+        pump = ended.bind_harness_turn(turn).map_err(|f| f.1).unwrap();
+        pump.adopt_started_turn(now).await.unwrap();
+    }
+    let requests_newest_turn_first = || -> Vec<_> {
+        let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
+        let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
+        let items = page
+            .turns
+            .as_slice()
+            .iter()
+            .flat_map(|turn| turn.items.as_slice());
+        items
+            .filter_map(|item| match &item.content {
+                ItemContent::PermissionRequest {
+                    request_id, state, ..
+                } => Some((request_id.clone(), *state)),
+                _ => None,
+            })
+            .collect()
+    };
+    let assert_newest = |expected: [ServerRequestState; 3]| {
+        let states: Vec<_> = requests_newest_turn_first().iter().map(|r| r.1).collect();
+        assert_eq!(states[..3], expected);
+        assert_eq!(states[3..], [ServerRequestState::Cancelled; 6]);
+    };
+    assert_newest([ServerRequestState::Received; 3]);
+    let edits_newest_turn_first = || -> Vec<_> {
+        let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
+        let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
+        let items = page
+            .turns
+            .as_slice()
+            .iter()
+            .flat_map(|t| t.items.as_slice());
+        items
+            .filter(|item| matches!(item.content, ItemContent::FileChangeDiff { .. }))
+            .map(|item| item.lifecycle)
+            .collect()
+    };
+    assert_eq!(
+        edits_newest_turn_first(),
+        [
+            ItemLifecycle::Streaming,
+            ItemLifecycle::Failed,
+            ItemLifecycle::Failed
+        ]
+    );
+    let first = requests_newest_turn_first().swap_remove(0).0;
+    let answering = StoreMutation::RequestState(RequestStateCommand {
+        project_id: owner.project_id.clone(),
+        chat_id: owner.chat_id.clone(),
+        session_id: owner.session_id.clone(),
+        turn_id: newest_turn.clone(),
+        runtime_epoch: owner.runtime_epoch,
+        request_id: first.clone(),
+        state: ServerRequestState::AllowPending,
+        kept_answers: None,
+        user_deny_note: None,
+        now_millis: now,
+    });
+    let ticket = handle.enqueue_one(JournalLane::Control, answering, now.unsigned_abs() + 5_000);
+    ticket.unwrap().committed().await.unwrap();
+    pump.resolve_permission(&first, PermissionDecision::AllowOnce, now)
+        .await
+        .unwrap();
+    pump.flush_one(&mut Written).unwrap();
+    pump.settle_written_permission(now).await.unwrap();
+    let stopped = json!({"type":"system","subtype":"task_notification","task_id":"agent-two",
+        "tool_use_id":"two","status":"stopped","summary":"Stopped"});
+    pump.push_stdout_chunk(format!("{stopped}\n").as_bytes(), now)
+        .await
+        .unwrap();
+    assert_newest([
+        ServerRequestState::ResolvedAllowed,
+        ServerRequestState::Cancelled,
+        ServerRequestState::Received,
+    ]);
+
+    drop(pump);
+    handle.shutdown();
+    let _ = runner_task.await;
+    recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
+    assert_newest([
+        ServerRequestState::ResolvedAllowed,
+        ServerRequestState::Cancelled,
+        ServerRequestState::ResolvedDeclined,
+    ]);
+}
+
 #[test]
 fn shared_host_fork_handoff_via_scope_policy_contract() {
     use sage_acp_core::ScopePolicy;
     use sage_acp_runtime::shared_host::{HostRouter, Outbound};
-    use serde_json::{Value, json};
 
     struct ForkTestScope;
     impl ScopePolicy for ForkTestScope {

@@ -90,7 +90,8 @@ pub use store::adapter_batch::{
     TurnUsageSnapshotCommand,
 };
 pub use store::agent_writes::{
-    HEADROOM_PERCENT, LastWrites, last_writes, record as record_agent_write,
+    AgentWrites, BetweenTurns, FileKey, HEADROOM_PERCENT, agent_writes,
+    record as record_agent_write,
 };
 pub use store::browser_operations::write::{
     finish as finish_browser_operation, recover_started as recover_started_browser_operations,

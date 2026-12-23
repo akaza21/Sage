@@ -68,6 +68,7 @@ impl SdkBridge {
             || self.prompt.is_none()
             || !self.permissions.is_empty()
             || !self.answering.is_empty()
+            || (self.answered_elsewhere.keys()).any(|tool| self.tools.contains_key(tool))
         {
             return None;
         }

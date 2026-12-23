@@ -42,6 +42,8 @@ pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
+#[cfg(windows)]
+pub(crate) use self::voice::shutdown_limit;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -52,7 +54,6 @@ use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
-use sage_domain::chat::ProjectLayoutRequest;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
@@ -113,6 +114,7 @@ pub enum BackendEvent {
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {
+        session_id: String,
         target_chat_id: String,
         text: String,
         stable_text: String,
@@ -120,6 +122,7 @@ pub enum BackendEvent {
         is_final: bool,
     },
     VoiceDictationEnded {
+        session_id: String,
         error: Option<String>,
     },
     SteerAccepted {
@@ -180,7 +183,7 @@ pub(super) struct RuntimeInner {
     pub vault_provider: Mutex<ExternalVaultProvider>,
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
-    pub last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+    layout_lock: Mutex<()>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub rail_limits: Mutex<sage_workbench_store::RailChatLimits>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
@@ -222,14 +225,12 @@ impl BackendRuntime {
         }
         let title_settings = settings.clone();
         let last_acp_project_id = Arc::new(Mutex::new(None));
-        let last_layout = Arc::new(Mutex::new(None));
         let open_request_watch = Arc::default();
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
             Arc::new(GpuiProjectionSink {
                 tx: events.clone(),
                 active_project_id: Arc::clone(&last_acp_project_id),
-                last_layout: Arc::clone(&last_layout),
                 open_request_watch: Arc::clone(&open_request_watch),
             }),
             registry.clone(),
@@ -282,7 +283,7 @@ impl BackendRuntime {
             vault_provider,
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
-            last_layout,
+            layout_lock: Mutex::default(),
             open_request_watch,
             rail_limits: Mutex::default(),
             pending_active_chat: Arc::new(Mutex::new(None)),
@@ -377,24 +378,9 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        let snap = self
-            .inner
+        self.inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses, &self.rail_limits())?;
-        if let Some(project) = &snap.project {
-            *self
-                .inner
-                .last_layout
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProjectLayoutRequest {
-                project_id: project.id.clone(),
-                tabs: snap.tabs.clone(),
-                active_tab_id: snap.active_tab_id.clone(),
-                selected_root_id: snap.selected_root_id.clone(),
-                selected_resource: snap.selected_resource.clone(),
-            });
-        }
-        Ok(snap)
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses, &self.rail_limits())
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

@@ -44,10 +44,6 @@ fn no_trash() -> AppError {
 
 /// `$XDG_DATA_HOME`, or `$HOME/.local/share`, when absolute.
 fn home_data_dir() -> Option<PathBuf> {
-    #[cfg(test)]
-    if let Some(home) = super::tests::home_override() {
-        return Some(home);
-    }
     let absolute = |value: std::ffi::OsString| {
         let path = PathBuf::from(value);
         path.is_absolute().then_some(path)

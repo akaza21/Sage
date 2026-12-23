@@ -58,6 +58,7 @@ impl SdkBridge {
                 name,
                 input: block.get("input").cloned().unwrap_or(Value::Null),
                 display_title: None,
+                asked_again: false,
             });
         }
     }

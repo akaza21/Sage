@@ -116,7 +116,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     // CC6 + P3-1: offer Restore files ONLY when the harness supports file_preview AND
     // the cut range actually changed at least one file.
     let can_rewind_files = can_rewind_conversation
-        && input.session_is_hot
+        && (input.session_is_hot || input.session_can_resume)
         && rewind.effects.files
         && rewind.effects.file_preview
         && input.turn_has_file_changes;

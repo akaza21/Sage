@@ -175,6 +175,7 @@ fn classify_host_error(error: HostError) -> CharacterizationError {
         | HostError::RecoveryRequired
         | HostError::Deadline
         | HostError::NotDispatched
+        | HostError::PermissionWithdrawn
         | HostError::Closed => CharacterizationError::Recovery,
     }
 }

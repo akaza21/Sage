@@ -325,7 +325,6 @@ pub(super) fn render_model_popover(
             props.chat_key,
             slot_tag,
             palette,
-            state,
             composer,
         );
         render_effort_card(rows, palette)

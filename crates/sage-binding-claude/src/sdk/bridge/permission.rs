@@ -2,12 +2,12 @@ use serde_json::{Value, json};
 
 use super::permission_suggestions::{
     ALLOW_ONCE, DECLINED, EXIT_PLAN, admitted_suggestions, always_option_ids, always_options,
-    opt_text, permission_response_payload,
+    opt_text, permission_response_payload, refuse,
 };
 pub(super) use super::permission_suggestions::{ANSWER, REJECT, decision, deny};
 use super::{
     AfterAnswer, BridgeError, BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission,
-    PermissionAsk, PermissionChoice, SdkBridge,
+    PermissionAsk, PermissionChoice, SdkBridge, Withdrawal,
 };
 use crate::option_admitted;
 use sage_acp_core::refused;
@@ -15,6 +15,9 @@ use sage_acp_protocol::{intent::PermissionOptionKind, permissions::PermissionDec
 
 const REASON_MAX_BYTES: usize = 2048;
 const TOO_MANY: &str = "Too many approvals are already waiting for the user.";
+const STOPPED: &str = "The user stopped the turn before answering this request.";
+const UNANSWERED: &str = "Sage closed this request before the user could answer it. \
+The user has not declined it.";
 const NO_TURN: &str = "No turn has started yet, so no one can approve this now.";
 const QUESTIONS_UNSUPPORTED: &str = "Sage cannot show these questions. \
 Ask the user the question in your reply instead.";
@@ -35,7 +38,7 @@ impl SdkBridge {
             return Ok(());
         }
         if self.declining {
-            inbound.replies.push(decision(request_id, deny(DECLINED)));
+            inbound.replies.push(decision(request_id, deny(UNANSWERED)));
             return Ok(());
         }
         if self.permissions.len() + self.answering.len() >= OPEN_APPROVALS {
@@ -81,6 +84,7 @@ impl SdkBridge {
                 name: name.to_owned(),
                 input: input.clone(),
                 display_title: None,
+                asked_again: false,
             });
         }
         let mut options = if name == "ExitPlanMode" {
@@ -136,6 +140,7 @@ impl SdkBridge {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 tool: tool_call_id.clone(),
+                request: request.clone(),
                 form: None,
             },
         );
@@ -168,19 +173,50 @@ impl SdkBridge {
             .get("request_id")
             .and_then(Value::as_str)
             .ok_or(BridgeError::Frame)?;
+        let asked = (self.permissions.iter())
+            .find(|(_, permission)| permission.request_id == request_id)
+            .map(|(wire_id, _)| wire_id.clone());
+        if let Some(wire_id) = asked
+            && let Some(permission) = self.permissions.remove(&wire_id)
+        {
+            let tool_goes_on = permission.request["tool_use_id"].is_string();
+            if tool_goes_on {
+                self.answered_elsewhere
+                    .insert(permission.tool, permission.agent);
+            }
+            inbound
+                .events
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on,
+                }));
+        }
+        Ok(())
+    }
+
+    pub(super) fn withdraw_subagent(&mut self, key: &str, inbound: &mut Inbound) {
+        let mut answered_elsewhere = std::mem::take(&mut self.answered_elsewhere);
+        let owned = |agent: &Option<String>, tool: &str| {
+            self.asking_subagent(agent.as_deref(), tool)
+                .is_some_and(|(owner, _)| owner == key)
+        };
+        answered_elsewhere.retain(|tool, agent| !owned(agent, tool));
         let withdrawn: Vec<String> = self
             .permissions
             .iter()
-            .filter(|(_, permission)| permission.request_id == request_id)
+            .filter(|(_, permission)| owned(&permission.agent, &permission.tool))
             .map(|(wire_id, _)| wire_id.clone())
             .collect();
+        self.answered_elsewhere = answered_elsewhere;
         for wire_id in withdrawn {
             self.permissions.remove(&wire_id);
             inbound
                 .events
-                .push(BridgeEvent::PermissionWithdrawn(wire_id));
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on: false,
+                }));
         }
-        Ok(())
     }
 
     pub(super) fn decline_open(&mut self, inbound: &mut Inbound) {
@@ -188,7 +224,10 @@ impl SdkBridge {
         for wire_id in wires {
             inbound
                 .events
-                .push(BridgeEvent::PermissionWithdrawn(wire_id));
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on: false,
+                }));
         }
     }
 
@@ -196,23 +235,55 @@ impl SdkBridge {
         let mut wires = Vec::with_capacity(self.permissions.len());
         for (wire_id, permission) in std::mem::take(&mut self.permissions) {
             wires.push(wire_id);
-            let response = match permission.form {
-                Some(_) => refused(false),
-                None => deny(DECLINED),
-            };
-            inbound
-                .replies
-                .push(decision(&permission.request_id, response));
+            inbound.replies.push(self.unanswered(&permission));
         }
         wires
     }
 
+    fn unanswered(&self, permission: &Permission) -> Value {
+        let response = match permission.form {
+            Some(_) => refused(false),
+            None if self.interrupted => deny(STOPPED),
+            None => deny(UNANSWERED),
+        };
+        decision(&permission.request_id, response)
+    }
+
     pub(super) fn withdraw_open(&mut self, inbound: &mut Inbound) {
-        for wire_id in std::mem::take(&mut self.permissions).into_keys() {
+        let mut in_asked_order: Vec<_> =
+            std::mem::take(&mut self.permissions).into_iter().collect();
+        in_asked_order.sort_by_key(|(wire_id, _)| wire_id.len());
+        for (wire_id, permission) in in_asked_order {
+            let outlives_turn = self.outlives_turn(&permission);
+            if permission.form.is_some() || (outlives_turn && self.interrupted) {
+                inbound.replies.push(self.unanswered(&permission));
+            } else if outlives_turn {
+                self.outlived
+                    .push((permission.request_id, permission.request));
+            }
             inbound
                 .events
-                .push(BridgeEvent::PermissionWithdrawn(wire_id));
+                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                    wire_id,
+                    tool_goes_on: false,
+                }));
         }
+    }
+
+    pub(in crate::sdk) fn ask_outlived(&mut self) -> Result<Option<Inbound>, BridgeError> {
+        if self.outlived.is_empty() {
+            return Ok(None);
+        }
+        let mut inbound = Inbound::default();
+        for (request_id, request) in std::mem::take(&mut self.outlived) {
+            self.can_use_tool(&request_id, &request, &mut inbound)?;
+        }
+        for event in &mut inbound.events {
+            if let BridgeEvent::ToolStart { asked_again, .. } = event {
+                *asked_again = true;
+            }
+        }
+        Ok(Some(inbound))
     }
 
     pub(super) fn permission_reply(
@@ -294,7 +365,7 @@ impl SdkBridge {
             .filter(|reason| !reason.is_empty() && reason.len() <= REASON_MAX_BYTES);
         let response = if let Some(texts) = &permission.questions {
             match decision_value {
-                PermissionDecision::Deny(_) => deny(reason.unwrap_or(DECLINED)),
+                PermissionDecision::Deny(_) => refuse(reason, DECLINED),
                 PermissionDecision::Answer(answers) => {
                     let input = super::questions::answered(&permission.input, texts, answers);
                     json!({"behavior": "allow", "updatedInput": input})
