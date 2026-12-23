@@ -179,7 +179,7 @@ impl WorkbenchState {
             return;
         }
         let prompt = format!("Implement this plan:\n\n{plan}");
-        if self.send_again(chat_id.clone(), prompt, cx) {
+        if self.send_again(chat_id.clone(), prompt, false, cx) {
             self.composer_plan_modes.remove(&chat_id);
         }
     }
@@ -188,10 +188,17 @@ impl WorkbenchState {
         if self.resend_from_box(&chat_id, &prompt, cx) {
             return;
         }
-        self.send_again(chat_id, prompt, cx);
+        let plan_mode = self.composer_plan_modes.get(&chat_id) == Some(&true);
+        self.send_again(chat_id, prompt, plan_mode, cx);
     }
 
-    fn send_again(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) -> bool {
+    fn send_again(
+        &mut self,
+        chat_id: String,
+        prompt: String,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let nothing_to_restore = PendingSendSnapshot {
             raw_draft: String::new(),
             attachments: Vec::new(),
@@ -200,7 +207,7 @@ impl WorkbenchState {
         self.dispatch_prompt_with_snapshot(
             Some(chat_id),
             prompt,
-            false,
+            plan_mode,
             Vec::new(),
             Some(nothing_to_restore),
             cx,

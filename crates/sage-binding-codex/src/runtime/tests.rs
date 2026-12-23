@@ -1145,7 +1145,7 @@ fn planning_stays_read_only_and_ends_with_the_next_message() {
     .enumerate()
     {
         let egress = runtime
-            .command(prompt_command("go", &format!("client-{index}"), access))
+            .command(prompt_command("go", format!("client-{index}"), access))
             .unwrap();
         let sent: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
         assert_eq!(sent["params"]["approvalPolicy"], "never");
