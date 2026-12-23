@@ -93,6 +93,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Reference in chat" is no longer offered for a picture, sound, or video, where it put encoded data in the message.
 - A new chat with unsent text is listed in Threads, so it can be found again after a restart. It keeps its agent and model too. A first message that could not be sent is listed there at once, and on Now with a way to open it.
 - Now shows a thread and its side thread as one entry.
+- A question from Pi waits until it is answered. Before, it vanished after 60 seconds and Pi went on without the command.
 - Changing the default agent no longer carries over the thinking level chosen for the agent before.
 - A thread name that is too long is shortened instead of refused.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
