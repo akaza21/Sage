@@ -484,7 +484,8 @@ fn settings_open_from_every_level_and_escape_goes_back(cx: &mut TestAppContext) 
 fn the_editor_settings_tab_finds_changes_and_resets_an_option(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.press(label("cmd-3", "ctrl-3"));
-    bench.press(label("cmd-,", "ctrl-,"));
+    let settings = label("cmd-,", "ctrl-,");
+    bench.press(settings);
     let tab_size = |bench: &mut Bench| {
         bench.read(|s| s.editor_settings.get("editor.tabSize") == Some(&EditorValue::Int(8)))
     };
@@ -507,6 +508,20 @@ fn the_editor_settings_tab_finds_changes_and_resets_an_option(cx: &mut TestAppCo
     bench.press("down enter");
     assert!(!tab_size(&mut bench), "reset from the gear menu");
     assert!(!bench.shows("option-editor.tabSize-true"));
+
+    bench.press(settings);
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.vcx.simulate_input("files: file");
+    bench.settle();
+    bench.click("option-patterns");
+    bench.press("end");
+    bench.vcx.simulate_input(", *.log");
+    bench.state.update(bench.vcx, |state, cx| {
+        state.save_editor_setting("editor.wordWrap", true.into(), cx);
+    });
+    bench.press("enter");
+    let excluded = bench.read(|s| s.editor_settings["files.exclude"].clone());
+    assert!(matches!(excluded, EditorValue::Globs(globs) if globs.contains(&"*.log".to_owned())));
 }
 
 #[gpui::test]

@@ -269,7 +269,12 @@ impl SettingsStore {
                 continue;
             };
             let value = admit(spec, value).ok_or_else(|| {
-                AppError::InvalidRequest(format!("editor setting {key} has the wrong type"))
+                let patterns = value.as_array().into_iter().flatten();
+                let mut patterns = patterns.filter_map(Value::as_str);
+                AppError::InvalidRequest(match patterns.find(|glob| !valid_path_glob(glob)) {
+                    Some(glob) => format!("“{glob}” is not a pattern for files or folders"),
+                    None => format!("editor setting {key} has the wrong type"),
+                })
             })?;
             admitted.push((spec.key, value));
         }
