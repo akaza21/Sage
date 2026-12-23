@@ -16,7 +16,7 @@ use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
-use super::tab_strip::render_tab_context_menu;
+use super::tab_strip::render_file_menu;
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -153,7 +153,7 @@ impl Render for EditorView {
         let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
-        let tab_menu = render_tab_context_menu(self, window, cx);
+        let tab_menu = render_file_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
 
         let editor_card = frame_card(palette)

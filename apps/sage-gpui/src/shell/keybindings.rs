@@ -44,7 +44,7 @@ actions!(
     ]
 );
 
-use crate::editor::RunSideCommand;
+use crate::editor::{OpenToTheSide, RunSideCommand};
 use crate::platform::{TargetPlatform, choose};
 use crate::state::SideCommand;
 
@@ -112,6 +112,11 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
             c("cmd-w", "ctrl-w"),
             CloseEditorTab,
             Some("Workbench && !Terminal"),
+        ),
+        KeyBinding::new(
+            c("cmd-enter", "ctrl-enter"),
+            OpenToTheSide,
+            Some("FileTree"),
         ),
         KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
         KeyBinding::new("alt-f5", NextChange, diff),

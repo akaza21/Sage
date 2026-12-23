@@ -99,7 +99,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, ActiveTabMeta) {
         self.is_side_width_dragged &= cx.has_active_drag();
-        self.forget_ended_tab_drag(cx);
+        self.tab_landing.take_if(|_| !cx.has_active_drag());
         let state = self.state.read(cx);
         let draws_both = state.draws_both_editor_sides();
         let has_two = state.has_two_editor_sides();

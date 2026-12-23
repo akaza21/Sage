@@ -35,6 +35,10 @@ pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+W / Ctrl+F4", "Close active tab"),
     ("Ctrl+\\", "Open the file on a second side"),
     ("F6", "Go to the other side"),
+    (
+        "Ctrl+Enter",
+        "Open the file on the other side (file tree, search)",
+    ),
     ("Ctrl+Alt+Right", "Move the tab to the right side"),
     ("Ctrl+Alt+Left", "Move the tab to the left side"),
     ("Ctrl+Shift+PageDown", "Move the tab forward"),
