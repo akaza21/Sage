@@ -88,30 +88,15 @@ where
         if self.cancel_wire != CancelWireState::NotAttempted {
             return Ok(self);
         }
-        let client_message_id =
-            match RequiredText::new("clientMessageId", intent.turn_id.as_str().to_owned()) {
-                Ok(value) => value,
-                Err(_) => {
-                    return Err(Box::new(PreparedWriteFailure {
-                        state: self,
-                        error: PreparedWriteError::Intent,
-                    }));
-                }
-            };
+        let Some(cancel) = self.wire_cancel() else {
+            return Err(Box::new(PreparedWriteFailure {
+                state: self,
+                error: PreparedWriteError::Intent,
+            }));
+        };
         loop {
             self.cancel_attempts = self.cancel_attempts.saturating_add(1);
-            let progress = self
-                .turn
-                .driver
-                .dispatch_cancel(CancelIntent {
-                    project_id: intent.owner.project_id.clone(),
-                    chat_id: intent.owner.chat_id.clone(),
-                    session_id: intent.owner.session_id.clone(),
-                    runtime_epoch: intent.owner.runtime_epoch,
-                    turn_id: intent.turn_id.clone(),
-                    client_message_id: client_message_id.clone(),
-                })
-                .await;
+            let progress = self.turn.driver.dispatch_cancel(cancel.clone()).await;
             match progress {
                 Ok(progress)
                     if progress.written_frames
@@ -162,6 +147,28 @@ where
                 }
             }
         }
+    }
+
+    pub(crate) async fn stop_unfinished_turn(&mut self) {
+        if self.cancel_wire == CancelWireState::NotAttempted
+            && let Some(cancel) = self.wire_cancel()
+        {
+            let _ = self.turn.driver.dispatch_cancel(cancel).await;
+        }
+    }
+
+    fn wire_cancel(&self) -> Option<CancelIntent> {
+        let owner = self.turn.driver.runtime_owner();
+        let turn_id = self.turn.dispatch.turn_id();
+        Some(CancelIntent {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            runtime_epoch: owner.runtime_epoch,
+            turn_id: turn_id.clone(),
+            client_message_id: RequiredText::new("clientMessageId", turn_id.as_str().to_owned())
+                .ok()?,
+        })
     }
 
     pub(crate) fn cancel_intent(&self) -> Option<&HostCancelIntent> {

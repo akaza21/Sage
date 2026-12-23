@@ -8,12 +8,14 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{StartSessionCommand, start_session};
 use sage_gpui::runtime::BackendRuntime;
+use sage_workbench_store::{ChatCreateStore, WorkbenchStore};
 use uuid::Uuid;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -157,13 +159,36 @@ fn seed_delegated_subthread(
     cid
 }
 
-fn poll_until(desc: &str, mut cond: impl FnMut() -> bool) {
-    let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !cond() {
-        assert!(
-            std::time::Instant::now() < dl,
-            "timed out waiting for {desc}"
+#[test]
+fn overlapping_project_changes_leave_agents_on_the_newest_project() {
+    use sage_workbench_store::ProjectRegistryStore;
+    let profile = temp_dir("overlap-profile");
+    let repos = [temp_dir("overlap-a"), temp_dir("overlap-b")];
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let projects = repos
+        .each_ref()
+        .map(|repo| rt.create_project(repo).unwrap().project.unwrap().id);
+    for project in projects.iter().cycle().take(400) {
+        std::thread::scope(|scope| {
+            for _ in 0..24 {
+                scope.spawn(|| rt.sync_active_project_to_acp());
+            }
+            scope.spawn(|| rt.switch_project(project).unwrap());
+        });
+        assert_eq!(
+            rt.synced_acp_project_id(),
+            ProjectRegistryStore::active_project_id(rt.database()).unwrap()
         );
+    }
+    for dir in repos.into_iter().chain([profile]) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+fn poll_until(desc: &str, mut cond: impl FnMut() -> bool) {
+    let dl = Instant::now() + std::time::Duration::from_secs(10);
+    while !cond() {
+        assert!(Instant::now() < dl, "timed out waiting for {desc}");
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
 }
@@ -450,4 +475,127 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
 
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
+}
+
+fn attached_chats(rt: &BackendRuntime) -> i64 {
+    let conn = rt.database().write_connection().unwrap();
+    conn.query_row("SELECT COUNT(*) FROM chat_tabs", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn creating_a_chat_never_archives_the_others_when_saved_state_is_damaged() {
+    let (profile, repo) = (temp_dir("layout-profile"), temp_dir("layout-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let open = attached_chats(&rt);
+    seed_parent_session(&rt, &project, &chat, "claude-code-sdk");
+    let damage = |sql: &str| {
+        let conn = rt.database().write_connection().unwrap();
+        conn.execute(sql, [&chat]).unwrap();
+    };
+
+    damage("UPDATE chats SET projection_revision=projection_revision+1 WHERE id=?1");
+    assert!(rt.bootstrap().is_err());
+    rt.create_chat(&project).unwrap();
+    assert_eq!(attached_chats(&rt), open + 1);
+
+    damage("UPDATE workbench_tabs SET metadata_json='{\"resource\":1}' WHERE id=?1");
+    rt.create_chat(&project).unwrap_err();
+    assert_eq!(attached_chats(&rt), open + 1);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn a_project_with_a_damaged_tab_list_can_still_be_left() {
+    let (profile, repo) = (temp_dir("leave-profile"), temp_dir("leave-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let other = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let damaged = rt.create_project(&profile).unwrap().project.unwrap().id;
+    rt.create_chat(&damaged).unwrap();
+    let damage = "UPDATE workbench_tabs SET metadata_json='{\"resource\":1}' WHERE project_id=?1";
+    let conn = rt.database().write_connection().unwrap();
+    conn.execute(damage, [&damaged]).unwrap();
+    drop(conn);
+    let open = attached_chats(&rt);
+
+    let left = rt.switch_project(&other).unwrap();
+    assert_eq!(left.project.unwrap().id, other);
+    rt.switch_project(&damaged).unwrap_err();
+    rt.create_private_chat().unwrap();
+    assert_eq!(attached_chats(&rt), open + 1);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn quitting_leaves_a_database_that_opens_again_at_once() {
+    let profile = temp_dir("quit-profile");
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    rt.create_private_chat().unwrap();
+    rt.shutdown_background_workers();
+    assert!(!profile.join("sage.db-wal").exists());
+    let reopened = BackendRuntime::open_in(profile.clone()).unwrap();
+    assert_eq!(attached_chats(&reopened), 1);
+    drop((rt, reopened));
+    let _ = fs::remove_dir_all(profile);
+}
+
+#[test]
+fn creating_a_chat_keeps_one_that_appeared_after_the_last_refresh() {
+    let (profile, repo) = (temp_dir("stale-profile"), temp_dir("stale-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let open = attached_chats(&rt);
+    let layout = rt.database().project_layout(&project).unwrap();
+    rt.database()
+        .create_chat_with_parent(&project, &layout, None)
+        .unwrap();
+    rt.create_chat(&project).unwrap();
+    assert_eq!(attached_chats(&rt), open + 2);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn quitting_does_not_wait_for_an_open_read() {
+    let profile = temp_dir("busy-quit-profile");
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let reader = rt.database().read_connection();
+    reader.execute_batch("BEGIN").unwrap();
+    let count = "SELECT COUNT(*) FROM chat_tabs";
+    let _: i64 = reader.query_row(count, [], |row| row.get(0)).unwrap();
+    rt.create_private_chat().unwrap();
+    let quit = Instant::now();
+    rt.shutdown_background_workers();
+    assert!(
+        quit.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        quit.elapsed()
+    );
+    drop(reader);
+    drop(rt);
+    let _ = fs::remove_dir_all(profile);
+}
+
+#[test]
+fn chats_created_at_the_same_moment_are_all_kept() {
+    let (profile, repo) = (temp_dir("burst-profile"), temp_dir("burst-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let open = attached_chats(&rt);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| rt.create_chat(&project).unwrap());
+        }
+    });
+    assert_eq!(attached_chats(&rt), open + 8);
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
 }

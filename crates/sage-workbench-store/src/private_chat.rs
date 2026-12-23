@@ -123,11 +123,7 @@ fn insert_in(
     }
 }
 
-pub fn create(
-    database: &Database,
-    current: Option<&ProjectLayoutRequest>,
-    chat: &str,
-) -> AppResult<()> {
+pub fn create(database: &Database, chat: &str) -> AppResult<()> {
     if !Uuid::parse_str(chat).is_ok_and(|uuid| uuid.to_string() == chat) {
         return Err(AppError::InvalidRequest(
             "Chat identity must be a canonical UUID".into(),
@@ -138,9 +134,6 @@ pub fn create(
     let result = (|| {
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
-        if let Some(current) = current {
-            persist_layout_in(&transaction, current)?;
-        }
         insert_in(&transaction, &project, &folder, Some(chat))?;
         transaction.commit().db()
     })();

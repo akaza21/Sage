@@ -987,7 +987,7 @@ fn cold_full_access_override_and_live_antigravity_transitions() {
 
     // Projectless chat: cold FullAccess (zero recycle), then 0-turn FullAccess -> Auto -> FullAccess.
     let priv_cid_str = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&live_db, None, &priv_cid_str).unwrap();
+    sage_workbench_store::create_private_chat(&live_db, &priv_cid_str).unwrap();
     let priv_pid = SageProjectId::parse(live_db.active_project_id().unwrap().unwrap()).unwrap();
     let priv_cid = SageChatId::parse(priv_cid_str).unwrap();
     let priv_owner = start_and_activate(&priv_pid, &priv_cid, true);

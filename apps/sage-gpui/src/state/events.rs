@@ -1,7 +1,6 @@
 //! Bootstrap synchronization, visible-chat reloading, and reactive `BackendEvent` handling.
 
 use std::collections::HashSet;
-use std::time::Instant;
 
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
@@ -32,8 +31,7 @@ impl WorkbenchState {
         snap: BootstrapSnapshot,
         preferred_chat_id: Option<String>,
     ) {
-        self.async_refresh.rail_refresh_gen = self.async_refresh.rail_refresh_gen.wrapping_add(1);
-        self.async_refresh.rail_refresh_in_flight = false;
+        self.async_refresh.snapshot_replaced();
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
@@ -78,7 +76,6 @@ impl WorkbenchState {
         if !same_project {
             self.activate_repo_state();
         }
-        self.async_refresh.last_rail_refresh = Some(Instant::now());
         self.rail_revision = self.rail_revision.wrapping_add(1);
         self.projection_revision = self.projection_revision.wrapping_add(1);
 
@@ -226,6 +223,7 @@ impl WorkbenchState {
                 chat_id,
             } => {
                 self.projection_revision = self.projection_revision.wrapping_add(1);
+                self.async_refresh.threads.chat_changed(&chat_id);
                 let active_matches = self
                     .active_project
                     .as_ref()
@@ -245,6 +243,7 @@ impl WorkbenchState {
                 project_id,
                 parent_chat_id,
             } => {
+                self.async_refresh.threads.chat_changed(&parent_chat_id);
                 self.refresh_delegated_subthreads_async(project_id, parent_chat_id, cx);
                 self.schedule_rail_refresh(cx);
             }

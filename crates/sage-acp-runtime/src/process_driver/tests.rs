@@ -22,9 +22,12 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId,
-        SageProjectId, SageServerRequestId, SageTurnId,
+        SageProjectId, SageRootId, SageServerRequestId, SageTurnId,
     },
-    intent::{ExternalId, NormalizedPayload},
+    intent::{
+        CapabilitySnapshotV1, ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload,
+        SafeResourceLocation, SafeResourceRef,
+    },
     lifecycle::{DeliveryState, ItemLifecycle, ServerRequestState, TurnState},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
@@ -52,6 +55,7 @@ struct SharedState {
     rejected_ingests: usize,
     ingest_outcomes: VecDeque<Result<(), AdapterRuntimeError>>,
     delivered: Option<AdapterBatch>,
+    capabilities: Option<CapabilitySnapshotV1>,
     worker_observation: Option<Arc<DriverMailbox>>,
     worker_response: Option<mpsc::Receiver<Result<WorkerReply, crate::HostError>>>,
 }
@@ -68,6 +72,7 @@ fn fake_adapter(shared: Shared) -> FakeAdapter {
     let cancel_perm_shared = shared.clone();
     let ingest_shared = shared.clone();
     let delivered_shared = shared.clone();
+    let capabilities_shared = shared.clone();
     let resolve_shared = shared;
     FakeAdapter::new()
         .with_native_rpc_pending(move || {
@@ -76,6 +81,14 @@ fn fake_adapter(shared: Shared) -> FakeAdapter {
                 .lock()
                 .expect("shared")
                 .native_rpc_pending
+        })
+        .with_capabilities_fn(move || {
+            capabilities_shared
+                .0
+                .lock()
+                .expect("shared")
+                .capabilities
+                .clone()
         })
         .with_defer_cancel(move || defer_shared.0.lock().expect("shared").turn_unnamed)
         .on_command(move |next_request, command| {
@@ -472,6 +485,60 @@ fn fragmented_multi_frame_chunks_coalesce_and_flush_on_the_single_deadline_wake(
         let progress = driver.run_next(&mailbox).await.expect("deadline flush");
         assert_eq!(progress.deferred_flushes, 1);
         assert_eq!(shared.0.lock().expect("shared").durable.len(), 1);
+    });
+}
+
+fn finished_edit(name: &str, wrote: bool) -> AdapterEvent {
+    let resource = SafeResourceRef::new(SageRootId::parse("root").expect("root"), name);
+    AdapterEvent::Item {
+        id: identity_one(name),
+        lifecycle: ItemLifecycle::Completed,
+        tool_state: None,
+        payload: NormalizedPayload::file_summary_only(
+            FileChangeFacts {
+                resource: SafeResourceLocation::Resource {
+                    resource: resource.expect("resource"),
+                },
+                summary: SafeText::new("summary", name).expect("summary"),
+                additions: None,
+                deletions: None,
+                operation: FileChangeOperation::Updated,
+            },
+            wrote,
+        ),
+    }
+}
+
+#[test]
+fn an_edit_that_failed_is_not_recorded_as_the_agents_write() {
+    runtime().block_on(async {
+        let batch = owned(vec![
+            finished_edit("failed.rs", false),
+            finished_edit("written.rs", true),
+        ]);
+        let (mut driver, shared, clock, _) = build_driver(vec![batch], VecDeque::new());
+        let mut capabilities = sage_acp_core::test_support::default_capabilities();
+        capabilities.rewind.effects.file_preview = true;
+        shared.0.lock().expect("shared").capabilities = Some(capabilities);
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("frame");
+        driver.run_next(&mailbox).await.expect("edits");
+        clock.set(150);
+        driver.run_next(&mailbox).await.expect("deadline flush");
+
+        let shared = shared.0.lock().expect("shared");
+        let written: Vec<_> = shared
+            .durable
+            .iter()
+            .flatten()
+            .filter_map(|event| match event {
+                DurableAdapterEvent::AgentWrite { resource, .. } => {
+                    Some(resource.relative_path.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(written, ["written.rs"]);
     });
 }
 

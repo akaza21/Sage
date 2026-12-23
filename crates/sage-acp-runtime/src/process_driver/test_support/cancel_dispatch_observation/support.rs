@@ -245,6 +245,8 @@ pub(crate) struct SeededActivatedSession {
     pub(crate) journal: JournalHandle,
     pub(crate) journal_task: JournalCleanup,
     pub(crate) scheduler: Scheduler,
+    #[cfg(test)]
+    pub(crate) sessions: SessionCoordinator,
     pub(crate) activation_journal: CoordinatorActivationJournal,
     pub(crate) capabilities: CapabilitySnapshotV1,
     pub(crate) external_session: ExternalId,
@@ -356,6 +358,8 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
         journal,
         journal_task,
         scheduler,
+        #[cfg(test)]
+        sessions,
         activation_journal,
         capabilities,
         external_session,

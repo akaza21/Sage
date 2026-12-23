@@ -196,7 +196,7 @@ pub(super) fn load_page(
     Ok(page)
 }
 
-fn load_project_roots(
+pub(super) fn load_project_roots(
     connection: &rusqlite::Connection,
     project: &SageProjectId,
 ) -> Result<Vec<SageRootId>, StoreError> {

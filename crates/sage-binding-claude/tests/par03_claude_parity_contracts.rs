@@ -14,7 +14,7 @@ use sage_acp_core::{
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::SageRootId,
+    contract::{SageRootId, SageTurnId},
     intent::{
         FileChangeOperation, NormalizedPayload, SafeResourceLocation, SafeResourceRef,
         ToolCategory, ToolDetail, ToolExecution, UnavailableResourceReason,
@@ -219,6 +219,49 @@ fn par03_captured_claude_turn_parity_contracts() {
     ));
 }
 
+fn stored_texts(tool: Value, result: Value) -> (String, String) {
+    replay_frames([
+        json!({"type":"assistant","session_id":"claude-session","message":{"id":"msg","role":"assistant","content":[tool]}}),
+        json!({"type":"user","session_id":"claude-session","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"edit","content":"done"}
+        ]},"tool_use_result":result}),
+    ])
+    .into_iter()
+    .find_map(|event| match event {
+        AdapterEvent::FilePair {
+            old_text, new_text, ..
+        } => Some((old_text, new_text)),
+        _ => None,
+    })
+    .expect("stored change")
+}
+
+#[test]
+fn a_change_is_stored_with_the_whole_file_before_and_after_it() {
+    let whole = |old: &str, new: &str| (old.to_owned(), new.to_owned());
+    assert_eq!(
+        stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"a","new_string":"b","replace_all":true}}),
+            json!({"filePath":"/w/a.rs","originalFile":"a\na\nend\n","replaceAll":true}),
+        ),
+        whole("a\na\nend\n", "b\nb\nend\n")
+    );
+    assert_eq!(
+        stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"two","new_string":""}}),
+            json!({"filePath":"/w/a.rs","originalFile":"one\ntwo\nthree\n"}),
+        ),
+        whole("one\ntwo\nthree\n", "one\nthree\n")
+    );
+    assert_eq!(
+        stored_texts(
+            json!({"type":"tool_use","id":"edit","name":"Write","input":{"file_path":"/w/a.rs","content":"new\n"}}),
+            json!({"type":"update","filePath":"/w/a.rs","content":"new\n","originalFile":"old\n"}),
+        ),
+        whole("old\n", "new\n")
+    );
+}
+
 #[test]
 fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
     let events = replay_frames([
@@ -309,4 +352,33 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
             && summary.as_str().contains("**Read the tail of D:\\repo\\AGENTS.md**")
             && !summary.as_str().contains("sk-secret999")
     )));
+}
+
+#[test]
+fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
+    use sage_acp_protocol::session_control::{ConversationTarget, SessionControl};
+    use sage_binding_claude::sdk::test_support::{Bridge, success};
+    const MESSAGE: &str = "6f9619ff-8b86-4011-b42d-00cf4fc964ff";
+    let prompt = sage_acp_core::Prompt::new("prompt", "hi").unwrap();
+    let mut bridge = Bridge::prompted(&prompt, MESSAGE);
+    let control = SessionControl::RewindFiles {
+        target: ConversationTarget {
+            turn_id: SageTurnId::parse(format!("turn-{MESSAGE}")).unwrap(),
+            native_turn_id: None,
+            inclusive_native_turn_id: None,
+            following_messages: 0,
+            prompt_digest: None,
+        },
+        dry_run: false,
+    };
+    let restore = bridge.session_control(&control);
+    assert_eq!(
+        bridge.native(&success(&restore, json!({"canRewind": true}))),
+        sage_acp_core::NativeRpcReply::Controlled(None)
+    );
+    let restore = bridge.session_control(&control);
+    assert_eq!(
+        bridge.native(&success(&restore, json!({}))),
+        sage_acp_core::NativeRpcReply::Rejected
+    );
 }

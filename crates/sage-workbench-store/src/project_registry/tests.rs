@@ -283,7 +283,7 @@ fn create_add_and_switch_reject_stale_project_intents_without_mutation() {
         database
             .switch_project(&ProjectSwitchRequest {
                 target_project_id: project_a.id.clone(),
-                current_layout: layout(&snapshot_a),
+                current_layout: Some(layout(&snapshot_a)),
             })
             .is_err()
     );
@@ -317,7 +317,7 @@ fn benchmarks_twenty_project_switches_with_authoritative_projection() {
         database
             .switch_project(&ProjectSwitchRequest {
                 target_project_id: target.clone(),
-                current_layout: layout(&current),
+                current_layout: Some(layout(&current)),
             })
             .unwrap();
         current = database.bootstrap_snapshot().unwrap();
@@ -640,7 +640,7 @@ fn project_list_keeps_its_order_when_another_project_opens() {
     database
         .switch_project(&ProjectSwitchRequest {
             target_project_id: first.id,
-            current_layout: layout(&database.bootstrap_snapshot().unwrap()),
+            current_layout: Some(layout(&database.bootstrap_snapshot().unwrap())),
         })
         .unwrap();
 

@@ -1579,7 +1579,7 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     use sage_acp_store::{
         AcpStore as _, ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
         PrepareTurnCommand, SendObservation, StartSessionCommand, StoreMutation,
-        StoreMutationResult, TurnMutationCommand, open_migrated_database,
+        StoreMutationResult, TurnMutationCommand,
     };
     use sage_gpui::state::LoadedChat;
     use sage_ui_model::ChatViewModelCache;
@@ -1595,15 +1595,7 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
 
     // Seed 150 real completed turns (8 SQLite pages of 20 turns > MAX_EARLIER_WINDOW_PAGES=6)
     // so wheeling UP triggers top-prepend + newer-page trim, and wheeling DOWN triggers top-evict.
-    let db = open_migrated_database(
-        &profile.join("sage.db"),
-        sage_db::database::DatabaseOptions {
-            reader_busy_timeout: std::time::Duration::from_millis(500),
-            storage_limits: sage_db::physical_storage::StorageLimits::production(),
-        },
-    )
-    .unwrap();
-    let mut store = DatabaseAcpStore::new(db);
+    let mut store = DatabaseAcpStore::new(rt.database().clone());
     let project_id = SageProjectId::parse(&proj.id).unwrap();
     let chat_id = SageChatId::parse(&cid).unwrap();
     let hex64 = "a".repeat(64);
@@ -2599,6 +2591,22 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         })
         .can_rewind_files,
         "CC6: read-only turn must NOT offer Restore files"
+    );
+    let closed_by_an_undo = TurnActionInput {
+        session_is_hot: false,
+        ..base_in
+    };
+    assert!(
+        resolve_turn_message_actions(closed_by_an_undo).can_rewind_files,
+        "a second undo offers Restore files although the first one closed the session"
+    );
+    assert!(
+        !resolve_turn_message_actions(TurnActionInput {
+            session_can_resume: false,
+            ..closed_by_an_undo
+        })
+        .can_rewind_files,
+        "a session that cannot be resumed cannot restore files"
     );
     assert!(
         !resolve_turn_message_actions(TurnActionInput {
