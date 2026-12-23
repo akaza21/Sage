@@ -1,13 +1,11 @@
 //! Async branch, remote transport, sequence, and batch-discard operations for `GitRailState`.
 
 use gpui::{Context, Entity, Window};
-use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::resource::ResourceRef;
 
 use crate::popover::PopoverDismissRegistry;
 use crate::state::WorkbenchState;
 
-use super::git_rules::{ExclusiveSequence, Transport, admit_local_branch_name, is_safe_discard};
+use super::git_rules::{ExclusiveSequence, Transport, admit_local_branch_name};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
@@ -334,7 +332,7 @@ impl GitRailState {
                     .git_amend(&pid, &root_id, &sha, message)
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
-            |rail, (), _| rail.git.pending_messages.push((done_root, String::new())),
+            move |rail, (), cx| rail.set_commit_message(&done_root, String::new(), cx),
             cx,
         );
     }
@@ -362,35 +360,12 @@ impl GitRailState {
                     .git_undo_last_commit(&pid, &root_id, &sha)
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
-            |rail, undone, cx| {
-                let typed = rail.git.message(&done_root, cx);
+            move |rail, undone, cx| {
+                let typed = rail.state.read(cx).commit_message(&done_root);
                 let message = [undone, typed].join("\n\n").trim().to_owned();
-                rail.git.pending_messages.push((done_root, message));
+                rail.set_commit_message(&done_root, message, cx);
             },
             cx,
         );
-    }
-
-    pub(super) fn discard_all_safe_in_root(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let safe: Vec<ResourceRef> = state
-            .read(cx)
-            .repositories
-            .roots
-            .iter()
-            .find(|r| r.root_id == root_id)
-            .map(|r| {
-                r.changes
-                    .iter()
-                    .filter(|c| is_safe_discard(c))
-                    .map(|c| c.resource.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.change_files(state, root_id, safe, GitFileMutationAction::Discard, cx);
     }
 }

@@ -228,7 +228,8 @@ impl Render for EditorRail {
             .iter()
             .map(|root| (root.root_id.clone(), root.branch.clone()))
             .collect();
-        self.git.sync_inputs_and_clears(&roots, window, cx);
+        self.git
+            .sync_inputs_and_clears(&self.state, &roots, window, cx);
         self.explorer.sync_crud_input(window, cx);
         let project_id = self.explorer.tree.project_id().map(str::to_owned);
         let (palette, active_tab, collapsed, dirty_count) = {

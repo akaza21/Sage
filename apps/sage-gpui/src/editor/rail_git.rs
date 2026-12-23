@@ -28,7 +28,7 @@ pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
     pub(super) button_bounds: BoundsCell,
     branch: Option<String>,
-    _enter: Subscription,
+    _events: Subscription,
 }
 
 pub(super) struct GitWorkMeta {
@@ -58,7 +58,7 @@ pub(super) struct GitRailState {
     pub(super) busy: bool,
     pub(super) committing: bool,
     pub(super) just_committed: Option<Task<()>>,
-    pub(super) pending_messages: Vec<(String, String)>,
+    refill_messages: Vec<String>,
     pub(super) clear_branch_input_pending: bool,
     git_task: Option<Task<()>>,
 }
@@ -95,7 +95,7 @@ impl GitRailState {
             busy: false,
             committing: false,
             just_committed: None,
-            pending_messages: Vec::new(),
+            refill_messages: Vec::new(),
             clear_branch_input_pending: false,
             git_task: None,
         }
@@ -115,33 +115,43 @@ impl GitRailState {
 
     pub(super) fn sync_inputs_and_clears(
         &mut self,
+        state: &Entity<WorkbenchState>,
         roots: &[(String, Option<String>)],
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
         for (root_id, branch) in roots {
             let commit_box = self.commit_boxes.entry(root_id.clone()).or_insert_with(|| {
+                let typed = state.read(cx).commit_message(root_id);
                 let message = cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 7)
+                        .default_value(typed)
                         .placeholder(message_placeholder(branch.as_deref()))
                 });
                 let root_id = root_id.clone();
                 let on_event = move |rail: &mut EditorRail,
-                                     _: &Entity<TextareaState>,
+                                     message: &Entity<TextareaState>,
                                      event: &InputEvent,
                                      window: &mut Window,
                                      cx: &mut Context<EditorRail>| {
-                    if let InputEvent::PressEnter {
-                        secondary: true, ..
-                    } = event
-                    {
-                        rail.git
-                            .start_commit(&rail.state, &root_id, None, window, cx);
+                    match event {
+                        InputEvent::PressEnter {
+                            secondary: true, ..
+                        } => rail
+                            .git
+                            .start_commit(&rail.state, &root_id, None, window, cx),
+                        InputEvent::Change => {
+                            let text = message.read(cx).value().to_string();
+                            rail.state.update(cx, |state, cx| {
+                                state.set_commit_message(&root_id, text, cx);
+                            });
+                        }
+                        _ => {}
                     }
                 };
                 CommitBox {
-                    _enter: cx.subscribe_in(&message, window, on_event),
+                    _events: cx.subscribe_in(&message, window, on_event),
                     message,
                     button_bounds: BoundsCell::default(),
                     branch: branch.clone(),
@@ -157,8 +167,9 @@ impl GitRailState {
         }
         self.commit_boxes
             .retain(|id, _| roots.iter().any(|(root_id, _)| root_id == id));
-        for (root_id, text) in self.pending_messages.drain(..) {
+        for root_id in self.refill_messages.drain(..) {
             if let Some(commit_box) = self.commit_boxes.get(&root_id) {
+                let text = state.read(cx).commit_message(&root_id);
                 commit_box
                     .message
                     .update(cx, |message, cx| message.set_value(text, window, cx));
@@ -317,6 +328,7 @@ impl GitRailState {
                     .map_err(|err| sage_git::public_error::commit(&err))
             },
             move |rail, (), cx| {
+                rail.set_commit_message(&done_root, String::new(), cx);
                 let git = &mut rail.git;
                 git.just_committed = Some(cx.spawn(async move |rail, cx| {
                     cx.background_executor().timer(SECOND_CLICK).await;
@@ -325,8 +337,6 @@ impl GitRailState {
                         cx.notify();
                     });
                 }));
-                git.pending_messages
-                    .push((done_root.clone(), String::new()));
                 if let Some((transport, remote)) = next {
                     git.remote_transport(&rail.state, done_root, remote, transport, cx);
                 }
@@ -342,77 +352,19 @@ impl GitRailState {
             .map(|commit_box| commit_box.message.read(cx).value().trim().to_owned())
             .unwrap_or_default()
     }
+}
 
-    pub(super) fn change_files(
+impl EditorRail {
+    pub(super) fn set_commit_message(
         &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        resources: Vec<ResourceRef>,
-        action: GitFileMutationAction,
-        cx: &mut Context<EditorRail>,
+        root_id: &str,
+        message: String,
+        cx: &mut Context<Self>,
     ) {
-        if self.busy || resources.is_empty() {
-            return;
-        }
-        self.confirm_discard = None;
-        self.question = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Git action failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .git_change_files(&pid, &root_id, &resources, action)
-                    .map_err(|err| err.public_message())
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn discard_files(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        changed: Vec<ResourceRef>,
-        new: Vec<ResourceRef>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy {
-            return;
-        }
-        self.confirm_discard = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: match new.as_slice() {
-                [] => None,
-                [file] => Some(format!("Moved {} to Trash", file.relative_path)),
-                files => Some(format!("Moved {} files to Trash", files.len())),
-            },
-            err_prefix: "Discard failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                if !changed.is_empty() {
-                    runtime
-                        .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
-                        .map_err(|err| err.public_message())?;
-                }
-                new.iter().try_for_each(|file| {
-                    runtime
-                        .trash_workspace_resource(&pid, file, false)
-                        .map_err(|err| err.to_string())
-                })
-            },
-            cx,
-        );
+        self.state.update(cx, |state, cx| {
+            state.set_commit_message(root_id, message, cx);
+        });
+        self.git.refill_messages.push(root_id.to_owned());
     }
 }
 
