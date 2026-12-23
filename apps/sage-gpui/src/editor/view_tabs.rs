@@ -56,7 +56,15 @@ impl EditorView {
             .map(|(view, _)| view.read(cx).document.clone())
     }
 
+    pub(super) fn show_center(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.editor_panel_fills_center = false;
+            cx.notify();
+        });
+    }
+
     pub(crate) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.show_center(cx);
         let st = self.state.read(cx);
         let active = st.active_editor_tab_id.as_deref();
         let diff_target = st
@@ -84,6 +92,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.use_side(at, cx);
+        self.show_center(cx);
         let state = self.state.read(cx);
         let loses_text = !state.is_open_on_both_sides(&tab_id)
             && state.editor_tabs.iter().any(|tab| {

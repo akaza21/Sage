@@ -31,12 +31,10 @@ pub(super) fn ensure_code_editor_keybindings(cx: &mut App) {
     }
     cx.set_global(CodeEditorKeybindingsRegistered);
     let ctx = Some(CODE_EDITOR_KEY_CONTEXT);
+    let find = crate::shell::platform_chord("cmd-f", "ctrl-f");
     cx.bind_keys([
-        KeyBinding::new(
-            crate::shell::platform_chord("cmd-f", "ctrl-f"),
-            FindInFile,
-            ctx,
-        ),
+        KeyBinding::new(find, FindInFile, ctx),
+        KeyBinding::new(find, FindInFile, Some("CodeEditor > Input")),
         KeyBinding::new(
             crate::shell::platform_chord("cmd-alt-f", "ctrl-h"),
             ReplaceInFile,
