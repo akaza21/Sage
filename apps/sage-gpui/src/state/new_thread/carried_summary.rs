@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use gpui::{Context, Task};
 use sage_acp_core::redact_prose_hiding_paths;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::{load_first_and_latest_prompt, load_thread};
+use sage_acp_store::{load_first_and_latest_prompts, load_thread};
 use sage_core::text::clip_utf8;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
@@ -146,6 +146,8 @@ impl WorkbenchState {
         else {
             return;
         };
+        let own = self.selection_for_chat(NEW_THREAD_KEY);
+        self.new_thread.own_selection.get_or_insert(own);
         self.select_harness_for_chat(NEW_THREAD_KEY, agent, cx);
         if let Some(selection) = self.chat_selections.get_mut(NEW_THREAD_KEY) {
             selection.model_id = old.model_id.or(selection.model_id.take());
@@ -226,8 +228,8 @@ fn write_summary(
     let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
     let database = runtime.database();
     let chats = load_thread(database, &project, &chat).map_err(|error| error.to_string())?;
-    let [first, latest] =
-        load_first_and_latest_prompt(database, &project, &chat).map_err(|e| e.to_string())?;
+    let (first, mut latest) =
+        load_first_and_latest_prompts(database, &project, &chat).map_err(|e| e.to_string())?;
     let main = &chats[..chats.len().min(1)];
     let result = latest_result_text(main);
     let turns = chats.iter().flat_map(|chat| &chat.work).map(Vec::as_slice);
@@ -253,8 +255,11 @@ fn write_summary(
     if let Some(first) = &first {
         section("First request", first, MAX_PROMPT_BYTES);
     }
-    if let Some(latest) = latest.filter(|latest| first.as_ref() != Some(latest)) {
-        section("Latest request", &latest, MAX_PROMPT_BYTES);
+    if latest.first() == first.as_ref() {
+        latest.drain(..1);
+    }
+    if !latest.is_empty() {
+        section("Latest request", &latest.join("\n\n"), MAX_PROMPT_BYTES);
     }
     if let Some((_, answer, failed)) = result {
         let heading = if failed {

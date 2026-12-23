@@ -619,14 +619,23 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     let edit = format!(
         r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{folder}","relativePath":"src/login.rs"}}}},"summary":"login","additions":1,"deletions":1,"operation":"updated","truncated":false}}}}"#
     );
-    for (at, payload) in (11..).zip([
-        asked("Fix the login"),
-        answer("Looking at it"),
-        edit,
-        asked("Now add a test"),
-        answer(&long_answer),
-    ]) {
-        seed_item(&rt, &old, &ids, "completed", &payload, at);
+    let second = [ids[0].clone(), Uuid::new_v4().to_string()];
+    let turn = "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         SELECT ?2,project_id,chat_id,session_id,1,2,?2,state,delivery_state,1,13,13,13
+         FROM turns WHERE id=?1";
+    let database = rt.database().write_connection().unwrap();
+    database.execute(turn, [&ids[1], &second[1]]).unwrap();
+    drop(database);
+    for (at, turn, payload) in [
+        (11, &ids, asked("Fix the login")),
+        (12, &ids, answer("Looking at it")),
+        (13, &ids, edit),
+        (14, &second, asked("Now add a test")),
+        (15, &second, asked("Also cover the timeout")),
+        (16, &second, answer(&long_answer)),
+    ] {
+        seed_item(&rt, &old, turn, "completed", &payload, at);
     }
     let stored = || -> String {
         let chat = "SELECT (SELECT group_concat(id||payload_json||revision) FROM items
@@ -639,6 +648,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     now.state.update(now.cx, |s, cx| {
         s.projects[0].rail_chats[0].last_binding_id = Some("antigravity-acp".into());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+        s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Ask), cx);
         s.continue_in_surface(&old, cx);
         let unsent = UnsentPrompt {
             prompt: "Too early".into(),
@@ -677,7 +687,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
         "Go on",
         "Mind the timeout. This is a summary of an earlier Sage thread",
         "First request:\nFix the login",
-        "Latest request:\nNow add a test",
+        "Latest request:\nNow add a test\n\nAlso cover the timeout",
         "Last answer:\nI read [redacted] first.",
         "[…]",
         "The test passes",
@@ -690,6 +700,21 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     );
     assert!(now.cx.debug_bounds("carried-summary").is_none());
     assert_eq!(stored(), before, "the old thread is unchanged");
+    let own = |now: &mut NowBench| {
+        let own = (now.state).read_with(now.cx, |s, _| s.selection_for_chat(NEW_THREAD_KEY));
+        (own.harness_id.unwrap(), own.access_mode.unwrap())
+    };
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Ask));
+    now.state
+        .update(now.cx, |s, cx| s.continue_in_surface(&old, cx));
+    now.settle(0);
+    now.state.update(now.cx, |s, cx| {
+        s.select_access_mode_for_chat(NEW_THREAD_KEY, Some(SessionAccessMode::Plan), cx);
+    });
+    now.cx.simulate_input("And this");
+    now.cx.simulate_keystrokes("enter");
+    now.settle(0);
+    assert_eq!(own(&mut now), ("codex".into(), SessionAccessMode::Plan));
 }
 
 #[gpui::test]

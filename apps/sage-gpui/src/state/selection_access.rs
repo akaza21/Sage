@@ -4,7 +4,7 @@ use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::{ChatSession, StoreError};
 
-use super::{DRAFT_CHAT_KEY, WorkbenchState, is_unsent_key};
+use super::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState, is_unsent_key};
 
 fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
     let binding = sage_acp_service::canonical_access_binding_key(binding);
@@ -99,6 +99,11 @@ impl WorkbenchState {
         sel.access_mode = mode;
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_access_mode = mode;
+        }
+        if chat_key == NEW_THREAD_KEY
+            && let Some(own) = &mut self.new_thread.own_selection
+        {
+            own.access_mode = mode;
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = mode {
