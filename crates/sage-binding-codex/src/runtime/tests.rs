@@ -1119,3 +1119,51 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_and_classifies_oversiz
     let done = runtime.feed_ok(turn_completed("turn-1", "completed"));
     assert!(turn_is(&done, TurnState::Completed));
 }
+
+#[test]
+fn planning_stays_read_only_and_ends_with_the_next_message() {
+    use SessionAccessMode::{Plan, WorkspaceWrite};
+    let mut runtime = fixture_runtime();
+    initialize(&mut runtime);
+    let egress = runtime.command(new_session(None)).unwrap();
+    let id = request_id(&egress);
+    runtime.feed_expect(
+        json!({"id":id,"result":{
+            "thread":{"id":"thread-1"},"model":"gpt-plan","reasoningEffort":"high",
+            "collaborationMode":{"mode":"plan","settings":{"model":"gpt-plan"}}
+        }}),
+        "a thread that was planning before a restart",
+    );
+    for (index, (access, sandbox, mode)) in [
+        (WorkspaceWrite, "workspaceWrite", Some("default")),
+        (Plan, "readOnly", Some("plan")),
+        (Plan, "readOnly", Some("plan")),
+        (WorkspaceWrite, "workspaceWrite", Some("default")),
+        (WorkspaceWrite, "workspaceWrite", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let egress = runtime
+            .command(prompt_command("go", &format!("client-{index}"), access))
+            .unwrap();
+        let sent: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
+        assert_eq!(sent["params"]["approvalPolicy"], "never");
+        assert_eq!(sent["params"]["sandboxPolicy"]["type"], sandbox);
+        assert_eq!(
+            sent["params"].get("collaborationMode"),
+            mode.map(|mode| json!({
+                "mode":mode,"settings":{"model":"gpt-plan","reasoning_effort":"high"}
+            }))
+            .as_ref(),
+            "message {index}"
+        );
+        let turn = format!("turn-{index}");
+        runtime.feed_expect(
+            json!({"id":request_id(&egress),"result":{"turn":{"id":turn}}}),
+            "prompt response",
+        );
+        runtime.feed_expect(turn_started(&turn), "turn start");
+        runtime.feed_expect(turn_completed(&turn, "completed"), "turn end");
+    }
+}

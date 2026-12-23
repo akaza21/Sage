@@ -2,19 +2,22 @@
 //! approval card (`approval_card.rs`) and persisted `ToolPresentation::SwitchMode` transcript rows.
 
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::text::TextView;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::ToolCategory;
-use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
+use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState, TurnState};
 
 use super::approval::extract_plan_markdown_body;
 use super::format::is_mcp_tool_label;
 use super::md_style::chat_text_view_style;
+use super::turn_items::TurnRenderCtx;
+use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 pub(super) fn approval_category_icon(category: ToolCategory, summary: &str) -> Icon {
@@ -157,17 +160,28 @@ pub(super) fn render_approval_summary_body(
         .into_any_element()
 }
 
-pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
-    matches!(
-        &item.content,
-        sage_acp_store::ItemContent::ToolCall {
-            presentation: sage_acp_store::ToolPresentation::SwitchMode {
-                plan_markdown: Some(md),
-                ..
-            },
+fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&str> {
+    match &item.content {
+        sage_acp_store::ItemContent::Plan {
+            markdown: Some(plan),
             ..
-        } if !md.as_str().trim().is_empty()
-    )
+        } => Some(plan.as_str().trim()).filter(|plan| !plan.is_empty()),
+        _ => None,
+    }
+}
+
+pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
+    proposed_plan(item).is_some()
+        || matches!(
+            &item.content,
+            sage_acp_store::ItemContent::ToolCall {
+                presentation: sage_acp_store::ToolPresentation::SwitchMode {
+                    plan_markdown: Some(md),
+                    ..
+                },
+                ..
+            } if !md.as_str().trim().is_empty()
+        )
 }
 
 /// Returns true for Claude internal scratch plan file edits (`"Drafted plan"` / `"Updated plan"` /
@@ -191,6 +205,52 @@ pub(super) struct SwitchModeRowProps<'a> {
     pub detail: Option<&'a str>,
     pub tool_state: Option<ToolState>,
     pub plan_decision: Option<ServerRequestState>,
+    pub action: Option<AnyElement>,
+}
+
+pub(super) fn render_proposed_plan(
+    slot_tag: &str,
+    turn: &sage_acp_store::TurnProjection,
+    item: &sage_acp_store::ItemProjection,
+    ctx: &TurnRenderCtx<'_>,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> Option<AnyElement> {
+    let plan = proposed_plan(item)?;
+    let can_start = turn.state == TurnState::Completed
+        && ctx.is_latest_turn
+        && !ctx.chat_running
+        && !ctx.read_only;
+    let action = ctx.chat_id.filter(|_| can_start).map(|chat_id| {
+        let id = format!("implement-plan-{slot_tag}-{}", item.id.as_str());
+        let (state, chat_id) = (state.clone(), chat_id.to_owned());
+        let (turn_id, plan) = (turn.id.as_str().to_owned(), plan.to_owned());
+        Button::new(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .xsmall()
+            .primary()
+            .label("Implement plan")
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| {
+                    s.implement_plan(chat_id.clone(), &turn_id, &plan, cx);
+                });
+            })
+            .into_any_element()
+    });
+    Some(render_switch_mode_row(
+        SwitchModeRowProps {
+            id: format!("plan-{slot_tag}-{}", item.id.as_str()),
+            label: "",
+            mode_label: None,
+            mode_id: None,
+            plan_markdown: Some(plan),
+            detail: None,
+            tool_state: None,
+            plan_decision: None,
+            action,
+        },
+        palette,
+    ))
 }
 
 /// Renders a persisted `ToolPresentation::SwitchMode` item as a Markdown plan card when
@@ -209,6 +269,7 @@ pub(super) fn render_switch_mode_row(
         detail,
         tool_state,
         plan_decision,
+        action,
     } = props;
     let plan_body = plan_markdown.map(str::trim).filter(|s| !s.is_empty());
     if let Some(md) = plan_body {
@@ -286,6 +347,13 @@ pub(super) fn render_switch_mode_row(
                             .style(chat_text_view_style()),
                     ),
             )
+            .children(action.map(|action| {
+                h_flex()
+                    .justify_end()
+                    .px(px(12.0))
+                    .pb(px(10.0))
+                    .child(action)
+            }))
             .into_any_element();
     }
     let mode = mode_label

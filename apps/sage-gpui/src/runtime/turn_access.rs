@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use sage_acp_core::{HarnessTurnAccessRegistry, session_mode};
+use sage_acp_core::{HarnessTurnAccessRegistry, plans_in_read_only, session_mode};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::AppResult;
@@ -69,6 +69,7 @@ pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, b
 pub(super) fn keep_chat_access_choice(
     rt: &BackendRuntime,
     owner: &RuntimeOwner,
+    binding_id: &str,
     sent: SessionAccessMode,
 ) {
     let _persist_guard = access_persist_lock()
@@ -76,11 +77,11 @@ pub(super) fn keep_chat_access_choice(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let chat_id = owner.chat_id.as_str();
     let kept = saved_access(&rt.inner, owner.project_id.as_str(), chat_id).and_then(|saved| {
-        persist_session_access(
-            &rt.inner.settings,
-            owner.session_id.as_str(),
-            saved.unwrap_or(sent),
-        )?;
+        let only_planning = sent == SessionAccessMode::Plan && plans_in_read_only(binding_id);
+        let Some(mode) = saved.or((!only_planning).then_some(sent)) else {
+            return Ok(false);
+        };
+        persist_session_access(&rt.inner.settings, owner.session_id.as_str(), mode)?;
         rt.inner.settings.clear_chat_draft_access(chat_id)
     });
     if let Err(error) = kept {

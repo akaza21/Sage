@@ -160,22 +160,51 @@ impl WorkbenchState {
         holds_prompt
     }
 
+    pub fn implement_plan(
+        &mut self,
+        chat_id: String,
+        turn_id: &str,
+        plan: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let is_latest = self
+            .chat_pages
+            .get(&chat_id)
+            .and_then(|loaded| loaded.page.turns.as_slice().first())
+            .is_some_and(|turn| turn.id.as_str() == turn_id);
+        if !is_latest
+            || self.is_chat_busy(&chat_id)
+            || !self.queued_prompts_for(&chat_id).is_empty()
+        {
+            return;
+        }
+        let prompt = format!("Implement this plan:\n\n{plan}");
+        if self.send_again(chat_id.clone(), prompt, cx) {
+            self.composer_plan_modes.remove(&chat_id);
+        }
+    }
+
     pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
         if self.resend_from_box(&chat_id, &prompt, cx) {
             return;
         }
+        self.send_again(chat_id, prompt, cx);
+    }
+
+    fn send_again(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) -> bool {
         let nothing_to_restore = PendingSendSnapshot {
             raw_draft: String::new(),
             attachments: Vec::new(),
             chips: Vec::new(),
         };
-        let _ = self.dispatch_prompt_with_snapshot(
+        self.dispatch_prompt_with_snapshot(
             Some(chat_id),
             prompt,
             false,
             Vec::new(),
             Some(nothing_to_restore),
             cx,
-        );
+        )
+        .is_ok()
     }
 }

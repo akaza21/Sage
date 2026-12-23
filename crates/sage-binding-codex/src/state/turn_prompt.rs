@@ -1,6 +1,6 @@
 use crate::{
     request::OutgoingRequest,
-    turn_policy::{TurnPolicySurface, TurnSettings},
+    turn_policy::{Collaboration, TurnPolicySurface, TurnSettings},
 };
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::RequiredText};
@@ -85,6 +85,16 @@ impl CodexAdapter {
             .external_thread_id
             .clone()
             .ok_or(AdapterError::SessionUnavailable)?;
+        let surface = TurnPolicySurface::from_identity(
+            self.observed_build_characterisation,
+            &self.runtime_version,
+        );
+        let access_mode = match (access_mode, surface) {
+            (SessionAccessMode::Plan, TurnPolicySurface::Unsupported) => {
+                SessionAccessMode::ReadOnly
+            }
+            (asked, _) => asked,
+        };
         let request = match &prompt.action {
             Some(action) => {
                 self.require_method(|methods| action.admitted_by(&methods.snapshot))?;
@@ -96,11 +106,15 @@ impl CodexAdapter {
                 prompt,
                 client_message_id,
                 access_mode,
-                TurnPolicySurface::from_identity(
-                    self.observed_build_characterisation,
-                    &self.runtime_version,
-                ),
-                settings,
+                surface,
+                TurnSettings {
+                    collaboration: match access_mode {
+                        SessionAccessMode::Plan => Some(Collaboration::Plan),
+                        _ if self.thread_plans() => Some(Collaboration::Default),
+                        _ => None,
+                    },
+                    ..settings
+                },
             )?,
         };
         let request = match self.skill_input(prompt) {

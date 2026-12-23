@@ -223,6 +223,13 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
                 .ok_or(IngressError::Malformed)?;
             let external = text(thread, "id", 512)?;
             let id = adapter.bind_thread(external).map_err(identity)?;
+            adapter.adopt_thread_plans(
+                result
+                    .get("collaborationMode")
+                    .and_then(|collaboration| collaboration.get("mode"))
+                    .and_then(Value::as_str)
+                    == Some("plan"),
+            );
             let current_model = result
                 .get("model")
                 .and_then(Value::as_str)
