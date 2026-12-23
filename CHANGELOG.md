@@ -59,6 +59,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The question before quitting follows the agents and says when they have finished.
 - Stopping a turn no longer adds a notice that the agent sent something unreadable.
 - "Reference in chat" is no longer offered for a picture, sound, or video, where it put encoded data in the message.
+- A new chat with unsent text is listed in Threads, so it can be found again after a restart. It keeps its agent and model too.
+- Now shows a thread and its side thread as one entry.
+- Changing the default agent no longer carries over the thinking level chosen for the agent before.
 - A thread name that is too long is shortened instead of refused.
 
 ## [0.1.0] - Initial Architecture Milestone

@@ -66,7 +66,6 @@ pub fn resolve_default_model_for_harness(
     target_harness_id: &str,
     target_models: &[ModelOption],
     active_model_for_target: Option<&str>,
-    fallback_effort: Option<&str>,
 ) -> (Option<String>, Option<String>) {
     let belongs = |mid: &str| target_models.is_empty() || target_models.iter().any(|m| m.id == mid);
     let same_harness = existing
@@ -90,7 +89,6 @@ pub fn resolve_default_model_for_harness(
     let candidate_effort = existing
         .filter(|_| same_harness)
         .and_then(|d| d.effort.as_deref())
-        .or(fallback_effort)
         .map(str::trim)
         .filter(|e| !e.is_empty());
     let effort = candidate_effort

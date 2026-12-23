@@ -209,7 +209,7 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         context_window: None,
     }];
     let (preserved_model, preserved_effort) =
-        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None, None);
+        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None);
     assert_eq!(preserved_model.as_deref(), Some("gpt-5.3-codex"));
     assert_eq!(preserved_effort.as_deref(), Some("high"));
 }

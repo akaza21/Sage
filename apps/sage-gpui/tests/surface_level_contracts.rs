@@ -1520,6 +1520,35 @@ fn a_new_side_thread_gets_no_more_access_than_its_main_chat(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_new_chat_with_unsent_text_is_listed_and_keeps_its_agent(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    let type_in = |bench: &mut Bench<'_>, chat_id: &str, text: &str| {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.set_composer_draft(chat_id, text.into(), cx);
+        });
+        for _ in 0..3 {
+            bench.vcx.executor().advance_clock(Duration::from_secs(1));
+            bench.settle();
+        }
+        bench.read(|s| s.thread_of_chat(chat_id).is_some())
+    };
+    let chat = bench.state.update(bench.vcx, |s, cx| {
+        let chat = s.create_chat_in_project(&project_id, cx).unwrap();
+        let claude = s.harnesses.iter().find(|h| h.id.starts_with("claude"));
+        s.select_harness_for_chat(&chat, claude.unwrap().id.clone(), cx);
+        chat
+    });
+    assert!(!type_in(&mut bench, &chat, ""));
+    assert!(type_in(&mut bench, &chat, "Not sent"));
+
+    let reopened = WorkbenchState::new(bench.rt.clone());
+    let chosen = bench.read(|s| s.selection_for_chat(&chat));
+    assert_eq!(reopened.selection_for_chat(&chat), chosen);
+    assert!(!type_in(&mut bench, &chat, ""));
+}
+
+#[gpui::test]
 fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
     let bench = open_bench(cx);
     let main_chat = bench.rt.create_private_chat().unwrap();

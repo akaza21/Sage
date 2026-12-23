@@ -209,7 +209,7 @@ impl SettingsView {
     }
 
     pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let (runtime, sig, state_str, effort, known_models, active_model_for_target) = {
+        let (runtime, sig, state_str, known_models, active_model_for_target) = {
             let s = self.state.read(cx);
             let h_state = s
                 .harnesses
@@ -230,7 +230,6 @@ impl SettingsView {
                 s.runtime.clone(),
                 harness_signature(&s.harnesses),
                 h_state,
-                s.selected_effort.clone(),
                 models,
                 active_model,
             )
@@ -250,7 +249,6 @@ impl SettingsView {
             &harness_id,
             &known_models,
             active_model_for_target.as_deref(),
-            effort.as_deref(),
         );
         self.models_seq = self.models_seq.wrapping_add(1);
         let seq = self.models_seq;

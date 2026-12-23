@@ -16,6 +16,7 @@ use self::writer::{Change, NotKept, Writer, lock};
 
 use super::{
     ComposerAttachment, ComposerContextChip, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
+    is_unsent_key,
 };
 use crate::runtime::{SaveFirst, SendPromptRequest};
 
@@ -151,8 +152,9 @@ impl WorkbenchState {
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let write = this.update(cx, |state, _| {
+            let write = this.update(cx, |state, cx| {
                 state.async_refresh.unsent.save_scheduled = false;
+                state.list_unsent_drafts(cx);
                 state.queue_unsent_changes()
             });
             let Ok(Some(write)) = write else { return };
@@ -164,6 +166,17 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    fn list_unsent_drafts(&mut self, cx: &mut Context<Self>) {
+        let chats = (self.composer_drafts.keys())
+            .chain(self.composer_attachments.keys())
+            .chain(self.composer_context_chips.keys())
+            .filter(|chat| !is_unsent_key(chat) && self.holds_unsent_content(chat));
+        let drafts = chats.cloned().collect();
+        if self.async_refresh.threads.list.drafts_changed(drafts) {
+            self.ensure_thread_list(cx);
+        }
     }
 
     pub(super) fn save_unsent_work_now(&mut self) {
@@ -336,9 +349,15 @@ impl WorkbenchState {
                     add_queued(queued, &mut add);
                 }
             }
-            if chat == NEW_THREAD_KEY && parts.len() > first {
-                let target = Part::Text(self.new_thread_target().into());
-                parts.push(((saved_chat, TARGET.to_owned()), target));
+            let target = if chat == NEW_THREAD_KEY {
+                Some(self.new_thread_target())
+            } else {
+                self.unsent_agent(chat)
+            };
+            if parts.len() > first
+                && let Some(target) = target
+            {
+                parts.push(((saved_chat, TARGET.to_owned()), Part::Text(target.into())));
             }
         }
         parts

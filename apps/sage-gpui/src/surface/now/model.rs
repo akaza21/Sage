@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sage_acp_service::SubthreadView;
@@ -161,6 +161,10 @@ impl NowModel {
             };
             let started = summary.and_then(|summary| summary.rail).is_some();
             let unread = send_error.is_some()
+                || (s.thread_of_chat(&chat.id)).is_some_and(|row| {
+                    row.thread.thread_id == chat.id
+                        && row.side_chats.iter().any(|side| side.work.unread)
+                })
                 || read_marks.is_some_and(|marks| {
                     let read_through = marks.get(&chat.id).copied().unwrap_or_default();
                     let rail = summary.and_then(|summary| summary.rail);
@@ -322,10 +326,23 @@ pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRail
         Some(_) => 2,
         None => 3,
     };
+    let in_other_threads: HashSet<&str> = (s.thread_list().rows().iter())
+        .flat_map(|row| {
+            row.chat_ids
+                .iter()
+                .filter(|id| **id != row.thread.thread_id)
+        })
+        .map(String::as_str)
+        .collect();
     let in_sidebar = s
         .all_chat_containers()
         .flat_map(|project| project.rail_chats.iter().map(move |chat| (project, chat)))
-        .filter(|(_, chat)| s.is_started_thread(chat));
+        .filter(|(_, chat)| {
+            s.is_started_thread(chat)
+                && (!in_other_threads.contains(&*chat.id)
+                    || s.last_send_errors.contains_key(&chat.id)
+                    || s.pending_send_turns.contains_key(&chat.id))
+        });
     let mut threads: Vec<_> = in_sidebar
         .map(|(project, chat)| {
             let rank = listed.remove(chat.id.as_str()).map_or(0, rank);
@@ -395,7 +412,7 @@ fn subagent_status(state: SubagentUiState) -> Status {
     }
 }
 
-fn first_line(text: &str) -> String {
+pub(in crate::surface) fn first_line(text: &str) -> String {
     let start = clip_utf8(text.trim_start(), MAX_LINE_BYTES * 4);
     let line = start.lines().find(|line| !line.trim().is_empty());
     let clean = clean_search_snippet_markdown(line.unwrap_or_default());

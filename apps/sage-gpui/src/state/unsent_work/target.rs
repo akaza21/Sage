@@ -15,6 +15,19 @@ impl WorkbenchState {
         .to_string()
     }
 
+    pub(super) fn unsent_agent(&self, chat_id: &str) -> Option<String> {
+        let chosen = self.chat_selections.get(chat_id)?;
+        self.is_unstarted_draft_chat(chat_id)
+            .then(|| write_agent(chosen).to_string())
+    }
+
+    pub(super) fn restore_unsent_agent(&mut self, chat_id: String, body: &str) {
+        let saved = serde_json::from_str(body).ok();
+        if let Some(agent) = saved.and_then(|saved| read_agent(&saved)) {
+            self.insert_chat_selection(chat_id, agent);
+        }
+    }
+
     fn new_thread_choice(&self) -> Option<Option<String>> {
         let shown = || self.new_thread_project().map(|project| project.id.clone());
         let chosen = self.new_thread.chosen_project.clone();

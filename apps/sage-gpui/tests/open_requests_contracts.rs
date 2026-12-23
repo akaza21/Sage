@@ -1189,6 +1189,25 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_thread_and_its_side_thread_wait_on_now_as_one(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let side_thread = rt.create_side_thread(&project, &chat).unwrap();
+    seed_turn(&rt, &project, &side_thread, "completed", 20);
+    now.state.update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+        s.open_surface_page(SurfacePage::Now, cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(!now.shows("now-inbox-empty"));
+    assert!(!now.shows("now-next-1"));
+}
+
+#[gpui::test]
 fn a_pin_waits_for_the_new_first_message_after_a_rewind(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, ids) = finished_chat(&mut now, "Fixed");

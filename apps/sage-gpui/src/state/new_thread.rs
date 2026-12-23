@@ -104,7 +104,7 @@ impl WorkbenchState {
             known_owned.as_slice()
         };
         let (model_id, effort) =
-            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None, None);
+            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None);
         Some(ChatComposerSelection {
             harness_id: Some(hid),
             model_id,

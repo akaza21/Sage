@@ -169,7 +169,6 @@ pub(super) fn render_harness_row(
                                         &use_id,
                                         &models,
                                         active_model.as_deref(),
-                                        s.selected_effort.as_deref(),
                                     );
                                 let defaults = NewChatDefaults {
                                     harness_id: Some(use_id.clone()),
