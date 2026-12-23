@@ -195,7 +195,9 @@ impl Notch {
             button.opacity(0.7).child(tick(primary, palette))
         })
         .child(div().min_w_0().truncate().child(choice.label.clone()))
-        .on_click(cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)))
+        .on_click(
+            cx.listener(move |this, _, window, cx| this.choose(seq, index, false, window, cx)),
+        )
     }
 }
 

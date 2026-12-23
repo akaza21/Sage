@@ -295,7 +295,7 @@ impl NowBench<'_> {
 
     fn key(&mut self, key: &'static str, is_held: bool) {
         self.cx.simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
+            keystroke: Keystroke::parse(key).unwrap().with_simulated_ime(),
             is_held,
             prefer_character_input: false,
         });
@@ -376,7 +376,7 @@ fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
     assert!(now.shows("now-dismiss"), "question first");
     assert!(now.shows("now-next-1"));
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty(), "a key pressed too early is ignored");
 
     now.settle(350);
@@ -389,11 +389,16 @@ fn now_asks_one_request_at_a_time(cx: &mut TestAppContext) {
         cx.notify();
     });
     now.settle(0);
+    now.cx.simulate_keystrokes("a d");
+    now.settle(50);
     now.cx.simulate_keystrokes("escape");
-    now.settle(0);
+    now.settle(50);
+    now.press("1");
+    now.settle(350);
+    assert!(now.held().is_empty(), "typed for the command list");
 
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     let permission = (now.chats[1].clone(), PermissionDecision::AllowOnce);
     assert_eq!(now.held(), [permission]);
     assert!(now.shows("now-dismiss"), "next one is up");
@@ -421,7 +426,7 @@ fn numbers_answer_again_after_a_visit_to_another_page(cx: &mut TestAppContext) {
         now.click("surface-rail-now");
         now.settle(350);
         now.press("1");
-        now.settle(150);
+        now.settle(300);
         assert_eq!(now.held().len(), answered, "after {page:?}");
     }
 }
@@ -435,7 +440,7 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
     assert!(now.shows("perm-summary-cut"));
 
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty(), "1 shows the rest first");
     assert!(!now.shows("perm-summary-cut"));
     let page = now.cx.debug_bounds("surface-page-now").unwrap();
@@ -444,7 +449,7 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
 
     now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held()[0].1, PermissionDecision::AllowOnce);
 }
 
@@ -469,8 +474,9 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
     assert!(now.held().is_empty(), "the keys were meant for the reply");
 
     now.press("tab");
+    now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held()[0].0, now.chats[1]);
 }
 
@@ -484,7 +490,7 @@ fn numbers_answer_nothing_while_the_threads_cannot_be_shown(cx: &mut TestAppCont
     now.settle(400);
     assert!(!now.shows("now-card"));
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty());
 }
 
@@ -503,12 +509,13 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
     }
     assert!(now.shows("now-card"));
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert!(now.held().is_empty(), "the key was meant for the reply");
 
     now.press("tab");
+    now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held().len(), 1);
 }
 
@@ -519,14 +526,14 @@ fn numbers_answer_the_request_that_was_just_clicked(cx: &mut TestAppContext) {
     now.click("now-next-1");
     now.settle(350);
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held().len(), 1, "after a click under Up next");
 
     now.click("now-undo");
     now.settle(350);
     assert!(now.held().is_empty());
     now.press("1");
-    now.settle(150);
+    now.settle(300);
     assert_eq!(now.held().len(), 1, "after a click on Undo");
 }
 
@@ -1488,7 +1495,7 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.press(label("cmd-i", "ctrl-i"));
     bench.play(SETTLED);
     bench.press("2 2");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1, "the next request ignores a repeated key");
     bench.play(SETTLED);
     bench.press("1");
@@ -1498,6 +1505,52 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.play(Duration::from_secs(6));
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.size(), (280, 28));
+}
+
+const TYPED: [(&str, usize); 7] = [
+    ("d 2", 0),
+    ("shift-b 2", 0),
+    ("d 2 2 2", 0),
+    ("2 0 2 4", 0),
+    ("2 m o r e", 0),
+    ("2 space m", 0),
+    ("2", 1),
+];
+
+#[gpui::test]
+fn only_a_number_on_its_own_answers_on_now(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[PERMISSION]);
+    for (typed, answers) in TYPED {
+        now.settle(400);
+        for key in typed.split(' ') {
+            now.press(key);
+            now.settle(150);
+        }
+        now.settle(400);
+        assert_eq!(now.held().len(), answers, "{typed}");
+    }
+}
+
+#[gpui::test]
+fn only_a_number_on_its_own_answers_in_the_notch_and_peek(cx: &mut TestAppContext) {
+    for open in [label("cmd-i", "ctrl-i"), "home space"] {
+        let mut bench = open_notch(cx, SurfacePage::Threads);
+        bench.ask(0, PERMISSION);
+        for (typed, answers) in TYPED {
+            bench.play(SETTLED);
+            bench.press("escape");
+            bench.press(open);
+            bench.play(SETTLED);
+            for key in typed.split(' ') {
+                bench.press(key);
+                bench.play(Duration::from_millis(150));
+            }
+            bench.play(Duration::from_millis(400));
+            assert_eq!(bench.held(), answers, "{typed} after {open}");
+            let refused = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
+            assert_eq!(refused, 0, "{typed} after {open} was sent");
+        }
+    }
 }
 
 #[gpui::test]
@@ -2153,13 +2206,13 @@ fn peek_answers_by_number_and_sends_when_moving_on(cx: &mut TestAppContext) {
     assert!(bench.shows("notch-count"), "the other thread still counts");
 
     bench.press("1 1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1);
     bench.click("peek-undo");
     bench.play(Duration::from_millis(400));
     assert_eq!(bench.held(), 0);
     bench.press("1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1, "undo gives the keyboard back to the list");
 
     bench.press("down");
@@ -2203,13 +2256,13 @@ fn peek_allows_a_long_command_only_after_showing_its_end(cx: &mut TestAppContext
     bench.press("home space");
     bench.play(Duration::from_millis(400));
     bench.press("1 1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 0, "1 shows the whole command");
     assert!(bench.shows("peek-choice-0"));
 
     bench.play(Duration::from_millis(400));
     bench.press("1");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(350));
     assert_eq!(bench.held(), 1);
     let undo = bench.vcx.debug_bounds("peek-undo").expect("peek-undo");
     let reply = bench.vcx.debug_bounds("peek-reply").expect("peek-reply");

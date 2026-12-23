@@ -39,7 +39,7 @@ impl Peek {
             let offered = reading.offered(card).enumerate();
             offered.map(|(index, choice)| {
                 let primary = index == 0 && card.suggests_first && choice.is_some();
-                let picked = self.picked.as_ref().is_some_and(|(row, _)| *row == index);
+                let picked = self.picked.as_ref().is_some_and(|picked| picked.0 == index);
                 let (label, detail) =
                     choice.map_or(("Show all", ""), |choice| (&choice.label, &choice.detail));
                 choice_row(
@@ -51,7 +51,7 @@ impl Peek {
                     picked,
                     palette,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             })
         });
         let height = if reading.shows_all {

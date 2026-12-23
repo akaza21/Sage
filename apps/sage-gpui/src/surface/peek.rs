@@ -39,7 +39,7 @@ pub(super) struct Peek {
     can_step: [bool; 2],
     shown_at: Instant,
     asked_at: Instant,
-    picked: Option<(usize, RequestChoice)>,
+    picked: Option<(usize, RequestChoice, bool)>,
     pick_task: Option<Task<()>>,
     reply: Entity<TextareaState>,
     draft: String,

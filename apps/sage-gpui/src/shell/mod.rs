@@ -204,6 +204,15 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
+        let (keys_state, keys_window) = (state.downgrade(), window.window_handle());
+        let keys_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == keys_window {
+                let now = cx.background_executor().now();
+                let _ = keys_state.update(cx, |s, _| {
+                    s.open_requests.numbers.note(&event.keystroke, now);
+                });
+            }
+        });
         let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
@@ -277,6 +286,7 @@ impl WorkbenchView {
                 bounds_sub,
                 appearance_sub,
                 focus_sub,
+                keys_sub,
                 state_sub,
                 quit_persist_sub,
             ],
