@@ -81,6 +81,7 @@ fn setup_repo_workbench(
     let repo = base.join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
     git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "core.autocrlf", "false"]);
     git(&repo, &["config", "user.name", "Sage Discard Test"]);
     git(&repo, &["config", "user.email", "discard@sage.local"]);
     for (rel, body) in files {

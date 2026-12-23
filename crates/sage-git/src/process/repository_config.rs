@@ -34,7 +34,7 @@ use sage_core::error::{AppError, AppResult, RepositoryLayout};
 
 use crate::budget;
 
-use super::{GitOutput, GitProcessPolicy, GitRootAuthority, parallel_limits};
+use super::{GitOutput, GitProcessPolicy, GitRootAuthority, line_endings, parallel_limits};
 
 mod cache;
 mod discovery;
@@ -256,6 +256,8 @@ impl Probe {
                 .await?;
                 if refusal.is_none() {
                     repository.transport_refusal = transport_refusal_message(&listing.stdout);
+                    repository.line_endings =
+                        line_endings::overrides(root, &repository, &listing.stdout).await;
                     repository.parallel = Some(if parallel_limits::lists_any(&listing.stdout) {
                         read_parallel_caps(root, authority, &repository).await
                     } else {
