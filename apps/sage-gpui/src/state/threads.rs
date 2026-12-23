@@ -20,7 +20,7 @@ mod list;
 use list::{REFRESH_INTERVAL, thread_rail};
 pub use list::{ThreadList, ThreadRow};
 
-const MAX_THREADS_PER_CALL: usize = 128;
+pub const MAX_THREADS_PER_CALL: usize = 128;
 const MAX_THREADS: usize = 4 * MAX_THREADS_PER_CALL;
 const MAX_FILES: usize = 64;
 const MAX_NATIVE_SUBAGENTS: usize = 64;
@@ -30,6 +30,7 @@ const MAX_RESULT_BYTES: usize = 4_096;
 pub struct ThreadSummary {
     pub chat_ids: Vec<String>,
     pub rail: Option<ChatRailStatusViewModel>,
+    pub started_at: Option<i64>,
     pub result: Option<ThreadResult>,
     pub changed_file_count: usize,
     pub additions: u64,
@@ -53,6 +54,7 @@ pub(super) struct Threads {
     entries: HashMap<String, ThreadEntry>,
     wanted: HashSet<String>,
     uses: u64,
+    revision: u64,
     load: Option<Task<()>>,
     changed_during_load: HashSet<String>,
     wait: Option<Task<()>>,
@@ -151,6 +153,7 @@ impl Threads {
         };
         let changed = entry.summary != summary || entry.error != error;
         (entry.summary, entry.error) = (summary, error);
+        self.revision += u64::from(changed);
         changed
     }
 }
@@ -163,6 +166,10 @@ impl WorkbenchState {
     ) {
         self.async_refresh.threads.want(threads);
         self.load_wanted_threads(cx);
+    }
+
+    pub fn threads_revision(&self) -> u64 {
+        self.async_refresh.threads.revision
     }
 
     pub fn thread_summary(&self, thread_id: &str) -> Option<&Arc<ThreadSummary>> {
@@ -251,6 +258,7 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 let threads = &mut state.async_refresh.threads;
                 if threads.apply(&thread_id, summary) {
+                    state.forget_started_sends();
                     cx.notify();
                 }
                 state.load_wanted_threads(cx);
@@ -300,6 +308,12 @@ fn summarize_thread(
     changed_files.truncate(MAX_FILES);
     Ok(Some(ThreadSummary {
         rail: thread_rail(chats.iter().map(|chat| &chat.member)),
+        started_at: chats
+            .iter()
+            .filter(|chat| !chat.member.subagent)
+            .filter_map(|chat| chat.member.status.latest_turn.as_ref())
+            .map(|turn| turn.created_at)
+            .max(),
         result: latest_result(&chats),
         chat_ids: chats
             .iter()

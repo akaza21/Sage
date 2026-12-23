@@ -38,8 +38,11 @@ impl LiveRuntimePort for Port {
         request_id: &SageServerRequestId,
         decision: PermissionDecision,
     ) -> Result<(), HostError> {
-        if owner != &self.owner {
+        if owner != &self.owner || request_id.as_str() == "request-refused" {
             return Err(HostError::Intent);
+        }
+        if decision == PermissionDecision::Ask {
+            return Ok(());
         }
         let state: String = self
             .database
@@ -51,11 +54,8 @@ impl LiveRuntimePort for Port {
             )
             .map_err(|_| HostError::Intent)?;
         let expected = match decision {
-            PermissionDecision::Ask => "asked",
-            PermissionDecision::AllowOnce
-            | PermissionDecision::AllowAlways(_)
-            | PermissionDecision::Answer(_) => "allowPending",
             PermissionDecision::Deny(_) => "declinePending",
+            _ => "allowPending",
         };
         if state != expected {
             return Err(HostError::State);
@@ -195,6 +195,7 @@ pub(crate) fn service_with_pending_requests_and_deny_id(
         (deny_id, "request-deny"),
         ("request-allow", "request-allow"),
         ("request-ask", "request-ask"),
+        ("request-refused", "request-refused"),
     ] {
         let offered = if external_request_id == "request-allow" {
             vec![sage_acp_protocol::intent::PermissionOptionKind::AllowOnce]

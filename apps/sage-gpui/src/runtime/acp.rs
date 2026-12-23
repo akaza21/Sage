@@ -56,6 +56,10 @@ impl BackendRuntime {
         cancel_reg::cancel_in_flight_send(Arc::as_ptr(&self.inner) as usize, chat_id)
     }
 
+    pub fn is_send_in_flight(&self, chat_id: &str) -> bool {
+        cancel_reg::is_send_in_flight(Arc::as_ptr(&self.inner) as usize, chat_id)
+    }
+
     /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
     pub fn send_prompt_async(&self, req: SendPromptRequest) {
         let rt = self.clone();
@@ -65,12 +69,14 @@ impl BackendRuntime {
         let cancel_task = Arc::clone(&cancelled);
         let guard_cid = chat_id.clone();
         let handle = self.inner.tokio.spawn(async move {
-            let _guard =
+            let guard =
                 cancel_reg::InFlightSendGuard::new(rt_ptr, guard_cid, Arc::clone(&cancel_task));
             if cancel_task.load(Ordering::Acquire) {
                 return;
             }
-            if let Err(err) = rt.send_prompt_with_intent(&req, None, &cancel_task).await {
+            let sent = rt.send_prompt_with_intent(&req, None, &cancel_task).await;
+            drop(guard);
+            if let Err(err) = sent {
                 if cancel_task.load(Ordering::Acquire) {
                     return;
                 }

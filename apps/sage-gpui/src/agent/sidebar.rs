@@ -50,6 +50,7 @@ use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
 pub(crate) use self::inbox_projection::binding_brand;
 use self::inbox_projection::collect_done_rows;
+pub(crate) use self::inbox_projection::resolve_chat_brand;
 pub use self::inbox_projection::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
     is_empty_unsent_draft,
@@ -61,6 +62,7 @@ pub(crate) use self::quota_ring::{
 pub(crate) use self::rail::rail_button_shell;
 use self::rail::{RailProps, render_icon_rail};
 pub use self::row_actions::equalizer_bar_frames;
+pub(crate) use self::snapshot::chat_brands;
 use self::state_ops::SidebarSnapshot;
 
 pub(super) const MAX_RAIL_CHATS: usize = 100;

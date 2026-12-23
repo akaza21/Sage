@@ -420,6 +420,9 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
     };
 
     let state = cx.new(|_| WorkbenchState::new(rt));
+    state.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let st_win = state.clone();
     let (_wb, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));

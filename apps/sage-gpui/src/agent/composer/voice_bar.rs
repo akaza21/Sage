@@ -18,8 +18,8 @@ use gpui_component::{Icon, IconName, h_flex};
 pub(crate) use self::waveform::render_scrolling_waveform;
 pub use self::waveform::{split_voice_display_segments, voice_active_word_color};
 use super::ComposerView;
-use crate::agent::resolve_slot_chat_id;
-use crate::state::{DRAFT_CHAT_KEY, VoiceLiveMetrics};
+use crate::agent::slot_chat_key;
+use crate::state::VoiceLiveMetrics;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -41,8 +41,7 @@ pub(super) fn sync_voice_meter_timer(
                     let keep = this
                         .update(cx, |comp, cx| {
                             let s = comp.state.read(cx);
-                            let key = resolve_slot_chat_id(s, comp.slot)
-                                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+                            let key = slot_chat_key(s, comp.slot);
                             let active =
                                 s.voice_state.dictating_chat_id.as_deref() == Some(key.as_str());
                             if active {

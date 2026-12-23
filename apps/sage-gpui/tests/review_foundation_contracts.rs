@@ -119,6 +119,9 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
     let (c1, c2) = (rt.create_chat(&pid).unwrap(), rt.create_chat(&pid).unwrap());
     let rt2 = rt.clone();
     let ent = cx.new(|_| WorkbenchState::new(rt));
+    ent.update(cx, |s, _| {
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent
+    });
     let mk = |tid, ord, st, files: &[(&str, &str)]| turn(&pid, &c2, tid, ord, st, files);
     let t2 = || {
         mk(

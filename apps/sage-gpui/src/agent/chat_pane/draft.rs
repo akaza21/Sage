@@ -18,7 +18,7 @@ use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchStat
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
 
-const STARTER_PROMPTS: [(&str, &str); 3] = [
+pub(crate) const STARTER_PROMPTS: [(&str, &str); 3] = [
     (
         "Explain this codebase",
         "Explain the architecture and entry points of this workspace.",

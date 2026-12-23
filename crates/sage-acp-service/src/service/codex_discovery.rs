@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_binding_codex::{
@@ -311,11 +311,6 @@ impl CodexDiscoveryManager {
             .map_err(|_| CodexDiscoveryRunError::Drift)?;
         self.cache
             .validate_session_model(project_root, binding_id, binding_digest, model_id)
-    }
-
-    pub fn project_switched_until(&self, deadline: Instant) -> Result<(), CodexDiscoveryRunError> {
-        self.cache.clear();
-        self.gate.invalidate_ephemeral_and_wait_until(deadline)
     }
 
     pub fn shutdown(&self, timeout: Duration) -> Result<(), CodexDiscoveryRunError> {
