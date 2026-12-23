@@ -16,15 +16,15 @@ pub enum ChildTranscriptRead {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChildTranscriptReadError {
-    #[error("the native child transcript read was rejected")]
+    #[error("The agent did not hand over the messages of this subagent.")]
     Rejected,
-    #[error("the child transcript is unavailable for this owner")]
+    #[error("Sage has no copy of the messages of this subagent.")]
     Unavailable,
-    #[error("the child transcript binding changed during the read")]
+    #[error("The agent restarted while Sage read the messages of this subagent. Open it again.")]
     Stale,
-    #[error("the native read requires recovery")]
+    #[error("The agent could not be asked for the messages of this subagent. Open it again.")]
     RecoveryRequired,
-    #[error(transparent)]
+    #[error("Sage could not read the messages of this subagent. Open it again.")]
     Store(#[from] ChildTranscriptStoreError),
 }
 

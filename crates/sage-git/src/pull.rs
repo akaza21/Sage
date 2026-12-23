@@ -20,12 +20,21 @@ pub(crate) async fn pull_fast_forward_with_policy(
     let branch = admit_fast_forward_pull(workspace).await?;
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
-        &["pull", "-q", "--ff-only"],
+        &["fetch", "-q"],
         MAX_GIT_PULL_OUTPUT_BYTES,
         process_policy,
     )
     .await?;
-    remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output).await
+    remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output)
+        .await?;
+    let merge = crate::cli::run_git_with_policy(
+        workspace.root(),
+        &["merge", "-q", "--ff-only", "@{upstream}"],
+        MAX_GIT_PULL_OUTPUT_BYTES,
+        GitProcessPolicy::mutation(budget::UNTIL_DONE),
+    )
+    .await?;
+    crate::ensure_success(&merge)
 }
 
 async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<String> {

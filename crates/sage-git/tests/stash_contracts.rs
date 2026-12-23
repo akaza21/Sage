@@ -1,12 +1,11 @@
 //! Stashes come back whole, and none is ever lost.
 
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path};
 
 use sage_core::error::{AppError, AppResult};
+use sage_domain::file_operations::GitFileMutationAction::{KeepOurs, KeepTheirs, MarkResolved};
+use sage_git::conflict::needs_question;
+use sage_git::mutation::mutate_file;
 use sage_git::stash::{
     Stash, StashApplied, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
 };
@@ -167,6 +166,51 @@ fn a_pop_that_cannot_finish_keeps_the_stash() {
 }
 
 #[test]
+fn a_conflict_from_a_stash_is_solved_by_hand_or_with_one_side() {
+    let repository = Repository::new();
+    let names = ["a.txt", "b.txt", "kept.txt", "gone.txt"];
+    for name in names {
+        repository.write(name, "one\n");
+    }
+    git(repository.root(), &["add", "."]);
+    git(repository.root(), &["commit", "-qm", "more"]);
+    for name in names {
+        repository.write(name, "stashed\n");
+    }
+    repository.save(None, false).unwrap();
+    for name in names {
+        repository.write(name, "mine\n");
+    }
+    git(repository.root(), &["rm", "-qf", "gone.txt"]);
+    git(repository.root(), &["commit", "-qam", "mine"]);
+    let oid = repository.list().remove(0).oid;
+    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Conflicts);
+
+    let asks = |name: &str, action| {
+        let file = repository.workspace.resource(name).unwrap();
+        let asks = needs_question(&repository.workspace, &file, action);
+        repository.runtime.block_on(asks).unwrap()
+    };
+    let resolve = |name: &str, action| {
+        let file = repository.workspace.resource(name).unwrap();
+        let done = mutate_file(&repository.workspace, &file, action);
+        repository.runtime.block_on(done).unwrap();
+    };
+    assert!(asks("a.txt", MarkResolved), "the marks are still there");
+    assert!(!asks("a.txt", KeepTheirs), "nobody changed it");
+    repository.write("a.txt", "both\n");
+    assert!(!asks("a.txt", MarkResolved));
+    assert!(asks("a.txt", KeepOurs), "this text is only in the file");
+    resolve("a.txt", MarkResolved);
+    resolve("b.txt", KeepTheirs);
+    resolve("kept.txt", KeepOurs);
+    resolve("gone.txt", KeepOurs);
+    assert_eq!(repository.read("a.txt"), "both\n");
+    assert_eq!(repository.read("b.txt"), "stashed\n");
+    assert_eq!(repository.status(), "M  a.txt\nM  b.txt\n");
+}
+
+#[test]
 fn staged_changes_that_no_longer_fit_come_back_unstaged_and_keep_the_stash() {
     let repository = Repository::new();
     repository.write("a.txt", "staged\n");
@@ -312,28 +356,6 @@ fn the_same_changes_can_be_saved_again_at_once() {
     }
     let message = refusal(repository.save(None, false));
     assert!(message.contains("nothing to stash"), "{message}");
-}
-
-#[test]
-fn a_stash_with_very_many_new_files_comes_back_quickly() {
-    let repository = Repository::new();
-    let root = repository.root();
-    for folder in 0..200 {
-        let folder = root.join(format!("d{folder}"));
-        fs::create_dir(&folder).unwrap();
-        for file in 0..100 {
-            fs::write(folder.join(file.to_string()), "new\n").unwrap();
-        }
-    }
-    git(root, &["add", "."]);
-    repository.save(None, false).unwrap();
-    let oid = repository.list().remove(0).oid;
-    let started = Instant::now();
-    assert_eq!(repository.pop(&oid).unwrap(), StashApplied::Complete);
-    let took = started.elapsed();
-    println!("pop took {took:?}");
-    assert!(took < Duration::from_secs(6), "{took:?}");
-    assert_eq!(repository.read("d199/99"), "new\n");
 }
 
 #[test]

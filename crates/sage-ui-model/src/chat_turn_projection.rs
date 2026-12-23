@@ -157,21 +157,9 @@ pub(crate) fn project_turn(
         .map(|i| i.id.clone())
         .collect();
     let prompt_set: HashSet<&SageItemId> = prompt_item_ids.iter().collect();
-    let last_prompt_ord = primary
-        .iter()
-        .rfind(|i| prompt_set.contains(&i.id))
-        .map(|i| i.ordinal);
-    let first_answer_ord = primary
-        .iter()
-        .find(|i| is_text_role(i, TextRole::Assistant))
-        .map(|i| i.ordinal);
     let attachment_item_ids: Vec<SageItemId> = primary
         .iter()
-        .filter(|i| {
-            is_user_image(i)
-                && last_prompt_ord.is_none_or(|ord| i.ordinal > ord)
-                && first_answer_ord.is_none_or(|ord| i.ordinal < ord)
-        })
+        .filter(|i| is_user_image(i))
         .map(|i| i.id.clone())
         .collect();
     let attachment_set: HashSet<&SageItemId> = attachment_item_ids.iter().collect();

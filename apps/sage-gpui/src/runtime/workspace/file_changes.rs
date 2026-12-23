@@ -1,7 +1,7 @@
 use std::sync::{Arc, MutexGuard, PoisonError, atomic::AtomicBool};
 
 use sage_core::error::AppResult;
-use sage_domain::file_operations::TrashResourceKind;
+use sage_domain::file_operations::{GitFileMutationAction, TrashResourceKind};
 use sage_domain::resource::ResourceRef;
 use sage_workspace::file_rename::FileRenameMarker;
 use sage_workspace::resource_trash::ResourceTrashMarker;
@@ -81,6 +81,28 @@ impl BackendRuntime {
         self.workspace_for_root(project_id, &folder.root_id)?
             .resource_trash_identity(folder, TrashResourceKind::EmptyFolder)
             .map(drop)
+    }
+
+    /// Returns false, and does nothing, when the person must confirm first.
+    pub fn git_resolve_conflict(
+        &self,
+        project_id: &str,
+        file: &ResourceRef,
+        action: GitFileMutationAction,
+        confirmed: bool,
+    ) -> AppResult<bool> {
+        let workspace = self.workspace_for_root(project_id, &file.root_id)?;
+        let question = sage_git::conflict::needs_question(&workspace, file, action);
+        if self.inner.tokio.block_on(question)? {
+            if !confirmed {
+                return Ok(false);
+            }
+            if action != GitFileMutationAction::MarkResolved {
+                self.trash_workspace_resource(project_id, file, false)?;
+            }
+        }
+        self.git_mutate_file(project_id, file, action)?;
+        Ok(true)
     }
 
     pub fn trash_workspace_resource(

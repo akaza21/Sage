@@ -6,7 +6,7 @@ use sage_acp_core::{
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId},
-    intent::{ExternalId, NormalizedPayload},
+    intent::ExternalId,
     lifecycle::{ServerRequestState, TurnState},
     permissions::PermissionIntent,
 };
@@ -44,6 +44,7 @@ pub use error::{AdapterPumpError, NonfatalRefusal, TeardownReason};
 use payload::hex;
 use sage_acp_core::PumpIntent;
 use sage_acp_core::{ActiveTurnIntent, EgressTransport};
+use steer::SteeredItems;
 
 #[cfg(any(test, feature = "fixture"))]
 pub use payload::normalized_payload_bytes;
@@ -143,8 +144,8 @@ pub struct AdapterPump<A, J, R> {
     pending_permissions: Vec<PendingPermission>,
     withdrawn_permissions: std::collections::VecDeque<SageServerRequestId>,
     pending_steer_request: Option<u64>,
-    pending_steer_item: Option<Box<(ExternalId, NormalizedPayload)>>,
-    waiting_steers: Vec<(u64, (ExternalId, NormalizedPayload))>,
+    pending_steer_items: Option<SteeredItems>,
+    waiting_steers: Vec<(u64, SteeredItems)>,
     steer_response: Option<bool>,
     next_turn_started: bool,
 }
@@ -227,7 +228,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             pending_permissions: admission.pending_permissions,
             withdrawn_permissions: std::collections::VecDeque::new(),
             pending_steer_request: None,
-            pending_steer_item: None,
+            pending_steer_items: None,
             waiting_steers: Vec::new(),
             steer_response: None,
             next_turn_started: false,

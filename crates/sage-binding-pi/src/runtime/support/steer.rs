@@ -21,6 +21,7 @@ impl PiRuntime {
         let egress = self.begin_one(
             Operation::Steer {
                 message: prompt.resources.inline(prompt.as_str()),
+                images: super::commands::prompt_images(prompt)?,
             },
             RequestKind::Steer,
         )?;

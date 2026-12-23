@@ -9,6 +9,15 @@ use crate::{
     protocol::{AdapterError, Outbound},
 };
 
+fn message_fields(message: String, images: Vec<Value>) -> Map<String, Value> {
+    let mut fields = Map::new();
+    fields.insert("message".into(), Value::String(message));
+    if !images.is_empty() {
+        fields.insert("images".into(), Value::Array(images));
+    }
+    fields
+}
+
 impl PiTranslator {
     pub(crate) fn mark_command_turn(&mut self) -> Result<(), AdapterError> {
         let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
@@ -88,12 +97,11 @@ impl PiTranslator {
         images: Vec<Value>,
     ) -> Result<Vec<Outbound>, AdapterError> {
         validate_message(&message)?;
-        let mut fields = Map::new();
-        fields.insert("message".into(), Value::String(message));
-        if !images.is_empty() {
-            fields.insert("images".into(), Value::Array(images));
-        }
-        self.begin_turn(turn_key, PendingKind::Prompt, fields)
+        self.begin_turn(
+            turn_key,
+            PendingKind::Prompt,
+            message_fields(message, images),
+        )
     }
 
     pub(super) fn begin_compact(
@@ -163,7 +171,11 @@ impl PiTranslator {
         Ok(vec![outbound])
     }
 
-    pub(super) fn begin_steer(&mut self, message: String) -> Result<Vec<Outbound>, AdapterError> {
+    pub(super) fn begin_steer(
+        &mut self,
+        message: String,
+        images: Vec<Value>,
+    ) -> Result<Vec<Outbound>, AdapterError> {
         validate_message(&message)?;
         if self.active.as_ref().is_none_or(|turn| {
             turn.authority_denied
@@ -173,9 +185,7 @@ impl PiTranslator {
             return Err(AdapterError::StaleIntent);
         }
         let echo = super::events::injected_digest(&message);
-        let mut fields = Map::new();
-        fields.insert("message".into(), Value::String(message));
-        let outbound = self.issue(PendingKind::Steer, fields)?;
+        let outbound = self.issue(PendingKind::Steer, message_fields(message, images))?;
         let claimed_echo = self.claim_injected(echo);
         if let Some(request) = self.pending.get_mut(&outbound.command_id) {
             request.claimed_echo = claimed_echo;
