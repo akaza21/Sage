@@ -8,7 +8,6 @@ use sage_acp_store::{ItemContent, ItemProjection};
 use super::ChatPane;
 use super::approval::{default_selection_for_item, latest_pending_permission_item};
 use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
-use crate::requests::typed_text;
 use crate::state::LoadedChat;
 
 const IGNORE_KEYS: Duration = Duration::from_millis(350);
@@ -118,7 +117,16 @@ fn in_a_field(window: &Window) -> bool {
 }
 
 fn typed_words(keystroke: &Keystroke) -> Option<&str> {
-    typed_text(keystroke).filter(|text| !text.contains(char::is_whitespace))
+    let modifiers = keystroke.modifiers;
+    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        return None;
+    }
+    keystroke.key_char.as_deref().filter(|text| {
+        !text.is_empty()
+            && !text
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || c.is_ascii_digit())
+    })
 }
 
 fn request_still_unanswered(loaded: &LoadedChat, item_id: &str) -> bool {

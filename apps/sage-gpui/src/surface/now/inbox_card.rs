@@ -4,7 +4,7 @@ mod view;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription,
@@ -18,12 +18,10 @@ use sage_acp_store::ItemContent;
 use super::model::InboxItem;
 use super::thread_rows::open_thread;
 use crate::agent::{SummaryBox, build_user_input_answers};
-use crate::requests::IGNORE_ANSWERS;
+use crate::requests::{IGNORE_ANSWERS, answer_tick};
 use crate::requests::{allows, typed_answer};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
-
-const SHOW_CHOSEN: Duration = Duration::from_millis(150);
 
 #[derive(Clone)]
 enum Action {
@@ -157,7 +155,7 @@ impl InboxCard {
                 window,
                 |this, _, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.choose(0, cx);
+                        this.choose(0, false, cx);
                     }
                 },
             ));
@@ -195,12 +193,8 @@ impl InboxCard {
         }
     }
 
-    pub(super) fn wait_to_answer(&mut self, cx: &Context<Self>) {
-        self.shown_at = cx.background_executor().now();
-    }
-
     pub(super) fn came_to_front(&mut self, shows_numbers: bool, cx: &mut Context<Self>) {
-        self.wait_to_answer(cx);
+        self.shown_at = cx.background_executor().now();
         self.turns_in_front = self.turns_in_front.wrapping_add(1);
         self.handled = false;
         self.summary = SummaryBox::default();
@@ -254,17 +248,17 @@ impl InboxCard {
     fn show_all(&mut self, cx: &mut Context<Self>) {
         self.summary.show_all();
         self.show_end.set(true);
-        self.wait_to_answer(cx);
+        self.shown_at = cx.background_executor().now();
         cx.notify();
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.takes_answers(cx) {
-            self.send(PermissionDecision::DENY, None, None, cx);
+            self.send(PermissionDecision::DENY, None, None, false, cx);
         }
     }
 
-    pub(super) fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn choose(&mut self, index: usize, by_number: bool, cx: &mut Context<Self>) {
         if !self.takes_answers(cx) {
             return;
         }
@@ -292,7 +286,7 @@ impl InboxCard {
             }
         };
         match decision {
-            Ok(decision) => self.send(decision, None, Some(index), cx),
+            Ok(decision) => self.send(decision, None, Some(index), by_number, cx),
             Err(message) => toast(&self.state, message, true, cx),
         }
     }
@@ -312,6 +306,7 @@ impl InboxCard {
         decision: PermissionDecision,
         follow_up: Option<String>,
         chosen: Option<usize>,
+        by_number: bool,
         cx: &mut Context<Self>,
     ) {
         let InboxItem::Request { request, .. } = &self.item else {
@@ -326,12 +321,15 @@ impl InboxCard {
         }
         let request = request.clone();
         self.chosen = chosen;
+        let tick = answer_tick(by_number, cx);
         self.sending = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SHOW_CHOSEN).await;
+            cx.background_executor().timer(tick).await;
             let _ = this.update(cx, |this, cx| {
-                this.handled = this
-                    .state
-                    .update(cx, |s, cx| s.hold_answer(&request, decision, follow_up, cx));
+                if !by_number || !this.state.read(cx).open_requests.numbers.typed_over() {
+                    this.handled = this
+                        .state
+                        .update(cx, |s, cx| s.hold_answer(&request, decision, follow_up, cx));
+                }
                 this.chosen = None;
                 this.sending = None;
                 cx.notify();
@@ -353,7 +351,7 @@ impl InboxCard {
         }
         match &self.item {
             InboxItem::Request { request, .. } => match typed_answer(request, &text) {
-                Ok((decision, follow_up)) => self.send(decision, follow_up, None, cx),
+                Ok((decision, follow_up)) => self.send(decision, follow_up, None, false, cx),
                 Err(message) => toast(&self.state, message, true, cx),
             },
             InboxItem::Result(thread) => {

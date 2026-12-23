@@ -55,7 +55,9 @@ impl Notch {
                 picked,
                 palette,
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(seq, index, window, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.choose(seq, index, false, window, cx)),
+            )
         });
         let choices = row().mt(px(12.0)).child(
             v_flex()

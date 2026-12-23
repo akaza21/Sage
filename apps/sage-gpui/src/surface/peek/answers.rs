@@ -1,10 +1,8 @@
-use std::time::Duration;
-
 use gpui::{Context, ScrollHandle};
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::{Peek, PeekEvent};
-use crate::requests::{IGNORE_ANSWERS, RequestCard, RequestChoice, SHOW_TICK, allows, is_cut};
+use crate::requests::{IGNORE_ANSWERS, RequestCard, RequestChoice, allows, answer_tick, is_cut};
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -34,7 +32,12 @@ impl Reading {
 }
 
 impl Peek {
-    pub(in super::super) fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in super::super) fn choose(
+        &mut self,
+        index: usize,
+        by_number: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, card)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
             return;
         };
@@ -49,18 +52,18 @@ impl Peek {
         let Some(choice) = choice.cloned() else {
             self.reading.shows_all = true;
             self.reading.question.scroll_to_bottom();
-            self.wait_to_answer(cx);
+            self.asked_at = cx.background_executor().now();
             return;
         };
         self.picked = Some((index, choice));
-        let tick = if cx.reduce_motion() {
-            Duration::ZERO
-        } else {
-            SHOW_TICK
-        };
+        let tick = answer_tick(by_number, cx);
         self.pick_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(tick).await;
             let _ = this.update(cx, |this, cx| {
+                if by_number && this.state.read(cx).open_requests.numbers.typed_over() {
+                    this.picked = None;
+                    return cx.notify();
+                }
                 this.hold_picked(cx);
             });
         }));
@@ -87,10 +90,6 @@ impl Peek {
         self.picked = None;
         cx.notify();
         held
-    }
-
-    pub(in super::super) fn wait_to_answer(&mut self, cx: &Context<Self>) {
-        self.asked_at = cx.background_executor().now();
     }
 
     pub(super) fn ignores_answers(&self, cx: &Context<Self>) -> bool {

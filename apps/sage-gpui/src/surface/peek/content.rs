@@ -51,7 +51,7 @@ impl Peek {
                     picked,
                     palette,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             })
         });
         let height = if reading.shows_all {

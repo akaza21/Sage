@@ -1,12 +1,10 @@
-use std::time::Duration;
-
 use gpui::{App, Context, Focusable as _, KeyDownEvent, Window};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::OpenRequest;
 
 use super::arrivals::Seen;
 use super::{KeptReply, Mode, Notch, Sent};
-use crate::requests::{IGNORE_ANSWERS, SHOW_TICK, typed_answer, typed_text};
+use crate::requests::{IGNORE_ANSWERS, answer_tick, typed_answer};
 
 impl Notch {
     pub(super) fn open(
@@ -98,6 +96,7 @@ impl Notch {
         &mut self,
         seq: u64,
         index: usize,
+        by_number: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -110,14 +109,14 @@ impl Notch {
             return;
         }
         self.picked = Some(index);
-        let tick = if cx.reduce_motion() {
-            Duration::ZERO
-        } else {
-            SHOW_TICK
-        };
+        let tick = answer_tick(by_number, cx);
         self.pick_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(tick).await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if by_number && this.state.read(cx).open_requests.numbers.typed_over() {
+                    this.picked = None;
+                    return cx.notify();
+                }
                 let choice = this.layer.request.as_ref();
                 if let Some(choice) = choice.and_then(|(_, card)| card.choices.get(index).cloned())
                 {
@@ -247,18 +246,15 @@ impl Notch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.reply.read(cx).focus_handle(cx).is_focused(window) {
-            return;
-        }
-        if typed_text(&event.keystroke).is_some() {
-            self.shown_at = cx.background_executor().now();
-        }
-        if event.is_held || event.keystroke.modifiers.modified() {
+        let typing = self.reply.read(cx).focus_handle(cx).is_focused(window);
+        if typing || event.is_held || event.keystroke.modifiers.modified() {
             return;
         }
         if let Ok(number @ 1..=9) = event.keystroke.key.parse::<usize>() {
             cx.stop_propagation();
-            self.choose(self.layer.seq, number - 1, window, cx);
+            if self.state.read(cx).open_requests.numbers.counts() {
+                self.choose(self.layer.seq, number - 1, true, window, cx);
+            }
         }
     }
 }

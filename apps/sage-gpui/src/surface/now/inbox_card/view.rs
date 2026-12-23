@@ -216,7 +216,7 @@ impl InboxCard {
                     |row| row.opacity(0.5),
                 )
                 .children(badge)
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             }))
     }
 
