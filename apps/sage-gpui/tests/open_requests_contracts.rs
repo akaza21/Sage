@@ -926,7 +926,9 @@ fn a_new_request_opens_the_notch_without_taking_focus(cx: &mut TestAppContext) {
     let focus = bench.vcx.update(|w, cx| w.focused(cx));
 
     bench.ask(0, PERMISSION);
+    assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
     bench.click("notch-answer-1");
+    let focus = bench.vcx.update(|w, cx| w.focused(cx));
     bench.press("1");
     bench.play(SETTLED);
     assert_eq!(bench.held(), 0, "too early, and keys belong to the page");
