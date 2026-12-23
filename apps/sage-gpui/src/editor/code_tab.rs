@@ -195,9 +195,7 @@ impl CodeTabView {
                 cx.notify();
             }
         });
-        let cursor_sub = cx.observe(&editor, |this, editor, cx| {
-            this.sync_cursor_position(&editor, cx);
-        });
+        let cursor_sub = cx.observe(&editor, Self::sync_cursor_position);
         let find_sub =
             cx.subscribe_in(
                 &find_input,

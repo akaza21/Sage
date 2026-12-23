@@ -345,7 +345,7 @@ impl CodeTabView {
 
     pub(super) fn sync_cursor_position(
         &mut self,
-        editor: &Entity<EditorState>,
+        editor: Entity<EditorState>,
         cx: &mut Context<Self>,
     ) {
         self.record_place_soon(cx);
