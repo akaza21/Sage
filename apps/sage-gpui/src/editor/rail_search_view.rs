@@ -1,13 +1,15 @@
-use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, uniform_list};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use crate::theme::SagePalette;
 
+use super::code_tab::ReplaceAllInFile;
 use super::code_tab_find_view::{MODES, field, find_button, mode_button};
 use super::rail::EditorRail;
-use super::rail_search::{ReplaceAllResults, SEARCH_KEY_CONTEXT, SearchState};
+use super::rail_rows::side_bar_title;
+use super::rail_search::{SEARCH_KEY_CONTEXT, SearchState};
 use super::rail_search_filters::status_label;
 use super::rail_search_results::ResultScope;
 
@@ -41,13 +43,13 @@ impl SearchState {
             .key_context(SEARCH_KEY_CONTEXT)
             .flex_1()
             .min_h_0()
-            .on_action(cx.listener(|rail, _: &ReplaceAllResults, window, cx| {
+            .on_action(cx.listener(|rail, _: &ReplaceAllInFile, window, cx| {
                 rail.ask_to_replace(ResultScope::All, window, cx);
             }))
-            .child(self.render_header(palette, cx))
-            .child(self.render_fields(palette, cx))
+            .child(self.render_header(cx))
+            .child(self.render_fields(palette, window, cx))
             .when(details_open, |panel| {
-                panel.child(self.filters.render_details(palette, cx))
+                panel.child(self.filters.render_details(palette, window, cx))
             })
             .child(
                 div()
@@ -86,23 +88,11 @@ impl SearchState {
             .into_any_element()
     }
 
-    fn render_header(&self, palette: SagePalette, cx: &mut Cx) -> impl IntoElement + use<> {
+    fn render_header(&self, cx: &mut Cx) -> impl IntoElement + use<> {
         let id = cx.entity_id();
         let none = self.results.rows.is_empty();
-        h_flex()
-            .flex_shrink_0()
-            .h(px(35.0))
-            .pl(px(14.0))
-            .pr(px(8.0))
+        let buttons = h_flex()
             .gap(px(4.0))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_primary)
-                    .child("Search"),
-            )
             .child(
                 find_button("search-refresh", id, IconName::RefreshCw, "Refresh")
                     .disabled(!self.ran)
@@ -134,10 +124,16 @@ impl SearchState {
                     rail.search.results.collapse_all();
                     cx.notify();
                 })),
-            )
+            );
+        side_bar_title("Search").child(buttons)
     }
 
-    fn render_fields(&self, palette: SagePalette, cx: &mut Cx) -> impl IntoElement + use<> {
+    fn render_fields(
+        &self,
+        palette: SagePalette,
+        window: &Window,
+        cx: &mut Cx,
+    ) -> impl IntoElement + use<> {
         let id = cx.entity_id();
         let details_open = self.filters.details_open;
         let names = ["search-case", "search-word", "search-regex"];
@@ -151,7 +147,14 @@ impl SearchState {
                         cx.listener(move |rail, _, _, cx| rail.toggle_search_mode(index, cx)),
                     )
                 });
-        let query = field(&self.search_input, self.error.is_some(), palette).children(modes);
+        let query = field(
+            &self.search_input,
+            self.error.is_some(),
+            palette,
+            window,
+            cx,
+        )
+        .children(modes);
         let chevron = if self.replace.open {
             IconName::ChevronDown
         } else {
@@ -179,7 +182,7 @@ impl SearchState {
                     .gap(px(3.0))
                     .child(h_flex().child(query))
                     .when(self.replace.open, |fields| {
-                        fields.child(self.render_replace_row(palette, cx))
+                        fields.child(self.render_replace_row(palette, window, cx))
                     })
                     .child(
                         h_flex().justify_end().child(
@@ -199,6 +202,27 @@ impl SearchState {
                             })),
                         ),
                     ),
+            )
+    }
+
+    fn render_replace_row(&self, palette: SagePalette, window: &Window, cx: &mut Cx) -> Div {
+        h_flex()
+            .gap(px(3.0))
+            .child(field(&self.replace.input, false, palette, window, cx))
+            .child(
+                find_button(
+                    "search-replace-all",
+                    cx.entity_id(),
+                    IconName::ReplaceAll,
+                    crate::platform::label(
+                        "Replace all (Cmd+Alt+Enter)",
+                        "Replace all (Ctrl+Alt+Enter)",
+                    ),
+                )
+                .disabled(!self.can_replace())
+                .on_click(cx.listener(|rail, _, window, cx| {
+                    rail.ask_to_replace(ResultScope::All, window, cx);
+                })),
             )
     }
 }

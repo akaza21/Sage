@@ -578,7 +578,7 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
     assert!((f32::from(icon_b.center().y) - f32::from(label_b.center().y)).abs() <= 0.5);
 
     // U7: right-click Editor File tab opens context menu with Open externally & Reveal in folder.
-    right_click_selector(vcx, "editor-tab-shell-0");
+    right_click_selector(vcx, "editor-tab-left-0");
     assert!(
         vcx.debug_bounds("file-ctx-open-external").is_some(),
         "U7: Editor File tab context menu must offer Open externally"
@@ -947,7 +947,7 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "back_button.rs",
         "agent/chat_pane/header.rs",
         "browser/toolbar.rs",
-        "shell/titlebar.rs",
+        "shell/titlebar_parts.rs",
         "editor/code_tab_find.rs",
         "editor/review_bar.rs",
         "settings/data_ops.rs",

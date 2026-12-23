@@ -181,6 +181,13 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub fn open_project_folder(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        if self.ensure_project_active(project_id, cx) {
+            self.record_current_nav_entry();
+            cx.notify();
+        }
+    }
+
     pub(super) fn ensure_project_active(
         &mut self,
         project_id: &str,

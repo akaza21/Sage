@@ -2,7 +2,7 @@
 //! and `[ Surface | Agent | Editor ]` level switch.
 
 use gpui::{
-    App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled,
     Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
@@ -100,6 +100,66 @@ pub(super) fn svg_chrome_btn(
         tooltip,
         palette,
     )
+}
+
+pub(super) fn sidebar_button(
+    state: &Entity<WorkbenchState>,
+    snap: &WorkbenchState,
+    palette: SagePalette,
+) -> Button {
+    let state = state.clone();
+    let open = snap.sidebar_open();
+    let icon = if open {
+        "chrome/panel-left-open-filled.svg"
+    } else {
+        "chrome/panel-left.svg"
+    };
+    svg_chrome_btn(
+        "titlebar-toggle-sidebar",
+        icon,
+        16.0,
+        open,
+        label("Toggle sidebar (Cmd+B)", "Toggle sidebar (Ctrl+B)"),
+        palette,
+    )
+    .on_click(move |_, _, cx| state.update(cx, |s, cx| s.toggle_sidebar(cx)))
+}
+
+pub(super) fn history_buttons(
+    state: &Entity<WorkbenchState>,
+    snap: &WorkbenchState,
+    shows_forward: bool,
+    palette: SagePalette,
+) -> impl Iterator<Item = Button> + use<> {
+    let button = |id, icon, tip, possible, go: fn(&mut WorkbenchState, &mut Context<_>)| {
+        let state = state.clone();
+        let color = if possible {
+            palette.text_secondary
+        } else {
+            palette.text_muted
+        };
+        let icon = Icon::new(icon).size(px(15.0));
+        chrome_icon_btn(id, icon, color, false, !possible, tip, palette).when(possible, |button| {
+            button.on_click(move |_, _, cx| state.update(cx, go))
+        })
+    };
+    let back = button(
+        "titlebar-nav-back",
+        IconName::ArrowLeft,
+        label("Back (Cmd+[)", "Back (Alt+Left)"),
+        snap.can_navigate_back(),
+        WorkbenchState::navigate_back,
+    );
+    let forward = shows_forward.then(|| {
+        button(
+            "titlebar-nav-forward",
+            IconName::ArrowRight,
+            label("Forward (Cmd+])", "Forward (Alt+Right)"),
+            snap.can_navigate_forward(),
+            WorkbenchState::navigate_forward,
+        )
+    });
+    std::iter::once(back).chain(forward)
 }
 
 pub(super) fn render_recording_sign(

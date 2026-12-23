@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Subscription, Task, Window, prelude::*};
+use gpui::{App, Context, Entity, Focusable as _, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{
     EditorState, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle,
@@ -92,11 +92,12 @@ impl FindWidget {
     }
 
     pub(super) fn open(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let from_editor = !self.open || self.editor.focus_handle(cx).is_focused(window);
         self.open = true;
         self.replace_open |= replace;
         let selected = self.editor.read(cx).selected_text().to_string();
         self.query.update(cx, |query, cx| {
-            if !selected.is_empty() && !selected.contains('\n') {
+            if from_editor && !selected.is_empty() && !selected.contains('\n') {
                 query.set_value(selected, window, cx);
             }
             query.focus(window, cx);
@@ -159,16 +160,22 @@ impl FindWidget {
             .and_then(|replacer| replacer.replacement_at(&content, &found));
         match replaced {
             Ok(text) => {
-                self.editor
-                    .update(cx, |editor, cx| editor.replace(text, window, cx));
+                self.editor.update(cx, |editor, cx| {
+                    editor.set_selected_range(found, cx);
+                    editor.replace(text, window, cx);
+                });
                 self.search(Duration::ZERO, true, cx);
             }
             Err(error) => self.show_error(plain_error(error), cx),
         }
     }
 
+    pub(super) fn can_replace_all(&self, cx: &App) -> bool {
+        self.open && self.replace_open && !self.query.read(cx).value().is_empty()
+    }
+
     pub(super) fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.replace_open || self.query.read(cx).value().is_empty() {
+        if !self.can_replace_all(cx) {
             return;
         }
         let spec = self.spec(cx);
@@ -188,6 +195,7 @@ impl FindWidget {
                 this.task = None;
                 match replaced {
                     Ok(replaced) if replaced.count > 0 => {
+                        this.marks.set(Vec::new(), cx);
                         this.editor.update(cx, |editor, cx| {
                             if *editor.text() == text {
                                 let scroll = editor.scroll_offset();

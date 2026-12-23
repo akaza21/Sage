@@ -1,12 +1,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, KeyDownEvent, Task, Window, anchored, black,
+    AnyElement, Context, Entity, FocusHandle, KeyDownEvent, Task, Window, anchored, black,
     deferred, div, point, prelude::*, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{Disableable as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
@@ -16,7 +15,6 @@ use crate::theme::SagePalette;
 use crate::ui::{ButtonTone, Dialog, ghost_icon_button, text_button};
 
 use super::code_tab_find::plain_error;
-use super::code_tab_find_view::{field, find_button};
 use super::rail::EditorRail;
 use super::rail_search::SearchState;
 use super::rail_search_filters::{counted, counted_results};
@@ -286,27 +284,6 @@ impl EditorRail {
 }
 
 impl SearchState {
-    pub(super) fn render_replace_row(&self, palette: SagePalette, cx: &mut Cx) -> Div {
-        h_flex()
-            .gap(px(3.0))
-            .child(field(&self.replace.input, false, palette))
-            .child(
-                find_button(
-                    "search-replace-all",
-                    cx.entity_id(),
-                    AssetIcon::ReplaceAll,
-                    crate::platform::label(
-                        "Replace all (Cmd+Alt+Enter)",
-                        "Replace all (Ctrl+Alt+Enter)",
-                    ),
-                )
-                .disabled(!self.can_replace())
-                .on_click(cx.listener(|rail, _, window, cx| {
-                    rail.ask_to_replace(ResultScope::All, window, cx);
-                })),
-            )
-    }
-
     pub(super) fn render_last_replace(
         &self,
         project_id: Option<&str>,

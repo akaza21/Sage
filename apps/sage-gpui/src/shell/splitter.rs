@@ -20,6 +20,8 @@ pub(crate) enum SplitterKind {
     AgentRightPane,
     AgentSplitChats,
     EditorToolRail,
+    EditorPanel,
+    EditorSides,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,4 +135,38 @@ pub(crate) fn render_vertical_splitter_with_click(
             .when(active, |b| b.bg(grad_active_b))
             .when(!active, |b| b.group_hover(id, |h| h.bg(grad_hover_b))),
     )
+}
+
+pub(crate) fn render_horizontal_splitter(
+    id: &'static str,
+    kind: SplitterKind,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let (clear, peak) = faded_hairline_colors(palette, false);
+    let half = move |angle| {
+        let fade = linear_gradient(
+            angle,
+            linear_color_stop(clear, 0.0),
+            linear_color_stop(peak, 1.0),
+        );
+        div()
+            .h(px(1.5))
+            .flex_1()
+            .group_hover(id, move |line| line.bg(fade))
+    };
+    div()
+        .id(id)
+        .group(id)
+        .w_full()
+        .h(px(SPLITTER_WIDTH_PX))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .cursor_row_resize()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_drag(SplitterDrag { kind }, |_, _, _, cx| {
+            cx.new(|_| EmptyDragGhost)
+        })
+        .child(half(90.0))
+        .child(half(270.0))
 }

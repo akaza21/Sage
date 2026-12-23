@@ -20,7 +20,7 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+I", "Answer what needs you"),
     ("Ctrl+F", "Find in chat (Agent mode)"),
     ("Ctrl+P", "Quick Open file"),
-    ("Ctrl+Shift+P", "Command Palette"),
+    ("Ctrl+Shift+P / F1", "Command Palette"),
     ("Ctrl+Alt+O", "Toggle chat Overview"),
     ("Ctrl+` / Ctrl+J", "Toggle integrated terminal"),
     ("Ctrl+Shift+D", "Toggle voice dictation"),
@@ -32,14 +32,27 @@ pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
 ];
 
 pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+W", "Close active tab"),
+    ("Ctrl+W / Ctrl+F4", "Close active tab"),
+    ("Ctrl+\\", "Open the file on a second side"),
+    ("F6", "Go to the other side"),
+    (
+        "Ctrl+Enter",
+        "Open the file on the other side (file tree, search)",
+    ),
+    ("Ctrl+Alt+Right", "Move the tab to the right side"),
+    ("Ctrl+Alt+Left", "Move the tab to the left side"),
+    ("Ctrl+Shift+PageDown", "Move the tab forward"),
+    ("Ctrl+Shift+PageUp", "Move the tab back"),
     ("Ctrl+F", "Find in active file"),
     ("Ctrl+H", "Replace in active file"),
     ("F3 / Shift+F3", "Next / previous match"),
     ("Ctrl+Alt+Enter", "Replace all matches or results"),
     ("Ctrl+Shift+F", "Search in files"),
     ("Ctrl+G", "Go to line"),
+    ("Ctrl+Shift+O", "Go to symbol"),
     ("Ctrl+S", "Save active file"),
+    ("Alt+F5", "Next change"),
+    ("Shift+Alt+F5", "Previous change"),
     ("Escape", "Close Find bar"),
 ];
 

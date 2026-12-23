@@ -16,13 +16,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, point, px,
+};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{EditorRailTab, EditorTabKind, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -181,18 +185,26 @@ const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const SEARCH: &str = "cmd-shift-f";
-#[cfg(target_os = "macos")]
-const REPLACE_ALL: &str = "cmd-alt-enter";
-#[cfg(not(target_os = "macos"))]
-const REPLACE_ALL: &str = "ctrl-alt-enter";
 #[cfg(not(target_os = "macos"))]
 const SEARCH: &str = "ctrl-shift-f";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
+#[cfg(target_os = "macos")]
+const GO_TO: [&str; 2] = ["cmd-p", "cmd-g"];
+#[cfg(target_os = "macos")]
+const CHAT_SEARCH: &str = "cmd-k";
+#[cfg(target_os = "macos")]
+const REPLACE_ALL: &str = "cmd-alt-enter";
 #[cfg(not(target_os = "macos"))]
 const REPLACE: &str = "ctrl-h";
 #[cfg(not(target_os = "macos"))]
 const UNDO: &str = "ctrl-z";
+#[cfg(not(target_os = "macos"))]
+const GO_TO: [&str; 2] = ["ctrl-p", "ctrl-g"];
+#[cfg(not(target_os = "macos"))]
+const CHAT_SEARCH: &str = "ctrl-k";
+#[cfg(not(target_os = "macos"))]
+const REPLACE_ALL: &str = "ctrl-alt-enter";
 
 fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
     focus_code_editor(vcx);
@@ -334,7 +346,7 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
         read_active_editor_text(vcx) == "keep line 1\nkeep line 2\n"
     });
     state.update(&mut vcx, |s, cx| {
-        s.editor_pending_line = Some((keep.clone(), 2));
+        s.editor_pending_line = Some((keep.clone(), Some(2)));
         cx.notify();
     });
     wait_until(&mut vcx, "keep cursor at Ln 2, Col 1", |vcx| {
@@ -621,6 +633,102 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (base, _repo, rt, pid, _root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "recent", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    let folders = (0..12).map(|n| {
+        let folder = base.join(format!("folder-{n}"));
+        fs::create_dir_all(&folder).unwrap();
+        rt.create_project(&folder).unwrap().project.unwrap().id
+    });
+    let folders: Vec<_> = folders.collect();
+    for project in [&folders[0], &pid] {
+        std::thread::sleep(Duration::from_millis(2));
+        state.update(vcx, |s, cx| s.open_project_folder(project, cx));
+    }
+    settle(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Open Recent");
+    let mut top = |name| vcx.debug_bounds(name).map(|row| row.top());
+    let first = top("editor-menu-folder-0").unwrap();
+    assert!(first < top("editor-menu-folder-11").unwrap());
+    assert!(top("editor-menu-folder-3").is_some());
+    assert!(top("editor-menu-folder-2").is_none(), "the oldest two");
+
+    vcx.simulate_keystrokes("escape");
+    state.update(vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::CommandPalette);
+        cx.notify();
+    });
+    settle(vcx);
+    vcx.simulate_keystrokes("f10");
+    settle(vcx);
+    assert!(vcx.debug_bounds("editor-menu-New File…").is_none());
+    let _ = fs::remove_dir_all(base);
+}
+
+#[gpui::test]
+fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (base, repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    state.update(vcx, |s, cx| {
+        s.open_file_tab(
+            ResourceRef {
+                root_id,
+                relative_path: "a.txt".into(),
+            },
+            cx,
+        );
+    });
+    focus_code_editor(vcx);
+    let on_disk = || fs::read_to_string(repo.join("a.txt")).unwrap();
+
+    vcx.simulate_keystrokes("f10");
+    settle(vcx);
+    assert!(vcx.debug_bounds("editor-menu-New File…").is_some());
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds("editor-menu-New File…").is_none());
+    vcx.simulate_input("two ");
+    settle(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save");
+    wait_until(vcx, "the file is saved", |_| on_disk().contains("two "));
+
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save");
+    assert!(
+        vcx.debug_bounds("editor-menu-Save").is_some(),
+        "nothing left to save"
+    );
+    vcx.simulate_keystrokes("right enter");
+    settle(vcx);
+    assert_eq!(read_active_editor_text(vcx), "one\n", "Edit, Undo");
+
+    for (width, first) in [(1280.0, "editor-menu-view"), (720.0, "editor-menu-all")] {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
+        settle(vcx);
+        let was_open = state.read_with(vcx, |s, _| s.sidebar_open());
+        click(vcx, first);
+        if width < 1240.0 {
+            click(vcx, "editor-menu-View");
+        }
+        click(vcx, "editor-menu-Editor Layout");
+        let row = vcx.debug_bounds("editor-menu-Split Editor").unwrap();
+        assert!(row.right() < gpui::px(width), "{row:?}");
+        click(vcx, "editor-menu-Appearance");
+        click(vcx, "editor-menu-Side Bar");
+        assert_ne!(state.read_with(vcx, |s, _| s.sidebar_open()), was_open);
+        assert!(vcx.debug_bounds("editor-menu-Appearance").is_none());
+    }
+    let _ = fs::remove_dir_all(base);
+}
+
+#[gpui::test]
 fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestAppContext) {
     let text = "Session session sessions\nsave(a) save(b)\n";
     let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
@@ -667,6 +775,9 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
     vcx.simulate_keystrokes(REPLACE);
     vcx.simulate_keystrokes("end backspace");
     vcx.simulate_input("(\\w)\\)");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(REPLACE);
+    settle(&mut vcx);
     vcx.simulate_click(replacement, Modifiers::default());
     vcx.simulate_keystrokes("end backspace");
     vcx.simulate_input("load($1)");
@@ -678,6 +789,12 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
 
     vcx.simulate_keystrokes(REPLACE);
     vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    assert_eq!(
+        read_active_editor_text(&mut vcx),
+        "Session session sessions\nload(a) save(b)\n"
+    );
     vcx.simulate_input("!");
     assert_eq!(read_active_editor_text(&mut vcx), "!");
 
@@ -689,6 +806,7 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
     let long_line = format!("foo foo {}\n", "wide ".repeat(40));
     let files = [("a.txt", long_line.as_str())];
     let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -737,6 +855,7 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
         tab_is_dirty(&state, vcx, "unsaved.txt")
     });
 
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -748,6 +867,10 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     click(&mut vcx, first);
     click(&mut vcx, format!("dismiss-{first}").leak());
     assert!(vcx.debug_bounds(first).is_none());
+    state.update(&mut vcx, |s, cx| {
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    settle(&mut vcx);
     fs::write(repo.join("changed.txt"), "foo changed\n").unwrap();
 
     click(&mut vcx, "search-toggle-replace");
@@ -771,6 +894,12 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     wait_until(&mut vcx, "the open file shows the new text", |vcx| {
         read_active_editor_text(vcx).contains("bar two")
     });
+    vcx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    vcx.simulate_keystrokes("f6");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+    let other_side = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert!(other_side.is_some_and(|text| text.contains("bar two")));
 
     click(&mut vcx, "search-undo-replace");
     wait_until(&mut vcx, "Undo puts the file back", |_| {
@@ -797,4 +926,211 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
         );
     }
     let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &mut TestAppContext) {
+    let files = [
+        ("notes.txt", "one\ntwo\nthree\n"),
+        ("other.txt", "one\ntwo\n"),
+    ];
+    let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "notch-files", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == files[0].1
+    });
+
+    let is_open = |vcx: &mut VisualTestContext, name: &str| {
+        state.read_with(vcx, |s, _| {
+            s.overlay.is_none()
+                && s.active_editor_file()
+                    .is_some_and(|(_, file)| file.relative_path == name)
+        })
+    };
+    let [go_to_file, go_to_line] = GO_TO;
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_input("oth:2:1");
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "other.txt opens", |vcx| is_open(vcx, "other.txt"));
+    settle(&mut vcx);
+    vcx.simulate_input("X");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\nXtwo\n");
+
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "the file before opens", |vcx| {
+        is_open(vcx, "notes.txt")
+    });
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(go_to_line);
+    settle(&mut vcx);
+    vcx.simulate_input("3");
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    vcx.simulate_input("Y");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\ntwo\nYthree\n");
+
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_input("%TWO");
+    vcx.simulate_keystrokes("down enter");
+    settle(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    wait_until(&mut vcx, "the text is found", |vcx| {
+        state.read_with(vcx, |s, _| s.overlay.is_none())
+    });
+    settle(&mut vcx);
+    vcx.simulate_input("Z\n\n");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\nZ\n\ntwo\nYthree\n");
+
+    let search = |vcx: &mut VisualTestContext, typed: &str| {
+        vcx.simulate_input(typed);
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            settle(vcx);
+        }
+    };
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    search(&mut vcx, "%t");
+    vcx.simulate_input("hree");
+    vcx.simulate_keystrokes("down enter");
+    search(&mut vcx, "");
+    assert!(is_open(&mut vcx, "notes.txt"));
+    vcx.simulate_input("X");
+    assert_eq!(
+        read_active_editor_text(&mut vcx),
+        "one\nZ\n\ntwo\nYXthree\n"
+    );
+
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_input("%one");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_keystrokes(CHAT_SEARCH);
+    search(&mut vcx, "");
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.overlay),
+        Some(ActiveOverlay::ChatSearch)
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppContext) {
+    let (base, repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "commands", &[("notes.txt", "one\n")]);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let run = |vcx: &mut VisualTestContext, typed: &str| {
+        vcx.simulate_keystrokes("f1");
+        settle(vcx);
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+        vcx.simulate_keystrokes("enter enter");
+        vcx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").expect("a key"),
+        });
+        vcx.executor().advance_clock(Duration::from_millis(50));
+        settle(vcx);
+    };
+    let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
+    run(&mut vcx, "file: save");
+    assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::CommandPalette));
+    vcx.simulate_keystrokes("escape");
+
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == "one\n"
+    });
+    vcx.simulate_input("two");
+    run(&mut vcx, "save file");
+    wait_until(&mut vcx, "the file is saved", |_| {
+        fs::read_to_string(repo.join("notes.txt")).is_ok_and(|text| text == "two")
+    });
+
+    vcx.simulate_keystrokes(REPLACE);
+    settle(&mut vcx);
+    vcx.simulate_input("find me");
+    run(&mut vcx, "select all");
+    run(&mut vcx, "cut");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("find me"));
+    assert_eq!(read_active_editor_text(&mut vcx), "two");
+    vcx.simulate_keystrokes("escape enter");
+    settle(&mut vcx);
+    assert_eq!(read_active_editor_text(&mut vcx), "\n");
+
+    let sidebar = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.sidebar_collapsed);
+    let before = sidebar(&mut vcx);
+    run(&mut vcx, "toggle sidebar");
+    assert_eq!(sidebar(&mut vcx), !before);
+    run(&mut vcx, "");
+    assert_eq!(sidebar(&mut vcx), before);
+
+    run(&mut vcx, "go to line");
+    assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::GoToLine));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
+    let cases = [
+        (
+            "a.ts",
+            "export async function load(id) {\n  const row = 1\n}\ntype Row = {}\ntest(\"it's fine\", () => {",
+            vec![
+                ("load", "function", 1, 0),
+                ("row", "const", 2, 1),
+                ("Row", "type", 4, 0),
+                ("it's fine", "test", 5, 0),
+            ],
+        ),
+        (
+            "a.rs",
+            "impl<T> Read for Page<T> {\n    pub(crate) const fn new() -> Self {\n        let x = 1;\n    }\n}\nstatic mut LAST: u8 = 0;",
+            vec![
+                ("Read for Page<T>", "impl", 1, 0),
+                ("new", "function", 2, 1),
+                ("LAST", "static", 6, 0),
+            ],
+        ),
+        (
+            "a.go",
+            "func (s *Store) Get(id int) {",
+            vec![("Get", "function", 1, 0)],
+        ),
+        (
+            "a.md",
+            "# Top\n```\n# not a heading\n```\n### Deep\n## Next",
+            vec![
+                ("Top", "heading", 1, 0),
+                ("Deep", "heading", 5, 1),
+                ("Next", "heading", 6, 1),
+            ],
+        ),
+    ];
+    for (path, text, expected) in cases {
+        let symbols = document_symbols(text, path);
+        let found: Vec<_> = symbols
+            .iter()
+            .map(|symbol| (&*symbol.name, symbol.kind, symbol.line, symbol.depth))
+            .collect();
+        assert_eq!(found, expected, "{path}");
+    }
 }

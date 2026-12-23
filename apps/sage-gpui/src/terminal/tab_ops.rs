@@ -166,7 +166,11 @@ impl TerminalDock {
         }
     }
 
-    pub(super) fn clear_active(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn active_tab_id(&self) -> Option<usize> {
+        self.registry.active_tab_id(&self.active_project_key())
+    }
+
+    pub(crate) fn clear_active(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.selection = None;
             tab.parser.advance(&mut tab.term, b"\x1b[2J\x1b[3J\x1b[H");

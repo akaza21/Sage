@@ -3,6 +3,8 @@
 mod replace;
 mod search;
 
+pub use self::search::{FileQuery, next_file_search};
+
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -355,6 +357,19 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
         discard_document(&store, &workspace, resource)
+    }
+
+    pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
+        if self
+            .workspace_for_root(project_id, &resource.root_id)
+            .is_ok()
+        {
+            self.discard_editor_document(project_id, resource).map(drop)
+        } else {
+            self.inner
+                .database
+                .delete_editor_buffer(project_id, resource)
+        }
     }
 }
 

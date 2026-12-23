@@ -24,6 +24,8 @@ use sage_domain::{
 
 #[cfg(windows)]
 pub mod atomic_write_windows;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod checked_write;
 pub mod directory_skip;
 pub mod file_create;
 pub mod file_rename;

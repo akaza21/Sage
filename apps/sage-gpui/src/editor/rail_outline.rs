@@ -7,24 +7,20 @@
 use gpui::{AnyElement, Context, Entity, Task, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_project_resource};
-use super::rail_rows::section_header;
-
-const MAX_OUTLINE_SYMBOLS: usize = 300;
-
-struct OutlineSymbol {
-    kind: &'static str,
-    label: String,
-    line: usize,
-}
+use super::rail_rows::pane_header;
+use super::symbols::{DocumentSymbol, document_symbols};
+use crate::ui::ghost_icon_button;
 
 pub(super) struct OutlineState {
+    open: bool,
     outline_key: Option<(String, String, String, u64)>,
-    symbols: Vec<OutlineSymbol>,
+    symbols: Vec<DocumentSymbol>,
     loading: bool,
     outline_task: Option<Task<()>>,
 }
@@ -32,6 +28,7 @@ pub(super) struct OutlineState {
 impl OutlineState {
     pub(super) fn new() -> Self {
         Self {
+            open: false,
             outline_key: None,
             symbols: Vec::new(),
             loading: false,
@@ -52,6 +49,9 @@ impl OutlineState {
         force: bool,
         cx: &mut Context<EditorRail>,
     ) {
+        if !self.open {
+            return;
+        }
         let (active_tab, save_rev, runtime) = {
             let st = state.read(cx);
             (
@@ -92,7 +92,7 @@ impl OutlineState {
                     runtime
                         .read_text_file(&pid, &res)
                         .ok()
-                        .map(|file| extract_outline_symbols(&file.content, &res.relative_path))
+                        .map(|file| document_symbols(&file.content, &res.relative_path))
                         .unwrap_or_default()
                 })
                 .await;
@@ -108,16 +108,32 @@ impl OutlineState {
     }
 
     pub(super) fn render(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> AnyElement {
-        let header = section_header(
-            &format!("OUTLINE ({})", self.symbols.len()),
-            "rail-outline-refresh",
-            "Refresh outline",
-            palette,
-            cx.listener(|this, _, _, cx| {
-                this.outline.refresh_if_needed(&this.state, true, cx);
-                cx.notify();
-            }),
-        );
+        let open = self.open;
+        let header = h_flex()
+            .child(
+                pane_header("rail-pane-outline", "Outline", open, palette)
+                    .mx_0()
+                    .flex_1()
+                    .min_w_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.outline.open = !this.outline.open;
+                        this.outline.refresh_if_needed(&this.state, false, cx);
+                        cx.notify();
+                    })),
+            )
+            .when(open, |header| {
+                header.child(
+                    ghost_icon_button(
+                        "rail-outline-refresh",
+                        AssetIcon::RefreshCw,
+                        "Refresh outline",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.outline.refresh_if_needed(&this.state, true, cx);
+                        cx.notify();
+                    })),
+                )
+            });
         let body: AnyElement = if self.loading && self.symbols.is_empty() {
             div()
                 .p_3()
@@ -171,7 +187,7 @@ impl OutlineState {
                                     .text_xs()
                                     .text_color(palette.text_primary)
                                     .truncate()
-                                    .child(sym.label.clone()),
+                                    .child(sym.name.clone()),
                             ),
                     )
                     .child(
@@ -193,95 +209,14 @@ impl OutlineState {
                 .into_any_element()
         };
         v_flex()
-            .flex_1()
             .min_h_0()
+            .mx(px(4.0))
+            .pt(px(2.0))
+            .border_t_1()
+            .border_color(palette.hairline)
+            .when(open, |pane| pane.flex_1())
             .child(header)
-            .child(body)
+            .when(open, |pane| pane.child(body))
             .into_any_element()
     }
-}
-
-fn extract_outline_symbols(content: &str, relative_path: &str) -> Vec<OutlineSymbol> {
-    const CODE_PATTERNS: &[(&str, &str)] = &[
-        ("pub(crate) fn ", "fn"),
-        ("pub(super) fn ", "fn"),
-        ("pub async fn ", "fn"),
-        ("pub fn ", "fn"),
-        ("async fn ", "fn"),
-        ("fn ", "fn"),
-        ("pub struct ", "struct"),
-        ("struct ", "struct"),
-        ("pub enum ", "enum"),
-        ("enum ", "enum"),
-        ("pub trait ", "trait"),
-        ("trait ", "trait"),
-        ("impl ", "impl"),
-        ("export async function ", "fn"),
-        ("export function ", "fn"),
-        ("export class ", "class"),
-        ("export ", "export"),
-        ("async function ", "fn"),
-        ("function ", "fn"),
-        ("class ", "class"),
-        ("async def ", "def"),
-        ("def ", "def"),
-    ];
-    const MD_PATTERNS: &[(&str, &str)] = &[
-        ("###### ", "h6"),
-        ("##### ", "h5"),
-        ("#### ", "h4"),
-        ("### ", "h3"),
-        ("## ", "h2"),
-        ("# ", "h1"),
-    ];
-    let is_markdown = std::path::Path::new(relative_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("md")
-                || ext.eq_ignore_ascii_case("mdx")
-                || ext.eq_ignore_ascii_case("markdown")
-        });
-    let patterns = if is_markdown {
-        MD_PATTERNS
-    } else {
-        CODE_PATTERNS
-    };
-    let mut out = Vec::new();
-    let mut in_fence = false;
-    for (idx, line) in content.lines().enumerate() {
-        if out.len() >= MAX_OUTLINE_SYMBOLS {
-            break;
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        if let Some((prefix, kind)) = patterns.iter().find(|(p, _)| trimmed.starts_with(p)) {
-            let raw = trimmed[prefix.len()..].trim();
-            let label: String = if kind.starts_with('h') {
-                raw.trim_end_matches('#').trim().chars().take(64).collect()
-            } else {
-                raw.split(['{', '(', ';', ':'])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .chars()
-                    .take(64)
-                    .collect()
-            };
-            if !label.is_empty() {
-                out.push(OutlineSymbol {
-                    kind,
-                    label,
-                    line: idx + 1,
-                });
-            }
-        }
-    }
-    out
 }

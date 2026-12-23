@@ -77,6 +77,10 @@ pub fn percentile_95(samples: &[f64]) -> f64 {
 }
 
 pub fn run_fixture_git(root: &Path, args: &[&str]) {
+    fixture_git_stdout(root, args);
+}
+
+pub fn fixture_git_stdout(root: &Path, args: &[&str]) -> String {
     let mut command = Command::new("git");
     for name in [
         "GIT_DIR",
@@ -105,6 +109,7 @@ pub fn run_fixture_git(root: &Path, args: &[&str]) {
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8(output.stdout).expect("fixture git stdout is UTF-8")
 }
 
 pub fn init_fixture_git_repo(root: &Path) {

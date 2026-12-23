@@ -160,11 +160,11 @@ fn truncated_300_plus_formatting_is_honest_across_all_surfaces() {
 
     assert_eq!(
         format_scm_header_title(std::slice::from_ref(&trunc_root), false, MAX_GIT_CHANGES),
-        "SOURCE CONTROL (300+)"
+        "Source Control (300+)"
     );
     assert_eq!(
         format_scm_header_title(std::slice::from_ref(&exact_root), false, MAX_GIT_CHANGES),
-        "SOURCE CONTROL (12)"
+        "Source Control (12)"
     );
     assert_eq!(
         truncated_cap_banner_text(MAX_GIT_CHANGES),

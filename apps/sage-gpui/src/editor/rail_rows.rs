@@ -1,19 +1,21 @@
 //! Row renderers for the Explorer rail panel.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role,
+    SharedString, Stateful, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
+use crate::file_actions::FileContextMenuTarget;
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::EditorRail;
-use crate::ui::Labeled as _;
+use super::rail::{EditorRail, EditorRailEvent, project_and_runtime};
+use super::tab_drag::{DraggedTitle, EditorDrag};
 use crate::ui::ghost_icon_button;
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
@@ -25,46 +27,69 @@ pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn section_header(
-    title: &str,
-    btn_id: &'static str,
-    tip: &'static str,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+/// `35px` title row at the top of every side bar view. Callers add the view's buttons.
+pub(super) fn side_bar_title(title: impl Into<SharedString>) -> Div {
     h_flex()
-        .h(px(44.0))
-        .px_3()
-        .items_center()
+        .h(px(35.0))
+        .flex_shrink_0()
+        .pl(px(14.0))
+        .pr(px(8.0))
+        .gap(px(4.0))
         .justify_between()
-        .border_b_1()
-        .border_color(palette.hairline)
         .child(
             div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_muted)
+                .min_w_0()
                 .truncate()
-                .child(title.to_owned()),
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+}
+
+/// `28px` header that opens and closes one section of a side bar view.
+pub(super) fn pane_header(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    open: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    let title = title.into();
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .aria_expanded(open)
+        .h(px(28.0))
+        .flex_shrink_0()
+        .mx(px(4.0))
+        .px(px(3.0))
+        .gap(px(4.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus_visible(move |header| header.border_color(palette.accent))
+        .cursor_pointer()
+        .hover(move |header| header.bg(palette.row_hover))
+        .child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(px(14.0))
+            .text_color(palette.text_secondary),
         )
         .child(
-            h_flex()
-                .id(btn_id)
-                .size(px(26.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .labeled(tip)
-                .child(
-                    Icon::new(AssetIcon::RefreshCw)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .on_click(on_click),
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
         )
-        .into_any_element()
 }
 
 pub(super) fn render_no_folder_empty_state(
@@ -74,13 +99,6 @@ pub(super) fn render_no_folder_empty_state(
     v_flex()
         .p_3()
         .gap_2p5()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_secondary)
-                .child("No Folder Opened"),
-        )
         .child(
             div()
                 .text_xs()
@@ -135,6 +153,9 @@ pub(super) fn render_tree_row(
     let resource = row.entry.resource.clone();
     let res_ren = row.entry.resource.clone();
     let res_trash = row.entry.resource.clone();
+    let for_menu = row.entry.resource.clone();
+    let dragged = row.entry.resource.clone();
+    let title = SharedString::from(row.entry.name.clone());
     let name_for_ren = row.entry.name.clone();
     let color = if row.entry.ignored {
         palette.text_dim
@@ -171,7 +192,8 @@ pub(super) fn render_tree_row(
             this.bg(palette.row_selected)
         })
         .hover(move |s| s.bg(palette.row_hover))
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
+            window.focus(&this.explorer.focus, cx);
             this.explorer.selected_resource = Some(resource.clone());
             if is_dir {
                 this.explorer.toggle_dir(
@@ -185,6 +207,29 @@ pub(super) fn render_tree_row(
                 this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
             }
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let Some((project_id, _)) = project_and_runtime(&this.state, cx) else {
+                    return;
+                };
+                this.explorer.selected_resource = Some(for_menu.clone());
+                cx.emit(EditorRailEvent::OpenFileMenu(FileContextMenuTarget {
+                    project_id,
+                    resource: for_menu.clone(),
+                    is_dir,
+                    in_tree: true,
+                    position: event.position,
+                }));
+                cx.notify();
+            }),
+        )
+        .when(!is_dir, |this| {
+            this.on_drag(EditorDrag::File(dragged), move |_, _, _, cx| {
+                cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
+            })
+        })
         .when(is_dir, |this| {
             this.child(Icon::new(chevron).xsmall().text_color(palette.text_muted))
         })
