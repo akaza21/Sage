@@ -10,7 +10,6 @@ impl CodexRuntime {
         model: Option<ExternalId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.reset_session_model(model.clone());
-        self.begin_new_thread();
         self.open_session_request(native_root, |adapter, id, root| {
             adapter.start(id, &root, model.as_ref())
         })
