@@ -4,7 +4,7 @@ use gpui::{Action, AnyElement, Context, DragMoveEvent, Window, div, prelude::*, 
 use gpui_component::{h_flex, v_flex};
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind, render_vertical_splitter_with_click};
-use crate::state::{EditorSideAt, SideCommand};
+use crate::state::{EditorSideAt, EditorTab, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -54,6 +54,18 @@ impl EditorView {
         self.state.update(cx, |st, cx| st.use_editor_side(at, cx));
     }
 
+    fn keep_active_tab_in_view(&mut self, side: &ShownEditorSide, share: f32, window: &Window) {
+        let width = window.viewport_size().width * share;
+        let shown = (side.active_tab_id.clone(), side.is_active, width);
+        if self.tab_in_view[side.at as usize] != shown {
+            let active = |tab: &EditorTab| Some(&tab.id) == shown.0.as_ref();
+            if let Some(index) = side.tabs.iter().position(active) {
+                self.tab_scroll[side.at as usize].scroll_to_item(index);
+            }
+            self.tab_in_view[side.at as usize] = shown;
+        }
+    }
+
     fn send_keyboard_to_active_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let (at, requests) = (state.active_editor_side(), state.editor_focus_requests());
@@ -65,9 +77,16 @@ impl EditorView {
         if !asked && !left_behind {
             return;
         }
-        let view = tab_id.and_then(|id| self.code_tabs.get(&(at, id)));
-        if let Some((view, _)) = view {
+        let tab = tab_id.map(|id| (at, id));
+        let code = tab.as_ref().and_then(|tab| self.code_tabs.get(tab));
+        let diff = tab.as_ref().and_then(|tab| self.diff_tabs.get(tab));
+        if let Some((view, _)) = code {
             view.update(cx, |view, cx| view.focus_editor(cx));
+        } else if let Some(view) = diff {
+            let focus = view.read(cx).focus.clone();
+            if !focus.contains_focused(window, cx) {
+                focus.focus(window, cx);
+            }
         } else {
             window.focus(&self.side_focus[at as usize], cx);
         }
@@ -101,6 +120,7 @@ impl EditorView {
                 is_last: index == last,
                 hides_other_side: has_two && !draws_both,
             };
+            self.keep_active_tab_in_view(side, left_share, window);
             let strip = self.render_tab_strip(side, place, palette, window, cx);
             let question = self.confirm_close_tab.as_ref().and_then(|pending| {
                 let tab = side.tabs.iter().find(|tab| &tab.id == pending)?;

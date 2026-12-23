@@ -7,7 +7,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
 use sage_git::{
     blocks::{BlockAction, FileBlocks, change_block, file_blocks},
-    diff::GitDiffScope,
+    diff::{GitDiffScope, MAX_DIFF_LINES, whole_file_diff},
 };
 use sage_test_support::{
     factories::{fixture_git_stdout as git_stdout, init_fixture_git_repo, run_fixture_git as git},
@@ -484,4 +484,29 @@ fn a_name_that_git_quotes_can_be_staged_and_unstaged() {
         .change(name, &shown, 0, BlockAction::Unstage)
         .unwrap();
     assert_eq!(repository.staged(name), SEED);
+}
+
+#[test]
+fn a_whole_file_diff_has_every_line_until_the_file_is_too_long_for_it() {
+    for (lines, hunks, shown) in [(400, 1, 402), (MAX_DIFF_LINES + 10, 2, 10)] {
+        let text = "same\n".repeat(lines);
+        let repo = Repository::with(&[("long.txt", text.as_bytes())]);
+        let mut changed = text.lines().collect::<Vec<_>>();
+        (changed[0], changed[lines - 1]) = ("first", "last");
+        repo.write("long.txt", changed.join("\n") + "\n");
+        let scope = Some(GitDiffScope::Unstaged);
+        let diff = repo
+            .runtime
+            .block_on(whole_file_diff(
+                &repo.workspace,
+                &resource("long.txt"),
+                scope,
+            ))
+            .unwrap();
+        let total: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
+        assert_eq!(
+            (diff.hunks.len(), total, diff.truncated),
+            (hunks, shown, false)
+        );
+    }
 }

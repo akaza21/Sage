@@ -1,222 +1,277 @@
-//! Async document outline symbol loader for Pure Editor Mode.
-//!
-//! Reads the active file and extracts symbols on `cx.background_executor().spawn(...)`
-//! so zero disk I/O runs on the GPUI render thread. Clicking a symbol emits
-//! `EditorRailEvent::JumpToLine` to navigate the active editor buffer.
+use std::time::Duration;
 
-use gpui::{AnyElement, Context, Entity, Task, div, prelude::*, px};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{h_flex, v_flex};
+use gpui::{
+    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, Role, ScrollStrategy,
+    SharedString, Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
+};
+use gpui_component::scroll::Scrollbar;
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::resource::ResourceRef;
 
+use super::code_tab::{CodeTabEvent, CodeTabView};
+use super::rail_rows::{notice_text, pane_header};
+use super::symbols::{DocumentSymbol, document_symbols};
+use crate::loading::render_list_skeleton;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-
-use super::rail::{EditorRail, EditorRailEvent, active_tab_project_resource};
-use super::rail_rows::pane_header;
-use super::symbols::{DocumentSymbol, document_symbols};
 use crate::ui::ghost_icon_button;
 
-pub(super) struct OutlineState {
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
+
+pub(super) struct JumpToLine(pub(super) usize);
+
+pub(super) type OpenFile = (String, ResourceRef);
+
+pub(super) struct Outline {
+    state: Entity<WorkbenchState>,
     open: bool,
-    outline_key: Option<(String, String, String, u64)>,
+    file: Option<OpenFile>,
+    code: Option<Entity<CodeTabView>>,
+    git_revision: u64,
+    read_text: Option<SharedString>,
     symbols: Vec<DocumentSymbol>,
-    loading: bool,
-    outline_task: Option<Task<()>>,
+    current: Option<usize>,
+    scroll: UniformListScrollHandle,
+    task: Option<Task<()>>,
+    _code_subscriptions: Option<[Subscription; 2]>,
 }
 
-impl OutlineState {
-    pub(super) fn new() -> Self {
+impl EventEmitter<JumpToLine> for Outline {}
+
+impl Outline {
+    pub(super) fn new(state: Entity<WorkbenchState>) -> Self {
         Self {
+            state,
             open: false,
-            outline_key: None,
+            file: None,
+            code: None,
+            git_revision: 0,
+            read_text: None,
             symbols: Vec::new(),
-            loading: false,
-            outline_task: None,
+            current: None,
+            scroll: UniformListScrollHandle::new(),
+            task: None,
+            _code_subscriptions: None,
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.outline_key = None;
-        self.symbols.clear();
-        self.loading = false;
-        self.outline_task = None;
-    }
-
-    pub(super) fn refresh_if_needed(
+    pub(super) fn follow(
         &mut self,
-        state: &Entity<WorkbenchState>,
-        force: bool,
-        cx: &mut Context<EditorRail>,
+        file: Option<OpenFile>,
+        code: Option<Entity<CodeTabView>>,
+        git_revision: u64,
+        cx: &mut Context<Self>,
     ) {
-        if !self.open {
+        let is_same_file = self.file == file;
+        if is_same_file && self.code == code && (code.is_some() || self.git_revision == git_revision)
+        {
             return;
         }
-        let (active_tab, save_rev, runtime) = {
-            let st = state.read(cx);
-            (
-                active_tab_project_resource(st),
-                st.editor_save_revision,
-                st.runtime.clone(),
-            )
-        };
-        let next_key = active_tab.as_ref().map(|(pid, r)| {
-            (
-                pid.clone(),
-                r.root_id.clone(),
-                r.relative_path.clone(),
-                save_rev,
-            )
-        });
-        if !force && next_key == self.outline_key {
-            return;
-        }
-        let path_changed = match (&self.outline_key, &next_key) {
-            (Some((p1, r1, f1, _)), Some((p2, r2, f2, _))) => p1 != p2 || r1 != r2 || f1 != f2,
-            _ => true,
-        };
-        self.outline_key = next_key.clone();
-        self.outline_task = None;
-        if path_changed {
+        if !is_same_file {
             self.symbols.clear();
+            self.read_text = None;
         }
-        let Some((pid, res)) = active_tab else {
-            self.loading = false;
+        self._code_subscriptions = code.as_ref().map(|code| {
+            let document = code.read(cx).document.clone();
+            [
+                cx.subscribe(code, |this, _, event, cx| {
+                    if matches!(event, CodeTabEvent::CursorChanged) {
+                        this.follow_cursor(cx);
+                    }
+                }),
+                cx.observe(&document, |this, _, cx| this.read_symbols(cx)),
+            ]
+        });
+        (self.file, self.code, self.git_revision) = (file, code, git_revision);
+        self.follow_cursor(cx);
+        self.read_symbols(cx);
+    }
+
+    fn follow_cursor(&mut self, cx: &mut Context<Self>) {
+        let line = self.code.as_ref().map(|code| code.read(cx).cursor_line_col().0);
+        let current = line.and_then(|line| {
+            let after = self.symbols.partition_point(|symbol| symbol.line <= line);
+            after.checked_sub(1)
+        });
+        if self.current != current {
+            self.current = current;
+            if let Some(row) = current {
+                self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+            cx.notify();
+        }
+    }
+
+    fn read_symbols(&mut self, cx: &mut Context<Self>) {
+        let Some((project, file)) = self.file.clone().filter(|_| self.open) else {
+            self.task = None;
             return;
         };
-        self.loading = true;
-        self.outline_task = Some(cx.spawn(async move |this, cx| {
+        let text = self.code.as_ref().map(|code| code.read(cx).document.read(cx));
+        if text.is_some_and(|it| it.loading || self.read_text.as_ref() == Some(&it.text)) {
+            return;
+        }
+        let text = text.map(|document| document.text.clone());
+        let is_typing = self.read_text.is_some();
+        self.read_text = text.clone();
+        let runtime = self.state.read(cx).runtime.clone();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            if is_typing {
+                cx.background_executor().timer(TYPING_PAUSE).await;
+            }
             let symbols = cx
-                .background_executor()
-                .spawn(async move {
-                    runtime
-                        .read_text_file(&pid, &res)
-                        .ok()
-                        .map(|file| document_symbols(&file.content, &res.relative_path))
-                        .unwrap_or_default()
+                .background_spawn(async move {
+                    let text = text.or_else(|| {
+                        let read = runtime.read_text_file(&project, &file).ok()?;
+                        Some(read.content.into())
+                    });
+                    document_symbols(&text.unwrap_or_default(), &file.relative_path)
                 })
                 .await;
-            let _ = this.update(cx, |rail, cx| {
-                if rail.outline.outline_key == next_key {
-                    rail.outline.symbols = symbols;
-                    rail.outline.loading = false;
-                    rail.outline.outline_task = None;
-                    cx.notify();
-                }
+            let _ = this.update(cx, |this, cx| {
+                (this.symbols, this.task) = (symbols, None);
+                this.follow_cursor(cx);
+                cx.notify();
             });
         }));
+        cx.notify();
     }
 
-    pub(super) fn render(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> AnyElement {
-        let open = self.open;
-        let header = h_flex()
+    fn render_symbol(
+        &self,
+        index: usize,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let symbol = &self.symbols[index];
+        let line = symbol.line;
+        let is_current = self.current == Some(index);
+        h_flex()
+            .id(("outline-sym", line))
+            .debug_selector(move || {
+                let mark = if is_current { "-current" } else { "" };
+                format!("outline-sym-L{line}{mark}")
+            })
+            .role(Role::Button)
+            .aria_label(format!("{} {}, line {line}", symbol.kind, symbol.name))
+            .h(px(22.0))
+            .w_full()
+            .pl(px(24.0 + 14.0 * symbol.depth as f32))
+            .pr(px(8.0))
+            .gap(px(6.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(move |row| row.bg(palette.row_hover))
+            .when(is_current, |row| row.bg(palette.row_selected))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(JumpToLine(line))))
             .child(
-                pane_header("rail-pane-outline", "Outline", open, palette)
-                    .mx_0()
+                Icon::new(symbol.icon())
+                    .size(px(13.0))
+                    .flex_shrink_0()
+                    .text_color(palette.accent_text),
+            )
+            .child(
+                div()
                     .flex_1()
                     .min_w_0()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.outline.open = !this.outline.open;
-                        this.outline.refresh_if_needed(&this.state, false, cx);
-                        cx.notify();
-                    })),
+                    .truncate()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_primary)
+                    .child(symbol.name.clone()),
             )
-            .when(open, |header| {
-                header.child(
-                    ghost_icon_button(
-                        "rail-outline-refresh",
-                        AssetIcon::RefreshCw,
-                        "Refresh outline",
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.outline.refresh_if_needed(&this.state, true, cx);
-                        cx.notify();
-                    })),
-                )
-            });
-        let body: AnyElement = if self.loading && self.symbols.is_empty() {
-            div()
-                .p_3()
-                .child(crate::loading::render_list_skeleton(
-                    "outline-loading-skeleton",
-                    5,
-                    palette,
-                    true,
-                ))
-                .into_any_element()
-        } else if self.symbols.is_empty() {
-            div()
-                .p_3()
-                .text_xs()
-                .text_color(palette.text_muted)
-                .child("Open a source file to inspect symbols.")
-                .into_any_element()
-        } else {
-            let rows = self.symbols.iter().enumerate().map(|(idx, sym)| {
-                let line = sym.line;
-                h_flex()
-                    .id(("outline-sym", idx))
-                    .debug_selector(move || format!("outline-sym-L{line}"))
-                    .h(px(24.0))
-                    .mx(px(4.0))
-                    .px_2()
-                    .rounded(px(6.0))
-                    .justify_between()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.row_hover))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(EditorRailEvent::JumpToLine(line));
-                    }))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.accent_text)
-                                    .flex_shrink_0()
-                                    .child(sym.kind),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(palette.text_primary)
-                                    .truncate()
-                                    .child(sym.name.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.text_dim)
-                            .flex_shrink_0()
-                            .child(format!("L{line}")),
-                    )
-            });
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .py_1()
-                .gap(px(1.0))
-                .children(rows)
-                .overflow_y_scrollbar()
-                .id("rail-outline-scroll")
-                .into_any_element()
-        };
-        v_flex()
-            .min_h_0()
-            .mx(px(4.0))
-            .pt(px(2.0))
-            .border_t_1()
-            .border_color(palette.hairline)
-            .when(open, |pane| pane.flex_1())
-            .child(header)
-            .when(open, |pane| pane.child(body))
             .into_any_element()
     }
+
+    fn render_body(&self, palette: SagePalette, cx: &mut Context<Self>) -> AnyElement {
+        let is_reading = self.task.is_some()
+            || self
+                .code
+                .as_ref()
+                .is_some_and(|code| code.read(cx).document.read(cx).loading);
+        match &self.file {
+            _ if !self.symbols.is_empty() => {
+                let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|index| this.render_symbol(index, palette, cx))
+                        .collect::<Vec<_>>()
+                });
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        uniform_list("rail-outline-rows", self.symbols.len(), rows)
+                            .size_full()
+                            .track_scroll(&self.scroll),
+                    )
+                    .child(Scrollbar::vertical(&self.scroll))
+                    .into_any_element()
+            }
+            None => notice_text(
+                "The active editor cannot provide outline information.".into(),
+                palette.text_muted,
+            ),
+            Some(_) if is_reading => {
+                render_list_skeleton("outline-loading-skeleton", 5, palette, true)
+                    .into_any_element()
+            }
+            Some((_, file)) => notice_text(
+                format!("No symbols found in document ‘{}’", file_name(file)),
+                palette.text_muted,
+            ),
+        }
+    }
+}
+
+impl Render for Outline {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.state.read(cx).palette();
+        let open = self.open;
+        pane_below_tree(open, palette)
+            .child(
+                h_flex()
+                    .child(
+                        pane_header("rail-pane-outline", "Outline", open, palette)
+                            .mx_0()
+                            .flex_1()
+                            .min_w_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open = !this.open;
+                                this.read_symbols(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .when(open, |header| {
+                        header.child(
+                            ghost_icon_button(
+                                "rail-outline-refresh",
+                                AssetIcon::RefreshCw,
+                                "Refresh outline",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.read_text = None;
+                                this.read_symbols(cx);
+                            })),
+                        )
+                    }),
+            )
+            .when(open, |pane| pane.child(self.render_body(palette, cx)))
+    }
+}
+
+pub(super) fn pane_below_tree(open: bool, palette: SagePalette) -> Div {
+    v_flex()
+        .min_h_0()
+        .mx(px(4.0))
+        .pt(px(2.0))
+        .border_t_1()
+        .border_color(palette.hairline)
+        .when(open, |pane| pane.flex_grow(1.0).flex_basis(px(0.0)).pb(px(4.0)))
+}
+
+pub(super) fn file_name(file: &ResourceRef) -> &str {
+    let path = file.relative_path.as_str();
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
 }

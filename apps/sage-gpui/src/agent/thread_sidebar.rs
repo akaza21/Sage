@@ -83,7 +83,11 @@ pub(crate) fn thread_mark(state: &WorkbenchState, thread: &ListedThread) -> Opti
 }
 
 pub(crate) fn thread_agent(state: &WorkbenchState, thread: &ListedThread) -> Option<SharedString> {
-    let id = resolve_harness_id_for_binding(&state.harnesses, thread.binding_id.as_deref()?)?;
+    agent_name(state, thread.binding_id.as_deref()?)
+}
+
+pub(crate) fn agent_name(state: &WorkbenchState, binding: &str) -> Option<SharedString> {
+    let id = resolve_harness_id_for_binding(&state.harnesses, binding)?;
     let harness = state.harnesses.iter().find(|harness| harness.id == id)?;
     Some(harness.name.clone().into())
 }

@@ -161,7 +161,6 @@ impl ExplorerState {
         };
 
         let files_open = self.files_open;
-        let outline = has_user_project.then(|| rail.outline.render(palette, cx));
         v_flex()
             .flex_1()
             .min_h_0()
@@ -174,7 +173,10 @@ impl ExplorerState {
                     .when_some(crud_banner, |pane, banner| pane.child(banner))
                     .when(files_open, |pane| pane.child(body)),
             )
-            .children(outline)
+            .when(has_user_project, |view| {
+                view.child(rail.outline.clone())
+                    .child(rail.timeline.clone())
+            })
             .into_any_element()
     }
 }

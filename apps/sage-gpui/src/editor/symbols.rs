@@ -1,3 +1,5 @@
+use gpui_kit_assets::IconName;
+
 const MAX_SYMBOLS: usize = 1_000;
 const MAX_NAME_CHARS: usize = 64;
 
@@ -31,6 +33,15 @@ impl DocumentSymbol {
             self.kind,
             "type" | "struct" | "enum" | "union" | "trait" | "interface" | "class"
         )
+    }
+
+    pub(super) fn icon(&self) -> IconName {
+        match self.kind {
+            "heading" => IconName::List,
+            "const" | "static" | "let" | "var" => IconName::CircleDot,
+            _ if self.is_type() => IconName::Box,
+            _ => IconName::Braces,
+        }
     }
 }
 
