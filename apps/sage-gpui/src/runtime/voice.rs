@@ -185,7 +185,7 @@ impl VoiceManager {
         self: &Arc<Self>,
         target: RuntimeVoiceTarget,
         device_id: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         let ort = current_ort_runtime_spec()
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let paths = self.paths();
@@ -211,6 +211,7 @@ impl VoiceManager {
         };
 
         let mgr = Arc::clone(self);
+        let started = session_id.clone();
         std::thread::Builder::new()
             .name("sage-voice-reader".into())
             .spawn(move || {
@@ -219,8 +220,7 @@ impl VoiceManager {
                     Ok(Some(stdout)) => stdout,
                     Ok(None) => return,
                     Err(error) => {
-                        let error = Some(error);
-                        let _ = mgr.events.send(BackendEvent::VoiceDictationEnded { error });
+                        mgr.send_ended(session_id, Some(error));
                         return;
                     }
                 };
@@ -232,13 +232,20 @@ impl VoiceManager {
                     let _ = write_frame(&mut worker.stdin, &WorkerCommand::Shutdown);
                     worker.kill();
                 }
-                let _ = mgr.events.send(BackendEvent::VoiceDictationEnded { error });
+                drop(slot);
+                mgr.send_ended(session_id, error);
             })
             .map_err(|err| {
                 self.stop_dictation(false);
                 format!("Failed to start voice dictation: {err}")
             })?;
-        Ok(())
+        Ok(started)
+    }
+
+    fn send_ended(&self, session_id: String, error: Option<String>) {
+        let _ = self
+            .events
+            .send(BackendEvent::VoiceDictationEnded { session_id, error });
     }
 
     fn admit_worker(
@@ -305,11 +312,9 @@ impl VoiceManager {
                     let _ = child.kill();
                     let _ = child.wait();
                 });
-        } else if flush {
+        } else {
             *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
-            let _ = self
-                .events
-                .send(BackendEvent::VoiceDictationEnded { error: None });
+            self.send_ended(active.session_id, None);
         }
     }
 }
@@ -382,7 +387,7 @@ impl super::BackendRuntime {
             .map_err(|err| format!("Failed to remove voice models: {err}"))
     }
 
-    fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<(), String> {
+    fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<String, String> {
         let device_id = self
             .inner
             .settings
@@ -392,11 +397,11 @@ impl super::BackendRuntime {
         self.inner.voice.start_dictation(target, device_id)
     }
 
-    pub fn start_voice_dictation(&self, target_chat_id: String) -> Result<(), String> {
+    pub fn start_voice_dictation(&self, target_chat_id: String) -> Result<String, String> {
         self.start_dictation_target(RuntimeVoiceTarget::Composer(target_chat_id))
     }
 
-    pub fn start_annotation_voice_dictation(&self, target_id: String) -> Result<(), String> {
+    pub fn start_annotation_voice_dictation(&self, target_id: String) -> Result<String, String> {
         self.start_dictation_target(RuntimeVoiceTarget::Annotation(target_id))
     }
 

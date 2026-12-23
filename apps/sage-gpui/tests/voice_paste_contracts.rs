@@ -470,6 +470,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "refactor the".into(),
                     stable_text: "refactor".into(),
@@ -484,6 +485,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
 
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "refactor the composer".into(),
                     stable_text: String::new(),
@@ -496,6 +498,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             assert!(s.voice_state.unstable_tail_text.is_empty());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "and add tests".into(),
                     stable_text: String::new(),
@@ -526,6 +529,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "right now".into(),
                     stable_text: "right".into(),
@@ -535,7 +539,13 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 cx,
             );
             s.stop_voice_dictation_with_mode(true, cx);
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -553,6 +563,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "discard me".into(),
                     stable_text: "discard".into(),
@@ -562,7 +573,13 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 cx,
             );
             s.stop_voice_dictation_with_mode(false, cx);
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -657,6 +674,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "plus spoken words".into(),
                     stable_text: String::new(),
@@ -667,6 +685,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "and live tail".into(),
                     stable_text: "and live".into(),
@@ -693,6 +712,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.stop_voice_dictation_with_mode(false, cx);
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "stale late final".into(),
                     stable_text: String::new(),
@@ -701,7 +721,13 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 },
                 cx,
             );
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -731,6 +757,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "with tests".into(),
                     stable_text: String::new(),
@@ -741,6 +768,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "please".into(),
                     stable_text: String::new(),
@@ -755,6 +783,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             // must supersede the older partial cleanly without losing or duplicating words.
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "please ASAP".into(),
                     stable_text: String::new(),
@@ -763,7 +792,13 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 },
                 cx,
             );
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -819,6 +854,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "the waveform".into(),
                     stable_text: "the".into(),
@@ -835,6 +871,7 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "the waveform ASAP".into(),
                     stable_text: String::new(),
@@ -843,7 +880,13 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 },
                 cx,
             );
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
             assert!(s.voice_state.dictating_chat_id.is_none());
             assert!(!s.voice_state.stopping);
             assert!(s.voice_state.partial_text.is_empty());

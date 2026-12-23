@@ -1,5 +1,3 @@
-//! Live events of one dictation worker, passed on until its session ends.
-
 use std::process::ChildStdout;
 
 use sage_voice::{WorkerEvent, read_frame};
@@ -39,6 +37,7 @@ impl VoiceManager {
             };
             self.update_telemetry(session_id, |t| t.model_loaded = true);
             let _ = self.events.send(BackendEvent::VoiceDictationEvent {
+                session_id: session_id.to_owned(),
                 target_chat_id: wire_key.to_owned(),
                 text,
                 stable_text,

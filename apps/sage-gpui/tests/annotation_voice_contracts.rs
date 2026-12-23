@@ -15,8 +15,10 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, TestAppContext};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::agent::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStatus, AnnotationStore,
     MAX_ANNOTATIONS_PER_TARGET, NewAnnotation, SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH,
@@ -24,6 +26,7 @@ use sage_gpui::agent::annotations::{
     format_citation_payload, stage_citation_chip_in_composer,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ActiveOverlay, CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, SettingsSection,
     VoiceTarget, WorkbenchState,
@@ -127,6 +130,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: ann_wire.clone(),
                     text: "clarify the retry".into(),
                     stable_text: "clarify the".into(),
@@ -145,6 +149,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
 
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: ann_wire.clone(),
                     text: "Clarify the retry backoff".into(),
                     stable_text: String::new(),
@@ -155,6 +160,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
             );
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: ann_wire.clone(),
                     text: "in section two".into(),
                     stable_text: "in section".into(),
@@ -164,7 +170,13 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 cx,
             );
             s.stop_annotation_voice_dictation(cx);
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
         });
     });
     vcx.run_until_parked();
@@ -197,6 +209,7 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
             s.annotation_voice.active_target_id = Some("art-1".into());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: ann_wire.clone(),
                     text: "discard this speech".into(),
                     stable_text: "discard this".into(),
@@ -206,13 +219,20 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 cx,
             );
             s.cancel_annotation_voice_dictation(cx);
-            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEnded {
+                    session_id: String::new(),
+                    error: None,
+                },
+                cx,
+            );
             assert!(s.take_annotation_voice_insert("art-1").is_none());
 
             // Composer event routes strictly to Composer, never to annotation snapshot.
             s.voice_state.dictating_chat_id = Some(cid.clone());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
+                    session_id: String::new(),
                     target_chat_id: cid.clone(),
                     text: "composer only".into(),
                     stable_text: String::new(),
@@ -471,9 +491,8 @@ fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppConte
 }
 
 #[cfg(not(target_os = "macos"))]
-#[test]
-fn stopping_dictation_while_its_worker_starts_ends_the_session_once() {
-    let profile = temp_dir("voice-start-stop");
+fn profile_with_stub_voice_models(tag: &str) -> PathBuf {
+    let profile = temp_dir(tag);
     let voice = sage_voice::VoicePaths::new(profile.join("voice"));
     let ort = sage_voice::current_ort_runtime_spec().expect("voice runs on this platform");
     let sized_file = |path: PathBuf, bytes: u64| {
@@ -485,22 +504,177 @@ fn stopping_dictation_while_its_worker_starts_ends_the_session_once() {
     for spec in sage_voice::PARAKEET_V3_FILES {
         sized_file(voice.model_file(spec.filename), spec.expected_bytes);
     }
+    profile
+}
+
+#[test]
+fn stopping_dictation_while_its_worker_starts_ends_the_session_once() {
+    let profile = profile_with_stub_voice_models("voice-start-stop");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let mut events = runtime.subscribe();
+    let mut next_end = |limit: Duration| {
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            match events.try_recv() {
+                Ok(BackendEvent::VoiceDictationEnded { session_id, error }) => {
+                    return Some((session_id, error));
+                }
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        None
+    };
 
-    runtime
+    let session = runtime
         .start_voice_dictation("chat".into())
         .expect("start dictation");
     runtime.stop_voice_dictation(true);
     assert!(!runtime.has_active_voice_worker());
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let mut ended = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        if let BackendEvent::VoiceDictationEnded { error } = event {
-            ended.push(error);
-        }
-    }
-    assert_eq!(ended, vec![None]);
-    assert!(!runtime.has_active_voice_worker());
+    assert_eq!(next_end(Duration::from_secs(10)), Some((session, None)));
+    assert_eq!(next_end(Duration::from_millis(300)), None);
     let _ = fs::remove_dir_all(&profile);
+}
+
+fn dictated(session_id: &str, target: VoiceTarget, text: &str, is_final: bool) -> BackendEvent {
+    BackendEvent::VoiceDictationEvent {
+        session_id: session_id.into(),
+        target_chat_id: target.to_wire_key(),
+        text: text.into(),
+        stable_text: String::new(),
+        unstable_tail: String::new(),
+        is_final,
+    }
+}
+
+fn ended(session_id: &str) -> BackendEvent {
+    BackendEvent::VoiceDictationEnded {
+        session_id: session_id.into(),
+        error: None,
+    }
+}
+
+#[gpui::test]
+fn the_end_of_an_old_dictation_leaves_the_new_one_alone(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = profile_with_stub_voice_models("voice-old-end");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let chat = || VoiceTarget::Composer {
+        chat_key: "chat".into(),
+    };
+    let note = |id: &str| VoiceTarget::Annotation {
+        target_id: id.into(),
+    };
+    state.update(cx, |s, cx| {
+        s.start_or_toggle_voice_dictation("chat".into(), cx);
+        let first = s.voice_state.session_id.clone();
+        s.start_annotation_voice_dictation("note".into(), cx);
+        let second = s.annotation_voice.session_id.clone();
+        assert!(!first.is_empty() && !second.is_empty() && first != second);
+        s.handle_backend_event(dictated(&first, chat(), "too late", true), cx);
+        s.handle_backend_event(ended(&first), cx);
+        assert_eq!(s.active_voice_target(), Some(note("note")));
+        assert!(s.is_recording());
+        assert!(s.voice_dictation_insert.is_none());
+
+        s.cancel_annotation_voice_dictation(cx);
+        s.start_annotation_voice_dictation("note".into(), cx);
+        s.handle_backend_event(dictated(&second, note("note"), "too late", true), cx);
+        s.handle_backend_event(ended(&second), cx);
+        assert_eq!(s.active_voice_target(), Some(note("note")));
+        assert!(s.take_annotation_voice_insert("note").is_none());
+
+        let third = s.annotation_voice.session_id.clone();
+        s.stop_annotation_voice_dictation(cx);
+        s.start_or_toggle_voice_dictation("chat".into(), cx);
+        s.handle_backend_event(dictated(&third, note("note"), "last words", true), cx);
+        s.handle_backend_event(ended(&third), cx);
+        assert_eq!(s.active_voice_target(), Some(chat()));
+        assert_eq!(
+            s.take_annotation_voice_insert("note").as_deref(),
+            Some("last words")
+        );
+        s.stop_voice_dictation_with_mode(false, cx);
+    });
+    let _ = fs::remove_dir_all(&profile);
+}
+
+#[gpui::test]
+fn a_removed_chat_stops_its_dictation(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = profile_with_stub_voice_models("voice-archive");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let (chat, other) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    state.update(cx, |s, cx| {
+        for in_a_note in [false, true] {
+            s.composer_drafts.insert(chat.clone(), "typed".into());
+            if in_a_note {
+                s.start_annotation_voice_dictation(format!("chat-primary-{chat}"), cx);
+            } else {
+                s.start_or_toggle_voice_dictation(chat.clone(), cx);
+            }
+            s.purge_chat_ephemeral_state(&other, cx);
+            assert!(s.is_recording());
+            s.purge_chat_ephemeral_state(&chat, cx);
+            assert!(!s.is_recording());
+            assert!(!runtime.has_active_voice_worker());
+            assert!(!s.composer_drafts.contains_key(&chat));
+        }
+    });
+    let _ = fs::remove_dir_all(&profile);
+}
+
+#[gpui::test]
+fn a_recording_sign_stops_dictation_from_another_chat(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("voice-sign");
+    let repo = temp_dir("voice-sign-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let project = runtime.create_project(&repo).expect("create project");
+    let pid = project.project.expect("project").id;
+    let spoken_in = runtime.create_chat(&pid).expect("create chat");
+    let open_now = runtime.create_chat(&pid).expect("create chat");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let (_, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(720.0), gpui::px(700.0)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("titlebar-recording").is_none());
+
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.select_chat(open_now, cx);
+            s.voice_state.dictating_chat_id = Some(spoken_in.clone());
+            s.voice_state.session_id = "one".into();
+            let target = VoiceTarget::Composer {
+                chat_key: spoken_in.clone(),
+            };
+            s.handle_backend_event(dictated("one", target, "kept words", true), cx);
+            cx.notify();
+        });
+    });
+    for mode in [WorkbenchWindowMode::Editor, WorkbenchWindowMode::Agent] {
+        vcx.update(|_, cx| state.update(cx, |s, cx| s.set_window_mode(mode, cx)));
+        vcx.run_until_parked();
+        let sign = vcx.debug_bounds("titlebar-recording").expect("sign");
+        assert!(sign.right() <= gpui::px(720.0) && sign.left() > gpui::px(0.0));
+    }
+    let stop = vcx.debug_bounds("titlebar-recording-stop").expect("stop");
+    vcx.simulate_click(stop.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("titlebar-recording").is_none());
+
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.handle_backend_event(ended("one"), cx);
+            assert!(s.active_voice_target().is_none());
+            s.select_chat(spoken_in.clone(), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let draft = state.read_with(vcx, |s, _| s.composer_drafts.get(&spoken_in).cloned());
+    assert_eq!(draft.as_deref(), Some("kept words"));
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
 }
