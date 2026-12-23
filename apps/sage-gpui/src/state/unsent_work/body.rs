@@ -12,93 +12,92 @@ use crate::state::{
     CitationSource, ComposerAttachment, ComposerCitationMeta, ComposerContextChip, QueuedPrompt,
 };
 
-type RawImage = (ImageMediaType, Vec<u8>);
+pub(super) type RawImage = (ImageMediaType, Vec<u8>);
 
-pub(super) fn sending(since: i64, queue_id: Option<u64>) -> String {
-    json!({ "since": since, "queued": queue_id }).to_string()
+pub(super) fn sending(since: i64, parts: &[String]) -> String {
+    json!({ "since": since, "parts": parts }).to_string()
 }
 
-pub(super) fn read_sending(body: &str) -> Option<(i64, Option<u64>)> {
+pub(super) fn read_sending(body: &str) -> Option<(i64, Vec<String>)> {
     let body: Value = serde_json::from_str(body).ok()?;
-    Some((body["since"].as_i64()?, body["queued"].as_u64()))
+    let parts = body["parts"].as_array()?;
+    Some((
+        body["since"].as_i64()?,
+        parts.iter().filter_map(text).collect(),
+    ))
 }
 
 pub(super) fn queued(queued: &QueuedPrompt) -> String {
     json!({
         "text": queued.text,
         "plan": queued.plan_mode,
+        "access": queued.access_mode,
         "harness": queued.harness_id,
         "model": queued.model_id,
         "effort": queued.effort,
-        "images": images(&queued.images),
     })
     .to_string()
 }
 
-pub(super) fn read_queued(body: &str) -> Option<QueuedPrompt> {
+pub(super) fn read_queued(body: &str, images: Vec<RawImage>) -> Option<QueuedPrompt> {
     let body: Value = serde_json::from_str(body).ok()?;
     Some(QueuedPrompt {
         id: 0,
         text: text(&body["text"])?,
         plan_mode: body["plan"].as_bool().unwrap_or_default(),
-        access_mode: SessionAccessMode::ReadOnly,
+        access_mode: serde_json::from_value(body["access"].clone())
+            .unwrap_or(SessionAccessMode::ReadOnly),
         harness_id: text(&body["harness"]),
         model_id: text(&body["model"]),
         effort: text(&body["effort"]),
-        images: read_images(&body["images"]),
+        images,
         steering: false,
         held: true,
     })
 }
 
-pub(super) fn extras(attachments: &[ComposerAttachment], chips: &[ComposerContextChip]) -> String {
-    let attachments: Vec<_> = attachments
-        .iter()
-        .map(|attachment| {
-            json!({
-                "label": attachment.label,
-                "kind": attachment.kind,
-                "content": attachment.content,
-                "size": attachment.byte_len,
-                "image": attachment.image_media_type.zip(attachment.image_bytes.as_ref())
-                    .map(|(media_type, bytes)| image(media_type, bytes)),
-            })
-        })
-        .collect();
-    let chips: Vec<_> = chips
-        .iter()
-        .map(|chip| {
-            json!({
-                "label": chip.label,
-                "payload": chip.payload,
-                "details": chip.details,
-                "images": images(&chip.images),
-                "dedupe": chip.dedupe_key,
-                "citation": chip.citation.as_ref().map(|citation| json!({
-                    "artifact": citation.source == CitationSource::Artifact,
-                    "quote": citation.quote,
-                    "comment": citation.comment,
-                    "source": citation.source_label,
-                    "message": citation.message_id,
-                    "artifact_id": citation.artifact_id,
-                    "occurrence": citation.occurrence,
-                })),
-            })
-        })
-        .collect();
-    json!({ "attachments": attachments, "chips": chips }).to_string()
+pub(super) fn queued_image((media_type, bytes): &RawImage) -> String {
+    image(*media_type, bytes).to_string()
 }
 
-pub(super) fn read_extras(body: &str) -> (Vec<ComposerAttachment>, Vec<ComposerContextChip>) {
-    let body: Value = serde_json::from_str(body).unwrap_or_default();
-    let list = |name: &str| body[name].as_array().into_iter().flatten();
-    (
-        list("attachments").filter_map(read_attachment).collect(),
-        list("chips").filter_map(read_chip).collect(),
-    )
+pub(super) fn read_queued_image(body: &str) -> Option<RawImage> {
+    read_image(&serde_json::from_str(body).ok()?)
 }
 
-fn read_attachment(saved: &Value) -> Option<ComposerAttachment> {
+pub(super) fn attachment(attachment: &ComposerAttachment) -> String {
+    json!({
+        "label": attachment.label,
+        "kind": attachment.kind,
+        "content": attachment.content,
+        "size": attachment.byte_len,
+        "image": attachment.image_media_type.zip(attachment.image_bytes.as_ref())
+            .map(|(media_type, bytes)| image(media_type, bytes)),
+    })
+    .to_string()
+}
+
+pub(super) fn chip(chip: &ComposerContextChip) -> String {
+    json!({
+        "label": chip.label,
+        "payload": chip.payload,
+        "details": chip.details,
+        "images": images(&chip.images),
+        "dedupe": chip.dedupe_key,
+        "citation": chip.citation.as_ref().map(|citation| json!({
+            "artifact": citation.source == CitationSource::Artifact,
+            "quote": citation.quote,
+            "comment": citation.comment,
+            "source": citation.source_label,
+            "message": citation.message_id,
+            "artifact_id": citation.artifact_id,
+            "occurrence": citation.occurrence,
+        })),
+    })
+    .to_string()
+}
+
+pub(super) fn read_attachment(body: &str) -> Option<ComposerAttachment> {
+    let saved: Value = serde_json::from_str(body).ok()?;
     let (image_media_type, image_bytes) = read_image(&saved["image"]).unzip();
     Some(ComposerAttachment {
         id: String::new(),
@@ -116,7 +115,8 @@ fn read_attachment(saved: &Value) -> Option<ComposerAttachment> {
     })
 }
 
-fn read_chip(saved: &Value) -> Option<ComposerContextChip> {
+pub(super) fn read_chip(body: &str) -> Option<ComposerContextChip> {
+    let saved: Value = serde_json::from_str(body).ok()?;
     let details = saved["details"].as_array().into_iter().flatten();
     Some(ComposerContextChip {
         id: String::new(),

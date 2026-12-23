@@ -36,6 +36,8 @@ impl ProjectRoots for DirectProjectRoots {
     }
 }
 
+pub type SaveFirst = Box<dyn FnOnce() + Send>;
+
 pub struct SendPromptRequest {
     pub project_id: String,
     pub chat_id: String,

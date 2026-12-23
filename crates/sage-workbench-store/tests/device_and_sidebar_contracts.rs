@@ -505,7 +505,7 @@ fn unsent_work_keeps_typed_text_when_attachments_fill_the_space() {
         body,
     };
     let attachment = || Some("a".repeat(40 * 1024 * 1024));
-    store
+    let too_large = store
         .save_unsent_work([
             row("extras-1", attachment()),
             row("extras-2", attachment()),
@@ -513,6 +513,7 @@ fn unsent_work_keeps_typed_text_when_attachments_fill_the_space() {
             row("queued", Some("later".to_owned())),
         ])
         .expect("save");
+    assert_eq!(too_large, [("chat".to_owned(), "extras-2".to_owned())]);
     store
         .save_unsent_work([row("queued", None)])
         .expect("remove");

@@ -349,18 +349,16 @@ impl WorkbenchState {
                         if opens && !matches!(req.arrival, DraftArrival::ActiveDraft) {
                             state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
                         }
-                        state
-                            .runtime
-                            .send_prompt_async(crate::runtime::SendPromptRequest {
-                                project_id,
-                                chat_id,
-                                binding_id: req.binding_id,
-                                model_id: req.selection.model_id,
-                                effort: req.selection.effort,
-                                access_mode: req.access_mode,
-                                prompt_text: req.prompt,
-                                images: req.images,
-                            });
+                        state.send_when_marked(crate::runtime::SendPromptRequest {
+                            project_id,
+                            chat_id,
+                            binding_id: req.binding_id,
+                            model_id: req.selection.model_id,
+                            effort: req.selection.effort,
+                            access_mode: req.access_mode,
+                            prompt_text: req.prompt,
+                            images: req.images,
+                        });
                         cx.notify();
                     }
                     Err(err) => {

@@ -266,10 +266,6 @@ impl BackendRuntime {
     /// Persists the user's last selected chat in `project_layouts.active_tab_id` off the UI
     /// thread via an ordered single-writer coalescing slot (`CC4`/`FF2`/`P3-11`) without
     /// rewriting `chat_tabs` or allowing rapid switches to overwrite a newer selection.
-    pub(crate) fn turn_started_since(&self, chat_id: &str, since: i64) -> bool {
-        sage_acp_store::turn_started_since(self.database(), chat_id, since).unwrap_or(true)
-    }
-
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
         if let Ok(mut guard) = self.inner.last_layout.lock()
             && let Some(cached) = guard.as_mut()

@@ -76,9 +76,9 @@ impl WorkbenchState {
         {
             entry.steering = true;
         }
-        self.forget_steered_prompt(chat_id, queue_id);
-        self.runtime
-            .steer_turn_async(crate::runtime::SteerTurnRequest {
+        let forget_first = self.forget_steered_prompt(chat_id, queue_id);
+        self.runtime.steer_turn_async(
+            crate::runtime::SteerTurnRequest {
                 project_id,
                 chat_id: chat_id.to_owned(),
                 session_id,
@@ -87,7 +87,9 @@ impl WorkbenchState {
                 queue_id,
                 prompt_text: item.text,
                 images: item.images,
-            });
+            },
+            forget_first,
+        );
     }
 
     fn dispatch_queued_entry(
@@ -114,17 +116,16 @@ impl WorkbenchState {
             },
         );
         self.mark_sending(&chat_id, Some(queued.clone()));
-        self.runtime
-            .send_prompt_async(crate::runtime::SendPromptRequest {
-                project_id,
-                chat_id: chat_id.clone(),
-                binding_id,
-                model_id: queued.model_id.clone(),
-                effort: queued.effort.clone(),
-                access_mode: queued.access_mode,
-                prompt_text: queued.text.clone(),
-                images: queued.images.clone(),
-            });
+        self.send_when_marked(crate::runtime::SendPromptRequest {
+            project_id,
+            chat_id: chat_id.clone(),
+            binding_id,
+            model_id: queued.model_id.clone(),
+            effort: queued.effort.clone(),
+            access_mode: queued.access_mode,
+            prompt_text: queued.text.clone(),
+            images: queued.images.clone(),
+        });
         cx.notify();
         Ok(chat_id)
     }
@@ -143,7 +144,7 @@ impl WorkbenchState {
             cx.notify();
             return false;
         }
-        let Some(mut queued) = self
+        let Some(queued) = self
             .queued_prompts
             .get(chat_id)
             .and_then(|list| list.iter().find(|q| q.id == queue_id))
@@ -151,9 +152,6 @@ impl WorkbenchState {
         else {
             return false;
         };
-        if queued.held {
-            queued.access_mode = self.effective_access_mode_for(chat_id, queued.plan_mode);
-        }
         let project_id = self.project_id_for_chat(chat_id);
         if self
             .dispatch_queued_entry(project_id, chat_id.to_owned(), &queued, cx)

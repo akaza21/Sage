@@ -2,26 +2,33 @@ use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context};
 use sage_core::time::now_millis;
-use sage_workbench_store::{SettingsStore, UnsentWorkRow};
 
 mod body;
+mod restore;
+mod writer;
+
+use self::writer::{Change, NotKept, Writer, lock};
 
 use super::{
-    ComposerAttachment, ComposerContextChip, NEW_THREAD_KEY, PendingSendSnapshot, QueuedPrompt,
-    WorkbenchState,
+    ComposerAttachment, ComposerContextChip, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
 };
+use crate::runtime::{SaveFirst, SendPromptRequest};
 
 const SAVE_DELAY: Duration = Duration::from_secs(1);
 const TEXT: &str = "text";
 const TEXT_TYPED_DURING_SEND: &str = "text:next";
-const EXTRAS: &str = "extras";
+const ATTACHMENT: &str = "attachment:";
+const CHIP: &str = "chip:";
+const QUEUED: &str = "queued:";
 const SENDING: &str = "sending";
 const UNKNOWN: u64 = 0;
+const TOO_LARGE: &str =
+    "Some of your unsent images or files are too large to keep. If Sage quits, they will be gone.";
+const NOT_SAVED: &str = "Unsent work could not be saved. If Sage quits now, it will be lost. Sage tries again when you change something.";
 
 type Key = (String, String);
 type Body = Box<dyn FnOnce() -> String + Send>;
@@ -30,6 +37,8 @@ type Body = Box<dyn FnOnce() -> String + Send>;
 pub(super) struct UnsentWork {
     saved: HashMap<Key, u64>,
     sending: HashMap<String, Sending>,
+    too_large: HashSet<Key>,
+    warned: HashSet<String>,
     writer: Writer,
     save_scheduled: bool,
 }
@@ -39,16 +48,13 @@ struct Sending {
     queued: Option<QueuedPrompt>,
 }
 
-struct Change {
-    key: Key,
-    body: Option<Body>,
-}
-
 enum Part<'a> {
     Text(Cow<'a, str>),
-    Extras(&'a [ComposerAttachment], &'a [ComposerContextChip]),
+    Attachment(&'a ComposerAttachment),
+    Chip(&'a ComposerContextChip),
     Queued(&'a QueuedPrompt),
-    Sending(&'a Sending),
+    QueuedImage(&'a body::RawImage),
+    Sending(i64, Vec<String>),
 }
 
 impl Part<'_> {
@@ -56,14 +62,9 @@ impl Part<'_> {
         let mut hasher = DefaultHasher::new();
         match self {
             Self::Text(text) => text.hash(&mut hasher),
-            Self::Extras(attachments, chips) => {
-                attachments.iter().for_each(|a| a.id.hash(&mut hasher));
-                chips
-                    .iter()
-                    .for_each(|chip| (&chip.id, &chip.payload).hash(&mut hasher));
-            }
-            Self::Queued(queued) => queued.id.hash(&mut hasher),
-            Self::Sending(sending) => sending.since.hash(&mut hasher),
+            Self::Chip(chip) => chip.payload.hash(&mut hasher),
+            Self::Sending(since, _) => since.hash(&mut hasher),
+            Self::Attachment(_) | Self::Queued(_) | Self::QueuedImage(_) => {}
         }
         hasher.finish()
     }
@@ -74,66 +75,56 @@ impl Part<'_> {
                 let text = text.into_owned();
                 Box::new(move || text)
             }
-            Self::Extras(attachments, chips) => {
-                let (attachments, chips) = (attachments.to_vec(), chips.to_vec());
-                Box::new(move || body::extras(&attachments, &chips))
+            Self::Attachment(attachment) => {
+                let attachment = attachment.clone();
+                Box::new(move || body::attachment(&attachment))
+            }
+            Self::Chip(chip) => {
+                let chip = chip.clone();
+                Box::new(move || body::chip(&chip))
             }
             Self::Queued(queued) => {
-                let queued = queued.clone();
-                Box::new(move || body::queued(&queued))
-            }
-            Self::Sending(Sending { since, queued }) => {
-                let text = body::sending(*since, queued.as_ref().map(|queued| queued.id));
+                let text = body::queued(queued);
                 Box::new(move || text)
             }
+            Self::QueuedImage(image) => {
+                let image = image.clone();
+                Box::new(move || body::queued_image(&image))
+            }
+            Self::Sending(since, parts) => Box::new(move || body::sending(since, &parts)),
         }
     }
 }
 
-#[derive(Clone, Default)]
-struct Writer {
-    waiting: Arc<Mutex<Vec<Change>>>,
-    writing: Arc<Mutex<()>>,
-}
-
-impl Writer {
-    fn waiting(&self) -> MutexGuard<'_, Vec<Change>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn write_waiting(&self, settings: &SettingsStore) {
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        let changes = std::mem::take(&mut *self.waiting());
-        write(settings, changes);
-    }
-
-    fn write_first(&self, settings: &SettingsStore, changes: Vec<Change>) {
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        self.waiting()
-            .retain(|old| changes.iter().all(|new| new.key != old.key));
-        write(settings, changes);
-    }
-}
-
-fn write(settings: &SettingsStore, changes: Vec<Change>) {
-    if changes.is_empty() {
-        return;
-    }
-    let rows: Vec<_> = changes
-        .into_iter()
-        .map(|change| UnsentWorkRow {
-            chat_id: change.key.0,
-            part: change.key.1,
-            body: change.body.map(|body| body()),
-        })
-        .collect();
-    if let Err(error) = settings.save_unsent_work(rows) {
-        tracing::warn!(%error, "unsent work could not be saved");
-    }
-}
-
 fn queued_part(queue_id: u64) -> String {
-    format!("queued:{queue_id:020}")
+    format!("{QUEUED}{queue_id}")
+}
+
+fn is_part_of(part: &str, queued: &str) -> bool {
+    let rest = part.strip_prefix(queued);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
+
+fn add_queued<'a>(queued: &'a QueuedPrompt, add: &mut impl FnMut(String, Part<'a>)) {
+    let name = queued_part(queued.id);
+    for (index, image) in queued.images.iter().enumerate() {
+        add(format!("{name}:{index}"), Part::QueuedImage(image));
+    }
+    add(name, Part::Queued(queued));
+}
+
+fn add_extras<'a>(
+    attachments: impl IntoIterator<Item = &'a ComposerAttachment>,
+    chips: impl IntoIterator<Item = &'a ComposerContextChip>,
+    add: &mut impl FnMut(String, Part<'a>),
+) {
+    for attachment in attachments {
+        let part = format!("{ATTACHMENT}{}", attachment.id);
+        add(part, Part::Attachment(attachment));
+    }
+    for chip in chips {
+        add(format!("{CHIP}{}", chip.id), Part::Chip(chip));
+    }
 }
 
 impl WorkbenchState {
@@ -147,6 +138,7 @@ impl WorkbenchState {
         for (chat, chip, images) in restored {
             self.decode_thumbnails(chat, chip, images, cx);
         }
+        self.save_unsent_work_soon(cx);
         cx.observe_self(|state, cx| state.save_unsent_work_soon(cx))
             .detach();
     }
@@ -157,15 +149,15 @@ impl WorkbenchState {
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |state, cx| {
+            let write = this.update(cx, |state, _| {
                 state.async_refresh.unsent.save_scheduled = false;
-                if state.queue_unsent_changes() {
-                    let (writer, runtime) = (
-                        state.async_refresh.unsent.writer.clone(),
-                        state.runtime.clone(),
-                    );
-                    cx.background_spawn(async move { writer.write_waiting(runtime.settings()) })
-                        .detach();
+                state.queue_unsent_changes()
+            });
+            let Ok(Some(write)) = write else { return };
+            cx.background_spawn(async move { write() }).await;
+            let _ = this.update(cx, |state, cx| {
+                if state.note_not_kept() {
+                    cx.notify();
                 }
             });
         })
@@ -174,44 +166,26 @@ impl WorkbenchState {
 
     pub(super) fn save_unsent_work_now(&mut self) {
         self.queue_unsent_changes();
-        self.async_refresh
-            .unsent
-            .writer
-            .write_waiting(self.runtime.settings());
+        self.write_waiting()();
+    }
+
+    fn write_waiting(&self) -> SaveFirst {
+        let writer = self.async_refresh.unsent.writer.clone();
+        let runtime = self.runtime.clone();
+        Box::new(move || writer.write_waiting(runtime.settings()))
     }
 
     pub(super) fn mark_sending(&mut self, chat_key: &str, queued: Option<QueuedPrompt>) {
-        self.async_refresh.unsent.sending.remove(chat_key);
-        self.forget_ended_sends();
-        let sending = &self.async_refresh.unsent.sending;
-        let is_ended = |(chat, part): &Key| part == SENDING && !sending.contains_key(chat);
-        let replaces_mark = self.async_refresh.unsent.saved.keys().any(is_ended);
-        let sending = Sending {
-            since: now_millis(),
-            queued,
-        };
-        if replaces_mark {
-            self.async_refresh
-                .unsent
-                .sending
-                .insert(chat_key.to_owned(), sending);
-            return self.save_unsent_work_now();
-        }
-        let key = (self.saved_chat(chat_key), SENDING.to_owned());
-        let mark = Change {
-            key: key.clone(),
-            body: Some(Part::Sending(&sending).body()),
-        };
-        self.async_refresh.unsent.saved.insert(key, UNKNOWN);
-        self.async_refresh
-            .unsent
-            .sending
-            .insert(chat_key.to_owned(), sending);
-        let settings = self.runtime.settings();
-        self.async_refresh
-            .unsent
-            .writer
-            .write_first(settings, vec![mark]);
+        let since = now_millis();
+        let sending = Sending { since, queued };
+        let sends = &mut self.async_refresh.unsent.sending;
+        sends.insert(chat_key.to_owned(), sending);
+    }
+
+    pub(super) fn send_when_marked(&mut self, request: SendPromptRequest) {
+        self.queue_unsent_changes();
+        self.runtime
+            .send_prompt_async(request, self.write_waiting());
     }
 
     fn saved_chat(&self, chat_key: &str) -> String {
@@ -226,18 +200,15 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn forget_steered_prompt(&mut self, chat_id: &str, queue_id: u64) {
-        let removals = [queued_part(queue_id), TEXT.to_owned(), EXTRAS.to_owned()]
-            .map(|part| (chat_id.to_owned(), part))
-            .map(|key| {
-                self.async_refresh.unsent.saved.remove(&key);
-                Change { key, body: None }
-            });
-        let settings = self.runtime.settings();
-        self.async_refresh
-            .unsent
-            .writer
-            .write_first(settings, removals.into());
+    pub(super) fn forget_steered_prompt(&mut self, chat_id: &str, queue_id: u64) -> SaveFirst {
+        let steered = queued_part(queue_id);
+        let unsent = &mut self.async_refresh.unsent;
+        let removals = unsent.saved.extract_if(|(chat, part), _| {
+            chat == chat_id && (!part.starts_with(QUEUED) || is_part_of(part, &steered))
+        });
+        let removals = removals.map(|(key, _)| Change { key, body: None });
+        lock(&unsent.writer.waiting).extend(removals);
+        self.write_waiting()
     }
 
     fn forget_ended_sends(&mut self) {
@@ -247,31 +218,64 @@ impl WorkbenchState {
             .retain(|chat, _| self.pending_sends.contains_key(chat));
     }
 
-    fn queue_unsent_changes(&mut self) -> bool {
+    fn queue_unsent_changes(&mut self) -> Option<SaveFirst> {
+        self.note_not_kept();
         self.forget_ended_sends();
-        let mut saved = HashMap::new();
-        let mut changes = Vec::new();
-        for (key, part) in self.unsent_parts() {
-            let signature = part.signature();
-            if self.async_refresh.unsent.saved.get(&key) != Some(&signature) {
-                changes.push(Change {
-                    key: key.clone(),
-                    body: Some(part.body()),
-                });
-            }
-            saved.insert(key, signature);
+        let parts = self.unsent_parts();
+        let now: HashMap<_, _> = parts
+            .iter()
+            .map(|(key, part)| (key.clone(), part.signature()))
+            .collect();
+        let unsent = &self.async_refresh.unsent;
+        let gone = unsent.saved.keys().filter(|key| !now.contains_key(*key));
+        let mut changes: Vec<_> = gone
+            .map(|key| Change {
+                key: key.clone(),
+                body: None,
+            })
+            .collect();
+        let has_room = !changes.is_empty();
+        let changed = parts.into_iter().filter(|(key, _)| {
+            unsent.saved.get(key) != now.get(key) || has_room && unsent.too_large.contains(key)
+        });
+        changes.extend(changed.map(|(key, part)| Change {
+            key,
+            body: Some(part.body()),
+        }));
+        let unsent = &mut self.async_refresh.unsent;
+        if has_room {
+            unsent.too_large.clear();
         }
-        let old = std::mem::replace(&mut self.async_refresh.unsent.saved, saved);
-        let gone = old
-            .into_keys()
-            .filter(|key| !self.async_refresh.unsent.saved.contains_key(key));
-        changes.extend(gone.map(|key| Change { key, body: None }));
-        let changed = !changes.is_empty();
-        self.async_refresh.unsent.writer.waiting().extend(changes);
-        changed
+        unsent.saved = now;
+        let has_changes = !changes.is_empty();
+        lock(&unsent.writer.waiting).extend(changes);
+        has_changes.then(|| self.write_waiting())
+    }
+
+    fn note_not_kept(&mut self) -> bool {
+        let unsent = &mut self.async_refresh.unsent;
+        let NotKept { too_large, failed } = std::mem::take(&mut *lock(&unsent.writer.not_kept));
+        let mut warnings = Vec::new();
+        if !failed.is_empty() && unsent.warned.insert(NOT_SAVED.to_owned()) {
+            warnings.push(NOT_SAVED);
+        }
+        for (chat, _) in &too_large {
+            if unsent.warned.insert(chat.clone()) {
+                warnings.push(TOO_LARGE);
+            }
+        }
+        unsent
+            .saved
+            .extend(failed.into_iter().map(|key| (key, UNKNOWN)));
+        unsent.too_large.extend(too_large);
+        for warning in &warnings {
+            self.push_toast(*warning, true);
+        }
+        !warnings.is_empty()
     }
 
     fn unsent_parts(&self) -> Vec<(Key, Part<'_>)> {
+        let sends = &self.async_refresh.unsent.sending;
         let chats: HashSet<&String> = self
             .composer_drafts
             .keys()
@@ -279,44 +283,54 @@ impl WorkbenchState {
             .chain(self.composer_attachments.keys())
             .chain(self.composer_context_chips.keys())
             .chain(self.queued_prompts.keys())
-            .chain(self.async_refresh.unsent.sending.keys())
+            .chain(sends.keys())
             .collect();
         let mut parts = Vec::new();
+        let mut sent_ids = HashSet::new();
+        for (chat, Sending { since, queued }) in sends {
+            let first = parts.len();
+            let saved_chat = self.saved_chat(chat);
+            let mut add = |part: String, body| parts.push(((saved_chat.clone(), part), body));
+            if let Some(queued) = queued {
+                add_queued(queued, &mut add);
+            } else if let Some(snapshot) = self.pending_sends.get(chat) {
+                if !snapshot.raw_draft.is_empty() {
+                    let text = snapshot.raw_draft.as_str();
+                    add(TEXT.to_owned(), Part::Text(text.into()));
+                }
+                add_extras(&snapshot.attachments, &snapshot.chips, &mut add);
+                sent_ids.extend(snapshot.attachments.iter().map(|sent| &sent.id));
+                sent_ids.extend(snapshot.chips.iter().map(|sent| &sent.id));
+            }
+            let names = parts[first..].iter().map(|((_, part), _)| part.clone());
+            let mark = Part::Sending(*since, names.collect());
+            parts.push(((saved_chat, SENDING.to_owned()), mark));
+        }
         for chat in chats {
             let saved_chat = self.saved_chat(chat);
             let mut add = |part: String, body| parts.push(((saved_chat.clone(), part), body));
-            let mut attached = (self.attachments_for(chat), self.context_chips_for(chat));
-            let mut text_part = TEXT;
-            let sending = self.async_refresh.unsent.sending.get(chat);
-            if let Some(sending) = sending {
-                add(SENDING.to_owned(), Part::Sending(sending));
-                if let Some(queued) = &sending.queued {
-                    add(queued_part(queued.id), Part::Queued(queued));
-                } else if let Some(PendingSendSnapshot {
-                    raw_draft,
-                    attachments,
-                    chips,
-                }) = self.pending_sends.get(chat)
-                {
-                    text_part = TEXT_TYPED_DURING_SEND;
-                    attached = (attachments, chips);
-                    if !raw_draft.is_empty() {
-                        add(TEXT.to_owned(), Part::Text(raw_draft.into()));
-                    }
-                }
-            }
+            let sending = sends.get(chat).map(|sending| sending.queued.as_ref());
             let typed = self.typed_text(chat);
             if !typed.is_empty() {
-                add(text_part.to_owned(), Part::Text(typed));
+                let is_next = matches!(sending, Some(None));
+                let part = if is_next {
+                    TEXT_TYPED_DURING_SEND
+                } else {
+                    TEXT
+                };
+                add(part.to_owned(), Part::Text(typed));
             }
-            let (attachments, chips) = attached;
-            if !attachments.is_empty() || !chips.is_empty() {
-                add(EXTRAS.to_owned(), Part::Extras(attachments, chips));
-            }
-            let sending_id = sending.and_then(|s| Some(s.queued.as_ref()?.id));
+            let attachments = self.attachments_for(chat).iter();
+            let chips = self.context_chips_for(chat).iter();
+            add_extras(
+                attachments.filter(|unsent| !sent_ids.contains(&unsent.id)),
+                chips.filter(|unsent| !sent_ids.contains(&unsent.id)),
+                &mut add,
+            );
+            let sending_id = sending.flatten().map(|queued| queued.id);
             for queued in self.queued_prompts_for(chat) {
                 if !queued.steering && Some(queued.id) != sending_id {
-                    add(queued_part(queued.id), Part::Queued(queued));
+                    add_queued(queued, &mut add);
                 }
             }
         }
@@ -329,81 +343,6 @@ impl WorkbenchState {
         match (restored, draft.filter(|draft| !draft.trim().is_empty())) {
             (Some(restored), Some(draft)) => format!("{restored}\n\n{draft}").into(),
             (text, None) | (None, text) => text.unwrap_or_default().into(),
-        }
-    }
-
-    pub(super) fn restore_unsent_work(&mut self) {
-        let rows = match self.runtime.settings().unsent_work() {
-            Ok(rows) => rows,
-            Err(error) => {
-                tracing::warn!(%error, "unsent work could not be read");
-                return;
-            }
-        };
-        let mut sent = HashSet::new();
-        for row in rows.iter().filter(|row| row.part == SENDING) {
-            let Some((since, queue_id)) = row.body.as_deref().and_then(body::read_sending) else {
-                continue;
-            };
-            if self.runtime.turn_started_since(&row.chat_id, since) {
-                let parts = queue_id.map_or_else(
-                    || vec![TEXT.to_owned(), EXTRAS.to_owned()],
-                    |id| vec![queued_part(id)],
-                );
-                sent.extend(parts.into_iter().map(|part| (row.chat_id.clone(), part)));
-            }
-        }
-        for row in rows {
-            let key = (row.chat_id, row.part);
-            let body = row.body.unwrap_or_default();
-            if !sent.contains(&key) {
-                self.restore_unsent_part(&key.0, &key.1, body);
-            }
-            self.async_refresh.unsent.saved.insert(key, UNKNOWN);
-        }
-    }
-
-    fn restore_unsent_part(&mut self, chat: &str, part: &str, body: String) {
-        let chat = if chat.starts_with(NEW_THREAD_KEY) {
-            NEW_THREAD_KEY
-        } else {
-            chat
-        };
-        match part {
-            TEXT | TEXT_TYPED_DURING_SEND => {
-                let draft = self.composer_drafts.entry(chat.to_owned()).or_default();
-                if !draft.is_empty() {
-                    draft.push_str("\n\n");
-                }
-                draft.push_str(&body);
-            }
-            EXTRAS => {
-                let (mut attachments, mut chips) = body::read_extras(&body);
-                for attachment in &mut attachments {
-                    attachment.id = self.next_attachment_id();
-                }
-                for chip in &mut chips {
-                    chip.id = self.next_context_chip_id();
-                }
-                self.composer_attachments
-                    .entry(chat.to_owned())
-                    .or_default()
-                    .extend(attachments);
-                self.composer_context_chips
-                    .entry(chat.to_owned())
-                    .or_default()
-                    .extend(chips);
-            }
-            _ => {
-                if let Some(mut queued) = body::read_queued(&body) {
-                    queued.id = self.next_queue_id;
-                    self.next_queue_id += 1;
-                    self.queued_prompts
-                        .entry(chat.to_owned())
-                        .or_default()
-                        .push(queued);
-                }
-            }
         }
     }
 }

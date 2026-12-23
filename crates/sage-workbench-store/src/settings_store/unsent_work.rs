@@ -27,12 +27,16 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 }
 
 impl SettingsStore {
-    pub fn save_unsent_work(&self, rows: impl IntoIterator<Item = UnsentWorkRow>) -> AppResult<()> {
+    pub fn save_unsent_work(
+        &self,
+        rows: impl IntoIterator<Item = UnsentWorkRow>,
+    ) -> AppResult<Vec<(String, String)>> {
         let mut connection = self
-            .0
+            .1
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let transaction = connection.transaction().db()?;
+        let mut too_large = Vec::new();
         for UnsentWorkRow {
             chat_id,
             part,
@@ -64,19 +68,20 @@ impl SettingsStore {
                 )
                 .db()?;
             if kept == 0 {
-                tracing::warn!(chat_id, part, "unsent work is too large to keep");
+                too_large.push((chat_id, part));
             }
         }
-        transaction.commit().db()
+        transaction.commit().db()?;
+        Ok(too_large)
     }
 
     pub fn unsent_work(&self) -> AppResult<Vec<UnsentWorkRow>> {
         let connection = self
-            .0
+            .1
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut statement = connection
-            .prepare("SELECT chat_id, part, body FROM unsent_work ORDER BY chat_id, part")
+            .prepare("SELECT chat_id, part, body FROM unsent_work ORDER BY rowid")
             .db()?;
         let rows = statement
             .query_map([], |row| {

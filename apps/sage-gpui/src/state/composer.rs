@@ -3,6 +3,7 @@
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use sage_domain::harness::HarnessDefinition;
 
 use super::{
     ComposerAttachment, ComposerContextChip, MAX_QUEUED_CHATS, MAX_QUEUED_PROMPTS, QueuedPrompt,
@@ -42,6 +43,13 @@ pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
         SessionAccessMode::Auto => "Auto",
         SessionAccessMode::FullAccess => "Full access",
     }
+}
+
+fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccessMode) -> String {
+    harness
+        .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
+        .map(|m| m.label.clone())
+        .unwrap_or_else(|| access_mode_label(mode).to_owned())
 }
 
 /// Resolves the effective ACP access mode against a harness's admitted modes.
@@ -211,10 +219,19 @@ impl WorkbenchState {
 
     pub fn effective_access_label_for(&self, chat_key: &str, plan_mode: bool) -> String {
         let mode = self.effective_access_mode_for(chat_key, plan_mode);
-        self.harness_for_chat(chat_key)
-            .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
-            .map(|m| m.label.clone())
-            .unwrap_or_else(|| access_mode_label(mode).to_owned())
+        harness_access_label(self.harness_for_chat(chat_key), mode)
+    }
+
+    pub fn queued_access_label(&self, chat_id: &str, queued: &QueuedPrompt) -> String {
+        let chosen = queued.harness_id.as_deref();
+        let harness = chosen
+            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
+            .or_else(|| self.harness_for_chat(chat_id));
+        let mut label = harness_access_label(harness, queued.access_mode);
+        if queued.plan_mode && queued.access_mode != SessionAccessMode::Plan {
+            label.push_str(" · Plan");
+        }
+        label
     }
 
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {

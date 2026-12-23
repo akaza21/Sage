@@ -22,6 +22,7 @@ use sage_gpui::state::{
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::RailAttention;
+use sage_workbench_store::UnsentWorkRow;
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -1300,10 +1301,12 @@ fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext
         };
         assert!(s.push_attachment(&other, attachment, cx));
         s.upsert_citation_chip(&other, citation.clone(), cx);
-        for text in ["first", "second"] {
-            let images = vec![image.clone()];
-            assert!(s.queue_prompt_with_plan_and_images(&chat, text.into(), true, images, cx));
+        s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Ask), cx);
+        for (text, plan) in [("first", true), ("second", false)] {
+            let images = vec![image.clone(); 2];
+            assert!(s.queue_prompt_with_plan_and_images(&chat, text.into(), plan, images, cx));
         }
+        s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Auto), cx);
     });
     bench.play(SETTLED);
 
@@ -1322,10 +1325,19 @@ fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext
     let queued = reopened.queued_prompts_for(&chat);
     let texts: Vec<_> = queued.iter().map(|q| q.text.as_str()).collect();
     assert_eq!(texts, ["first", "second"]);
-    assert!(
-        queued
-            .iter()
-            .all(|q| q.held && q.plan_mode && q.images == [image.clone()])
+    let images = vec![image.clone(); 2];
+    assert!(queued.iter().all(|q| q.held && q.images == images));
+    let access: Vec<_> = queued
+        .iter()
+        .map(|q| (q.plan_mode, q.access_mode))
+        .collect();
+    assert_eq!(
+        access,
+        [
+            (true, SessionAccessMode::Plan),
+            (false, SessionAccessMode::Ask)
+        ],
+        "a returned message keeps the access it was written with"
     );
 
     let project = bench.project.clone();
@@ -1343,6 +1355,118 @@ fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext
         assert!(s.send_queued_now(&chat, first, cx));
         assert_eq!(s.queued_prompts_for(&chat).len(), 1);
     });
+}
+
+fn change_settings_file(bench: &NotchBench, sql: &str) -> (BackendRuntime, PathBuf) {
+    let dir = temp_dir("outside");
+    let outside = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let settings = bench.dirs[0].join("settings.db");
+    let attach = format!("ATTACH '{}' AS kept; {sql}", settings.display());
+    let connection = outside.database().write_connection().unwrap();
+    connection.execute_batch(&attach).unwrap();
+    drop(connection);
+    (outside, dir)
+}
+
+fn image_of(state: &mut WorkbenchState, megabytes: usize) -> ComposerAttachment {
+    ComposerAttachment {
+        id: state.next_attachment_id(),
+        label: "shot.png".into(),
+        kind: "image".into(),
+        content: String::new(),
+        byte_len: megabytes * 1024 * 1024,
+        image_media_type: Some(ImageMediaType::Png),
+        image_bytes: Some(vec![0; megabytes * 1024 * 1024]),
+        image_preview: None,
+    }
+}
+
+#[gpui::test]
+fn sending_does_not_wait_for_a_busy_settings_file(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    bench.type_in(0, "ship it");
+    let (outside, dir) =
+        change_settings_file(&bench, "BEGIN; UPDATE kept.unsent_work SET body=body;");
+    let start = std::time::Instant::now();
+    bench.send(0, "ship it");
+    assert!(start.elapsed() < Duration::from_secs(1), "the window waits");
+    let connection = outside.database().write_connection().unwrap();
+    connection.execute_batch("ROLLBACK").unwrap();
+    drop(connection);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn work_that_was_not_kept_is_told_once_and_kept_when_it_can_be(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let [chat, other, _] = bench.chats.clone();
+    let big = bench.state.update(bench.vcx, |s, cx| {
+        let big = image_of(s, 30);
+        assert!(s.push_attachment(&chat, big.clone(), cx));
+        big.id
+    });
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, cx| {
+        let (late, small) = (image_of(s, 30), image_of(s, 1));
+        assert!(s.push_attachment(&other, late, cx));
+        assert!(s.push_attachment(&other, small, cx));
+    });
+    bench.play(SETTLED);
+    let sizes = |bench: &mut NotchBench| {
+        let reopened = bench.reopened();
+        let sizes = [&chat, &other].map(|chat| {
+            let attachments = reopened.attachments_for(chat).iter();
+            attachments.map(|a| a.byte_len >> 20).collect::<Vec<_>>()
+        });
+        let toasts = bench.state.read_with(bench.vcx, |s, _| s.toasts.len());
+        (sizes, toasts)
+    };
+    assert_eq!(sizes(&mut bench), ([vec![30], vec![1]], 1));
+
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.remove_attachment(&chat, &big, cx));
+    bench.play(SETTLED);
+    let ([gone, kept], _) = sizes(&mut bench);
+    assert_eq!((gone, kept.len()), (Vec::new(), 2), "there is room now");
+
+    let (_, dir) = change_settings_file(&bench, "ALTER TABLE kept.unsent_work RENAME TO away;");
+    bench.type_in(0, "half ");
+    let toasts = bench.state.read_with(bench.vcx, |s, _| {
+        s.toasts
+            .iter()
+            .filter(|t| t.message.contains("could not be saved"))
+            .count()
+    });
+    assert_eq!(toasts, 1);
+    let (_, dir2) = change_settings_file(&bench, "ALTER TABLE kept.away RENAME TO unsent_work;");
+    bench.type_in(0, "a thought");
+    assert_eq!(bench.reopened().composer_drafts[&chat], "half a thought");
+    for dir in [dir, dir2] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[gpui::test]
+fn unsent_work_of_a_deleted_chat_is_forgotten(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let rows = ["deleted", &chat, NEW_THREAD_KEY].map(|chat| UnsentWorkRow {
+        chat_id: chat.to_owned(),
+        part: "text".to_owned(),
+        body: Some("typed".to_owned()),
+    });
+    bench.rt.settings().save_unsent_work(rows).unwrap();
+    let mut reopened = bench.reopened();
+    let mut chats: Vec<_> = reopened.composer_drafts.keys().cloned().collect();
+    chats.sort();
+    let mut expected = vec![NEW_THREAD_KEY.to_owned(), chat];
+    expected.sort();
+    assert_eq!(chats, expected);
+    reopened.send_held_answers_before_quit();
+    let rows = bench.rt.settings().unsent_work().unwrap();
+    assert!(rows.iter().all(|row| row.chat_id != "deleted"));
+    assert_eq!(rows.len(), 2);
 }
 
 #[gpui::test]
