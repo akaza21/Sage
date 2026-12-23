@@ -126,10 +126,11 @@ impl BackendRuntime {
                 "The file changed since its changes were shown. Look again first".into(),
             ));
         }
-        self.git_discard_paths(
+        self.git_batch(
             project_id,
             &resource.root_id,
             std::slice::from_ref(resource),
+            GitFileMutationAction::Discard,
         )
     }
 
@@ -180,41 +181,17 @@ impl BackendRuntime {
         })
     }
 
-    pub fn git_stage_paths(
+    pub fn git_change_files(
         &self,
         project_id: &str,
         root_id: &str,
         resources: &[ResourceRef],
+        action: GitFileMutationAction,
     ) -> AppResult<()> {
-        self.git_batch(project_id, root_id, resources, GitFileMutationAction::Stage)
-    }
-
-    pub fn git_unstage_paths(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        resources: &[ResourceRef],
-    ) -> AppResult<()> {
-        self.git_batch(
-            project_id,
-            root_id,
-            resources,
-            GitFileMutationAction::Unstage,
-        )
-    }
-
-    pub fn git_discard_paths(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        resources: &[ResourceRef],
-    ) -> AppResult<()> {
-        self.git_batch(
-            project_id,
-            root_id,
-            resources,
-            GitFileMutationAction::Discard,
-        )
+        match resources {
+            [resource] => self.git_mutate_file(project_id, resource, action),
+            _ => self.git_batch(project_id, root_id, resources, action),
+        }
     }
 
     pub fn git_commit(&self, project_id: &str, root_id: &str, message: &str) -> AppResult<()> {

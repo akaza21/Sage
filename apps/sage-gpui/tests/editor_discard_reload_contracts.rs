@@ -185,8 +185,12 @@ const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const SEARCH: &str = "cmd-shift-f";
+#[cfg(target_os = "macos")]
+const COMMIT: &str = "cmd-enter";
 #[cfg(not(target_os = "macos"))]
 const SEARCH: &str = "ctrl-shift-f";
+#[cfg(not(target_os = "macos"))]
+const COMMIT: &str = "ctrl-enter";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
 #[cfg(target_os = "macos")]
@@ -222,18 +226,17 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     settle(vcx);
 }
 
-fn click_discard_row(vcx: &mut VisualTestContext, disc_id: &'static str, ok_id: &'static str) {
-    wait_until(vcx, "discard icon button visible", |vcx| {
-        vcx.debug_bounds(disc_id).is_some()
+fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
+    let [row, disc, ok] =
+        ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:{path}{part}").leak());
+    wait_until(vcx, "the changed row", |vcx| {
+        vcx.debug_bounds(row).is_some()
     });
-    let disc = vcx.debug_bounds(disc_id).expect("discard icon bounds");
-    vcx.simulate_click(disc.center(), Modifiers::default());
-    wait_until(vcx, "discard confirm button visible", |vcx| {
-        vcx.debug_bounds(ok_id).is_some()
-    });
-    let ok = vcx.debug_bounds(ok_id).expect("confirm button bounds");
-    vcx.simulate_click(ok.center(), Modifiers::default());
+    let over = vcx.debug_bounds(row).unwrap().center();
+    vcx.simulate_mouse_move(over, None, Modifiers::default());
     settle(vcx);
+    click(vcx, disc);
+    click(vcx, ok);
 }
 
 fn tab_is_dirty(
@@ -262,7 +265,7 @@ fn git_discard_reloads_active_clean_tab_and_clears_gutter(cx: &mut TestAppContex
     refresh_git_state(&rt, &pid, &state, &mut vcx);
 
     let alpha = ResourceRef {
-        root_id,
+        root_id: root_id.clone(),
         relative_path: "alpha.txt".into(),
     };
     state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
@@ -275,7 +278,7 @@ fn git_discard_reloads_active_clean_tab_and_clears_gutter(cx: &mut TestAppContex
     assert!(!tab_is_dirty(&state, &mut vcx, "alpha.txt"));
 
     let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
-    click_discard_row(&mut vcx, "scm-0-unstaged-0-disc", "scm-0-unstaged-0-ok");
+    click_discard_row(&mut vcx, &root_id, "alpha.txt");
     wait_until(
         &mut vcx,
         "git revision advanced after alpha discard",
@@ -336,7 +339,7 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
         relative_path: "beta.txt".into(),
     };
     let keep = ResourceRef {
-        root_id,
+        root_id: root_id.clone(),
         relative_path: "keep.txt".into(),
     };
 
@@ -368,9 +371,9 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
         read_active_editor_text(vcx) == "alpha committed\n"
     });
 
-    // Discard `beta.txt` (row 0 in unstaged) while its mounted `CodeTabView` is hidden.
+    // Discard `beta.txt` while its mounted `CodeTabView` is hidden.
     let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
-    click_discard_row(&mut vcx, "scm-0-unstaged-0-disc", "scm-0-unstaged-0-ok");
+    click_discard_row(&mut vcx, &root_id, "beta.txt");
     wait_until(
         &mut vcx,
         "git revision advanced after beta discard",
@@ -452,7 +455,7 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
         relative_path: "race.txt".into(),
     };
     let save_race = ResourceRef {
-        root_id,
+        root_id: root_id.clone(),
         relative_path: "save_race.txt".into(),
     };
 
@@ -469,7 +472,7 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
 
     let prev_rev = state.read_with(&vcx, |s, _| s.git_revision);
-    click_discard_row(&mut vcx, "scm-0-unstaged-0-disc", "scm-0-unstaged-0-ok");
+    click_discard_row(&mut vcx, &root_id, "notes.txt");
     wait_until(
         &mut vcx,
         "git revision advanced after dirty discard",
@@ -798,6 +801,46 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
     vcx.simulate_input("!");
     assert_eq!(read_active_editor_text(&mut vcx), "!");
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut TestAppContext) {
+    let files = [("src/old.txt", "one\n"), ("keep.txt", "one\n")];
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "scm", &files);
+    fs::write(repo.join("src/old.txt"), "two\n").unwrap();
+    fs::write(repo.join("src/new.txt"), "new\n").unwrap();
+    fs::write(repo.join("keep.txt"), "two\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    click_discard_row(&mut vcx, &root_id, "src/");
+    let folder: &str = format!("scm-changes-{root_id}:src/").leak();
+    wait_until(&mut vcx, "the folder is as before", |vcx| {
+        !repo.join("src/new.txt").exists() && vcx.debug_bounds(folder).is_none()
+    });
+    assert_eq!(
+        fs::read_to_string(repo.join("src/old.txt")).unwrap(),
+        "one\n"
+    );
+
+    let heading = vcx.debug_bounds("scm-group-changes").unwrap().center();
+    vcx.simulate_mouse_move(heading, None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, "scm-changes-all");
+    wait_until(&mut vcx, "the change is staged", |vcx| {
+        vcx.debug_bounds("scm-group-staged").is_some()
+    });
+    click(&mut vcx, "scm-commit");
+    vcx.simulate_input("Second");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("line");
+    vcx.simulate_keystrokes(COMMIT);
+    wait_until(&mut vcx, "both lines are the message", |vcx| {
+        state.read_with(vcx, |s, _| {
+            let commits = &s.repositories.roots[0].recent_commits;
+            commits[0].subject == "Second line"
+        })
+    });
+    assert!(vcx.debug_bounds("scm-group-staged").is_none());
     let _ = fs::remove_dir_all(&base);
 }
 

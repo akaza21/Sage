@@ -1,340 +1,282 @@
-//! Contextual Source Control file row renderer with per-group stage/unstage/discard/conflict actions.
+//! File and folder rows of the change groups, with their actions and the question before a discard.
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
-use sage_domain::file_operations::GitFileMutationAction;
+use gpui::{
+    AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
+    transparent_black,
+};
+use gpui_component::{Icon, IconName, h_flex};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
+use crate::file_icons::render_file_icon;
 use crate::state::{GitStatusTone, git_status_badge_for_field};
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
-use super::git_rules::is_safe_discard;
 use super::rail::{EditorRail, EditorRailEvent};
-use super::rail_git::{GitRailState, discard_key};
-use crate::ui::ghost_icon_button;
+use super::rail_git::GitRailState;
+use super::rail_git_tree::{
+    ScmFolderNode, ScmViewMode, build_nested_folder_tree, effective_folder_collapsed,
+};
+
+const INDENT_PER_FOLDER: f32 = 8.0;
+const CHEVRON_WIDTH: f32 = 14.0;
+
+type Cx<'a> = Context<'a, EditorRail>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChangeGroupKind {
+pub(super) enum ChangeGroup {
     Conflicts,
     Staged,
-    UnstagedTracked,
-    Untracked,
+    Changes,
 }
 
-#[cfg(debug_assertions)]
-fn with_debug_selector(el: impl IntoElement, f: impl FnOnce() -> String + 'static) -> AnyElement {
-    div().debug_selector(f).child(el).into_any_element()
-}
-
-#[cfg(not(debug_assertions))]
-fn with_debug_selector(el: impl IntoElement, _f: impl FnOnce() -> String + 'static) -> AnyElement {
-    el.into_any_element()
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Per-group contextual git file row"
-)]
-pub(super) fn render_change_row(
-    git: &GitRailState,
-    root_idx: usize,
-    group_key: &'static str,
-    idx: usize,
-    ch: &FileChange,
-    kind: ChangeGroupKind,
-    indent_depth: usize,
-    active_res: Option<&ResourceRef>,
-    p: SagePalette,
-    cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    let nested_in_folder = indent_depth > 0;
-    let key = format!("{group_key}:{}", discard_key(&ch.resource));
-    let confirming = git.confirm_discard.as_deref() == Some(key.as_str());
-    let is_active = active_res == Some(&ch.resource);
-    let (badge, tone) = match kind {
-        ChangeGroupKind::Conflicts => ("!", GitStatusTone::Danger),
-        ChangeGroupKind::Staged => git_status_badge_for_field(&ch.index_status),
-        ChangeGroupKind::UnstagedTracked | ChangeGroupKind::Untracked => {
-            git_status_badge_for_field(&ch.worktree_status)
+impl ChangeGroup {
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::Conflicts => "conflicts",
+            Self::Staged => "staged",
+            Self::Changes => "changes",
         }
-    };
-    let badge_color = tone.color(&p);
-    let (name, dir) = ch
-        .resource
-        .relative_path
-        .rsplit_once('/')
-        .map_or((ch.resource.relative_path.as_str(), ""), |(d, f)| (f, d));
-    let scope = match kind {
-        ChangeGroupKind::Staged => Some(GitDiffScope::Staged),
-        ChangeGroupKind::UnstagedTracked | ChangeGroupKind::Untracked => {
-            Some(GitDiffScope::Unstaged)
-        }
-        ChangeGroupKind::Conflicts => None,
-    };
-    let (res_open, res_file, res_act, res_disc) = (
-        ch.resource.clone(),
-        ch.resource.clone(),
-        ch.resource.clone(),
-        ch.resource.clone(),
-    );
-    let id_prefix = format!("scm-{root_idx}-{group_key}-{idx}");
+    }
+}
 
-    let label = h_flex()
-        .id(SharedString::from(format!("{id_prefix}-open")))
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .items_center()
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if kind == ChangeGroupKind::Conflicts {
-                let r = res_open.clone();
-                this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
-            } else {
-                cx.emit(EditorRailEvent::OpenScopedDiff(res_open.clone(), scope));
+pub(super) struct ChangeRows<'a> {
+    pub(super) git: &'a GitRailState,
+    pub(super) root_id: &'a str,
+    pub(super) group: ChangeGroup,
+    pub(super) view_mode: ScmViewMode,
+    pub(super) filter_active: bool,
+    pub(super) active_res: Option<&'a ResourceRef>,
+    pub(super) palette: SagePalette,
+}
+
+impl ChangeRows<'_> {
+    pub(super) fn render(&self, entries: &[&FileChange], cx: &mut Cx) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        if self.view_mode == ScmViewMode::Flat {
+            rows.extend(entries.iter().map(|change| self.file_row(change, 0, cx)));
+        } else {
+            let tree = build_nested_folder_tree(entries);
+            for folder in &tree.folders {
+                self.push_folder(folder, 0, &mut rows, cx);
             }
-        }))
-        .child(
-            div()
-                .w(px(13.0))
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(badge_color)
+            rows.extend(
+                tree.root_files
+                    .iter()
+                    .map(|file| self.file_row(file, 0, cx)),
+            );
+        }
+        rows
+    }
+
+    fn push_folder(
+        &self,
+        folder: &ScmFolderNode<'_>,
+        depth: usize,
+        rows: &mut Vec<AnyElement>,
+        cx: &mut Cx,
+    ) {
+        let key = (
+            self.root_id.to_owned(),
+            self.group.key(),
+            folder.dir.clone(),
+        );
+        let chosen = self.git.folder_collapse_overrides.get(&key).copied();
+        let collapsed =
+            effective_folder_collapsed(folder.default_collapsed, chosen, self.filter_active);
+        rows.push(self.folder_row(folder, depth, collapsed, cx));
+        if !collapsed {
+            for inside in &folder.subfolders {
+                self.push_folder(inside, depth + 1, rows, cx);
+            }
+            rows.extend(
+                folder
+                    .files
+                    .iter()
+                    .map(|file| self.file_row(file, depth + 1, cx)),
+            );
+        }
+    }
+
+    fn row_id(&self, path: &str) -> String {
+        format!("scm-{}-{}:{path}", self.group.key(), self.root_id)
+    }
+
+    fn folder_row(
+        &self,
+        folder: &ScmFolderNode<'_>,
+        depth: usize,
+        collapsed: bool,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let id = self.row_id(&format!("{}/", folder.dir));
+        let [chevron, folder_icon] = if collapsed {
+            [IconName::ChevronRight, IconName::Folder]
+        } else {
+            [IconName::ChevronDown, IconName::FolderOpen]
+        };
+        let icon = |icon| {
+            Icon::new(icon)
+                .size(px(14.0))
                 .flex_shrink_0()
-                .child(badge),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.text_primary)
-                .truncate()
-                .child(name.to_owned()),
-        )
-        .when(!nested_in_folder && !dir.is_empty(), |r| {
-            r.child(
+                .text_color(self.palette.text_secondary)
+        };
+        let (root_id, group, dir) = (
+            self.root_id.to_owned(),
+            self.group.key(),
+            folder.dir.clone(),
+        );
+        let row = self
+            .row_shell(&id, depth, false)
+            .labeled(folder.dir.clone())
+            .aria_expanded(!collapsed)
+            .on_click(cx.listener(move |rail, _, _, cx| {
+                rail.git
+                    .toggle_folder(root_id.clone(), group, dir.clone(), collapsed, cx);
+            }))
+            .child(icon(chevron))
+            .child(icon(folder_icon))
+            .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(10.5))
-                    .text_color(p.text_dim)
                     .truncate()
-                    .child(dir.to_owned()),
-            )
-        });
+                    .child(folder.display_label.trim_end_matches('/').to_owned()),
+            );
+        self.with_actions(row, &id, &folder.all_files(), None, false, cx)
+    }
 
-    if confirming {
-        let is_untracked = kind == ChangeGroupKind::Untracked;
-        return v_flex()
-            .mx_1()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .rounded(px(6.0))
-            .bg(p.danger_surface)
-            .border_1()
-            .border_color(p.danger)
-            .child(h_flex().w_full().child(label))
+    fn file_row(&self, change: &FileChange, depth: usize, cx: &mut Cx) -> AnyElement {
+        let p = self.palette;
+        let path = &change.resource.relative_path;
+        let id = self.row_id(path);
+        let selected = self.active_res == Some(&change.resource);
+        let (letter, tone) = match self.group {
+            ChangeGroup::Conflicts => ("!", GitStatusTone::Danger),
+            ChangeGroup::Staged => git_status_badge_for_field(&change.index_status),
+            ChangeGroup::Changes => git_status_badge_for_field(&change.worktree_status),
+        };
+        let color = tone.color(&p);
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let in_tree = self.view_mode == ScmViewMode::Tree;
+        let scope = match self.group {
+            ChangeGroup::Conflicts => None,
+            ChangeGroup::Staged => Some(GitDiffScope::Staged),
+            ChangeGroup::Changes => Some(GitDiffScope::Unstaged),
+        };
+        let resource = change.resource.clone();
+        let row = self
+            .row_shell(&id, depth, selected)
+            .labeled(path.clone())
+            .on_click(cx.listener(move |rail, _, _, cx| {
+                let resource = resource.clone();
+                if scope.is_some() {
+                    cx.emit(EditorRailEvent::OpenScopedDiff(resource, scope));
+                } else {
+                    rail.state
+                        .update(cx, |state, cx| state.open_file_tab(resource, cx));
+                }
+            }))
+            .when(in_tree, |row| {
+                row.child(div().w(px(CHEVRON_WIDTH)).flex_shrink_0())
+            })
+            .child(render_file_icon(path, 14.0, &p))
             .child(
-                h_flex()
-                    .justify_between()
-                    .child(div().text_xs().text_color(p.danger).child(if is_untracked {
-                        "Trash file?"
-                    } else {
-                        "Discard?"
-                    }))
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(with_debug_selector(
-                                Button::new(SharedString::from(format!("{id_prefix}-ok")))
-                                    .xsmall()
-                                    .danger()
-                                    .disabled(git.busy)
-                                    .label("Confirm")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if is_untracked {
-                                            this.git.trash_untracked_file(
-                                                &this.state,
-                                                res_disc.clone(),
-                                                cx,
-                                            );
-                                        } else {
-                                            this.git.git_mutate(
-                                                &this.state,
-                                                res_disc.clone(),
-                                                GitFileMutationAction::Discard,
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                                move || format!("scm-{root_idx}-{group_key}-{idx}-ok"),
-                            ))
-                            .child(
-                                Button::new(SharedString::from(format!("{id_prefix}-no")))
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.git.confirm_discard = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color)
+                    .when(letter == "D", |name| name.line_through())
+                    .child(name.to_owned()),
             )
-            .into_any_element();
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(p.text_muted)
+                    .when(!in_tree, |place| place.child(dir.to_owned())),
+            )
+            .child(
+                div()
+                    .w(px(14.0))
+                    .flex_shrink_0()
+                    .text_center()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(letter),
+            );
+        self.with_actions(row, &id, &[change], Some(&change.resource), selected, cx)
     }
 
-    let row_key = (root_idx, group_key, idx);
-    let actions = render_row_actions(
-        git, ch, kind, row_key, &id_prefix, &key, res_act, res_file, cx,
-    );
-    let indent_px = 4.0 + indent_depth as f32 * 14.0;
-    h_flex()
-        .mr_1()
-        .ml(px(indent_px))
-        .px_2()
-        .py_0p5()
-        .gap_1()
-        .rounded(px(6.0))
-        .when(is_active, |d| d.bg(p.row_selected))
-        .hover(move |s| s.bg(p.row_hover))
-        .child(label)
-        .child(actions)
-        .into_any_element()
-}
-
-#[expect(clippy::too_many_arguments, reason = "Contextual row action icons")]
-fn render_row_actions(
-    git: &GitRailState,
-    ch: &FileChange,
-    kind: ChangeGroupKind,
-    (root_idx, group_key, idx): (usize, &'static str, usize),
-    id_prefix: &str,
-    key: &str,
-    res_act: ResourceRef,
-    res_file: ResourceRef,
-    cx: &mut Context<EditorRail>,
-) -> impl IntoElement {
-    let mut actions = h_flex().gap_0p5().flex_shrink_0();
-    match kind {
-        ChangeGroupKind::Conflicts => {
-            let r_theirs = res_act.clone();
-            actions = actions
-                .child(
-                    Button::new(SharedString::from(format!("{id_prefix}-ours")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .label("Ours")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.git_mutate(
-                                &this.state,
-                                res_act.clone(),
-                                GitFileMutationAction::KeepOurs,
-                                cx,
-                            );
-                        })),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("{id_prefix}-theirs")))
-                        .xsmall()
-                        .ghost()
-                        .compact()
-                        .disabled(git.busy)
-                        .label("Theirs")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.git_mutate(
-                                &this.state,
-                                r_theirs.clone(),
-                                GitFileMutationAction::KeepTheirs,
-                                cx,
-                            );
-                        })),
-                );
-        }
-        ChangeGroupKind::Staged => {
-            actions = actions.child(
-                ghost_icon_button(format!("{id_prefix}-unstage"), IconName::Minus, "Unstage")
-                    .disabled(git.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.git_mutate(
-                            &this.state,
-                            res_act.clone(),
-                            GitFileMutationAction::Unstage,
-                            cx,
-                        );
-                    })),
-            );
-        }
-        ChangeGroupKind::UnstagedTracked => {
-            actions = actions.child(
-                ghost_icon_button(format!("{id_prefix}-stage"), IconName::Plus, "Stage")
-                    .disabled(git.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.git_mutate(
-                            &this.state,
-                            res_act.clone(),
-                            GitFileMutationAction::Stage,
-                            cx,
-                        );
-                    })),
-            );
-            if is_safe_discard(ch) {
-                let k = key.to_owned();
-                actions = actions.child(with_debug_selector(
-                    ghost_icon_button(format!("{id_prefix}-disc"), IconName::Undo2, "Discard")
-                        .disabled(git.busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.confirm_discard = Some(k.clone());
-                            cx.notify();
-                        })),
-                    move || format!("scm-{root_idx}-{group_key}-{idx}-disc"),
-                ));
-            }
-        }
-        ChangeGroupKind::Untracked => {
-            let k = key.to_owned();
-            actions = actions
-                .child(
-                    ghost_icon_button(
-                        format!("{id_prefix}-stage"),
-                        IconName::Plus,
-                        "Stage Untracked",
-                    )
-                    .disabled(git.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.git_mutate(
-                            &this.state,
-                            res_act.clone(),
-                            GitFileMutationAction::Stage,
-                            cx,
-                        );
-                    })),
-                )
-                .child(
-                    ghost_icon_button(
-                        format!("{id_prefix}-trash"),
-                        IconName::Delete,
-                        "Move to Trash",
-                    )
-                    .disabled(git.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.confirm_discard = Some(k.clone());
-                        cx.notify();
-                    })),
-                );
-        }
+    fn row_shell(&self, id: &str, depth: usize, selected: bool) -> Stateful<Div> {
+        let p = self.palette;
+        let selector = id.to_owned();
+        h_flex()
+            .id(SharedString::from(id.to_owned()))
+            .debug_selector(move || selector)
+            .group(SharedString::from(id.to_owned()))
+            .relative()
+            .h(px(22.0))
+            .w_full()
+            .flex_shrink_0()
+            .pl(px(8.0 + depth as f32 * INDENT_PER_FOLDER))
+            .pr(px(6.0))
+            .gap(px(5.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(transparent_black())
+            .tab_index(0)
+            .focus_visible(move |row| row.border_color(p.accent))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .map(|row| {
+                if selected {
+                    row.bg(p.row_selected)
+                } else {
+                    row.hover(move |row| row.bg(p.row_hover))
+                }
+            })
     }
-    actions.child(
-        ghost_icon_button(format!("{id_prefix}-file"), IconName::FileText, "Open File").on_click(
-            cx.listener(move |this, _, _, cx| {
-                let r = res_file.clone();
-                this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
-            }),
-        ),
-    )
+
+    fn with_actions(
+        &self,
+        row: Stateful<Div>,
+        id: &str,
+        files: &[&FileChange],
+        open: Option<&ResourceRef>,
+        selected: bool,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let p = self.palette;
+        let actions = h_flex()
+            .absolute()
+            .top_0()
+            .h_full()
+            .right(px(if open.is_some() { 22.0 } else { 4.0 }))
+            .pl(px(4.0))
+            .gap(px(2.0))
+            .bg(if selected {
+                p.row_selected
+            } else {
+                p.row_hover
+            })
+            .when(!selected, |actions| {
+                actions
+                    .invisible()
+                    .group_hover(SharedString::from(id.to_owned()), |actions| {
+                        actions.visible()
+                    })
+            })
+            .children(self.actions(id, files, open, cx));
+        let row = row.child(actions);
+        if self.git.confirm_discard.as_deref() != Some(id) {
+            return row.into_any_element();
+        }
+        self.discard_question(row, id, files, cx)
+    }
 }

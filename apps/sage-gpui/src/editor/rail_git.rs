@@ -7,18 +7,22 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
 use crate::state::WorkbenchState;
+use crate::ui::toast;
 
+use super::git_rules::current_local_branch;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_tree::ScmViewMode;
 
-pub(super) fn discard_key(res: &ResourceRef) -> String {
-    format!("{}:{}", res.root_id, res.relative_path)
+pub(super) struct CommitBox {
+    pub(super) message: Entity<TextareaState>,
+    branch: Option<String>,
+    _enter: Subscription,
 }
 
 pub(super) struct GitWorkMeta {
@@ -28,8 +32,10 @@ pub(super) struct GitWorkMeta {
 }
 
 pub(super) struct GitRailState {
-    pub(super) commit_inputs: HashMap<String, Entity<InputState>>,
-    commit_subs: HashMap<String, Subscription>,
+    pub(super) commit_boxes: HashMap<String, CommitBox>,
+    pub(super) repositories_open: bool,
+    pub(super) changes_open: bool,
+    pub(super) filter_open: bool,
     pub(super) filter_input: Entity<InputState>,
     _filter_sub: Subscription,
     pub(super) view_mode_override: Option<ScmViewMode>,
@@ -42,7 +48,6 @@ pub(super) struct GitRailState {
     pub(super) recent_commits_root: Option<String>,
     pub(super) collapsed_groups: HashSet<(String, &'static str)>,
     pub(super) confirm_discard: Option<String>,
-    pub(super) confirm_discard_folder: Option<String>,
     pub(super) confirm_discard_all_root: Option<String>,
     pub(super) confirm_smart_commit_root: Option<String>,
     pub(super) busy: bool,
@@ -63,8 +68,10 @@ impl GitRailState {
         let branch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter or create branch…"));
         Self {
-            commit_inputs: HashMap::new(),
-            commit_subs: HashMap::new(),
+            commit_boxes: HashMap::new(),
+            repositories_open: true,
+            changes_open: true,
+            filter_open: false,
             filter_input,
             _filter_sub,
             view_mode_override: None,
@@ -77,7 +84,6 @@ impl GitRailState {
             recent_commits_root: None,
             collapsed_groups: HashSet::new(),
             confirm_discard: None,
-            confirm_discard_folder: None,
             confirm_discard_all_root: None,
             confirm_smart_commit_root: None,
             busy: false,
@@ -90,7 +96,6 @@ impl GitRailState {
 
     pub(super) fn reset_ephemeral(&mut self) {
         self.confirm_discard = None;
-        self.confirm_discard_folder = None;
         self.confirm_discard_all_root = None;
         self.confirm_smart_commit_root = None;
         self.folder_collapse_overrides.clear();
@@ -103,29 +108,51 @@ impl GitRailState {
 
     pub(super) fn sync_inputs_and_clears(
         &mut self,
-        root_ids: &[String],
+        roots: &[(String, Option<String>)],
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
-        for rid in root_ids {
-            if !self.commit_inputs.contains_key(rid) {
-                let inp = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message…"));
-                let rid_clone = rid.clone();
-                let sub = cx.subscribe_in(&inp, window, move |this, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::PressEnter { .. }) {
-                        this.git
-                            .commit_root(&this.state, rid_clone.clone(), false, cx);
-                    }
+        for (root_id, branch) in roots {
+            let commit_box = self.commit_boxes.entry(root_id.clone()).or_insert_with(|| {
+                let message = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .auto_grow(1, 7)
+                        .placeholder(message_placeholder(branch.as_deref()))
                 });
-                self.commit_inputs.insert(rid.clone(), inp);
-                self.commit_subs.insert(rid.clone(), sub);
+                let root_id = root_id.clone();
+                let on_event = move |rail: &mut EditorRail,
+                                     _: &Entity<TextareaState>,
+                                     event: &InputEvent,
+                                     window: &mut Window,
+                                     cx: &mut Context<EditorRail>| {
+                    if let InputEvent::PressEnter {
+                        secondary: true, ..
+                    } = event
+                    {
+                        rail.git.start_commit(&rail.state, &root_id, window, cx);
+                    }
+                };
+                CommitBox {
+                    _enter: cx.subscribe_in(&message, window, on_event),
+                    message,
+                    branch: branch.clone(),
+                }
+            });
+            if commit_box.branch != *branch {
+                commit_box.branch.clone_from(branch);
+                let placeholder = message_placeholder(branch.as_deref());
+                commit_box.message.update(cx, |message, cx| {
+                    message.set_placeholder(placeholder, window, cx)
+                });
             }
         }
-        self.commit_inputs.retain(|id, _| root_ids.contains(id));
-        self.commit_subs.retain(|id, _| root_ids.contains(id));
-        for rid in self.clear_commit_pending.drain(..) {
-            if let Some(inp) = self.commit_inputs.get(&rid) {
-                inp.update(cx, |i, cx| i.set_value("", window, cx));
+        self.commit_boxes
+            .retain(|id, _| roots.iter().any(|(root_id, _)| root_id == id));
+        for root_id in self.clear_commit_pending.drain(..) {
+            if let Some(commit_box) = self.commit_boxes.get(&root_id) {
+                commit_box
+                    .message
+                    .update(cx, |message, cx| message.set_value("", window, cx));
             }
         }
         if self.clear_branch_input_pending {
@@ -178,7 +205,6 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.confirm_discard = None;
-        self.confirm_discard_folder = None;
         self.confirm_discard_all_root = None;
         self.confirm_smart_commit_root = None;
         let st = state.read(cx);
@@ -186,6 +212,26 @@ impl GitRailState {
             st.refresh_repo_state(&pid, RefreshReason::UserRefresh);
         }
         cx.notify();
+    }
+
+    pub(super) fn start_commit(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let Some(commit_box) = self.commit_boxes.get(root_id) else {
+            return;
+        };
+        if commit_box.message.read(cx).value().trim().is_empty() {
+            commit_box
+                .message
+                .update(cx, |message, cx| message.focus(window, cx));
+            toast(state, "Write a commit message first.", true, cx);
+            return;
+        }
+        self.commit_root(state, root_id.to_owned(), false, cx);
     }
 
     pub(super) fn commit_root(
@@ -199,9 +245,9 @@ impl GitRailState {
             return;
         }
         let message = self
-            .commit_inputs
+            .commit_boxes
             .get(&root_id)
-            .map(|inp| inp.read(cx).value().trim().to_owned())
+            .map(|commit_box| commit_box.message.read(cx).value().trim().to_owned())
             .unwrap_or_default();
         if message.is_empty() {
             return;
@@ -216,10 +262,7 @@ impl GitRailState {
             let stageable: Vec<ResourceRef> = root
                 .changes
                 .iter()
-                .filter(|c| {
-                    !super::git_rules::is_conflicted(c)
-                        && crate::state::git_status_is_unstaged(&c.worktree_status)
-                })
+                .filter(|change| super::git_rules::is_unstaged(change))
                 .map(|c| c.resource.clone())
                 .collect();
             (staged, merge, stageable)
@@ -246,7 +289,12 @@ impl GitRailState {
             move || {
                 if stage_all_first
                     && !stageable_resources.is_empty()
-                    && let Err(err) = runtime.git_stage_paths(&pid, &root_id, &stageable_resources)
+                    && let Err(err) = runtime.git_change_files(
+                        &pid,
+                        &root_id,
+                        &stageable_resources,
+                        GitFileMutationAction::Stage,
+                    )
                 {
                     return Err(err.public_message());
                 }
@@ -258,17 +306,19 @@ impl GitRailState {
         );
     }
 
-    pub(super) fn git_mutate(
+    pub(super) fn change_files(
         &mut self,
         state: &Entity<WorkbenchState>,
-        resource: ResourceRef,
+        root_id: String,
+        resources: Vec<ResourceRef>,
         action: GitFileMutationAction,
         cx: &mut Context<EditorRail>,
     ) {
-        if self.busy {
+        if self.busy || resources.is_empty() {
             return;
         }
         self.confirm_discard = None;
+        self.confirm_discard_all_root = None;
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
@@ -281,53 +331,60 @@ impl GitRailState {
             meta,
             move || {
                 runtime
-                    .git_mutate_file(&pid, &resource, action)
+                    .git_change_files(&pid, &root_id, &resources, action)
                     .map_err(|err| err.public_message())
             },
             cx,
         );
     }
 
-    pub(super) fn git_batch_mutate(
+    pub(super) fn discard_files(
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: String,
-        resources: Vec<ResourceRef>,
-        action: GitFileMutationAction,
+        changed: Vec<ResourceRef>,
+        new: Vec<ResourceRef>,
         cx: &mut Context<EditorRail>,
     ) {
-        if self.busy || resources.is_empty() {
+        if self.busy {
             return;
         }
         self.confirm_discard = None;
-        self.confirm_discard_folder = None;
-        self.confirm_discard_all_root = None;
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;
         };
         let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Git batch action failed",
+            success_toast: match new.as_slice() {
+                [] => None,
+                [file] => Some(format!("Moved {} to Trash", file.relative_path)),
+                files => Some(format!("Moved {} files to Trash", files.len())),
+            },
+            err_prefix: "Discard failed",
             clear_commit_root: None,
         };
         self.spawn_git_work(
             meta,
             move || {
-                let res = match action {
-                    GitFileMutationAction::Stage => {
-                        runtime.git_stage_paths(&pid, &root_id, &resources)
-                    }
-                    GitFileMutationAction::Unstage => {
-                        runtime.git_unstage_paths(&pid, &root_id, &resources)
-                    }
-                    GitFileMutationAction::Discard => {
-                        runtime.git_discard_paths(&pid, &root_id, &resources)
-                    }
-                    _ => return Err("Unsupported batch action".into()),
-                };
-                res.map_err(|err| err.public_message())
+                if !changed.is_empty() {
+                    runtime
+                        .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
+                        .map_err(|err| err.public_message())?;
+                }
+                new.iter().try_for_each(|file| {
+                    runtime
+                        .trash_workspace_resource(&pid, file, false)
+                        .map_err(|err| err.to_string())
+                })
             },
             cx,
         );
+    }
+}
+
+fn message_placeholder(branch: Option<&str>) -> String {
+    let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
+    match current_local_branch(branch) {
+        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
+        None => format!("Message ({keys} to commit)"),
     }
 }

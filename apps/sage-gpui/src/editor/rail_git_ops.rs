@@ -1,6 +1,6 @@
 //! Async branch, remote transport, sequence, and batch-discard operations for `GitRailState`.
 
-use gpui::{Context, Entity};
+use gpui::{Context, Entity, Window};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 
@@ -34,6 +34,18 @@ impl GitRailState {
         cx.notify();
     }
 
+    pub(super) fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        self.filter_open = !self.filter_open;
+        self.filter_input.update(cx, |input, cx| {
+            if self.filter_open {
+                input.focus(window, cx);
+            } else {
+                input.set_value("", window, cx);
+            }
+        });
+        cx.notify();
+    }
+
     pub(super) fn toggle_folder(
         &mut self,
         root_id: String,
@@ -50,7 +62,7 @@ impl GitRailState {
     pub(super) fn toggle_branch_picker(
         &mut self,
         root_id: String,
-        window: &gpui::Window,
+        window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
         let open = self.branch_picker_root.as_deref() == Some(root_id.as_str());
@@ -72,7 +84,7 @@ impl GitRailState {
     pub(super) fn toggle_more_menu(
         &mut self,
         root_id: String,
-        window: &gpui::Window,
+        window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
         let open = self.more_menu_root.as_deref() == Some(root_id.as_str());
@@ -86,68 +98,6 @@ impl GitRailState {
             self.branch_picker_root = None;
         }
         cx.notify();
-    }
-
-    pub(super) fn trash_untracked_files(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        resources: Vec<ResourceRef>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy || resources.is_empty() {
-            return;
-        }
-        self.confirm_discard = None;
-        self.confirm_discard_folder = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let count = resources.len();
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Moved {count} files to Trash")),
-            err_prefix: "Trash folder failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                for resource in &resources {
-                    if let Err(err) = runtime.trash_workspace_resource(&pid, resource, false) {
-                        return Err(err.to_string());
-                    }
-                }
-                Ok(())
-            },
-            cx,
-        );
-    }
-    pub(super) fn trash_untracked_file(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        resource: ResourceRef,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy {
-            return;
-        }
-        self.confirm_discard = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Moved {} to Trash", resource.relative_path)),
-            err_prefix: "Trash failed",
-            clear_commit_root: None,
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .trash_workspace_resource(&pid, &resource, false)
-                    .map_err(|err| err.to_string())
-            },
-            cx,
-        );
     }
 
     pub(super) fn checkout_branch(
@@ -365,6 +315,6 @@ impl GitRailState {
                     .collect()
             })
             .unwrap_or_default();
-        self.git_batch_mutate(state, root_id, safe, GitFileMutationAction::Discard, cx);
+        self.change_files(state, root_id, safe, GitFileMutationAction::Discard, cx);
     }
 }
