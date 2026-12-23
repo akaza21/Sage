@@ -4,6 +4,7 @@ use super::ThreadsPage;
 use super::menus::OpenMenu;
 use super::table::Item;
 use crate::surface::page_menu::{anchor_under_row, asks_for_menu};
+use crate::surface::peek::Peek;
 
 impl ThreadsPage {
     pub(super) fn on_key_down(
@@ -12,6 +13,11 @@ impl ThreadsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selected_answer = if event.is_held {
+            None
+        } else {
+            self.peek.update(cx, Peek::take_selected)
+        };
         if asks_for_menu(event) && self.open_selected_menu(window, cx) {
             cx.stop_propagation();
             return;
@@ -41,7 +47,7 @@ impl ThreadsPage {
             }
             return;
         }
-        if !modifiers.shift && self.on_peek_key(event, window, cx) {
+        if !modifiers.shift && self.on_peek_key(event, selected_answer, window, cx) {
             cx.stop_propagation();
             return;
         }

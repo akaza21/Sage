@@ -4,7 +4,7 @@ use sage_acp_store::OpenRequest;
 
 use super::arrivals::Seen;
 use super::{KeptReply, Mode, Notch, Sent};
-use crate::requests::{IGNORE_ANSWERS, answer_tick, typed_answer};
+use crate::requests::{IGNORE_ANSWERS, answer_tick, lasts, typed_answer};
 
 impl Notch {
     pub(super) fn open(
@@ -100,15 +100,19 @@ impl Notch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let choices = self
-            .layer
-            .request
-            .as_ref()
-            .map_or(0, |(_, card)| card.choices.len());
-        if seq != self.layer.seq || index >= choices || self.ignores_answers(cx) {
+        let request = self.layer.request.as_ref();
+        let Some(choice) = request.and_then(|(_, card)| card.choices.get(index)) else {
+            return;
+        };
+        if seq != self.layer.seq || self.ignores_answers(cx) {
             return;
         }
-        self.picked = Some(index);
+        if by_number && lasts(&choice.decision) {
+            self.selected = Some(index);
+            window.focus(&self.focus, cx);
+            return cx.notify();
+        }
+        (self.selected, self.picked) = (None, Some(index));
         let tick = answer_tick(by_number, cx);
         self.pick_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(tick).await;
@@ -247,10 +251,20 @@ impl Notch {
         cx: &mut Context<Self>,
     ) {
         let typing = self.reply.read(cx).focus_handle(cx).is_focused(window);
-        if typing || event.is_held || event.keystroke.modifiers.modified() {
+        if event.is_held {
             return;
         }
-        if let Ok(number @ 1..=9) = event.keystroke.key.parse::<usize>() {
+        let selected = self.selected.take();
+        if selected.is_some() {
+            cx.notify();
+        }
+        if typing || event.keystroke.modifiers.modified() {
+            return;
+        }
+        if let ("enter", Some(index)) = (event.keystroke.key.as_str(), selected) {
+            cx.stop_propagation();
+            self.choose(self.layer.seq, index, false, window, cx);
+        } else if let Ok(number @ 1..=9) = event.keystroke.key.parse::<usize>() {
             cx.stop_propagation();
             if self.state.read(cx).open_requests.numbers.counts() {
                 self.choose(self.layer.seq, number - 1, true, window, cx);
