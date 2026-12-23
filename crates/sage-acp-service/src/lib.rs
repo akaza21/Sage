@@ -64,7 +64,7 @@ pub use delegation::wire::{
     SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
 };
 pub use delegation::{
-    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, clamp_access_mode, parse_access_mode,
+    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
 pub use ipc::{

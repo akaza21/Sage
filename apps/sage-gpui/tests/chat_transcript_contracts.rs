@@ -3375,6 +3375,47 @@ fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_
 }
 
 #[test]
+fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_apply() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let send = |mode, effort| {
+        rt.send_prompt_async(SendPromptRequest {
+            access_mode: mode,
+            ..codex_prompt(&project, &chat, effort, "hello")
+        });
+    };
+    send(M::FullAccess, None);
+    rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::ReadOnly)
+        .unwrap();
+    codex.wait_turn_complete(&rt, &project, &chat, 1);
+    codex.stop_agent(&rt, &project, &chat);
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+
+    send(M::WorkspaceWrite, Some("high"));
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    let session = page.current_session_id.as_ref().unwrap();
+    let saved = rt.settings().chat_access(session.as_str()).unwrap();
+    assert_eq!(saved, Some(M::ReadOnly));
+    let [notice] = page.session_notices.as_slice() else {
+        panic!("one notice");
+    };
+    assert!(notice.text.as_str().contains("reported no thinking levels"));
+
+    let follow_up = || rt.resolve_delegated_access_mode(&project, &chat, "codex-app-server", None);
+    rt.set_chat_access_mode(&project, &chat, Some("codex-app-server"), M::FullAccess)
+        .unwrap();
+    assert_eq!(follow_up(), M::FullAccess);
+    send(M::ReadOnly, None);
+    codex.wait_turn_complete(&rt, &project, &chat, 3);
+    assert_eq!(follow_up(), M::ReadOnly);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
 fn a_chat_whose_agent_failed_before_an_update_continues_the_same_conversation() {
     for gone in [false, true] {
         let codex = FakeCodex::install();

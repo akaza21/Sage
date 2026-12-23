@@ -2,7 +2,7 @@
 //! and persisted `AgentRailView` / `EditorSettings` helpers.
 
 use gpui::Context;
-use sage_acp_protocol::session_config::ConfigKind;
+use sage_acp_protocol::session_config::{ConfigKind, SessionConfig};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::{
@@ -83,49 +83,28 @@ impl WorkbenchState {
             &self.harnesses,
             session.binding_id.as_str(),
         );
-        let mut model_id = session.model_id.as_ref().map(|m| m.as_str().to_owned());
-        let mut effort: Option<String> = None;
-        if let Some(opts) = loaded
-            .page
+        let page = &loaded.page;
+        let config = page
             .session_config
             .as_ref()
-            .map(|c| c.config.config_options.as_slice())
-            .or_else(|| {
-                loaded
-                    .page
-                    .restored_session_config
-                    .as_ref()
-                    .map(|c| c.config.config_options.as_slice())
-            })
-        {
-            for opt in opts {
-                let is_effort = opt
-                    .category
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.as_str(), "effort" | "thought_level"))
-                    || matches!(opt.id.as_str(), "effort" | "thought_level");
-                let is_model = opt.category.as_ref().is_some_and(|c| c.as_str() == "model")
-                    || opt.id.as_str() == "model";
-                if let ConfigKind::Select { current_value, .. } = &opt.kind {
-                    if is_effort && !current_value.as_str().eq_ignore_ascii_case("default") {
-                        effort = Some(current_value.as_str().to_owned());
-                    } else if is_model && model_id.is_none() {
-                        model_id = Some(current_value.as_str().to_owned());
-                    }
-                }
-            }
-        }
-        if model_id.is_none()
-            && let Some(hid) = harness_id.as_deref()
-        {
-            model_id = ModelOption::launched(self.cached_models_for_harness(hid), None)
-                .map(|m| m.id.clone());
-        }
+            .map(|c| &c.config)
+            .or_else(|| page.restored_session_config.as_ref().map(|c| &c.config));
+        let (model_id, effort) = self.model_and_effort(
+            harness_id.as_deref(),
+            config,
+            session.model_id.as_ref().map(|m| m.as_str().to_owned()),
+        );
         let access_mode = read_persisted
             .then(|| {
+                let saved = sage_acp_store::current_or_last_session(
+                    self.runtime.database(),
+                    page.project_id.as_str(),
+                    page.chat_id.as_str(),
+                );
                 self.persisted_access_mode_for(
-                    Some(session.id.as_str()),
-                    loaded.page.chat_id.as_str(),
+                    saved.as_ref().map(Option::as_ref),
+                    session.binding_id.as_str(),
+                    page.chat_id.as_str(),
                 )
             })
             .flatten();
@@ -135,6 +114,36 @@ impl WorkbenchState {
             effort,
             access_mode,
         })
+    }
+
+    pub(super) fn model_and_effort(
+        &self,
+        harness_id: Option<&str>,
+        config: Option<&SessionConfig>,
+        started_model: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        let current = |keys: &[&str]| {
+            config?.config_options.as_slice().iter().find_map(|opt| {
+                let matches = opt
+                    .category
+                    .as_ref()
+                    .is_some_and(|c| keys.contains(&c.as_str()))
+                    || keys.contains(&opt.id.as_str());
+                match &opt.kind {
+                    ConfigKind::Select { current_value, .. } if matches => {
+                        Some(current_value.as_str().to_owned())
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let model_id = current(&["model"]).or(started_model).or_else(|| {
+            ModelOption::launched(self.cached_models_for_harness(harness_id?), None)
+                .map(|m| m.id.clone())
+        });
+        let effort = current(&["effort", "thought_level"])
+            .filter(|effort| !effort.eq_ignore_ascii_case("default"));
+        (model_id, effort)
     }
 
     pub(super) fn insert_chat_selection(&mut self, chat_key: String, sel: ChatComposerSelection) {

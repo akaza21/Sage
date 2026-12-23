@@ -347,6 +347,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         }
+        self.seed_chat_selection_from_page(&lookup_key);
         let sel = self.selection_for_chat(&lookup_key);
         let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {

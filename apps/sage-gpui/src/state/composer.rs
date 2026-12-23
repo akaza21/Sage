@@ -3,6 +3,7 @@
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use sage_acp_protocol::contract::SageAgentSessionId;
 
 use super::{
     ComposerAttachment, ComposerContextChip, MAX_QUEUED_CHATS, MAX_QUEUED_PROMPTS, QueuedPrompt,
@@ -156,30 +157,40 @@ impl WorkbenchState {
         chat_id: &str,
         read_persisted: bool,
     ) -> Option<super::ChatComposerSelection> {
-        let bid = self
+        let (project_id, chat) = self
             .all_chat_containers()
-            .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == chat_id)?
-            .last_binding_id
-            .as_deref()?;
+            .flat_map(|p| p.rail_chats.iter().map(|c| (p.id.as_str(), c)))
+            .find(|(_, c)| c.id == chat_id)?;
+        let bid = chat.last_binding_id.as_deref()?;
         let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
-        let model_id =
-            sage_domain::harness::ModelOption::launched(self.cached_models_for_harness(&hid), None)
-                .map(|m| m.id.clone());
+        let session = if read_persisted {
+            sage_acp_store::current_or_last_session(self.runtime.database(), project_id, chat_id)
+        } else {
+            Ok(None)
+        };
         let access_mode = read_persisted
             .then(|| {
-                self.runtime
-                    .settings()
-                    .chat_draft_access(chat_id)
+                self.persisted_access_mode_for(session.as_ref().map(Option::as_ref), bid, chat_id)
+            })
+            .flatten();
+        let session = session.ok().flatten();
+        let config = session
+            .as_ref()
+            .and_then(|session| SageAgentSessionId::parse(&session.session_id).ok())
+            .and_then(|session| {
+                sage_acp_store::restored_session_config(self.runtime.database(), &session)
                     .ok()
                     .flatten()
-            })
-            .flatten()
-            .map(|c| c.mode);
+            });
+        let (model_id, effort) = self.model_and_effort(
+            Some(&hid),
+            config.as_ref(),
+            session.and_then(|session| session.model_id),
+        );
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),
             model_id,
-            effort: None,
+            effort,
             access_mode,
         })
     }

@@ -282,6 +282,29 @@ impl SettingsStore {
         Ok(text.and_then(|text| read_mode(session_id, &text)))
     }
 
+    pub fn newest_chat_access(
+        &self,
+        chat_id: &str,
+        session_ids: &[String],
+    ) -> AppResult<Option<SessionAccessMode>> {
+        let text: Option<String> = self
+            .lock()
+            .query_row(
+                "SELECT mode FROM (
+                   SELECT mode, chosen_at, 1 AS drafted, sequence
+                     FROM chat_draft_access_choices WHERE chat_id=?1
+                   UNION ALL
+                   SELECT mode, chosen_at, 0, sequence FROM chat_access_choices
+                     WHERE session_id IN (SELECT value FROM json_each(?2)))
+                 ORDER BY chosen_at DESC, drafted DESC, sequence DESC LIMIT 1",
+                params![chat_id, serde_json::json!(session_ids).to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .db()?;
+        Ok(text.and_then(|text| read_mode(chat_id, &text)))
+    }
+
     pub(crate) fn retain_chat_access(
         &self,
         exists: impl Fn(&str) -> AppResult<bool>,

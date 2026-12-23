@@ -20,7 +20,7 @@ use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
     invalid_request as invalid, plan_session_reuse,
 };
-use super::turn_access::{record_turn_access, sync_session_access_choice};
+use super::turn_access::{keep_chat_access_choice, record_turn_access};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
 
@@ -249,7 +249,7 @@ impl BackendRuntime {
             );
         }
 
-        sync_session_access_choice(self, owner.session_id.as_str(), req.access_mode);
+        keep_chat_access_choice(self, &owner, req.access_mode);
         apply_session_access_mode(&self.inner, &owner, &req.binding_id, req.access_mode).await?;
         if let Some(prev_model) = existing_model_id {
             apply_session_model(
@@ -259,7 +259,9 @@ impl BackendRuntime {
                 prev_model.as_deref(),
             )
             .await?;
-            apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await?;
+            if !apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await? {
+                self.warn_effort_not_applied(req, &owner);
+            }
         }
 
         let fresh = self
