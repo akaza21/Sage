@@ -20,6 +20,7 @@ pub(super) enum ExplorerCrudMode {
 
 pub(super) struct ExplorerState {
     pub(super) focus: FocusHandle,
+    pub(super) question_focus: FocusHandle,
     pub(super) tree: DirTreeCache,
     pub(super) files_open: bool,
     pub(super) selected_resource: Option<ResourceRef>,
@@ -41,6 +42,7 @@ impl ExplorerState {
         let crud_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name…"));
         Self {
             focus: cx.focus_handle(),
+            question_focus: cx.focus_handle(),
             tree: DirTreeCache::new(RootErrorPolicy::ClearOnAnyListing),
             files_open: true,
             selected_resource: None,

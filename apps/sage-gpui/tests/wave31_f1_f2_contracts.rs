@@ -3,7 +3,7 @@
 //!    nested Collaboration rows non-clickable, Escape / Alt+Left keystrokes popping one level,
 //!    and physically clicking the chat crumb restoring real rendered scroll position.
 //! 2. F1 + U4/U7: File link opens Editor File tab with aligned BackButton, Editor File tab and
-//!    Agent Files-tree right-click menus expose Open externally + Reveal in folder, and clicking
+//!    Agent Files-tree right-click menus expose Open Externally + Reveal in Folder, and clicking
 //!    BackButton or pressing Alt+Left restores Agent mode, split slot, and real scroll offset.
 //! 3. U5/U6/U7: Narrow 360px breadcrumb clips before header buttons & collapses project to icon,
 //!    `is_safe_external_open_path` rejects executables/scripts/UNC, and Rule 8 deletions hold.

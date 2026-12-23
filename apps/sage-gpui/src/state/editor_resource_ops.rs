@@ -246,7 +246,8 @@ impl WorkbenchState {
     /// Closes the File and Diff tabs of a resource that was renamed or moved to the Trash.
     pub fn close_resource_tabs(&mut self, pid: &str, gone: &ResourceRef, cx: &mut Context<Self>) {
         let tabs = self.every_editor_tab();
-        let gone_tabs = tabs.filter(|t| t.kind.project_resource() == Some((pid, gone)));
+        let gone_tabs =
+            tabs.filter(|t| !t.is_unsaved() && t.kind.project_resource() == Some((pid, gone)));
         let ids: Vec<String> = gone_tabs.map(|t| t.id.clone()).collect();
         ids.iter().for_each(|id| self.close_editor_tab(id, cx));
     }

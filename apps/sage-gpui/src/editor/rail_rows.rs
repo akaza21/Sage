@@ -8,13 +8,13 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
-use crate::file_actions::FileContextMenuTarget;
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::{EditorRail, EditorRailEvent, project_and_runtime};
+use super::file_menu::{FileMenu, MenuTarget};
+use super::rail::{EditorRail, EditorRailEvent};
 use super::tab_drag::{DraggedTitle, EditorDrag};
 use crate::ui::ghost_icon_button;
 
@@ -211,15 +211,12 @@ pub(super) fn render_tree_row(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let Some((project_id, _)) = project_and_runtime(&this.state, cx) else {
-                    return;
-                };
                 this.explorer.selected_resource = Some(for_menu.clone());
-                cx.emit(EditorRailEvent::OpenFileMenu(FileContextMenuTarget {
-                    project_id,
-                    resource: for_menu.clone(),
-                    is_dir,
-                    in_tree: true,
+                cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+                    target: MenuTarget::TreeEntry {
+                        resource: for_menu.clone(),
+                        is_dir,
+                    },
                     position: event.position,
                 }));
                 cx.notify();

@@ -8,7 +8,6 @@ use crate::state::{EditorSideAt, EditorTab, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
 
 use super::EditorView;
-use super::close_question::render_close_confirm_banner;
 use super::status_bar::ActiveTabMeta;
 use super::tab_strip::StripPlace;
 
@@ -123,12 +122,6 @@ impl EditorView {
             };
             self.keep_active_tab_in_view(side, left_share, window);
             let strip = self.render_tab_strip(side, place, palette, window, cx);
-            let question = self.confirm_close_tab.as_ref().and_then(|pending| {
-                let tab = side.tabs.iter().find(|tab| &tab.id == pending)?;
-                side.is_active.then(|| {
-                    render_close_confirm_banner(tab.id.clone(), tab.title.clone(), palette, cx)
-                })
-            });
             let at = side.at;
             drawn.push(
                 v_flex()
@@ -150,7 +143,6 @@ impl EditorView {
                         this.use_side(at, cx);
                     }))
                     .child(strip)
-                    .children(question)
                     .child(div().flex_1().min_h_0().w_full().child(body))
                     .map(|element| self.droppable_side(element, at, side.tabs.len(), palette, cx)),
             );

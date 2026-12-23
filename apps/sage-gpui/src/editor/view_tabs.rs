@@ -37,7 +37,7 @@ impl EditorView {
         self.diff_tabs.get(&key).cloned()
     }
 
-    fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
+    pub(super) fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
         let left = self.code_tabs.get(&(EditorSideAt::Left, tab_id.to_owned()));
         let right = || {
             self.code_tabs
@@ -74,46 +74,6 @@ impl EditorView {
                 st.editor_pending_line = Some((resource, Some(line)));
             }
         });
-    }
-
-    pub(super) fn request_close_tab(
-        &mut self,
-        at: EditorSideAt,
-        tab_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.use_side(at, cx);
-        self.show_center(cx);
-        let state = self.state.read(cx);
-        let loses_text = !state.is_open_on_both_sides(&tab_id)
-            && state.editor_tabs.iter().any(|tab| {
-                tab.id == tab_id && matches!(tab.kind, EditorTabKind::File { dirty: true, .. })
-            });
-        if loses_text {
-            self.confirm_close_tab = Some(tab_id.clone());
-            self.select_tab(at, tab_id, cx);
-            cx.notify();
-            return;
-        }
-        self.confirm_close_tab.take_if(|asked| *asked == tab_id);
-        self.state
-            .update(cx, |st, cx| st.close_tab_on_active_side(&tab_id, cx));
-    }
-
-    pub(super) fn confirm_save_and_close(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.confirm_close_tab = None;
-        if let Some(document) = self.document_of(tab_id, cx) {
-            document.update(cx, |document, cx| document.save_and_close(cx));
-        }
-        cx.notify();
-    }
-
-    pub(super) fn confirm_discard_and_close(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.confirm_close_tab = None;
-        if let Some(document) = self.document_of(tab_id, cx) {
-            document.update(cx, |document, cx| document.discard_and_close(cx));
-        }
-        cx.notify();
     }
 
     fn code_view(

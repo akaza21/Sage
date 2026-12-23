@@ -1,15 +1,18 @@
 //! Explorer rail view rendering: header actions, multi-root sections, and file tree.
 
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+
+use sage_domain::resource::ResourceRef;
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::{EditorRail, active_tab_resource};
+use super::file_menu::{FileMenu, MenuTarget};
+use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 use super::rail_explorer::{ExplorerState, OpenToTheSide};
 use super::rail_rows::{
     notice_text, pane_header, render_no_folder_empty_state, render_tree_row, side_bar_title,
@@ -161,6 +164,10 @@ impl ExplorerState {
         };
 
         let files_open = self.files_open;
+        let first_root = roots.first().map(|root| ResourceRef {
+            root_id: root.id.clone(),
+            relative_path: String::new(),
+        });
         let outline = has_user_project.then(|| rail.outline.render(palette, cx));
         v_flex()
             .track_focus(&self.focus)
@@ -175,6 +182,22 @@ impl ExplorerState {
                 v_flex()
                     .min_h_0()
                     .when(files_open, |pane| pane.flex_grow(3.0).flex_basis(px(0.0)))
+                    .when_some(first_root, |pane, resource| {
+                        pane.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                this.explorer.selected_resource = None;
+                                cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+                                    target: MenuTarget::TreeEntry {
+                                        resource: resource.clone(),
+                                        is_dir: true,
+                                    },
+                                    position: event.position,
+                                }));
+                                cx.notify();
+                            }),
+                        )
+                    })
                     .child(files_header)
                     .when_some(crud_banner, |pane, banner| pane.child(banner))
                     .when(files_open, |pane| pane.child(body)),

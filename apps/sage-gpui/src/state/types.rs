@@ -262,6 +262,10 @@ pub struct EditorTab {
 }
 
 impl EditorTab {
+    pub const fn is_unsaved(&self) -> bool {
+        matches!(self.kind, EditorTabKind::File { dirty: true, .. })
+    }
+
     pub fn settings() -> Self {
         Self {
             id: "settings".into(),

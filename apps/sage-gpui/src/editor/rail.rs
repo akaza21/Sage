@@ -7,10 +7,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
-use crate::file_actions::FileContextMenuTarget;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
+use super::file_menu::FileMenu;
 use super::rail_activity::{ACTIVITY_BAR_WIDTH_PX, render_activity_bar};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
@@ -19,7 +19,7 @@ use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 
 pub(super) enum EditorRailEvent {
-    OpenFileMenu(FileContextMenuTarget),
+    OpenFileMenu(FileMenu),
     JumpToLine(usize),
     JumpToMatch(SearchJumpTarget),
     OpenScopedDiff(ResourceRef, Option<GitDiffScope>),
@@ -113,6 +113,14 @@ impl EditorRail {
         });
     }
 
+    pub(super) fn reveal_active_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(file) = active_tab_resource(self.state.read(cx)) {
+            self.explorer.files_open = true;
+            self.explorer.selected_resource = Some(file.clone());
+            self.explorer.reveal(&self.state, &file, cx);
+        }
+    }
+
     fn sync_project_and_outline(&mut self, cx: &mut Context<Self>) {
         let (pid, mode, git_rev, active) = {
             let st = self.state.read(cx);
@@ -200,6 +208,7 @@ impl Render for EditorRail {
             EditorRailTab::Search => self.search.render(palette, cx),
             EditorRailTab::Git => self.git.render(self, palette, cx),
         });
+        let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()
             .h_full()
             .flex_shrink_0()
@@ -209,6 +218,7 @@ impl Render for EditorRail {
             .border_color(palette.hairline)
             .bg(palette.card)
             .child(activity_bar)
+            .children(trash_question)
             .children(view.map(|view| {
                 v_flex()
                     .w(px(effective_rail_w))

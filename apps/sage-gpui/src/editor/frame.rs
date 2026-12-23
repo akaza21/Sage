@@ -16,7 +16,6 @@ use super::EditorView;
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
 use super::review_bar::render_review_bar;
 use super::status_bar::render_status_bar;
-use super::tab_strip::render_file_menu;
 
 pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
 const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
@@ -147,13 +146,12 @@ impl Render for EditorView {
             .map_or(EditorChatPopoverMode::Closed, |s| s.popover_mode);
         let show_status = st.show_editor_status_bar;
         let panel_open = st.terminal_open;
-        let panel_fills_center =
-            panel_open && st.editor_panel_fills_center && self.confirm_close_tab.is_none();
+        let panel_fills_center = panel_open && st.editor_panel_fills_center;
 
         let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
-        let tab_menu = render_file_menu(self, window, cx);
+        let tab_menu = self.render_file_menu(window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
 
         let editor_card = frame_card(palette)
@@ -234,5 +232,6 @@ impl Render for EditorView {
             )
             .children(tab_menu)
             .children(self.render_side_menu(palette, window, cx))
+            .children(self.render_close_question(palette, window, cx))
     }
 }

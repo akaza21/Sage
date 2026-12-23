@@ -705,6 +705,49 @@ fn a_tab_of_a_scrolled_strip_lands_on_the_strip_under_the_pointer(cx: &mut TestA
 }
 
 #[gpui::test]
+fn closing_all_tabs_asks_about_unsaved_text_before_any_tab_closes(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    for name in ["one.txt", "two.txt", "long.txt"] {
+        open(&state, api.file(name), &mut vcx);
+    }
+    let on_disk = |name: &str| fs::read_to_string(api.path.join(name)).unwrap();
+    let close_all = |vcx: &mut VisualTestContext| {
+        let tab = vcx.debug_bounds("editor-tab-left-0").unwrap().center();
+        vcx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::default());
+        settle(vcx);
+        click("tab-ctx-close-all", vcx);
+    };
+    let asks = |vcx: &mut VisualTestContext| vcx.debug_bounds("editor-close-question").is_some();
+    for tab in ["editor-tab-left-0", "editor-tab-left-1"] {
+        click(tab, &mut vcx);
+        vcx.simulate_input("typed ");
+        settle(&mut vcx);
+    }
+
+    close_all(&mut vcx);
+    assert!(asks(&mut vcx));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(!asks(&mut vcx));
+    assert_eq!(sides(&state, &vcx)[0].0.len(), 3);
+    state.update(&mut vcx, |state, cx| {
+        state.close_resource_tabs(&api.project_id, &api.file("one.txt"), cx);
+    });
+    assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 2);
+
+    close_all(&mut vcx);
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    assert!(asks(&mut vcx));
+    click("editor-close-discard", &mut vcx);
+    wait_until(&mut vcx, "every tab to close", |vcx| {
+        state.read_with(vcx, |state, _| state.editor_tabs.is_empty())
+    });
+    assert!(on_disk("one.txt").contains("typed "));
+    assert_eq!(on_disk("two.txt"), "two\n");
+}
+
+#[gpui::test]
 fn messages_stay_in_the_list_until_they_are_cleared(cx: &mut TestAppContext) {
     let (_base, _rt, _api, _web, state, mut vcx) = two_folders(cx);
     state.update(&mut vcx, |state, cx| {

@@ -22,6 +22,7 @@ pub mod diff_surface;
 pub(crate) mod diff_syntax;
 pub(crate) mod diff_tab;
 pub mod dir_tree;
+mod file_menu;
 mod frame;
 pub mod git_rules;
 pub mod image_tab;
@@ -73,12 +74,14 @@ use crate::settings::EditorSettingsTab;
 use crate::state::{EditorSideAt, TabLanding, WorkbenchState};
 use crate::terminal::TerminalDock;
 
+use self::close_question::ClosingTabs;
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
 pub(crate) use self::code_tab::{FindInFile, GoToLine, GoToSymbol, ReplaceInFile, SaveFile};
 pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
+use self::file_menu::FileMenu;
 use self::frame::PANEL_DEFAULT_HEIGHT_PX;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
@@ -104,7 +107,8 @@ pub struct EditorView {
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     settings_tab: Option<Entity<EditorSettingsTab>>,
-    pub(super) confirm_close_tab: Option<String>,
+    closing_tabs: Option<ClosingTabs>,
+    question_focus: FocusHandle,
     pub(super) hovered_tab: Option<SideTab>,
     side_menu_open: bool,
     side_menu_button: BoundsCell,
@@ -115,7 +119,7 @@ pub struct EditorView {
     tab_scroll: [ScrollHandle; 2],
     tab_in_view: [(Option<String>, Option<usize>, bool, Pixels); 2],
     focus_requests: u64,
-    pub(super) file_menu: Option<crate::file_actions::FileContextMenuTarget>,
+    file_menu: Option<FileMenu>,
     pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
@@ -139,8 +143,8 @@ impl EditorView {
             cx.notify();
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
-            EditorRailEvent::OpenFileMenu(target) => {
-                this.file_menu = Some(target.clone());
+            EditorRailEvent::OpenFileMenu(menu) => {
+                this.file_menu = Some(menu.clone());
                 cx.notify();
             }
             EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
@@ -172,7 +176,8 @@ impl EditorView {
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
             settings_tab: None,
-            confirm_close_tab: None,
+            closing_tabs: None,
+            question_focus: cx.focus_handle(),
             hovered_tab: None,
             side_menu_open: false,
             side_menu_button: BoundsCell::default(),
@@ -212,7 +217,7 @@ impl EditorView {
     pub(crate) fn close_active_tab(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         if let Some(tab_id) = state.active_editor_tab_id.clone() {
-            self.request_close_tab(state.active_editor_side(), tab_id, cx);
+            self.request_close_tabs(state.active_editor_side(), vec![tab_id], cx);
         }
     }
 
@@ -221,8 +226,8 @@ impl EditorView {
         let open = state.editor_tabs_with_live_views();
         let at = state.active_editor_side();
         let is_open = |tab: &SideTab| open.contains(tab);
-        self.confirm_close_tab
-            .take_if(|asked| !state.editor_tabs.iter().any(|tab| tab.id == *asked));
+        self.closing_tabs
+            .take_if(|closing| !state.editor_tabs.iter().any(|tab| tab.id == closing.asked));
         self.side_menu_open &= !state.editor_tabs.is_empty() && at == self.keyboard_side;
         self.hovered_tab.take_if(|tab| !is_open(tab));
         keep_views_of_moved_tabs(&mut self.code_tabs, is_open, |(view, _), at| {

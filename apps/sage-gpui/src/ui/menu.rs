@@ -19,6 +19,8 @@ pub struct MenuRow {
     disabled: bool,
 }
 
+impl gpui::prelude::FluentBuilder for MenuRow {}
+
 impl MenuRow {
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self {
