@@ -34,27 +34,6 @@ impl CodexOperationGate {
         let _ = self.invalidate_active().1;
     }
 
-    pub(in crate::service) fn invalidate_ephemeral_and_wait_until(
-        &self,
-        deadline: Instant,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        if Instant::now() >= deadline {
-            return Err(CodexDiscoveryRunError::Timeout);
-        }
-        self.invalidation_epoch.fetch_add(1, Ordering::AcqRel);
-        let (settlements, cancellation) = {
-            let mut active = self
-                .active
-                .lock()
-                .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-            Self::request_ephemeral_cancel(&mut active)
-        };
-        if let Some(cancellation) = cancellation {
-            cancellation.request_parent_shutdown_until(deadline)?;
-        }
-        self.wait_until(deadline, settlements)
-    }
-
     pub(in crate::service) fn shutdown(
         &self,
         timeout: Duration,

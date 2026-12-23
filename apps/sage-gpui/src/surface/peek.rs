@@ -217,7 +217,7 @@ impl Peek {
             }
         } else {
             self.state.update(cx, |state, cx| {
-                state.send_after_answer(&thread.project_id, &thread.thread_id, text, cx);
+                state.reply_to_thread(&thread.project_id, &thread.thread_id, text, cx);
             });
         }
         self.set_reply("", window, cx);

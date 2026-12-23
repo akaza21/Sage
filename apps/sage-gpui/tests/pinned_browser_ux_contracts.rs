@@ -88,6 +88,7 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
     assert!(PinnedAppStore::current_rev() > rev0 && app.scope == PinnedAppScope::Global);
 
     let st = cx.new(|_| WorkbenchState::new(rt.clone()));
+    st.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
     let win = cx.add_window(|w, cx| {
         let t = cx.new(|cx| TerminalDock::new(st.clone(), w, cx));
         Root::new(cx.new(|cx| AgentView::new(st.clone(), t, w, cx)), w, cx)
@@ -117,6 +118,7 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
     let app2 = apps2[0].clone();
     let st_ops = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = WorkbenchWindowMode::Agent;
         s.active_project = Some(proj("proj-a", "Project A"));
         s
     });
@@ -185,6 +187,7 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
     // F2: fresh WorkbenchState after restart preserves pinned_app_id, blue Pin, and no-duplicate click.
     let st_reopen = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = WorkbenchWindowMode::Agent;
         s.active_project = Some(proj("proj-b", "Project B"));
         s
     });
@@ -349,6 +352,7 @@ fn f1_f3_f4_f6_t15_live_eviction_hover_prewarm_and_retry_contracts(cx: &mut Test
         .clone();
     let st = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = WorkbenchWindowMode::Agent;
         s.theme = UiTheme::Dark;
         s.browser_tabs.push(BrowserTabMeta {
             id: 1,

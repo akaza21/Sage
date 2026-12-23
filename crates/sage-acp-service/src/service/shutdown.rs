@@ -203,7 +203,7 @@ fn map_thread_wait(error: ThreadWaitError) -> sage_acp_runtime::HostError {
     }
 }
 
-pub(super) fn map_discovery_shutdown(
+fn map_discovery_shutdown(
     error: sage_binding_codex::CodexDiscoveryRunError,
 ) -> sage_acp_runtime::HostError {
     match error {

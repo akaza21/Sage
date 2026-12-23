@@ -70,6 +70,14 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 - **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
 - **Peek (Surface):** `470px` wide over the right side of the Threads page, or the full page when the window is narrower than `860px`. `Space` or the eye button opens it, the arrows move to the next thread, `1` to `9` answer, `Enter` opens the full chat, and `Escape` closes it. It lists at most six changed files.
 
+- **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
+
+### Surface · Now
+- **Content:** `1080px` wide, centered, `28px` side margins. Inbox left, `382px` column right (Running, Recent results). The columns stack when the page is narrower than `960px`. One running thread alone uses a `760px` page.
+- **Inbox:** one card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three titles under "Up next". `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms`, and Undo stays for 4 seconds. "Skip for now" moves the card to the back. A command or plan that does not fit offers "Show all" in place of the allowing answers until it is opened. A held key answers one card. When a request ends by itself, a half-typed reply moves to that chat's text box and the numbers wait for the next click, Tab or Escape.
+- **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
+- **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. With no threads yet, the page is only "What should we work on?", the composer and three starters.
+
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**
   - Top: `Home`, `Recent chats`, `Projects`, `Archived chats` (`32×32`, `8px` radius) + `20px` divider.

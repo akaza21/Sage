@@ -12,6 +12,11 @@ use super::{
 pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_DRAFT_CHATS: usize = 16;
 pub const DRAFT_CHAT_KEY: &str = "__draft__";
+pub const NEW_THREAD_KEY: &str = "__new_thread__";
+
+pub fn is_unsent_key(chat_key: &str) -> bool {
+    matches!(chat_key, DRAFT_CHAT_KEY | NEW_THREAD_KEY)
+}
 
 /// Canonical UI key for an ACP `SessionAccessMode`.
 pub fn access_mode_to_key(mode: SessionAccessMode) -> &'static str {
@@ -287,7 +292,7 @@ impl WorkbenchState {
             let evict = self
                 .composer_drafts
                 .keys()
-                .find(|key| !visible.contains(key))
+                .find(|key| *key != NEW_THREAD_KEY && !visible.contains(key))
                 .or_else(|| self.composer_drafts.keys().next())
                 .cloned();
             if let Some(evict) = evict {

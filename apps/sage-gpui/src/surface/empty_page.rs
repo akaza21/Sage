@@ -15,13 +15,7 @@ pub(super) fn render_empty_page(
     palette: SagePalette,
 ) -> Option<impl IntoElement> {
     let (name, title, line, action) = match page {
-        SurfacePage::Now => (
-            "now",
-            "Now",
-            "Nothing here yet. Your inbox is in Agent.",
-            "Open inbox",
-        ),
-        SurfacePage::Threads => return None,
+        SurfacePage::Now | SurfacePage::Threads => return None,
         SurfacePage::Projects => (
             "projects",
             "Projects",

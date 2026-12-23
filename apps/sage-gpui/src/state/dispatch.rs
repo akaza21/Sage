@@ -4,8 +4,8 @@ use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
-use super::pending_send::DraftSendRequest;
-use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState};
+use super::pending_send::DraftArrival;
+use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, UnsentPrompt, WorkbenchState};
 
 impl WorkbenchState {
     /// Resolves the owning project ID from authoritative SQLite rail membership first,
@@ -341,39 +341,27 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         }
-        let sel = self.selection_for_chat(&lookup_key);
-        let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
             raw_draft: prompt.clone(),
             attachments: Vec::new(),
             chips: Vec::new(),
         });
         let Some(chat_id) = target_chat_id else {
-            let access_mode = self.effective_access_mode_for(DRAFT_CHAT_KEY, plan_mode);
-            let pending_turn = self.build_pending_send_turn(DRAFT_CHAT_KEY, &prompt, &snap);
-            let client_intent_id = pending_turn.client_intent_id.clone();
-            let target_project_id = self.active_project.as_ref().map(|p| p.id.clone());
-            let is_private = self.is_active_project_private() || target_project_id.is_none();
-            let auto_pin = self.sidebar_auto_pin;
-            self.composer_drafts.remove(DRAFT_CHAT_KEY);
-            self.insert_pending_send(DRAFT_CHAT_KEY.to_owned(), snap, pending_turn);
-            self.spawn_draft_chat_send(
-                DraftSendRequest {
-                    prompt,
-                    images,
-                    binding_id,
-                    selection: sel,
-                    access_mode,
-                    target_project_id,
-                    is_private,
-                    auto_pin,
-                    client_intent_id,
-                },
-                cx,
-            );
-            cx.notify();
-            return Ok(DRAFT_CHAT_KEY.to_owned());
+            let project_id = self
+                .active_project
+                .as_ref()
+                .map(|project| project.id.clone())
+                .filter(|_| !self.is_active_project_private());
+            let unsent = UnsentPrompt {
+                prompt,
+                plan_mode,
+                images,
+                snapshot: snap,
+            };
+            return self.dispatch_unsent(unsent, project_id, DraftArrival::ActiveDraft, cx);
         };
+        let sel = self.selection_for_chat(&chat_id);
+        let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
         let Some(project_id) = self.project_id_for_chat(&chat_id) else {
             let msg = "Open a project folder before sending a prompt.".to_owned();
             self.push_toast(msg.clone(), true);

@@ -45,6 +45,7 @@ mod shimmer;
 mod subagent_project;
 mod subagent_row;
 mod subagent_view;
+mod summary_box;
 mod tool_detail;
 mod tool_extra;
 mod tool_groups;
@@ -71,6 +72,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub use self::approval_ui::format_resolved_approval_summary;
+pub(crate) use self::approval_ui::render_question_url_row;
+pub(crate) use self::draft::STARTER_PROMPTS;
 use self::draft::{
     ChatPaneRenderSnapshot, SnapshotCaptureArgs, compute_chat_pane_width, make_overflow_toggle,
 };
@@ -104,6 +107,7 @@ pub use self::subagent_project::{
 };
 pub(crate) use self::subagent_row::render_subagent_status_chip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
+pub(crate) use self::summary_box::{Summary, SummaryBox};
 pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
 pub use self::user_bubble_body::{
     UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
@@ -137,6 +141,7 @@ pub(super) struct ChatPane {
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
     pub(super) selected_approval_idx: usize,
+    pub(super) approval_summary: SummaryBox,
     pub(super) question_choices: HashMap<String, Vec<String>>,
     pub(super) question_inputs: HashMap<String, Entity<InputState>>,
     pub(super) question_input_subs: Vec<Subscription>,
@@ -239,6 +244,7 @@ impl ChatPane {
             approval_focus,
             approval_input,
             selected_approval_idx: 0,
+            approval_summary: SummaryBox::default(),
             question_choices: HashMap::new(),
             question_inputs: HashMap::new(),
             question_input_subs: Vec::new(),

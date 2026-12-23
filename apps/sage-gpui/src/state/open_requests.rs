@@ -201,7 +201,7 @@ impl WorkbenchState {
                         state.reload_chat_page(&project_id, &chat_id, cx);
                     }
                     if let Some(prompt) = follow_up {
-                        state.send_after_answer(&project_id, &chat_id, prompt, cx);
+                        state.reply_to_thread(&project_id, &chat_id, prompt, cx);
                     }
                 }
                 state.refresh_open_requests(cx);
@@ -212,7 +212,7 @@ impl WorkbenchState {
         Some(answer)
     }
 
-    pub fn send_after_answer(
+    pub fn reply_to_thread(
         &mut self,
         project_id: &str,
         chat_id: &str,

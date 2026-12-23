@@ -163,6 +163,8 @@ fn open_bench(cx: &mut TestAppContext) -> Bench<'_> {
     let (state_rt, state_chat) = (rt.clone(), chat_a.clone());
     let state = cx.new(move |cx| {
         let mut s = WorkbenchState::new(state_rt);
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Surface, "new profile");
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.active_project = Some(project);
         s.select_chat(state_chat, cx);
         s
@@ -235,6 +237,45 @@ fn one_back_returns_to_the_surface_page_left_for_agent(cx: &mut TestAppContext) 
     assert_eq!(bench.place().0, Agent);
     bench.press(back);
     assert_eq!(bench.place(), (Surface, SurfacePage::Projects));
+}
+
+#[gpui::test]
+fn a_new_thread_from_now_stays_there_unless_asked_to_open(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let state = bench.state.clone();
+    state.update(bench.vcx, |s, cx| {
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+        }
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+    });
+    bench.settle();
+    assert!(bench.vcx.debug_bounds("now-welcome").is_some());
+
+    bench.vcx.simulate_input("Fix the login test");
+    bench.press("enter");
+    assert_eq!(
+        bench.place(),
+        (WorkbenchWindowMode::Surface, SurfacePage::Now)
+    );
+    assert!(bench.vcx.debug_bounds("now-welcome").is_none());
+    let sent = bench.read(|s| {
+        let mut sends = s.pending_send_turns.values();
+        sends.next().map(|send| send.display_text.clone())
+    });
+    assert_eq!(sent.as_deref(), Some("Fix the login test"));
+    let chat_a = bench.chat_a.clone();
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()),
+        Some(chat_a.clone())
+    );
+
+    bench.vcx.simulate_input("Rename the settings page");
+    bench.press("ctrl-enter");
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let opened = bench.read(|s| s.active_chat_id.clone()).unwrap();
+    assert!(opened != chat_a && bench.read(|s| s.pending_send_turns.contains_key(&opened)));
 }
 
 #[gpui::test]
