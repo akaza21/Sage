@@ -77,6 +77,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- In the Editor, the keyboard stays in the file tree after a rename, and goes to the open file when a panel that filled the window closes. `Escape` answers the question before a discard with Cancel, and the `Up` and `Down` keys bring a cursor that was scrolled away back into view.
+- Open Recent lists a folder once, tells folders with the same name apart, and says when a folder is gone. A file that could not be opened is read again once it changes or is opened again.
 - Open Folder on a folder that is already a project opens that project with its tabs, and no longer adds a second one.
 - A choice in the Editor's Settings opens its list under the field, also with a click at its edge.
 - Killing a terminal while you edit its name gives the keyboard to the next terminal, and a terminal command brings the Terminal tab forward when Output is shown.

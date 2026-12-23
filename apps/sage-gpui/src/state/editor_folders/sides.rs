@@ -118,6 +118,14 @@ impl WorkbenchState {
         self.editor_folders.focus_requests
     }
 
+    pub(crate) fn is_tab_opened_again(&self, tab_id: &str) -> bool {
+        self.editor_folders.opened_again.as_deref() == Some(tab_id)
+    }
+
+    pub(crate) fn forget_tab_opened_again(&mut self) {
+        self.editor_folders.opened_again = None;
+    }
+
     pub(crate) const fn ask_editor_focus(&mut self) {
         self.editor_folders.focus_requests += 1;
     }

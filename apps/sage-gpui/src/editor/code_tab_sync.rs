@@ -22,6 +22,7 @@ impl CodeDocument {
             .active_project
             .as_ref()
             .is_some_and(|p| p.id == self.project_id);
+        let is_opened_again = st.is_tab_opened_again(&self.tab_id);
         let runtime = st.runtime.clone();
         let own_save = self.doc_revision != self.last_doc_rev
             && save_rev == self.last_save_rev.wrapping_add(1);
@@ -33,6 +34,14 @@ impl CodeDocument {
             self.disk_stale = false;
         } else if git_changed && active {
             self.disk_stale = true;
+        }
+        if self.load_error.is_some() && (self.disk_stale && active || is_opened_again) {
+            self.disk_stale = false;
+            self.state
+                .update(cx, |state, _| state.forget_tab_opened_again());
+            self.spawn_load_document(cx);
+            self.refresh_git_gutter(cx);
+            return;
         }
         if !self.disk_stale || !active {
             return;

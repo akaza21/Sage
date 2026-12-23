@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{Context, Entity, Task, Window};
+use gpui::{Context, Entity, Focusable as _, Task, Window};
 use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
 use sage_workbench_store::EditorPlace;
 
@@ -126,6 +126,28 @@ impl CodeTabView {
         };
         self.path_bar
             .update(cx, |bar, cx| bar.show_symbol(place, cx));
+    }
+
+    pub(super) fn show_cursor_before<A>(
+        &mut self,
+        _: &A,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.update(cx, |editor, cx| {
+            let line = editor.cursor_position().line as usize;
+            let (Some(shown), Some(height)) = (editor.visible_row_range(), editor.line_height())
+            else {
+                return;
+            };
+            if shown.contains(&line) || !editor.focus_handle(cx).is_focused(window) {
+                return;
+            }
+            let row = editor.display_map().buffer_line_to_display_row(line) as f32;
+            let middle = editor.input_bounds().size.height / 2.0 - height * row;
+            let away = f64::from(f32::from(middle)) - editor.scroll_y_f64();
+            editor.scroll_by_y_f64(away, cx);
+        });
     }
 
     pub(super) fn sync_cursor_position(

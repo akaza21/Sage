@@ -82,6 +82,8 @@ impl WorkbenchState {
                 },
                 place: EditorPlace::default(),
             });
+        } else {
+            self.editor_folders.opened_again = Some(id.clone());
         }
         self.activate_resource_tab(id, cx);
         true

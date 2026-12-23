@@ -12,7 +12,8 @@ use gpui::{
     Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
-    EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection,
+    EditorState, GutterDecorationCollection, InputEvent, MoveDown, MovePageDown, MovePageUp,
+    MoveUp, RangeDecorationCollection,
 };
 use gpui_component::v_flex;
 
@@ -322,6 +323,10 @@ impl Render for CodeTabView {
             .on_action(cx.listener(|this, _: &PreviousChange, window, cx| {
                 this.step_change(false, window, cx);
             }))
+            .capture_action(cx.listener(Self::show_cursor_before::<MoveUp>))
+            .capture_action(cx.listener(Self::show_cursor_before::<MoveDown>))
+            .capture_action(cx.listener(Self::show_cursor_before::<MovePageUp>))
+            .capture_action(cx.listener(Self::show_cursor_before::<MovePageDown>))
             .capture_action(cx.listener(Self::undo_in_last_edited_view))
             .capture_action(cx.listener(Self::redo_in_last_edited_view))
             .debug_selector(move || {
