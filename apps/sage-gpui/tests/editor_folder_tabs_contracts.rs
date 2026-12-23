@@ -418,6 +418,23 @@ fn remove_project(state: &Entity<WorkbenchState>, folder: &Folder, vcx: &mut Vis
     }
 }
 
+fn rename_two_to_one(vcx: &mut VisualTestContext) {
+    click("explorer-entry-two.txt", vcx);
+    vcx.simulate_keystrokes("up down f2");
+    settle(vcx);
+    press("a", vcx);
+    vcx.simulate_input("one.txt");
+    vcx.simulate_keystrokes("enter");
+}
+
+fn copied_text(vcx: &mut VisualTestContext) -> String {
+    click("code-tab-editor-body", vcx);
+    press("a", vcx);
+    press("c", vcx);
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    copied.unwrap_or_default()
+}
+
 #[gpui::test]
 fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &mut TestAppContext) {
     let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
@@ -456,12 +473,21 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     assert!(is_listed(&vcx));
     assert_eq!(stored(), [api.file("one.txt")]);
 
+    fs::write(api.path.join("two.txt"), "other").unwrap();
     switch(&state, &api, &mut vcx);
     assert_eq!(
         shown(&state, &vcx),
         tabs(&["one.txt", "two.txt"], "two.txt")
     );
     assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
+
+    fs::remove_file(api.path.join("one.txt")).unwrap();
+    rename_two_to_one(&mut vcx);
+    wait_until(&mut vcx, "the new name", |_| {
+        !api.path.join("two.txt").exists()
+    });
+    click("editor-tab-left-0", &mut vcx);
+    assert_eq!(copied_text(&mut vcx), "two\n");
 
     fs::remove_dir_all(&api.path).unwrap();
     let tab = vcx.debug_bounds("editor-tab-left-0").unwrap();
@@ -936,19 +962,10 @@ fn a_file_renamed_to_the_name_of_a_deleted_one_leaves_its_unsaved_text(cx: &mut 
     type_text("q", &mut vcx);
     fs::remove_file(api.path.join("one.txt")).unwrap();
 
-    click("explorer-entry-two.txt", &mut vcx);
-    vcx.simulate_keystrokes("up down f2");
-    settle(&mut vcx);
-    press("a", &mut vcx);
-    vcx.simulate_input("one.txt");
-    vcx.simulate_keystrokes("enter");
+    rename_two_to_one(&mut vcx);
     wait_until(&mut vcx, "the message about the kept text", |vcx| {
         state.read_with(vcx, |state, _| state.message_list.has_unread())
     });
     assert!(!api.path.join("two.txt").exists());
-    click("code-tab-editor-body", &mut vcx);
-    press("a", &mut vcx);
-    press("c", &mut vcx);
-    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
-    assert!(copied.is_some_and(|text| text.contains('q')));
+    assert!(copied_text(&mut vcx).contains('q'));
 }

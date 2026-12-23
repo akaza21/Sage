@@ -89,6 +89,7 @@ impl BackendRuntime {
         fingerprint: &str,
         edit: impl FnOnce(&str) -> AppResult<(String, u64)>,
     ) -> Result<(String, u64), String> {
+        let _turn = self.one_save_or_move();
         let store = DbEditorStore(&self.inner.database);
         let written = self
             .workspace_for_root(project_id, &resource.root_id)

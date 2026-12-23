@@ -127,8 +127,10 @@ impl EditorView {
         } = moved;
         let old_id = editor_tab_id("file", project_id, from).0;
         let new_id = editor_tab_id("file", project_id, to).0;
+        let state = self.state.read(cx);
+        let stayed = state.every_editor_tab().any(|tab| tab.id == old_id);
         let overwritten = self.document_of(&new_id, cx);
-        if overwritten.is_some_and(|document| document.read(cx).dirty) {
+        if stayed || overwritten.is_some_and(|document| document.read(cx).dirty) {
             return;
         }
         self.code_tabs.retain(|(_, id), _| *id != new_id);
