@@ -267,6 +267,7 @@ impl EditorView {
                 let meta = ActiveTabMeta {
                     language: Some(language_name(code.language()).into()),
                     line_ending: Some(code.line_ending_label(cx)),
+                    encoding: code.document.read(cx).encoding.name(),
                     indent: Some((code.options.tab_size, code.options.insert_spaces)),
                     line_col: Some(code.cursor_line_col()),
                 };

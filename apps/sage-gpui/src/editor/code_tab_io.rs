@@ -2,7 +2,9 @@
 //! background Git gutter diff lookup for `CodeDocument`.
 
 use gpui::Context;
-use sage_domain::editor::{BufferSnapshotRequest, EditorDocument, EditorSaveResult};
+use sage_domain::editor::{
+    BufferRebaseRequest, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
+};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::EditorTabKind;
@@ -61,6 +63,7 @@ impl CodeDocument {
                         view.doc_base = Some(doc.base);
                         view.is_saved_with_crlf = has_crlf;
                         view.doc_line_ending = doc.line_ending;
+                        view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;
                         view.dirty = doc.dirty;
                         view.load_error = None;
@@ -143,7 +146,8 @@ impl CodeDocument {
         let content = self.text.to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
-        let next_revision = self.doc_revision + 1;
+        let encoding = self.next_encoding.take().unwrap_or(self.encoding);
+        let revision = self.doc_revision + 1;
         let resource = self.resource.clone();
         let saved_to = resource.clone();
         self.saving = true;
@@ -152,36 +156,32 @@ impl CodeDocument {
                 .background_executor()
                 .spawn(async move {
                     if rebase_overwrite {
-                        runtime.rebase_and_save_editor_document(
-                            &pid,
-                            &resource,
-                            version,
-                            line_ending,
-                            next_revision,
-                            content,
-                        )
-                    } else if reason == SaveReason::Auto {
-                        let request = BufferSnapshotRequest {
+                        let request = BufferRebaseRequest {
                             resource,
-                            base: version,
+                            expected_disk: version,
                             line_ending,
+                            encoding,
                             content,
-                            revision: next_revision,
+                            revision,
                         };
+                        return runtime.rebase_and_save_editor_document(&pid, request);
+                    }
+                    let request = BufferSnapshotRequest {
+                        resource,
+                        base: version,
+                        line_ending,
+                        encoding,
+                        content,
+                        revision,
+                    };
+                    if reason == SaveReason::Auto {
                         runtime.save_editor_text_as_typed(&pid, request)
                     } else {
-                        runtime.save_editor_document(
-                            &pid,
-                            &resource,
-                            version,
-                            line_ending,
-                            next_revision,
-                            content,
-                        )
+                        runtime.save_editor_document(&pid, request)
                     }
-                    .map_err(|e| e.to_string())
                 })
-                .await;
+                .await
+                .map_err(|e| e.to_string());
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
@@ -189,12 +189,18 @@ impl CodeDocument {
                 let is_saved = matches!(&outcome, Ok(saved) if saved.outcome != "conflict");
                 if view.resource != saved_to && !is_saved {
                     view.forget_stored_text(saved_to, cx);
+                    view.next_encoding.get_or_insert(encoding);
                     view.save(next_save.map_or(reason, |next| next.max(reason)), cx);
                     return;
                 }
+                if is_saved {
+                    view.encoding = encoding;
+                } else {
+                    view.next_encoding = None;
+                }
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
-                    && (view.dirty || next > reason)
+                    && (view.dirty || next > reason || view.next_encoding.is_some())
                 {
                     view.save(next, cx);
                 }
@@ -253,6 +259,7 @@ impl CodeDocument {
                 self.conflict_message = None;
                 self.confirm_revert = false;
                 self.auto_save_failed = false;
+                self.keeps_refused_text = false;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
@@ -275,6 +282,8 @@ impl CodeDocument {
                 }
             }
             Err(err) => {
+                self.keeps_refused_text = self.dirty;
+                self.doc_revision += 1;
                 let told_before =
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
@@ -325,6 +334,7 @@ impl CodeDocument {
                         view.doc_base = Some(doc.base);
                         view.is_saved_with_crlf = doc.line_ending == "crlf";
                         view.doc_line_ending = doc.line_ending;
+                        view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;
                         view.conflict_disk = None;
                         view.conflict_message = None;

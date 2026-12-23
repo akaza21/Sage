@@ -10,6 +10,7 @@ pub(super) const fn hint(option: FileOption) -> &'static str {
     match option {
         FileOption::Indentation => "Select the indentation for this file",
         FileOption::LineEnding => "Select the end of line sequence",
+        FileOption::Encoding => "Select the encoding to save this file with",
         FileOption::Language => "Select the language of this file",
     }
 }

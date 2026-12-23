@@ -11,7 +11,7 @@ use std::path::Path;
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
+    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, EditorDocument,
     EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
 };
 use sage_domain::project::{DirectoryListing, ProjectSummary};
@@ -239,19 +239,9 @@ impl BackendRuntime {
     pub fn save_editor_document(
         &self,
         project_id: &str,
-        resource: &ResourceRef,
-        base: DocumentVersion,
-        line_ending: String,
-        revision: u64,
-        content: String,
+        mut request: BufferSnapshotRequest,
     ) -> AppResult<EditorSaveResult> {
-        let request = BufferSnapshotRequest {
-            resource: resource.clone(),
-            base,
-            line_ending,
-            content: self.save_format(project_id)?.format(&content),
-            revision,
-        };
+        request.content = self.save_format(project_id)?.format(&request.content);
         self.save_editor_text_as_typed(project_id, request)
     }
 
@@ -262,7 +252,7 @@ impl BackendRuntime {
         request: BufferSnapshotRequest,
     ) -> AppResult<EditorSaveResult> {
         let _turn = self.one_save_or_move();
-        let resource = &request.resource.clone();
+        let (resource, encoding) = (&request.resource.clone(), request.encoding);
         let base_fingerprint = request.base.fingerprint.clone();
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
@@ -277,7 +267,7 @@ impl BackendRuntime {
             }
             return Err(err);
         }
-        let saved = save_document(&store, &workspace, resource);
+        let saved = save_document(&store, &workspace, resource, encoding);
         self.after_workspace_edit(project_id, saved)
     }
 
@@ -290,34 +280,22 @@ impl BackendRuntime {
         })
     }
 
-    /// Rebases an unsaved editor buffer onto `expected_disk` and atomically overwrites disk.
+    /// Rebases an unsaved editor buffer onto the expected version and atomically overwrites disk.
     pub fn rebase_and_save_editor_document(
         &self,
         project_id: &str,
-        resource: &ResourceRef,
-        expected_disk: DocumentVersion,
-        line_ending: String,
-        revision: u64,
-        content: String,
+        mut request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
         let _turn = self.one_save_or_move();
+        let (resource, encoding) = (&request.resource.clone(), request.encoding);
+        request.content = self.save_format(project_id)?.format(&request.content);
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
-        let rebased = rebase_buffer(
-            &store,
-            &workspace,
-            BufferRebaseRequest {
-                resource: resource.clone(),
-                expected_disk,
-                line_ending,
-                content: self.save_format(project_id)?.format(&content),
-                revision,
-            },
-        )?;
+        let rebased = rebase_buffer(&store, &workspace, request)?;
         if rebased.outcome != "rebased" {
             return Ok(rebased);
         }
-        let saved = save_document(&store, &workspace, resource);
+        let saved = save_document(&store, &workspace, resource, encoding);
         self.after_workspace_edit(project_id, saved)
     }
 
@@ -332,6 +310,7 @@ impl BackendRuntime {
     }
 
     pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
+        let _turn = self.one_save_or_move();
         if let Ok(workspace) = self.workspace_for_root(project_id, &resource.root_id) {
             let store = DbEditorStore(&self.inner.database);
             discard_document(&store, &workspace, resource).map(drop)

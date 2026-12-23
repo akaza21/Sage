@@ -40,6 +40,7 @@ gpui::actions!(editor, [SwitchBranch]);
 pub(super) struct ActiveTabMeta {
     pub(super) language: Option<SharedString>,
     pub(super) line_ending: Option<&'static str>,
+    pub(super) encoding: &'static str,
     pub(super) indent: Option<(usize, bool)>,
     pub(super) line_col: Option<(usize, usize)>,
 }
@@ -138,6 +139,7 @@ pub(super) fn render_status_bar(
             .labeled(match option {
                 FileOption::Indentation => "Select Indentation",
                 FileOption::LineEnding => "Select End of Line Sequence",
+                FileOption::Encoding => "Select Encoding",
                 FileOption::Language => "Select Language Mode",
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -237,7 +239,10 @@ pub(super) fn render_status_bar(
                         pick("editor-status-indent", FileOption::Indentation, cx)
                             .child(indent_label(size, spaces))
                     }))
-                    .child("UTF-8")
+                    .child(
+                        pick("editor-status-encoding", FileOption::Encoding, cx)
+                            .child(meta.encoding),
+                    )
                     .child(pick("editor-status-eol", FileOption::LineEnding, cx).child(eol))
                 })
                 .children(meta.language.map(|language| {
