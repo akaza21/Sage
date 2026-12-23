@@ -5,6 +5,7 @@ mod composer;
 mod editor_review;
 mod rail_status;
 mod subagent_identity;
+mod transcript_subagents;
 mod workbench_split;
 
 pub use access_mode::{AccessModeViewModel, MAX_ACCESS_MODES, project_access_mode};
@@ -29,6 +30,9 @@ pub use rail_status::{
 pub use subagent_identity::{
     HarnessCatalogEntry, HarnessMark, IdentitySource, SageRunIdentityInput, SubagentIdentity,
     SubagentOrigin, SubagentUiState, resolve_native_identity, resolve_sagerun_identity,
+};
+pub use transcript_subagents::{
+    TranscriptSubagent, resolve_subagent_child_binding, transcript_subagents,
 };
 pub use workbench_split::{
     AgentChatSplitIntent, AgentChatSplitTransition, normalize_agent_chat_split,

@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
 
 use crate::theme::SagePalette;
 
@@ -21,6 +22,17 @@ pub enum Status {
 }
 
 impl Status {
+    pub fn of_chat(rail: Option<ChatRailStatusViewModel>, done: bool) -> Self {
+        match rail.map(|rail| rail.status) {
+            Some(RailSessionStatus::Waiting) => Self::NeedsInput,
+            Some(RailSessionStatus::Working) => Self::Running,
+            _ if done => Self::Done,
+            Some(RailSessionStatus::Failed) => Self::Failed,
+            Some(RailSessionStatus::Interrupted) => Self::Interrupted,
+            Some(RailSessionStatus::Idle | RailSessionStatus::Complete) | None => Self::Review,
+        }
+    }
+
     const fn look(self, palette: &SagePalette) -> (&'static str, AssetIcon, Hsla) {
         match self {
             Self::NeedsInput => (
