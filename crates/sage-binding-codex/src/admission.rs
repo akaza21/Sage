@@ -55,9 +55,7 @@ struct ObservedEntrypoint {
 mod environment;
 #[cfg(test)]
 use environment::provider_environment_keys;
-use environment::{
-    ObservedLaunchInputs, SystemLaunchInputs, leaves_windows_sandbox_off, observed_environment,
-};
+use environment::{ObservedLaunchInputs, SystemLaunchInputs, observed_environment};
 #[cfg(any(test, feature = "test-support"))]
 mod environment_tests;
 
@@ -66,6 +64,8 @@ mod report;
 mod verify;
 
 pub use report::CodexAdmissionUnavailable;
+#[cfg(test)]
+use report::leaves_windows_sandbox_off;
 
 mod registration;
 pub use registration::CodexBindingRegistration;
