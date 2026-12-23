@@ -22,8 +22,8 @@ use crate::{
     },
 };
 
-const WORKS_ON_UNLESS_TOLD_TO_STOP: &str =
-    "read -r prompt; if read -r stop; then exit 1; fi; exec sleep 30";
+const WORKS_ON_UNLESS_TOLD_TO_STOP_AND_READ_TO_THE_END: &str = "trap '' PIPE; read -r prompt; \
+    if read -r stop && head -c 1000000 /dev/zero 2>/dev/null; then exit 1; fi; exec sleep 30";
 
 fn line_per_command() -> ScriptedAdapter {
     ScriptedAdapter::new().on_command(|_, command| {
@@ -58,7 +58,7 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
     let owner = seeded.owner;
     let (stdin, stdout, control) = sage_acp_core::launch_shell_for_test(
         owner.runtime_epoch.get(),
-        WORKS_ON_UNLESS_TOLD_TO_STOP,
+        WORKS_ON_UNLESS_TOLD_TO_STOP_AND_READ_TO_THE_END,
     )
     .into_parts();
     let clock = Arc::new(SystemDriverClock) as Arc<dyn DriverClock>;
@@ -151,7 +151,7 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
     let (turn_id, asked) = quitting.join().unwrap();
     assert!(
         asked.elapsed() < EXIT_GRACE,
-        "the agent was not told to stop and worked on until it was killed"
+        "the agent was not told to stop, or not read to the end, and worked on until it was killed"
     );
     assert!(retained.is_none());
     assert!(recovered);
