@@ -354,37 +354,41 @@ fn model(id: &str, default: bool) -> ModelOption {
     }
 }
 
+fn harness(id: &str) -> HarnessDefinition {
+    HarnessDefinition {
+        id: id.into(),
+        name: "Test".into(),
+        description: String::new(),
+        install_state: "available".into(),
+        source: "curated".into(),
+        transport: HarnessTransport::Acp,
+        binding_id: Some(format!("{id}-acp")),
+        account_model_discovery: false,
+        access_modes: Vec::new(),
+        version: Some("1.0.0".into()),
+        version_checking: false,
+        bound_version: None,
+        characterisation: None,
+        unavailable_reason: None,
+        sign_in: None,
+        brand: None,
+        update: None,
+        latest_version: None,
+        requires_project_root: false,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        update_command: None,
+        minimum_version: None,
+        config_dir_env_var: None,
+    }
+}
+
 #[gpui::test]
 fn narrow_model_picker_drills_in_place_in_one_bounded_card(cx: &mut TestAppContext) {
     let Bench { state, vcx, .. } = open_workbench(cx, 640.0);
     state.update(vcx, |s, cx| {
-        s.harnesses = vec![HarnessDefinition {
-            id: "h-test".into(),
-            name: "Test".into(),
-            description: String::new(),
-            install_state: "available".into(),
-            source: "curated".into(),
-            transport: HarnessTransport::Acp,
-            binding_id: Some("h-test-acp".into()),
-            account_model_discovery: false,
-            access_modes: Vec::new(),
-            version: Some("1.0.0".into()),
-            version_checking: false,
-            bound_version: None,
-            characterisation: None,
-            unavailable_reason: None,
-            sign_in: None,
-            brand: None,
-            update: None,
-            latest_version: None,
-            requires_project_root: false,
-            resolved_path: None,
-            binary_source: None,
-            install_command: None,
-            update_command: None,
-            minimum_version: None,
-            config_dir_env_var: None,
-        }];
+        s.harnesses = vec![harness("h-test")];
         s.selected_harness_id = Some("h-test".into());
         let models = (0..12)
             .map(|i| model(&format!("m{i:02}"), i == 0))
@@ -443,6 +447,30 @@ fn narrow_model_picker_drills_in_place_in_one_bounded_card(cx: &mut TestAppConte
         state.read_with(vcx, |s, _| s.selected_effort.clone()),
         Some("high".into())
     );
+}
+
+#[gpui::test]
+fn choosing_an_effort_under_another_harness_tab_switches_the_chat_to_it(cx: &mut TestAppContext) {
+    let Bench { state, vcx, .. } = open_workbench(cx, 640.0);
+    state.update(vcx, |s, cx| {
+        s.harnesses = vec![harness("h-one"), harness("h-two")];
+        s.selected_harness_id = Some("h-one".into());
+        s.cache_harness_models("h-one".into(), vec![model("one", true)]);
+        s.cache_harness_models("h-two".into(), vec![model("two", true)]);
+        cx.notify();
+    });
+    settle(vcx);
+
+    click(vcx, "comp-model-primary");
+    click(vcx, "h-tab-primary-h-two");
+    click(vcx, "m-effort-row-primary");
+    click(vcx, "m-eff-primary-high");
+
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.selected_harness_id.as_deref(), Some("h-two"));
+        assert_eq!(s.selected_model_id.as_deref(), Some("two"));
+        assert_eq!(s.selected_effort.as_deref(), Some("high"));
+    });
 }
 
 #[test]

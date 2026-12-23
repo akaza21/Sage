@@ -76,6 +76,7 @@ pub struct AnnotationVoiceSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct AnnotationVoiceState {
     pub active_target_id: Option<String>,
+    pub session_id: String,
     pub interim_text: String,
     pub stable_interim_text: String,
     pub unstable_tail_text: String,
@@ -83,6 +84,12 @@ pub struct AnnotationVoiceState {
     pub started_at: Option<Instant>,
     pub(super) last_partial: Option<(String, String)>,
     pub(super) flush_on_stop: bool,
+}
+
+impl AnnotationVoiceState {
+    pub(super) fn listens_to(&self, session_id: &str) -> bool {
+        (self.active_target_id.is_some() || self.flush_on_stop) && self.session_id == session_id
+    }
 }
 
 pub(super) fn take_matching_voice(
@@ -96,12 +103,10 @@ pub(super) fn take_matching_voice(
 }
 
 pub(super) fn flush_partial(
-    flush: bool,
     partial: &mut Option<(String, String)>,
     queue: &mut Option<(String, String)>,
 ) {
-    if flush
-        && let Some((k, p)) = partial.take()
+    if let Some((k, p)) = partial.take()
         && !p.trim().is_empty()
     {
         push_queued_voice(queue, k, p.trim().to_owned());
