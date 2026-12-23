@@ -41,9 +41,10 @@ pub(super) fn render_header(
     let s = state.read(cx);
     let is_focused = is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
     let side_name = s.name_in_thread(chat_id);
-    let is_side_chat = side_name.is_some();
+    let row = chat_id.and_then(|chat_id| s.thread_of_chat(chat_id));
+    let is_side_chat = row.is_some_and(|row| Some(row.thread.thread_id.as_str()) != chat_id);
     let title = side_name.unwrap_or_else(|| {
-        if is_split {
+        if s.split_chats.is_some() {
             s.thread_title(chat_id)
         } else {
             "Main chat".to_owned()
@@ -51,7 +52,7 @@ pub(super) fn render_header(
     });
     let status = chat_id
         .filter(|_| is_split)
-        .and_then(|chat_id| s.listed_thread_status(s.thread_of_chat(chat_id)?));
+        .and_then(|chat_id| s.chat_status(chat_id));
     let computer =
         (is_split && !props.narrow).then(|| SharedString::from(s.local_device_name().to_owned()));
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
