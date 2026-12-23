@@ -916,6 +916,23 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     wait_until(&mut vcx, "its message was back and it is pushed", |vcx| {
         last_is(vcx, "Reworded") && pushed()
     });
+
+    git(&repo, &["commit", "--allow-empty", "-m", "Third"]);
+    let is_pushed = || {
+        let head = |git_dir: &Path| fs::read_to_string(git_dir.join("refs/heads/main")).unwrap();
+        head(&remote) == head(&repo.join(".git"))
+    };
+    for (upstream, subject) in [("main", "Third"), ("--unset-upstream", "Fourth")] {
+        refresh_git_state(&rt, &pid, &state, &mut vcx);
+        assert!(!is_pushed());
+        click(&mut vcx, "editor-status-sync");
+        wait_until(&mut vcx, "the status bar sent the commit", |_| is_pushed());
+        wait_until(&mut vcx, "sending is over", |vcx| last_is(vcx, subject));
+        if upstream == "main" {
+            git(&repo, &["branch", "--unset-upstream"]);
+            git(&repo, &["commit", "--allow-empty", "-m", "Fourth"]);
+        }
+    }
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1617,20 +1634,24 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("timeline-Unsaved changes").is_none());
 
     click(&mut vcx, "outline-sym-L3-current");
+    assert!(vcx.debug_bounds("path-symbol-second").is_some());
     vcx.simulate_input("mod third {}\n");
     vcx.executor().advance_clock(Duration::from_millis(300));
     wait_until(&mut vcx, "the typed symbol is listed", |vcx| {
         vcx.debug_bounds("outline-sym-L4-current").is_some()
     });
     assert!(vcx.debug_bounds("outline-sym-L3").is_some());
+    assert!(vcx.debug_bounds("path-symbol-second").is_some());
     assert!(vcx.debug_bounds("timeline-Unsaved changes").is_some());
     vcx.simulate_keystrokes("up");
     settle(&mut vcx);
     assert!(vcx.debug_bounds("outline-sym-L3-current").is_some());
+    assert!(vcx.debug_bounds("path-symbol-third").is_some());
 
     vcx.simulate_input("mod fourth {}\n");
     click(&mut vcx, "rail-pane-outline");
     click(&mut vcx, "rail-pane-outline");
+    vcx.executor().advance_clock(Duration::from_millis(300));
     wait_until(&mut vcx, "the symbols are read again", |vcx| {
         vcx.debug_bounds("outline-sym-L5").is_some()
     });

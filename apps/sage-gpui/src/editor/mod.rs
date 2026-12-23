@@ -114,7 +114,9 @@ pub use self::dir_tree::select_visible_refresh_subtree;
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
-pub(crate) use self::rail_explorer::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
+pub(crate) use self::rail_explorer::{
+    CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
+};
 pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;

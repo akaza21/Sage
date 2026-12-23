@@ -223,7 +223,8 @@ impl Render for EditorView {
         let (code, document) = (self.active_code_view(cx), self.active_document(cx));
         let rail = self.rail.clone();
         cx.defer(move |cx| rail.update(cx, |rail, cx| rail.follow_file(code, document, cx)));
-        let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
+        let status = show_status
+            .then(|| render_status_bar(&self.state, &self.rail, active_meta, palette, cx));
         let file_menu = self.render_file_menu(window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);
         let side_bar = StyleRefinement::default()

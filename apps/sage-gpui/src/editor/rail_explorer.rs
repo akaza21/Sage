@@ -15,7 +15,15 @@ use super::rail_explorer_move::folder_of;
 
 actions!(
     sage_editor,
-    [OpenToTheSide, CutFile, PasteFile, RenameFile, DeleteEntry]
+    [
+        OpenToTheSide,
+        CutFile,
+        PasteFile,
+        RenameFile,
+        DeleteEntry,
+        CopyFilePath,
+        RevealFile
+    ]
 );
 
 pub(super) const CHANGE_INSIDE: &str = "•";

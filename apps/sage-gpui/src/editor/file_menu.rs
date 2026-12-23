@@ -1,14 +1,17 @@
 use gpui::{AnyElement, App, Context, Entity, Window};
 use sage_domain::resource::ResourceRef;
 
-use crate::editor::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
-use crate::file_actions::{MenuTarget, system_file_rows};
+use crate::editor::{
+    CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
+};
+use crate::file_actions::{MenuTarget, copy_full_path, system_file_rows};
 use crate::shell::keys_of;
 use crate::state::{EditorRailTab, EditorSideAt, SideCommand, WorkbenchState};
 use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
 
 use super::EditorView;
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_explorer_move::folder_of;
 use super::rail_git_worktree_rows::worktree_menu;
 
 const MENU_ID: &str = "editor-file-ctx";
@@ -26,6 +29,7 @@ fn copy_rows(
     state: &Entity<WorkbenchState>,
     project_id: &str,
     resource: &ResourceRef,
+    keys: String,
 ) -> Vec<ContextMenuItem> {
     let copy = |id, label, text: String| {
         let state = state.clone();
@@ -36,12 +40,9 @@ fn copy_rows(
     let (path_state, project_id) = (state.clone(), project_id.to_owned());
     let file = resource.clone();
     let full = ContextMenuItem::new("file-ctx-copy-path", "Copy Path", move |_, cx| {
-        let runtime = path_state.read(cx).runtime.clone();
-        if let Some(root) = runtime.project_root_path(&project_id, &file.root_id) {
-            let path: std::path::PathBuf = root.join(&file.relative_path).components().collect();
-            copy_and_toast(&path_state, path.to_string_lossy(), "Copied the path", cx);
-        }
-    });
+        copy_full_path(&path_state, &project_id, &file, cx);
+    })
+    .keys(keys);
     let relative = resource.relative_path.clone();
     let relative = (!relative.is_empty())
         .then(|| copy("file-ctx-copy-relative", "Copy Relative Path", relative));
@@ -113,7 +114,8 @@ impl EditorView {
                 in_rail("file-ctx-open", "Open", |rail, file, cx| {
                     rail.state
                         .update(cx, |state, cx| state.open_file_tab(file.clone(), cx));
-                }),
+                })
+                .keys("Enter"),
                 in_rail("file-ctx-open-beside", "Open to the Side", |rail, _, cx| {
                     rail.explorer.open_selected_beside(&rail.state, cx);
                 })
@@ -123,6 +125,34 @@ impl EditorView {
                         .update(cx, |state, cx| state.open_diff_tab(file.clone(), cx));
                 })
                 .only_if(is_changed),
+            ]
+        };
+        let mut in_system = system_file_rows(state, &project_id, resource, is_dir);
+        let reveal = in_system.pop();
+        in_system.extend(reveal.map(|reveal| reveal.keys(keys_of(&RevealFile, cx))));
+        in_system.push(in_rail(
+            "file-ctx-terminal",
+            "Open in Integrated Terminal",
+            |rail, entry, cx| {
+                let is_dir = entry.relative_path.is_empty() || rail.explorer.tree.is_dir(entry);
+                let folder = if is_dir {
+                    entry.clone()
+                } else {
+                    folder_of(entry)
+                };
+                rail.terminals
+                    .update(cx, |dock, cx| dock.open_in_folder(folder, cx));
+            },
+        ));
+        let using = if is_dir {
+            Vec::new()
+        } else {
+            vec![
+                in_rail("file-ctx-add-to-chat", "Add to Chat", |rail, file, cx| {
+                    rail.state
+                        .update(cx, |state, cx| state.add_file_to_editor_chat(file, cx));
+                })
+                .only_if(state.read(cx).editor_chat().is_some()),
                 in_rail(
                     "file-ctx-open-timeline",
                     "Open Timeline",
@@ -136,9 +166,9 @@ impl EditorView {
             ]
         };
         let is_root = resource.relative_path.is_empty();
-        let mut editing = Vec::new();
+        let (mut moving, mut editing) = (Vec::new(), Vec::new());
         if !is_dir {
-            editing.push(
+            moving.push(
                 in_rail("file-ctx-cut", "Cut", |rail, _, cx| {
                     rail.explorer.cut_selected(cx)
                 })
@@ -146,7 +176,7 @@ impl EditorView {
             );
         }
         let has_cut_file = self.rail.read(cx).explorer.cut_file.is_some();
-        editing.push(
+        moving.push(
             in_rail("file-ctx-paste", "Paste", |rail, _, cx| {
                 rail.explorer.paste(&rail.state, cx);
             })
@@ -175,8 +205,10 @@ impl EditorView {
         }
         Some(vec![
             opening,
-            system_file_rows(state, &project_id, resource, is_dir),
-            copy_rows(state, &project_id, resource),
+            in_system,
+            using,
+            moving,
+            copy_rows(state, &project_id, resource, keys_of(&CopyFilePath, cx)),
             editing,
         ])
     }
@@ -259,7 +291,7 @@ impl EditorView {
         };
         let mut groups = vec![closing];
         if let Some((project_id, file)) = side.tabs[index].kind.project_resource() {
-            let mut paths = copy_rows(&self.state, project_id, file);
+            let mut paths = copy_rows(&self.state, project_id, file, String::new());
             paths.push(in_view(
                 "tab-ctx-reveal",
                 "Reveal in Explorer",

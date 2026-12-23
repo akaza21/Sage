@@ -10,9 +10,13 @@ use crate::popover::{
     BoundsCell, PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds,
     bounds_tracker, clamp_popover_rect, render_anchored_popover,
 };
-use crate::state::WorkbenchState;
+use crate::shell::with_keys;
+use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, context_menu_surface, menu_caption};
+use crate::ui::{Labeled as _, MenuRow, context_menu_surface, menu_caption};
+
+use super::GoToSymbol;
+use super::symbols::DocumentSymbol;
 
 const MENU_WIDTH: f32 = 260.0;
 const MENU_HEIGHT: f32 = 320.0;
@@ -28,6 +32,7 @@ pub(super) struct PathBar {
     state: Entity<WorkbenchState>,
     project_id: String,
     resource: ResourceRef,
+    symbol: Option<Option<DocumentSymbol>>,
     menu: Option<PathMenu>,
     bar_bounds: BoundsCell,
     part_bounds: Vec<BoundsCell>,
@@ -44,10 +49,52 @@ impl PathBar {
             state,
             project_id,
             resource,
+            symbol: None,
             menu: None,
             bar_bounds: BoundsCell::default(),
             part_bounds: (0..parts).map(|_| BoundsCell::default()).collect(),
         }
+    }
+
+    pub(super) fn show_symbol(
+        &mut self,
+        symbol: Option<Option<DocumentSymbol>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.symbol != symbol {
+            self.symbol = symbol;
+            cx.notify();
+        }
+    }
+
+    fn render_symbol(&self, palette: SagePalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let symbol = self.symbol.as_ref()?;
+        let name = symbol.as_ref().map_or("…", |symbol| &symbol.name);
+        let part = h_flex()
+            .id("path-symbol")
+            .debug_selector(|| format!("path-symbol-{name}"))
+            .labeled(with_keys("Go to Symbol", &GoToSymbol, cx))
+            .min_w_0()
+            .h(px(20.0))
+            .px(px(3.0))
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(move |style| style.text_color(palette.text_primary))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.state.update(cx, |state, cx| {
+                    state.overlay = Some(ActiveOverlay::GoToSymbol);
+                    cx.notify();
+                });
+            }))
+            .children(symbol.as_ref().map(|symbol| {
+                Icon::new(symbol.icon())
+                    .size(px(13.0))
+                    .flex_shrink_0()
+                    .text_color(palette.accent_text)
+            }))
+            .child(div().min_w_0().truncate().child(name.to_owned()));
+        Some(part.into_any_element())
     }
 
     fn menu_id(cx: &Context<Self>) -> String {
@@ -285,6 +332,13 @@ impl Render for PathBar {
                     .children(parts.by_ref().take(last)),
             )
             .children(parts)
+            .children(self.render_symbol(palette, cx).map(|symbol| {
+                h_flex()
+                    .min_w(px(16.0))
+                    .gap(px(2.0))
+                    .child(chevron())
+                    .child(symbol)
+            }))
             .children(self.render_menu(window, cx))
             .into_any_element()
     }

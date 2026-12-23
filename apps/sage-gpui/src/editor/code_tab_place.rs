@@ -8,6 +8,7 @@ use crate::state::{EditorSideAt, WorkbenchState};
 
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
+use super::symbols::symbol_at;
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
 
@@ -112,8 +113,19 @@ impl CodeTabView {
         let next = (line_idx + 1, col + 1);
         self.last_cursor = next;
         self.mark_around_cursor_soon(cx);
+        self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
         cx.notify();
+    }
+
+    pub(super) fn show_symbol(&self, cx: &mut Context<Self>) {
+        let symbols = self.document.read(cx).symbols.as_deref();
+        let place = match symbols.unwrap_or_default() {
+            [] => None,
+            symbols => Some(symbol_at(symbols, self.last_cursor.0).cloned()),
+        };
+        self.path_bar
+            .update(cx, |bar, cx| bar.show_symbol(place, cx));
     }
 
     pub(super) fn sync_cursor_position(
@@ -129,6 +141,7 @@ impl CodeTabView {
         }
         self.last_cursor = next;
         self.mark_around_cursor_soon(cx);
+        self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
 }

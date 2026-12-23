@@ -53,7 +53,7 @@ pub(super) struct CodeTabView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) side: EditorSideAt,
     pub(super) document: Entity<CodeDocument>,
-    path_bar: Entity<PathBar>,
+    pub(super) path_bar: Entity<PathBar>,
     pub(super) editor: Entity<EditorState>,
     pub(super) gutter_decorations: GutterDecorationCollection,
     pub(super) match_decorations: RangeDecorationCollection,
@@ -140,7 +140,10 @@ impl CodeTabView {
                 DocumentEvent::GutterChanged => this.apply_gutter_decorations(cx),
             },
         );
-        let changed_sub = cx.observe(&document, |_, _, cx| cx.notify());
+        let changed_sub = cx.observe(&document, |this, _, cx| {
+            this.show_symbol(cx);
+            cx.notify();
+        });
         let focus = editor.read(cx).focus_handle(cx);
         let focus_sub = cx.on_focus_in(&focus, window, |_, _, cx| cx.emit(CodeTabEvent::Focused));
         let cursor_sub = cx.observe(&editor, Self::sync_cursor_position);
@@ -194,6 +197,7 @@ impl CodeTabView {
             .update(cx, |editor, cx| editor.set_highlighter(self.language, cx));
         let state = self.state.clone();
         self.path_bar = cx.new(|_| PathBar::new(state, project_id.to_owned(), to.clone()));
+        self.show_symbol(cx);
         cx.notify();
     }
 

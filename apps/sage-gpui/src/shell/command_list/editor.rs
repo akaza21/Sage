@@ -6,9 +6,9 @@ use super::{
 };
 use crate::editor::diff_tab::{DIFF_EDITOR_KEY_CONTEXT as DIFF, NextChange, PreviousChange};
 use crate::editor::{
-    CutFile, DeleteEntry, FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, OpenToTheSide,
-    PasteFile, RenameFile, ReplaceAllInFile, ReplaceInFile, RunSideCommand,
-    SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile,
+    CopyFilePath, CutFile, DeleteEntry, FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol,
+    OpenToTheSide, PasteFile, RenameFile, ReplaceAllInFile, ReplaceInFile, RevealFile,
+    RunSideCommand, SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile,
 };
 use crate::shell::keybindings::*;
 use crate::state::SideCommand;
@@ -283,5 +283,19 @@ pub(super) const COMMANDS: &[Command] = &[
         &DeleteEntry,
         NOT_IN_PALETTE,
         &[keys("cmd-backspace", "delete", FILES)],
+    ),
+    command(
+        "files-copy-path",
+        "Files: Copy Path",
+        &CopyFilePath,
+        NOT_IN_PALETTE,
+        &[keys("cmd-alt-c", "shift-alt-c", FILES)],
+    ),
+    command(
+        "files-reveal",
+        "Files: Reveal in Folder",
+        &RevealFile,
+        NOT_IN_PALETTE,
+        &[keys("cmd-alt-r", "shift-alt-r", FILES)],
     ),
 ];

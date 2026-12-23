@@ -4,11 +4,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+use sage_core::error::AppResult;
+use sage_domain::resource::ResourceRef;
 use sage_project::ProjectRootAuthority;
 use sage_terminal::{
     INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, ProjectLeaseGuard, TerminalAuthority,
     TerminalAuthorityFuture, TerminalError, TerminalHandle, TerminalScope,
 };
+use sage_workspace::Workspace;
 use tokio::sync::mpsc;
 
 use crate::runtime::{BackendEvent, BackendRuntime};
@@ -80,6 +83,7 @@ impl PtyClient {
             let auth = GpuiTerminalAuthority {
                 runtime: worker_runtime.clone(),
                 authority: worker_authority,
+                folder: None,
             };
             while let Some(cmd) = rx.recv().await {
                 match cmd {
@@ -137,6 +141,7 @@ impl PtyClient {
             let auth = GpuiTerminalAuthority {
                 runtime: runtime.clone(),
                 authority,
+                folder: None,
             };
             if matches!(
                 runtime.terminals().close(&auth, &scope, handle).await,
@@ -157,6 +162,16 @@ impl Drop for PtyClient {
 struct GpuiTerminalAuthority {
     runtime: BackendRuntime,
     authority: TerminalProjectAuthority,
+    folder: Option<ResourceRef>,
+}
+
+fn folder_path(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    folder: &ResourceRef,
+) -> AppResult<std::path::PathBuf> {
+    let checked = runtime.resolve_resource_path_checked(project_id, folder, true);
+    checked.map(|(path, _)| path)
 }
 
 impl TerminalAuthority for GpuiTerminalAuthority {
@@ -180,23 +195,24 @@ impl TerminalAuthority for GpuiTerminalAuthority {
         let auth = self.authority.clone();
         let project_id = scope.project.clone();
         let generation = scope.generation;
+        let folder = self.folder.clone();
         Box::pin(async move {
             auth.authorize(&project_id, generation)?;
-            let workspace = if project_id.as_str() == HOME_TERMINAL_PROJECT_ID {
+            let workspace = if let Some(folder) = folder {
+                folder_path(&runtime, project_id.as_str(), &folder)
+                    .and_then(|path| Workspace::open(project_id.as_str(), &folder.root_id, &path))
+                    .map_err(|_| TerminalError::InvalidScope)?
+            } else if project_id.as_str() == HOME_TERMINAL_PROJECT_ID {
                 let home = resolve_home_dir(runtime.profile_dir());
-                sage_workspace::Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
+                Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
                     .map_err(|_| TerminalError::InvalidScope)?
             } else {
                 match runtime.primary_workspace(project_id.as_str()) {
                     Ok(ws) => ws,
                     Err(_) => {
                         let home = resolve_home_dir(runtime.profile_dir());
-                        sage_workspace::Workspace::open(
-                            project_id.as_str(),
-                            HOME_TERMINAL_ROOT_ID,
-                            &home,
-                        )
-                        .map_err(|_| TerminalError::InvalidScope)?
+                        Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
+                            .map_err(|_| TerminalError::InvalidScope)?
                     }
                 }
             };
@@ -227,6 +243,7 @@ pub(super) fn spawn_pty(
     cols: u16,
     rows: u16,
     shell_override: Option<String>,
+    folder: Option<ResourceRef>,
 ) -> mpsc::Receiver<Result<SpawnedSession, String>> {
     let cols = cols.clamp(1, MAX_COLUMNS);
     let rows = rows.clamp(1, MAX_ROWS);
@@ -235,6 +252,7 @@ pub(super) fn spawn_pty(
         let auth = GpuiTerminalAuthority {
             runtime: runtime.clone(),
             authority: authority.clone(),
+            folder: folder.clone(),
         };
         let created = match runtime
             .terminals()
@@ -261,7 +279,9 @@ pub(super) fn spawn_pty(
                 .await;
             return;
         }
-        let initial_cwd = if scope.project.as_str() == HOME_TERMINAL_PROJECT_ID {
+        let initial_cwd = if let Some(folder) = &folder {
+            folder_path(&runtime, scope.project.as_str(), folder).ok()
+        } else if scope.project.as_str() == HOME_TERMINAL_PROJECT_ID {
             Some(resolve_home_dir(runtime.profile_dir()))
         } else {
             runtime
@@ -297,6 +317,7 @@ pub(super) fn spawn_output_reader(
         let auth = GpuiTerminalAuthority {
             runtime: runtime.clone(),
             authority,
+            folder: None,
         };
         let mut cursor = 0_u64;
         loop {
