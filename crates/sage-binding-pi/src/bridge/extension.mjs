@@ -146,22 +146,27 @@ export default function sageBridge(pi) {
     "sage_wait_subthread",
     "sage_cancel_subthread",
   ];
-  // Pi 1.5 does not expose a nested call's signal to tool_call hooks, so the
-  // end of the tool that made the call, or of the agent run, gives it up.
+  // A nested call can outlive the tool that made it, so the end of that tool,
+  // or of the agent run, gives the call up.
   const parents = new Map();
+  const nested = new Map();
   const giveUp = (id) => {
     parents.get(id)?.abort();
     parents.delete(id);
   };
-  const nestedSignal = (id, signal) => {
-    if (!id) return signal;
-    if (!parents.has(id)) parents.set(id, new AbortController());
-    const parent = parents.get(id).signal;
-    return signal ? AbortSignal.any([signal, parent]) : parent;
-  };
-  pi.on("tool_execution_end", (event) => giveUp(event.toolCallId));
+  const signalOf = (id, signal) =>
+    AbortSignal.any([signal, nested.get(id)].filter(Boolean));
+  pi.on("tool_execution_end", (event) => {
+    giveUp(event.toolCallId);
+    nested.delete(event.toolCallId);
+  });
   pi.on("agent_end", () => [...parents.keys()].forEach(giveUp));
   pi.on("tool_call", async (event, ctx) => {
+    const parent = event.parentToolCallId;
+    if (parent) {
+      if (!parents.has(parent)) parents.set(parent, new AbortController());
+      nested.set(event.toolCallId, parents.get(parent).signal);
+    }
     const tool = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (
       (tool?.sourceInfo?.path === source &&
@@ -178,7 +183,7 @@ export default function sageBridge(pi) {
         tool?.sourceInfo?.path === `builtin:${event.toolName}`)
     )
       return;
-    const signal = nestedSignal(event.parentToolCallId, ctx.signal);
+    const signal = signalOf(event.toolCallId, ctx.signal);
     try {
       await queued(signal, () =>
         approve(event.toolCallId, event.toolName, event.input, signal, ctx, {
@@ -223,7 +228,8 @@ export default function sageBridge(pi) {
           required,
           additionalProperties: false,
         },
-        async execute(toolCallId, args, signal, _update, ctx) {
+        async execute(toolCallId, args, given, _update, ctx) {
+          const signal = signalOf(toolCallId, given);
           await queued(signal, async () => {
             await approve(toolCallId, name, args, signal, ctx);
             const result = await ctx.ui.input("sage.pi.commit.v1", toolCallId, {
@@ -248,8 +254,9 @@ export default function sageBridge(pi) {
     register({
       ...shell,
       async execute(toolCallId, args, signal, update, ctx) {
-        await queued(signal, () =>
-          approve(toolCallId, "bash", args, signal, ctx),
+        const asking = signalOf(toolCallId, signal);
+        await queued(asking, () =>
+          approve(toolCallId, "bash", args, asking, ctx),
         );
         return shell.execute(toolCallId, args, signal, update, ctx);
       },
