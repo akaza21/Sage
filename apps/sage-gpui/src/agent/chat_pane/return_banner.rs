@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
@@ -313,9 +314,9 @@ pub(super) fn render_loaded_chat_body(
                 .iter()
                 .filter(|n| {
                     !n.diagnostic
-                        && !(n.level
-                            == sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info
-                            && n.usage_limit.is_some())
+                        && !(n.level == SessionNoticeLevel::Info && n.usage_limit.is_some())
+                        && (n.text.as_str() != sage_acp_core::CODEX_REFUSES_EDITS
+                            || state_snap.codex_refuses_edits_in(chat_key))
                 })
                 .collect()
         })

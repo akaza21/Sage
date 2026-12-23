@@ -16,6 +16,17 @@ use sage_workspace::Workspace;
 
 use super::BackendRuntime;
 
+fn log_interrupted(error: &AppError) {
+    if matches!(
+        error,
+        AppError::GitTimedOut { .. }
+            | AppError::GitEffectUnknown(_)
+            | AppError::GitContainment { .. }
+    ) {
+        tracing::warn!(%error, "Git did not finish");
+    }
+}
+
 impl BackendRuntime {
     pub fn git_file_diff(&self, project_id: &str, resource: &ResourceRef) -> AppResult<FileDiff> {
         self.git_scoped_file_diff(project_id, resource, None)
@@ -28,9 +39,12 @@ impl BackendRuntime {
         scope: Option<GitDiffScope>,
     ) -> AppResult<FileDiff> {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        self.inner.tokio.block_on(sage_git::diff::scoped_file_diff(
-            &workspace, resource, scope,
-        ))
+        self.inner
+            .tokio
+            .block_on(sage_git::diff::scoped_file_diff(
+                &workspace, resource, scope,
+            ))
+            .inspect_err(log_interrupted)
     }
 
     pub fn file_commits(
@@ -68,6 +82,7 @@ impl BackendRuntime {
         self.inner
             .tokio
             .block_on(sage_git::diff::whole_file_diff(&workspace, resource, scope))
+            .inspect_err(log_interrupted)
     }
 
     /// Stages, unstages or undoes the change that shows exactly `lines`. Refused once the file no
@@ -126,7 +141,8 @@ impl BackendRuntime {
     {
         let result = self
             .workspace_for_root(project_id, root_id)
-            .and_then(|workspace| self.inner.tokio.block_on(op(workspace)));
+            .and_then(|workspace| self.inner.tokio.block_on(op(workspace)))
+            .inspect_err(log_interrupted);
         self.after_git_mutation(project_id, result)
     }
 
@@ -218,6 +234,7 @@ impl BackendRuntime {
         self.inner
             .tokio
             .block_on(sage_git::list_local_branches(&workspace))
+            .inspect_err(log_interrupted)
     }
 
     pub fn git_checkout_branch(

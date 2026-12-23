@@ -21,7 +21,7 @@ use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
     invalid_request as invalid, plan_session_reuse,
 };
-use super::turn_access::{keep_chat_access_choice, record_turn_access};
+use super::turn_access::{keep_chat_access_choice, record_delivery, record_turn_access};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
 
@@ -110,10 +110,10 @@ impl BackendRuntime {
         explicit_intent_id: Option<ClientIntentId>,
         cancelled: &AtomicBool,
     ) -> AppResult<()> {
-        self.wait_until_forked(&req.chat_id).await;
         self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id).map_err(invalid)?;
         let chat_typed = SageChatId::parse(&req.chat_id).map_err(invalid)?;
+        self.wait_until_sendable(&proj_id, &chat_typed).await;
         let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid)?;
         let generation = ProjectGeneration::new(1).map_err(invalid)?;
         let roots = DirectProjectRoots {
@@ -255,7 +255,7 @@ impl BackendRuntime {
             );
         }
 
-        keep_chat_access_choice(self, &owner, req.access_mode);
+        keep_chat_access_choice(self, &owner, &req.binding_id, req.access_mode);
         apply_session_access_mode(&self.inner, &owner, &req.binding_id, req.access_mode).await?;
         if let Some(prev_model) = existing_model_id {
             apply_session_model(
@@ -297,6 +297,7 @@ impl BackendRuntime {
                     tracing::warn!(stage, raw_error = ?e, "ACP turn dispatch failed");
                     AppError::InvalidRequest(e.error.user_message())
                 })?;
+            record_delivery(self, req);
             Ok(())
         };
         // Route `/goal <objective>` (or `/goal pause` / `/goal clear`) through native `mutate_goal`

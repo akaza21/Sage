@@ -377,5 +377,5 @@ pub fn project_child_item_content(
         }
         (_, other) => other,
     };
-    super::projection_decode::content(payload, item.lifecycle, None, None, None)
+    super::projection_decode::content(payload, None, None, None)
 }

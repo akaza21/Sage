@@ -60,9 +60,11 @@ mod wire;
 
 pub use access_policy::{
     AccessDowngrade, AccessDowngradeReason, BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES,
-    CODEX_ASK_NATIVE_APPROVAL_PROVEN, HarnessTurnAccessRegistry, NativeAccessMode,
-    ResolvedTurnAccess, Unavailable, admitted_modes, effective_among, native_access_modes,
-    resolve_turn_among, session_mode, turn_among,
+    CODEX_ASK_NATIVE_APPROVAL_PROVEN, CODEX_ASKING_MODES, CODEX_ASKS_FOR_EDITS,
+    CODEX_REFUSES_EDITS, CODEX_REVIEWS_EDITS, HarnessTurnAccessRegistry, NativeAccessMode,
+    ResolvedTurnAccess, Unavailable, admitted_modes, codex_offers_asking, effective_among,
+    hold_back_codex_asking, native_access_modes, plans_in_read_only, resolve_turn_among,
+    session_mode, turn_among, usable_saved_mode,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
@@ -162,9 +164,10 @@ pub use harness_discovery::{
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
     harness_update_command, is_local_probe_root, known_harness_id_for_binding, known_harness_spec,
-    minimum_harness_version, now_epoch_ms, path_candidates_for_basename, read_binary_identity,
-    revalidate_harness_version, unix_known_install_roots, unix_node_candidate_roots,
-    unix_npm_global_roots, validate_override_file, write_json_atomic,
+    look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
+    path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
+    unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
+    validate_override_file, write_json_atomic,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};

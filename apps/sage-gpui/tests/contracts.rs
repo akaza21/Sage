@@ -1786,7 +1786,7 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     use sage_acp_protocol::permissions::PermissionDecision;
     use sage_acp_store::{FileChangeProjection, FileOperation, FilePairState};
     use sage_gpui::agent::build_approval_options;
-    use sage_gpui::agent::transcript_format::collect_turn_file_changes;
+    use sage_gpui::agent::transcript_format::{changed_file_name, collect_turn_file_changes};
 
     let mk_diff_item = |id: &str, path: &str, op: FileOperation, add: u32, del: u32| {
         let ch = FileChangeProjection {
@@ -1854,6 +1854,41 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     assert_eq!(merged[0].operation, FileOperation::Created);
     assert_eq!(merged[0].additions, Some(15));
     assert_eq!(merged[0].deletions, Some(2));
+
+    let gone = |id: &str, path: &str| {
+        let mut item = mk_diff_item(id, path, FileOperation::Deleted, 0, 3);
+        if let ItemContent::FileChangeDiff { changes, .. } = &mut item.content {
+            let mut change = changes.as_slice()[0].clone();
+            let file = change.resource.named().unwrap().clone();
+            let reason = sage_acp_protocol::intent::UnavailableResourceReason::Missing;
+            change.resource = SafeResourceLocation::unavailable_with_display(reason, file);
+            *changes = BoundedVec::new("ch", vec![change]).unwrap();
+        }
+        item
+    };
+    let edited = mk_diff_item("d-edited", "src/a.rs", FileOperation::Updated, 1, 0);
+    let deleted = [
+        edited,
+        gone("d-gone-1", "src/a.rs"),
+        gone("d-gone-2", "src/b.rs"),
+    ];
+    let rows: Vec<_> = collect_turn_file_changes(&deleted)
+        .0
+        .iter()
+        .map(|change| {
+            (
+                change.operation,
+                changed_file_name(&change.resource).to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (FileOperation::Deleted, "src/a.rs".into()),
+            (FileOperation::Deleted, "src/b.rs".into()),
+        ]
+    );
 
     // 5. Approval options honor offered_option_kinds (None => AllowOnce, AllowAlways, Deny).
     let none_opts = build_approval_options(None);
@@ -2534,7 +2569,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         assert_eq!(q[0].harness_id.as_deref(), Some("codex"));
         assert_eq!(
             q[0].access_mode,
-            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            sage_acp_protocol::access_mode::SessionAccessMode::Plan
         );
         let cmds = sage_gpui::agent::resolve_composer_slash_commands(
             s,

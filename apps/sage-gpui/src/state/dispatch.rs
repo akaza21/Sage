@@ -117,14 +117,11 @@ impl WorkbenchState {
                 self.selected_model_id = None;
                 self.selected_effort = None;
                 if let Some(prev_mode) = self.selected_access_mode {
-                    let (admitted, name) = next_id
+                    let target = next_id
                         .as_deref()
-                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-                        .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
-                        .unwrap_or((&[], ""));
-                    let outcome = super::composer::resolve_harness_switch_access_mode(
-                        prev_mode, admitted, name,
-                    );
+                        .and_then(|id| self.harnesses.iter().find(|h| h.id == id));
+                    let outcome =
+                        super::composer::resolve_harness_switch_access_mode(prev_mode, target);
                     self.selected_access_mode = Some(outcome.resolved_mode);
                 }
             }
@@ -375,7 +372,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
+        let access_mode = self.turn_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         if sends_the_box {

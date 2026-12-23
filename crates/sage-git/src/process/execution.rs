@@ -145,6 +145,7 @@ pub(super) async fn run_admitted(
         )
         .await;
     }
+    let mut timed_out = false;
     let completed = tokio::select! {
         result = timeout(policy.command_timeout, async {
             let mut stdin_error = None;
@@ -198,9 +199,12 @@ pub(super) async fn run_admitted(
                 stdout_truncated: stdout.truncated,
                 credential_discovery_failure: discovery_failure,
             })
-        }) => result.unwrap_or_else(|_| Err(PostSpawnFailure {
-            message: "the post-spawn Git deadline expired".into(), reaped: false,
-        })),
+        }) => result.unwrap_or_else(|_| {
+            timed_out = true;
+            Err(PostSpawnFailure {
+                message: "the post-spawn Git deadline expired".into(), reaped: false,
+            })
+        }),
         () = cancellation::cancelled() => Err(PostSpawnFailure {
             message: "Git watch window cancelled".into(), reaped: false,
         }),
@@ -215,6 +219,7 @@ pub(super) async fn run_admitted(
     match completed {
         Ok(output) => Ok(output),
         Err(failure) => {
+            let seconds = policy.command_timeout.as_secs();
             containment::cleanup_failure(
                 GitChild { root: child, tree },
                 readers,
@@ -225,6 +230,19 @@ pub(super) async fn run_admitted(
                 root_authority,
             )
             .await
+            .map_err(|error| match error {
+                AppError::Git(detail) if timed_out => AppError::GitTimedOut {
+                    seconds,
+                    may_be_done: false,
+                    detail,
+                },
+                AppError::GitEffectUnknown(detail) if timed_out => AppError::GitTimedOut {
+                    seconds,
+                    may_be_done: true,
+                    detail,
+                },
+                error => error,
+            })
         }
     }
 }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{App, Entity};
+use sage_core::profile_dir::profile_dir_from_env;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -29,8 +30,7 @@ fn has_sage_legacy_profile_marker(legacy: &Path) -> bool {
 /// OS app-data profile (`BB9`), verifying a Sage marker, refusing symlinks/junctions, and taking
 /// the profile lock first so an older running build cannot lose its live profile.
 fn cleanup_legacy_sibling_browser_profile(profile_dir: &Path) -> bool {
-    let expected = std::env::var_os("SAGE_PROFILE_DIR")
-        .is_none()
+    let expected = matches!(profile_dir_from_env(), Ok(None))
         .then(crate::runtime::default_os_sage_profile_dir)
         .flatten();
     cleanup_legacy_sibling_browser_profile_checked(profile_dir, expected.as_deref())

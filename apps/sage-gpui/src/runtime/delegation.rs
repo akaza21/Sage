@@ -60,12 +60,14 @@ impl ChildRunner for GpuiChildRunner {
             &req.chat_id,
             req.binding_id.as_deref(),
         )?;
-        let access_mode = rt.resolve_delegated_access_mode(
-            &req.project_id,
-            &req.chat_id,
-            &binding_id,
-            req.access_mode,
-        );
+        let access_mode = rt
+            .resolve_delegated_access_mode(
+                &req.project_id,
+                &req.chat_id,
+                &binding_id,
+                req.access_mode,
+            )
+            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
         let send_req = SendPromptRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),

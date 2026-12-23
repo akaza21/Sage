@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px,
+    AnyElement, App, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement, Styled, div, hsla, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
@@ -155,6 +156,7 @@ pub(super) fn render_session_notices_strip(
     palette: &SagePalette,
 ) -> AnyElement {
     let mut strip = v_flex()
+        .debug_selector(|| "session-notices-strip".into())
         .w_full()
         .max_w(px(744.0))
         .mx_auto()

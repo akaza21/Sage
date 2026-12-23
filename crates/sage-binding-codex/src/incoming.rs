@@ -30,7 +30,7 @@ pub fn normalize_transcript_item<M: ResourceMapper + ?Sized>(
 }
 
 mod requests;
-use requests::server_request;
+use requests::{approval_text::files as files_to_approve, server_request};
 
 mod error_info;
 pub use error_info::FailureReason;
@@ -379,7 +379,7 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
         .and_then(Value::as_object)
         .ok_or(IngressError::Malformed)?;
     if object.contains_key("id") {
-        return server_request(adapter, object, method, params);
+        return server_request(adapter, object, method, params, &mapper.lexical_roots());
     }
     let thread = params.get("threadId").and_then(Value::as_str).or_else(|| {
         (method == "thread/started")
@@ -398,5 +398,13 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
     if thread.is_some_and(|thread| adapter.ignore_unbound_thread_notification(thread)) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    notification(adapter, method, params, mapper, declarations)
+    match notification(adapter, method, params, mapper, declarations) {
+        Err(IngressError::Identity)
+            if thread.is_some_and(|thread| adapter.expect_thread(thread).is_ok())
+                && support::turn_of(params).is_some_and(|turn| adapter.turn_is_over(turn)) =>
+        {
+            Ok(IngressDisposition::IgnoredLate)
+        }
+        ingested => ingested,
+    }
 }

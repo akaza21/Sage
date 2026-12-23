@@ -78,7 +78,7 @@ fn load_diff(
 ) -> LoadedDiff {
     let diff = runtime
         .git_whole_file_diff(project_id, resource, scope)
-        .map_err(|err| err.to_string());
+        .map_err(|err| err.public_message());
     let syntax = diff.as_ref().map_or_else(
         |_| DiffSyntax::default(),
         |diff| DiffSyntax::of(diff, &resource.relative_path, theme),
@@ -259,7 +259,7 @@ impl DiffTabView {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    operation(&runtime).map_err(|e| e.to_string())?;
+                    operation(&runtime).map_err(|e| e.public_message())?;
                     Ok::<_, String>(load_diff(&runtime, &pid, &resource, scope, &theme))
                 })
                 .await;

@@ -86,10 +86,5 @@ pub async fn mutate_paths(
         GitProcessPolicy::mutation(budget::MUTATION).with_stdin(input),
     )
     .await?;
-    // A multi-path restore may change earlier paths before a later path fails.
-    // Always refresh authoritative status after a nonzero mutation exit.
-    crate::ensure_success(&output).map_err(|error| match error {
-        AppError::InvalidRequest(_) => error,
-        error => AppError::GitEffectUnknown(error.to_string()),
-    })
+    crate::ensure_success(&output)
 }

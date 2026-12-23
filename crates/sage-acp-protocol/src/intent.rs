@@ -108,6 +108,15 @@ pub enum SafeResourceLocation {
 }
 
 impl SafeResourceLocation {
+    pub fn named(&self) -> Option<&SafeResourceRef> {
+        match self {
+            Self::Resource { resource } => Some(resource),
+            Self::Unavailable {
+                display_resource, ..
+            } => display_resource.as_ref(),
+        }
+    }
+
     pub fn unavailable_with_display(
         reason: UnavailableResourceReason,
         display_resource: SafeResourceRef,

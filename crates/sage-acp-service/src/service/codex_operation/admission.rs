@@ -8,12 +8,6 @@ pub(super) struct AdmissionState {
     pub(super) live: usize,
 }
 
-impl AdmissionState {
-    pub(super) fn occupied(&self) -> usize {
-        self.live + usize::from(self.ephemeral)
-    }
-}
-
 pub(super) struct AdmissionLease {
     pub(super) admission: Arc<Mutex<AdmissionState>>,
     pub(super) class: OperationClass,

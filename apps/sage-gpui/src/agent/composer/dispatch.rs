@@ -243,7 +243,7 @@ pub(super) fn execute_send_or_queue(
             .iter()
             .filter_map(|a| {
                 let bytes = a.image_bytes.as_ref()?;
-                super::native_picker::remember_attached_image_name(bytes, &a.label);
+                s.runtime.remember_attached_image_name(bytes, &a.label);
                 Some((a.image_media_type?, bytes.clone()))
             })
             .collect();

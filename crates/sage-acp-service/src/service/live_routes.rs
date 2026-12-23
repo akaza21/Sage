@@ -1,11 +1,16 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use sage_acp_protocol::{
-    contract::RequiredText,
+    contract::{RequiredText, SageChatId, SageProjectId},
     intent::session_event::{SessionNotice, SessionNoticeLevel},
     scheduler::RuntimeOwner,
 };
-use sage_acp_runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptIntent, RuntimeHost};
+use sage_acp_runtime::{
+    HostCancelIntent, HostError, HostOutcome, HostPromptIntent, HostState, RuntimeHost,
+};
 use sage_acp_store::{
     ActivateSessionCommand, CloseSessionCommand, SessionNoticeCommand, StoreError,
     store_session_notice,
@@ -13,6 +18,8 @@ use sage_acp_store::{
 
 use super::{AcpService, CodexLaunchSetupError, CodexSessionError, codex_live::recovery_required};
 use sage_acp_core::{ProjectionChangedV1, PromptSendError};
+
+const TURN_SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 impl AcpService {
     pub async fn activate_session(
@@ -80,6 +87,9 @@ impl AcpService {
         }
         self.restore_session_config(&owner)
             .map_err(|_| recovery_required("the session settings could not be restored"))?;
+        if !self.session_is_live(&owner) {
+            return Err(recovery_required("the agent ended while it was starting"));
+        }
         Ok(owner)
     }
 
@@ -117,6 +127,37 @@ impl AcpService {
             child_projection_epoch: 0,
         });
         Ok(())
+    }
+
+    pub async fn wait_until_turn_settled(&self, project: &SageProjectId, chat: &SageChatId) {
+        let deadline = Instant::now() + TURN_SETTLE_LIMIT;
+        while self.turn_is_settling(project, chat) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    pub fn session_is_live(&self, owner: &RuntimeOwner) -> bool {
+        self.host_for(owner).is_ok()
+    }
+
+    fn turn_is_settling(&self, project: &SageProjectId, chat: &SageChatId) -> bool {
+        self.lanes().any(|lane| {
+            lane.scheduler.active().is_some_and(|active| {
+                &active.tree.project_id == project
+                    && &active.tree.chat_id == chat
+                    && lane.runtime.for_owner(&active.tree).is_ok_and(|host| {
+                        let state = sage_core::blocking::in_place(|| host.state());
+                        matches!(state, Ok(HostState::Running))
+                    })
+            })
+        }) && matches!(
+            sage_acp_store::latest_active_turn_for_chat(
+                &self.database,
+                project.as_str(),
+                chat.as_str()
+            ),
+            Ok(None)
+        )
     }
 
     pub fn send_session_turn(

@@ -6,6 +6,7 @@
 
 mod acp;
 mod artifacts;
+mod attachment_names;
 mod chats;
 mod delegation;
 mod discovery;
@@ -39,14 +40,14 @@ mod turn_steer;
 mod voice;
 mod workspace;
 
-pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
+pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -170,6 +171,7 @@ pub(super) struct RuntimeInner {
     pub profile_dir: PathBuf,
     pub tokio: tokio::runtime::Handle,
     _tokio_rt: BackgroundTokioRuntime,
+    attachment_names: attachment_names::ProfileAttachmentNames,
     pub database: Database,
     pub settings: SettingsStore,
     pub repo_state: sage_repo_state::RepoStateService,
@@ -187,7 +189,7 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
-    forking_chats: tokio::sync::watch::Sender<HashSet<String>>,
+    chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
     pub active_chat_writer_busy: Arc<std::sync::atomic::AtomicBool>,
@@ -217,6 +219,14 @@ impl BackendRuntime {
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
+        if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
+            let kept =
+                settings.keep_saved_codex_chats_read_only(&database, sage_core::time::now_millis());
+            sage_acp_core::hold_back_codex_asking(kept.is_err());
+            if let Err(error) = kept {
+                tracing::warn!(?error, "saved Codex chats were not set to Read-only");
+            }
+        }
         sage_acp_service::use_pi_bridge_profile_copy(
             sage_acp_service::pi_bridge_checkout_root(),
             profile_dir.join("pi-bridge"),
@@ -270,6 +280,7 @@ impl BackendRuntime {
             profile_dir,
             tokio: tokio_handle,
             _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
+            attachment_names: Default::default(),
             database,
             settings,
             repo_state,
@@ -287,7 +298,7 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             layout_lock: Mutex::default(),
-            forking_chats: tokio::sync::watch::Sender::default(),
+            chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),
             active_chat_writer_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),

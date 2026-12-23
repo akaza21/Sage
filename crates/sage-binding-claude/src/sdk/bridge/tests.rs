@@ -426,7 +426,7 @@ fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
     let content = json!([{"type":"text","text":"also check the tests"}]);
     assert_eq!(user["message"]["content"], content);
     let queued = bridge.recv(lifecycle(&uuid, "queued"));
-    assert_eq!(queued.steers, [(uuid.clone(), true)]);
+    assert_eq!(queued.steers, [(uuid.clone(), SteerState::Waiting)]);
 
     let first = bridge.recv(
         json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1}}),
@@ -447,6 +447,18 @@ fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
 }
 
 #[test]
+fn quitting_sends_the_whole_stop_without_waiting_for_answers() {
+    let mut bridge = prompted();
+    bridge.steer("one").unwrap();
+    bridge.steer("two").unwrap();
+    for step in ["cancel_async_message", "cancel_async_message", "interrupt"] {
+        let sent = bridge.outbound(BridgeCommand::Cancel).unwrap();
+        assert_eq!(sent["request"]["subtype"], step);
+        assert_eq!(bridge.stop_unfinished(), step != "interrupt");
+    }
+}
+
+#[test]
 fn stopping_withdraws_waiting_messages_before_interrupting() {
     let mut bridge = prompted();
     let (_, first) = bridge.steer("one").unwrap();
@@ -459,10 +471,10 @@ fn stopping_withdraws_waiting_messages_before_interrupting() {
         "nothing joins a stopping turn"
     );
     let next = bridge.recv(success(&cancel, json!({"cancelled":true})));
-    assert_eq!(next.steers, [(first, false)]);
+    assert_eq!(next.steers, [(first, SteerState::Dropped)]);
     assert_eq!(next.replies[0]["request"], withdraw(&second));
     let next = bridge.recv(refused(&next.replies[0], "not queued"));
-    assert_eq!(next.steers, [(second, false)]);
+    assert_eq!(next.steers, [(second, SteerState::Dropped)]);
     let interrupt = &next.replies[0];
     assert_eq!(interrupt["request"]["subtype"], "interrupt");
     bridge.recv(success(interrupt, json!({"still_queued":[]})));

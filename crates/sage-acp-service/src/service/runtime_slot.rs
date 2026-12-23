@@ -273,6 +273,7 @@ impl RuntimeSlot {
     }
 
     pub(super) fn mark_recovery(&self, owner: &RuntimeOwner) -> Result<(), RuntimeSlotError> {
+        self.config.set_hydrating(owner, false);
         let mut state = self.lock();
         match &*state {
             State::Starting { owner: current } if current == owner => {

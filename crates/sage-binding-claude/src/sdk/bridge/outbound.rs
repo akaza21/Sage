@@ -80,6 +80,7 @@ impl SdkBridge {
                 Ok(user)
             }
             BridgeCommand::Prompt { .. } => Err(BridgeError::Unsupported),
+            BridgeCommand::Cancel if self.stop_unfinished() => self.next_stop_step(),
             BridgeCommand::Cancel => {
                 self.interrupted = self.prompt.is_some();
                 self.stop()

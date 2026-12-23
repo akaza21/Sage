@@ -259,7 +259,8 @@ impl CodeTabView {
                 let name = file_basename(path).to_owned();
                 match (result, action) {
                     (Err(err), _) => {
-                        toast(&view.state, format!("Git action failed: {err}"), true, cx);
+                        let message = format!("Git action failed: {}", err.public_message());
+                        toast(&view.state, message, true, cx);
                     }
                     (Ok(()), BlockAction::Undo) => {
                         toast(

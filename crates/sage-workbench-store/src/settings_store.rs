@@ -18,6 +18,7 @@ pub(crate) mod browser_tabs;
 pub(crate) mod chat_access;
 pub(crate) mod chat_access_draft;
 pub(crate) mod chat_read_marks;
+mod codex_asking_modes;
 pub(crate) mod custom_acp_agents;
 pub(crate) mod device_preferences;
 mod draft_commands;
