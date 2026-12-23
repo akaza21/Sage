@@ -73,6 +73,7 @@ impl SearchState {
                                 range
                                     .filter_map(|index| search.results.rows.get(index).copied())
                                     .filter_map(|row| search.render_row(row, palette, cx))
+                                    .map(|row| div().w_full().px(px(6.0)).child(row))
                                     .collect::<Vec<_>>()
                             }),
                         )

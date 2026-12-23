@@ -73,7 +73,7 @@ use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
-use self::rail_search::SearchInFiles;
+pub(crate) use self::rail_search::SearchInFiles;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
@@ -245,6 +245,18 @@ impl EditorView {
     }
 }
 
+impl EditorView {
+    pub(crate) fn search_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.editor_rail_tab = EditorRailTab::Search;
+            state.sidebar_collapsed = false;
+            cx.notify();
+        });
+        self.rail
+            .update(cx, |rail, cx| rail.search.focus_input(window, cx));
+    }
+}
+
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.drag_rail_width.is_some() && !cx.has_active_drag() {
@@ -375,15 +387,6 @@ impl Render for EditorView {
             .bg(palette.window)
             .text_color(palette.text_primary)
             .overflow_hidden()
-            .on_action(cx.listener(|this, _: &SearchInFiles, window, cx| {
-                this.state.update(cx, |state, cx| {
-                    state.editor_rail_tab = EditorRailTab::Search;
-                    state.sidebar_collapsed = false;
-                    cx.notify();
-                });
-                this.rail
-                    .update(cx, |rail, cx| rail.search.focus_input(window, cx));
-            }))
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
                 this.handle_rail_drag(event, cx);
