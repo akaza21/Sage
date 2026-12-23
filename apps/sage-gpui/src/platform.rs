@@ -41,6 +41,7 @@ pub fn format_shortcut_for(platform: TargetPlatform, windows_label: &str) -> Str
     match windows_label {
         "Alt+Left" => return "Cmd+[".to_owned(),
         "Alt+Right" => return "Cmd+]".to_owned(),
+        "Ctrl+H" => return "Cmd+Alt+F".to_owned(),
         _ => {}
     }
     [
