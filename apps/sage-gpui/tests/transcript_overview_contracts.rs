@@ -118,6 +118,13 @@ fn mcp_and_file_tool_display_contracts() {
         ),
         "Reading src/lib.rs"
     );
+    let new_file = [SafeResourceLocation::unavailable(
+        UnavailableResourceReason::Missing,
+    )];
+    assert_eq!(
+        format_file_tool_display("Created file", "Creating", &new_file, None),
+        "Creating file"
+    );
 }
 
 #[test]
@@ -436,6 +443,18 @@ fn a_tool_call_that_waits_or_was_refused_is_not_reported_as_done() {
         let shown = latest_working_item_preview(&[&edit(state)], Default::default());
         assert_eq!(shown.as_deref(), Some(line));
     }
+    let mut listing = edit(ToolState::InProgress);
+    listing.content = ItemContent::ToolCall {
+        presentation: ToolPresentation::List {
+            label: SafeText::new("label", "List files in src").unwrap(),
+            resources: BoundedVec::default(),
+            entry_count: None,
+        },
+        input_summary: None,
+        output_summary: None,
+    };
+    let shown = latest_working_item_preview(&[&listing], Default::default());
+    assert_eq!(shown.as_deref(), Some("Listing files in src"));
     let items = [ToolState::Completed, ToolState::Declined].map(edit);
     assert_eq!(
         group_summary_label(&group_tool_runs(&items.each_ref())[0], false),

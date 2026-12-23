@@ -37,6 +37,14 @@ pub fn codex_offers_asking() -> bool {
     CODEX_ASK_NATIVE_APPROVAL_PROVEN && !CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)
 }
 
+pub fn child_can_use(binding: &str, mode: SessionAccessMode) -> bool {
+    binding != "codex-app-server"
+        || !matches!(
+            mode,
+            SessionAccessMode::AcceptEdits | SessionAccessMode::Auto
+        )
+}
+
 pub fn usable_saved_mode(binding: &str, saved: SessionAccessMode) -> SessionAccessMode {
     if binding == "codex-app-server"
         && CODEX_ASKING_HELD_BACK.load(Ordering::Acquire)

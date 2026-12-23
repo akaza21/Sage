@@ -2361,6 +2361,61 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         .debug_bounds("perm-reason")
         .expect("the reason is shown");
     assert!(reason.size.height <= px(72.0), "a long reason scrolls");
+    state.update(vcx, |s, cx| {
+        let loaded = s.chat_pages.get_mut(&cid).unwrap();
+        let mut turns = loaded.page.turns.as_slice().to_vec();
+        let mut items = turns[0].items.as_slice().to_vec();
+        let item = items
+            .iter_mut()
+            .find(|it| it.id.as_str() == "i-perm-hidden")
+            .unwrap();
+        item.id = SageItemId::parse("i-perm-partly").unwrap();
+        let ItemContent::PermissionRequest {
+            summary,
+            offered_option_kinds,
+            always_allow_scopes,
+            ..
+        } = &mut item.content
+        else {
+            panic!("a permission request");
+        };
+        let shown = format!("{}[redacted]", "Write-Output one\n".repeat(20));
+        *summary = SafeText::new("sum", shown).unwrap();
+        *offered_option_kinds = None;
+        *always_allow_scopes = BoundedVec::new(
+            "scopes",
+            vec![AlwaysAllowScope {
+                id: SafeText::new("id", "session").unwrap(),
+                label: SafeText::new(
+                    "label",
+                    "Yes, and don't ask again for this command this session, ".repeat(2),
+                )
+                .unwrap(),
+            }],
+        )
+        .unwrap();
+        turns[0].items = BoundedVec::new("items", items).unwrap();
+        loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+        loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    vcx.simulate_window_resize(wh, gpui::size(px(720.0), px(600.0)));
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("perm-hidden-deny-warning").is_some());
+    let deny = vcx.debug_bounds("perm-opt-deny-selected").unwrap();
+    let always = vcx.debug_bounds("perm-opt-always-0-idle").unwrap();
+    let write_in = vcx.debug_bounds("perm-writein-idle").unwrap();
+    let actions = vcx.debug_bounds("perm-actions").unwrap();
+    assert!(always.size.height > px(32.0), "a long choice wraps");
+    assert!(always.right() <= px(720.0) && always.bottom() <= deny.top());
+    assert!(deny.bottom() <= write_in.top() && write_in.bottom() <= actions.top());
+    assert!(actions.bottom() <= px(600.0), "Submit stays in the window");
+    vcx.simulate_window_resize(wh, gpui::size(px(1280.0), px(960.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     let write_in = vcx
         .debug_bounds("perm-writein-idle")
         .expect("L-S2: approval write-in input bounds");
@@ -2389,7 +2444,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         if let Some(loaded) = s.chat_pages.get_mut(&cid) {
             let mut turns = loaded.page.turns.as_slice().to_vec();
             let mut items = turns[0].items.as_slice().to_vec();
-            items.retain(|it| it.id.as_str() != "i-perm-hidden");
+            items.retain(|it| it.id.as_str() != "i-perm-partly");
             items.push(plan_perm_item);
             turns[0].items = BoundedVec::new("items", items).unwrap();
             loaded.page.turns = BoundedVec::new("turns", turns).unwrap();

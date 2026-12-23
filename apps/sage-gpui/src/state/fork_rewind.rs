@@ -2,8 +2,11 @@
 
 use gpui::Context;
 use sage_acp_store::{ItemContent, TextRole};
+use sage_core::time::now_millis;
 
 use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
+
+const IGNORE_RETRY_MS: i64 = 1000;
 
 fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
     let loaded = state.chat_pages.get(chat_id)?;
@@ -86,7 +89,9 @@ impl WorkbenchState {
         resend_prompt: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.fork_rewind_in_flight.insert(chat_id.clone()) {
+        if (resend_prompt.is_some() && self.just_ended(&chat_id))
+            || !self.fork_rewind_in_flight.insert(chat_id.clone())
+        {
             return;
         }
         cx.notify();
@@ -160,6 +165,12 @@ impl WorkbenchState {
         holds_prompt
     }
 
+    fn just_ended(&self, chat_id: &str) -> bool {
+        (self.chat_pages.get(chat_id))
+            .and_then(|chat| chat.page.turns.as_slice().first()?.terminal_at)
+            .is_some_and(|at| (0..IGNORE_RETRY_MS).contains(&(now_millis() - at)))
+    }
+
     pub fn implement_plan(
         &mut self,
         chat_id: String,
@@ -185,6 +196,9 @@ impl WorkbenchState {
     }
 
     pub fn retry_sent_prompt(&mut self, chat_id: String, prompt: String, cx: &mut Context<Self>) {
+        if self.just_ended(&chat_id) {
+            return;
+        }
         if self.resend_from_box(&chat_id, &prompt, cx) {
             return;
         }

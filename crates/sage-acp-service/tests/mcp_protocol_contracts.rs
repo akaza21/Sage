@@ -2677,7 +2677,11 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
         "claude-opus-5-5",
         false,
     );
-    let runner = Arc::new(RecordingRunner::new());
+    let mut runner = RecordingRunner::new();
+    let mut native_codex = runner.harnesses[0].clone();
+    native_codex.harness_id = "codex-app-server".into();
+    runner.harnesses.push(native_codex);
+    let runner = Arc::new(runner);
     let (supervisor, handle) = DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
     let _sup = rt.spawn(supervisor.run());
     let port = ServiceAgentsPort::new(
@@ -2688,7 +2692,7 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
         Arc::new(|| true),
         rt.handle().clone(),
     );
-    let spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
+    let try_spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
         port.spawn_subthread(SpawnArgs {
             client_request_id: Some(req_id.into()),
             title: title.into(),
@@ -2701,8 +2705,25 @@ fn f1_first_spawn_approval_and_shared_write_card_contract() {
             workspace_mode: Some(ws.into()),
             wake: Some("always".into()),
         })
-        .unwrap()
     };
+    let spawn = |req_id: &str, title: &str, hid: &str, mid: &str, access: &str, ws: &str| {
+        try_spawn(req_id, title, hid, mid, access, ws).unwrap()
+    };
+
+    let refused = try_spawn(
+        "f1-0",
+        "Codex edits",
+        "codex-app-server",
+        "gpt-6.1-sol",
+        "acceptEdits",
+        "shared",
+    )
+    .unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("can't use accessMode 'acceptEdits'")
+    );
 
     // 1. First read-only spawn queues with WaitReason::SpawnApproval and starts 0 turns.
     let first = spawn(

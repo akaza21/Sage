@@ -323,6 +323,14 @@ impl CodexAdapter {
         self.command_item_snapshots.remove(item_id);
     }
 
+    pub(crate) fn shown_command(&self, item_id: &str) -> Option<String> {
+        let snapshot = self.command_item_snapshots.values.get(item_id)?;
+        snapshot
+            .display_command
+            .clone()
+            .or_else(|| snapshot.command.clone())
+    }
+
     pub(crate) fn clear_command_items(&mut self) {
         self.command_item_snapshots.clear();
     }

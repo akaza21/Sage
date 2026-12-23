@@ -29,7 +29,7 @@ pub(super) struct ApprovalOptionRowsProps<'a> {
 }
 
 pub(super) fn render_approval_option_rows(props: ApprovalOptionRowsProps<'_>) -> AnyElement {
-    let mut rows = v_flex().gap(px(4.0));
+    let mut rows = v_flex().flex_shrink_0().gap(px(4.0));
     for (idx, opt) in props.specs.iter().enumerate() {
         let is_sel = !props.write_in_active && idx == props.active_idx;
         let sel_pane = props.pane.clone();
@@ -47,7 +47,8 @@ pub(super) fn render_approval_option_rows(props: ApprovalOptionRowsProps<'_>) ->
                     props.slot_tag, props.item_id, opt.suffix
                 )))
                 .debug_selector(move || dbg_sel.clone())
-                .h(px(32.0))
+                .min_h(px(32.0))
+                .py(px(5.0))
                 .px(px(10.0))
                 .gap(px(10.0))
                 .items_center()
@@ -77,6 +78,8 @@ pub(super) fn render_approval_option_rows(props: ApprovalOptionRowsProps<'_>) ->
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
                         .text_size(px(13.0))
                         .text_color(props.palette.text_primary)
                         .child(opt.label.clone()),
@@ -101,6 +104,7 @@ pub(super) fn render_write_in_row(
                 "perm-writein-idle".into()
             }
         })
+        .flex_shrink_0()
         .gap(px(10.0))
         .px(px(10.0))
         .h(px(34.0))
@@ -155,6 +159,8 @@ pub(super) fn render_approval_actions(props: ApprovalActionsProps<'_>) -> AnyEle
     let palette = props.palette;
 
     h_flex()
+        .debug_selector(|| "perm-actions".into())
+        .flex_shrink_0()
         .justify_end()
         .gap(px(8.0))
         .pt(px(2.0))
@@ -215,6 +221,7 @@ pub(super) fn render_approval_actions(props: ApprovalActionsProps<'_>) -> AnyEle
 fn render_radio_dot(selected: bool, palette: &SagePalette) -> impl IntoElement {
     div()
         .size(px(14.0))
+        .flex_shrink_0()
         .rounded_full()
         .border_1()
         .border_color(if selected {
