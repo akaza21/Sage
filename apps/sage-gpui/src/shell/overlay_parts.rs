@@ -1,21 +1,18 @@
-//! Reusable `sage-ui-refresh` popover card (`#262624`), palette rows, and toast stack.
+//! Reusable `sage-ui-refresh` toast stack.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    App, ClickEvent, Context, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Styled as _, Task, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::state::{ArchivedUndo, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, modal_card};
+use crate::ui::ghost_icon_button;
 
 pub(super) fn sync_toast_timers<V: 'static>(
     toast_timers: &mut HashMap<u64, Task<()>>,
@@ -43,152 +40,6 @@ pub(super) fn sync_toast_timers<V: 'static>(
         });
         toast_timers.insert(id, task);
     }
-}
-
-pub(super) fn modal_header(
-    title: &'static str,
-    icon: IconName,
-    palette: SagePalette,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .h(px(44.0))
-        .items_center()
-        .justify_between()
-        .px_3p5()
-        .border_b_1()
-        .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(icon).small().text_color(palette.text_muted))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child(title),
-                ),
-        )
-        .child(ghost_icon_button("overlay-close-btn", IconName::Close, "Close").on_click(on_close))
-}
-
-pub(super) fn palette_row(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    title: String,
-    subtitle: String,
-    selected: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    palette_row_with_icon(
-        id,
-        Icon::new(icon)
-            .xsmall()
-            .text_color(palette.text_muted)
-            .into_any_element(),
-        title,
-        subtitle,
-        selected,
-        palette,
-        on_click,
-    )
-}
-
-pub(super) fn palette_row_with_icon(
-    id: impl Into<ElementId>,
-    icon: gpui::AnyElement,
-    title: String,
-    subtitle: String,
-    selected: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .id(id)
-        .h(px(34.0))
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_2p5()
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |d| d.bg(palette.row_selected))
-        .hover(move |s| s.bg(palette.fill_soft))
-        .on_click(on_click)
-        .child(
-            h_flex().items_center().gap_2().min_w_0().child(icon).child(
-                div()
-                    .text_xs()
-                    .text_color(palette.text_primary)
-                    .truncate()
-                    .child(title),
-            ),
-        )
-        .when(!subtitle.is_empty(), |this| {
-            this.child(
-                div()
-                    .px_1p5()
-                    .py(px(1.0))
-                    .rounded(px(5.0))
-                    .bg(palette.fill_soft)
-                    .text_xs()
-                    .text_color(palette.text_muted)
-                    .flex_shrink_0()
-                    .child(subtitle),
-            )
-        })
-}
-
-pub(super) fn empty_hint(text: &'static str, palette: SagePalette) -> impl IntoElement {
-    div()
-        .px_3()
-        .py_6()
-        .text_xs()
-        .text_color(palette.text_muted)
-        .child(text)
-}
-
-pub(super) fn render_palette_shell(
-    width: f32,
-    title: &'static str,
-    icon: IconName,
-    query_input: &Entity<InputState>,
-    body: impl IntoElement,
-    palette: SagePalette,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    modal_card(width, &palette)
-        .rounded(px(12.0))
-        .max_h(px(460.0))
-        .child(modal_header(title, icon, palette, on_close))
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(palette.hairline)
-                .child(Input::new(query_input).small().cleanable(true)),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .pr(px(3.0))
-                .pb(px(6.0))
-                .child(
-                    v_flex()
-                        .id("overlay-results-scroll")
-                        .max_h(px(334.0))
-                        .p_1()
-                        .gap(px(2.0))
-                        .overflow_y_scrollbar()
-                        .child(body),
-                ),
-        )
 }
 
 type UndoAction = fn(&mut WorkbenchState, &mut Context<WorkbenchState>);

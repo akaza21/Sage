@@ -206,7 +206,7 @@ impl WorkbenchState {
             return;
         };
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
-        let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
+        let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), Some(l)));
         if self.open_file_tab_for_project(project_id, resource, cx) {
             self.editor_pending_line = pending_line;
             if let Some(origin) = pending_origin {

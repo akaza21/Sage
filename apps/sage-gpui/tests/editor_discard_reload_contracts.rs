@@ -181,10 +181,14 @@ const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
+#[cfg(target_os = "macos")]
+const GO_TO: [&str; 2] = ["cmd-p", "cmd-g"];
 #[cfg(not(target_os = "macos"))]
 const REPLACE: &str = "ctrl-h";
 #[cfg(not(target_os = "macos"))]
 const UNDO: &str = "ctrl-z";
+#[cfg(not(target_os = "macos"))]
+const GO_TO: [&str; 2] = ["ctrl-p", "ctrl-g"];
 
 fn read_active_editor_text(vcx: &mut VisualTestContext) -> String {
     focus_code_editor(vcx);
@@ -326,7 +330,7 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
         read_active_editor_text(vcx) == "keep line 1\nkeep line 2\n"
     });
     state.update(&mut vcx, |s, cx| {
-        s.editor_pending_line = Some((keep.clone(), 2));
+        s.editor_pending_line = Some((keep.clone(), Some(2)));
         cx.notify();
     });
     wait_until(&mut vcx, "keep cursor at Ln 2, Col 1", |vcx| {
@@ -672,6 +676,59 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
     vcx.simulate_keystrokes("escape");
     vcx.simulate_input("!");
     assert_eq!(read_active_editor_text(&mut vcx), "!");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_notch_opens_files_and_lines_and_the_keyboard_ends_in_the_file(cx: &mut TestAppContext) {
+    let files = [
+        ("notes.txt", "one\ntwo\nthree\n"),
+        ("other.txt", "one\ntwo\n"),
+    ];
+    let (base, _repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "notch-files", &files);
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let file = ResourceRef {
+        root_id,
+        relative_path: "notes.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    wait_until(&mut vcx, "notes loaded", |vcx| {
+        read_active_editor_text(vcx) == files[0].1
+    });
+
+    let is_open = |vcx: &mut VisualTestContext, name: &str| {
+        state.read_with(vcx, |s, _| {
+            s.overlay.is_none()
+                && s.active_editor_file()
+                    .is_some_and(|(_, file)| file.relative_path == name)
+        })
+    };
+    let [go_to_file, go_to_line] = GO_TO;
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_input("oth:2");
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "other.txt opens", |vcx| is_open(vcx, "other.txt"));
+    settle(&mut vcx);
+    vcx.simulate_input("X");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\nXtwo\n");
+
+    vcx.simulate_keystrokes(go_to_file);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "the file before opens", |vcx| {
+        is_open(vcx, "notes.txt")
+    });
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(go_to_line);
+    settle(&mut vcx);
+    vcx.simulate_input("3");
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    vcx.simulate_input("Y");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\ntwo\nYthree\n");
 
     let _ = fs::remove_dir_all(&base);
 }

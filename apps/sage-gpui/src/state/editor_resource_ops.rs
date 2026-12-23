@@ -33,6 +33,23 @@ pub(crate) fn editor_tab_id(kind: &str, project_id: &str, res: &ResourceRef) -> 
 }
 
 impl WorkbenchState {
+    pub fn active_editor_file(&self) -> Option<(&str, &ResourceRef)> {
+        let active = self.active_editor_tab_id.as_ref()?;
+        let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;
+        tab.kind.project_resource()
+    }
+
+    pub fn go_to_line_in_active_file(&mut self, line: usize, cx: &mut Context<Self>) {
+        let file = self.active_editor_file();
+        let Some((project, resource)) = file.map(|(id, file)| (id.to_owned(), file.clone())) else {
+            return;
+        };
+        if self.open_file_tab_for_project(project, resource.clone(), cx) {
+            self.editor_pending_line = Some((resource, Some(line)));
+            cx.notify();
+        }
+    }
+
     pub fn has_multiple_roots(&self) -> bool {
         self.active_project
             .as_ref()

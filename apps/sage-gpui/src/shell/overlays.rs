@@ -1,4 +1,4 @@
-//! Transient shell overlays (Quick Open, Command Palette, Overview)
+//! Transient shell overlays (onboarding, quit question, lightbox)
 //! plus the bottom-right Toast notification stack.
 
 use std::collections::HashMap;
@@ -8,28 +8,19 @@ use gpui::{
     IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
     div, hsla, prelude::FluentBuilder as _, px,
 };
-use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{IconName, v_flex};
-use sage_domain::project::WorkspaceEntry;
 
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
-use super::commands::{CommandId, execute_command, filter_commands_for_mode};
 use super::lightbox::render_image_lightbox;
 use super::onboarding::OnboardingView;
-use super::overlay_parts::{
-    empty_hint, palette_row, render_palette_shell, render_toasts, sync_toast_timers,
-};
-use super::quick_open::QuickOpenState;
+use super::overlay_parts::{render_toasts, sync_toast_timers};
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
-    query_input: Entity<InputState>,
     onboarding_view: Entity<OnboardingView>,
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
-    quick_open: QuickOpenState,
     toast_timers: HashMap<u64, Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -40,21 +31,10 @@ impl OverlayHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search…"));
         let onboarding_view = cx.new(|cx| OnboardingView::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
-        let input_sub = cx.subscribe_in(
-            &query_input,
-            window,
-            |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => this.activate_top_match(window, cx),
-                InputEvent::Focus | InputEvent::Blur => {}
-            },
-        );
-
         let dialog_focus = cx.focus_handle();
         let dialog_sub = cx.on_focus_out(&dialog_focus, window, |this, _, window, cx| {
             if this.state.read(cx).overlay == Some(ActiveOverlay::ConfirmQuit)
@@ -66,41 +46,19 @@ impl OverlayHost {
 
         Self {
             state,
-            query_input,
             onboarding_view,
             dialog_focus,
             last_overlay: None,
-            quick_open: QuickOpenState::new(),
             toast_timers: HashMap::new(),
-            _subscriptions: vec![state_sub, input_sub, dialog_sub],
+            _subscriptions: vec![state_sub, dialog_sub],
         }
-    }
-
-    pub(super) fn finish_quick_open_index(
-        &mut self,
-        result: sage_core::error::AppResult<(Vec<WorkspaceEntry>, bool)>,
-        cx: &mut Context<Self>,
-    ) {
-        self.quick_open.apply_index(result);
-        sync_toast_timers(&mut self.toast_timers, &self.state, cx);
-        cx.notify();
     }
 
     fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.state.read(cx).overlay;
         if current != self.last_overlay {
             self.last_overlay = current;
-            self.quick_open.clear();
             match current {
-                Some(ActiveOverlay::QuickOpen | ActiveOverlay::CommandPalette) => {
-                    self.query_input.update(cx, |input, cx| {
-                        input.set_value("", window, cx);
-                        input.focus(window, cx);
-                    });
-                    if current == Some(ActiveOverlay::QuickOpen) {
-                        self.quick_open.spawn_index(&self.state, cx);
-                    }
-                }
                 Some(ActiveOverlay::Onboarding) => {
                     self.onboarding_view
                         .update(cx, |v, cx| v.reset_to_step_zero(window, cx));
@@ -113,42 +71,6 @@ impl OverlayHost {
         cx.notify();
     }
 
-    fn close_overlay(&self, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.overlay = None;
-            cx.notify();
-        });
-    }
-
-    fn activate_top_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.query_input.read(cx).value().to_string();
-        match self.state.read(cx).overlay {
-            Some(ActiveOverlay::QuickOpen) => {
-                if let Some(entry) = self.quick_open.filter(&query).first().copied().cloned() {
-                    self.state.update(cx, |s, cx| {
-                        s.overlay = None;
-                        s.open_file_in_editor(entry.resource, cx);
-                    });
-                }
-            }
-            Some(ActiveOverlay::CommandPalette) => {
-                let mode = self.state.read(cx).window_mode;
-                if let Some(spec) = filter_commands_for_mode(&query, Some(mode))
-                    .first()
-                    .copied()
-                {
-                    self.run_command(spec.id, window, cx);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn run_command(&self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_overlay(cx);
-        execute_command(id, &self.state, window, cx);
-    }
-
     fn render_overlay_modal(
         &self,
         overlay: ActiveOverlay,
@@ -157,27 +79,6 @@ impl OverlayHost {
     ) -> AnyElement {
         let backdrop_state = self.state.clone();
         let card = match overlay {
-            ActiveOverlay::QuickOpen => {
-                let query = self.query_input.read(cx).value().to_string();
-                let has_project = self.state.read(cx).active_project.is_some();
-                let body = self
-                    .quick_open
-                    .render_body(has_project, &query, &self.state, palette);
-                render_palette_shell(
-                    560.0,
-                    "Quick Open",
-                    IconName::Search,
-                    &self.query_input,
-                    body,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-                )
-                .into_any_element()
-            }
-            ActiveOverlay::CommandPalette => {
-                self.render_command_palette(palette, cx).into_any_element()
-            }
-            ActiveOverlay::ChatSearch => return div().into_any_element(),
             ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
             ActiveOverlay::ConfirmQuit => {
                 let s = self.state.read(cx);
@@ -190,6 +91,7 @@ impl OverlayHost {
                 )
                 .into_any_element()
             }
+            _ => return div().into_any_element(),
         };
 
         let centered = overlay == ActiveOverlay::ConfirmQuit;
@@ -217,43 +119,6 @@ impl OverlayHost {
             })
             .child(card)
             .into_any_element()
-    }
-
-    fn render_command_palette(
-        &self,
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mode = self.state.read(cx).window_mode;
-        let matches = filter_commands_for_mode(&self.query_input.read(cx).value(), Some(mode));
-        let body = if matches.is_empty() {
-            empty_hint("No matching commands.", palette).into_any_element()
-        } else {
-            v_flex()
-                .gap(px(2.0))
-                .children(matches.into_iter().enumerate().map(|(ix, spec)| {
-                    let id = spec.id;
-                    palette_row(
-                        ("cmd-row", ix),
-                        spec.icon.clone(),
-                        spec.label.to_owned(),
-                        spec.shortcut.to_owned(),
-                        ix == 0,
-                        palette,
-                        cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
-                    )
-                }))
-                .into_any_element()
-        };
-        render_palette_shell(
-            560.0,
-            "Command Palette",
-            IconName::SquareTerminal,
-            &self.query_input,
-            body,
-            palette,
-            cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-        )
     }
 }
 

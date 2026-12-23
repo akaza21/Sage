@@ -9,14 +9,13 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::input::{
-    EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
-    TabSize,
+    EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection, TabSize,
 };
 use gpui_component::v_flex;
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab_bar::{
     infer_language, read_editor_prefs, render_code_body, render_conflict_banner,
@@ -105,8 +104,6 @@ pub(super) struct CodeTabView {
     pub(super) gutter_decorations: GutterDecorationCollection,
     pub(super) match_decorations: RangeDecorationCollection,
     pub(super) find: Entity<FindWidget>,
-    pub(super) goto_input: Entity<InputState>,
-    pub(super) goto_open: bool,
     pub(super) saved_content: String,
     pub(super) doc_base: Option<DocumentVersion>,
     pub(super) conflict_disk: Option<DocumentVersion>,
@@ -180,7 +177,6 @@ impl CodeTabView {
             ed.create_range_decorations_collection(Vec::new(), cx)
         });
         let find = cx.new(|cx| FindWidget::new(state.clone(), editor.clone(), window, cx));
-        let goto_input = cx.new(|cx| InputState::new(window, cx).placeholder("Line number…"));
 
         let editor_sub = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) && !this.loading {
@@ -203,11 +199,6 @@ impl CodeTabView {
         let cursor_sub = cx.observe(&editor, |this, editor, cx| {
             this.sync_cursor_position(&editor, cx);
         });
-        let goto_sub = cx.subscribe_in(&goto_input, window, |this, _, ev: &InputEvent, win, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.submit_goto_line(win, cx);
-            }
-        });
         let state_sub = cx.observe(&state, |this, state, cx| {
             let s = state.read(cx);
             if this.applied_settings_rev != s.editor_settings_revision
@@ -226,8 +217,6 @@ impl CodeTabView {
             gutter_decorations,
             match_decorations,
             find,
-            goto_input,
-            goto_open: false,
             saved_content: String::new(),
             doc_base: None,
             conflict_disk: None,
@@ -255,7 +244,7 @@ impl CodeTabView {
             save_task: None,
             gutter_task: None,
             disk_sync_task: None,
-            _subs: vec![editor_sub, cursor_sub, goto_sub, state_sub],
+            _subs: vec![editor_sub, cursor_sub, state_sub],
         };
         view.spawn_load_document(cx);
         view.refresh_git_gutter(cx);
@@ -303,8 +292,15 @@ impl CodeTabView {
         cx.notify();
     }
 
-    fn on_go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_goto(window, cx);
+    fn on_go_to_line(&mut self, _: &GoToLine, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_line_in_notch(cx);
+    }
+
+    pub(super) fn go_to_line_in_notch(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.overlay = Some(ActiveOverlay::GoToLine);
+            cx.notify();
+        });
     }
 
     fn on_save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
@@ -313,10 +309,9 @@ impl CodeTabView {
     }
 
     fn on_close_find_bar(&mut self, _: &CloseFindBar, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find.read(cx).is_open() || self.goto_open || self.confirm_revert {
+        if self.find.read(cx).is_open() || self.confirm_revert {
             self.confirm_revert = false;
             self.find.update(cx, |find, cx| find.close(window, cx));
-            self.close_goto(window, cx);
         } else {
             cx.propagate();
         }
@@ -348,7 +343,6 @@ impl Render for CodeTabView {
         let revert_confirm = self
             .confirm_revert
             .then(|| render_revert_confirm_banner(palette, cx));
-        let goto = self.goto_open.then(|| self.render_goto(palette, cx));
         let body = render_code_body(self, palette);
 
         div()
@@ -386,8 +380,7 @@ impl Render for CodeTabView {
                             .left(px(12.0))
                             .items_end()
                             .gap_1()
-                            .child(self.find.clone())
-                            .children(goto),
+                            .child(self.find.clone()),
                     ),
             )
     }

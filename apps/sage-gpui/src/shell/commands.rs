@@ -1,12 +1,10 @@
 //! Command Palette catalog and action execution for the GPUI shell.
 
-use gpui::{App, Context, Entity, Window};
-use gpui_component::IconName;
+use gpui::{App, Entity, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
 
-use super::overlays::OverlayHost;
 use super::titlebar;
 
 #[cfg(target_os = "macos")]
@@ -92,7 +90,6 @@ pub struct CommandSpec {
     pub id: CommandId,
     pub label: &'static str,
     pub shortcut: &'static str,
-    pub icon: IconName,
 }
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -100,91 +97,76 @@ pub const COMMANDS: &[CommandSpec] = &[
         id: CommandId::NewChat,
         label: "New Chat",
         shortcut: SHORTCUT_NEW_CHAT,
-        icon: IconName::Plus,
     },
     CommandSpec {
         id: CommandId::SearchChats,
         label: "Search Chats",
         shortcut: SHORTCUT_SEARCH_CHATS,
-        icon: IconName::Search,
     },
     CommandSpec {
         id: CommandId::QuickOpen,
         label: "Quick Open File",
         shortcut: SHORTCUT_QUICK_OPEN,
-        icon: IconName::FileText,
     },
     CommandSpec {
         id: CommandId::SwitchToEditor,
         label: "Switch to Editor Mode",
         shortcut: SHORTCUT_EDITOR_MODE,
-        icon: IconName::FileText,
     },
     CommandSpec {
         id: CommandId::SwitchToAgent,
         label: "Switch to Agent Mode",
         shortcut: SHORTCUT_AGENT_MODE,
-        icon: IconName::Bot,
     },
     CommandSpec {
         id: CommandId::SwitchToSurface,
         label: "Switch to Surface",
         shortcut: SHORTCUT_SURFACE,
-        icon: IconName::LayoutDashboard,
     },
     CommandSpec {
         id: CommandId::ToggleSidebar,
         label: "Toggle Sidebar",
         shortcut: SHORTCUT_SIDEBAR,
-        icon: IconName::PanelLeft,
     },
     CommandSpec {
         id: CommandId::ToggleRightPane,
         label: "Toggle Right Pane",
         shortcut: "",
-        icon: IconName::PanelRight,
     },
     CommandSpec {
         id: CommandId::ToggleOverview,
         label: "Toggle Chat Overview",
         shortcut: SHORTCUT_OVERVIEW,
-        icon: IconName::Inbox,
     },
     CommandSpec {
         id: CommandId::ToggleTerminal,
         label: "Toggle Terminal",
         shortcut: SHORTCUT_TERMINAL,
-        icon: IconName::SquareTerminal,
     },
     CommandSpec {
         id: CommandId::FindInChat,
         label: "Find in Chat",
         shortcut: SHORTCUT_FIND_CHAT,
-        icon: IconName::Search,
     },
     CommandSpec {
         id: CommandId::OpenProjectFolder,
         label: "Open Project Folder",
         shortcut: "",
-        icon: IconName::FolderOpen,
     },
     CommandSpec {
         id: CommandId::ToggleTheme,
         label: "Toggle Theme Dark/Light",
         shortcut: SHORTCUT_THEME,
-        icon: IconName::Palette,
     },
     CommandSpec {
         id: CommandId::OpenSettings,
         label: "Open Settings",
         shortcut: SHORTCUT_SETTINGS,
-        icon: IconName::Settings,
     },
     CommandSpec {
         id: CommandId::RediscoverHarnesses,
         label: "Rediscover Harnesses",
         shortcut: "",
-        icon: IconName::RefreshCw,
     },
 ];
 
@@ -231,7 +213,7 @@ pub(super) fn execute_command(
     cmd: CommandId,
     state: &Entity<WorkbenchState>,
     window: &mut Window,
-    cx: &mut Context<OverlayHost>,
+    cx: &mut App,
 ) {
     match cmd {
         CommandId::NewChat => create_new_chat(state, cx),
@@ -287,7 +269,7 @@ pub(super) fn execute_command(
                 }
             });
         }
-        CommandId::OpenProjectFolder => pick_project_folder(state, cx),
+        CommandId::OpenProjectFolder => prompt_open_project_folder(state.clone(), cx),
         CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
         CommandId::OpenSettings => {
             state.update(cx, |s, cx| s.open_settings(cx));
@@ -304,36 +286,4 @@ fn create_new_chat(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |s, cx| {
         s.create_projectless_new_chat(cx);
     });
-}
-
-fn pick_project_folder(state: &Entity<WorkbenchState>, cx: &mut Context<OverlayHost>) {
-    let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some("Open Project Folder".into()),
-    });
-    let state = state.clone();
-    cx.spawn(async move |_, cx| {
-        let Ok(Ok(Some(paths))) = receiver.await else {
-            return;
-        };
-        let Some(folder) = paths.into_iter().next() else {
-            return;
-        };
-        cx.update(|cx| {
-            state.update(cx, |s, cx| match s.runtime.create_project(&folder) {
-                Ok(_) => {
-                    s.reload_bootstrap();
-                    s.push_toast(format!("Opened {}", folder.display()), false);
-                    cx.notify();
-                }
-                Err(err) => {
-                    s.push_toast(format!("Open project failed: {err}"), true);
-                    cx.notify();
-                }
-            });
-        });
-    })
-    .detach();
 }
