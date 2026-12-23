@@ -6,6 +6,8 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+pub(in crate::store) const OTHER_FILE: &str = "filePairOtherFile";
+
 pub(super) struct Existing {
     pub id: String,
     pub payload: NormalizedPayload,
@@ -66,7 +68,7 @@ pub(super) fn lookup(
         serde_json::from_str(&json).map_err(|_| StoreError::Corrupt("file metadata"))?;
     if !admissible(&payload, &command.payload) {
         return Err(StoreError::Conflict {
-            resource: "filePairResource",
+            resource: OTHER_FILE,
         });
     }
     let existing = Existing {
@@ -98,10 +100,27 @@ fn admissible(existing: &NormalizedPayload, incoming: &NormalizedPayload) -> boo
     if old == next {
         return true;
     }
-    !*pair_available
-        && *snapshot_revision == 0
-        && matches!(old, SafeResourceLocation::Unavailable { .. })
-        && matches!(next, SafeResourceLocation::Resource { .. })
+    let has_saved_text = *pair_available || *snapshot_revision != 0;
+    !has_saved_text
+        && match (old, next) {
+            (SafeResourceLocation::Unavailable { .. }, SafeResourceLocation::Resource { .. }) => {
+                true
+            }
+            (
+                SafeResourceLocation::Resource { resource },
+                SafeResourceLocation::Unavailable {
+                    display_resource: Some(gone),
+                    ..
+                },
+            ) => {
+                resource.root_id == gone.root_id
+                    && resource
+                        .relative_path
+                        .as_str()
+                        .eq_ignore_ascii_case(gone.relative_path.as_str())
+            }
+            _ => false,
+        }
 }
 
 pub(super) fn current_revision(
