@@ -1198,3 +1198,48 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }
+
+#[gpui::test]
+fn text_typed_in_a_new_chat_is_there_again_after_leaving_it(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("unsent-profile");
+    let repo = temp_dir("unsent-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let other_chat = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.active_chat_id = None;
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+    });
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    let shown = |vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        window.read_with(vcx, |view, cx| view.composer_snapshot(false, cx).1)
+    };
+    let leave_and_open_a_new_chat = |vcx: &mut gpui::VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            assert!(s.select_chat_in_project(&pid, other_chat.clone(), cx));
+        });
+        assert_eq!(shown(vcx), "");
+        state.update(vcx, |s, cx| s.create_projectless_new_chat(cx));
+    };
+
+    vcx.update(|win, cx| {
+        let composer = window.read(cx).primary_composer_textarea(cx);
+        composer.focus_handle(cx).focus(win, cx);
+    });
+    vcx.simulate_input("first idea");
+    assert_eq!(shown(vcx), "first idea");
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea");
+
+    vcx.simulate_input(" grows");
+    leave_and_open_a_new_chat(vcx);
+    assert_eq!(shown(vcx), "first idea grows");
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
