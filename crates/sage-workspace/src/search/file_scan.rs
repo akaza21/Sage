@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::{io::Read, ops::Range};
 
 use crate::Workspace;
 use sage_domain::resource::ResourceRef;
@@ -185,8 +185,8 @@ impl SearchEngine {
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);
             query
                 .literal
-                .for_each_match(line, query.whole_word, |(start, _)| {
-                    matches.push(found.at(&resource, one_based(line_index), start));
+                .for_each_match(line, query.whole_word, |(start, end)| {
+                    matches.push(found.at(&resource, one_based(line_index), start..end));
                     matches.len() < self.limits.max_results
                 });
             if matches.len() == self.limits.max_results {
@@ -197,12 +197,11 @@ impl SearchEngine {
     }
 }
 
-/// Columns count on from the last match and the preview is built once, so a long
-/// line costs one pass, not one per match.
+/// Columns count on from the last match, so a long line costs one pass, not one
+/// per match.
 pub(super) struct LineMatches<'a> {
     line: &'a str,
     max_preview_chars: usize,
-    preview: Option<String>,
     counted_to: usize,
     column: u32,
 }
@@ -212,7 +211,6 @@ impl<'a> LineMatches<'a> {
         Self {
             line,
             max_preview_chars,
-            preview: None,
             counted_to: 0,
             column: 1,
         }
@@ -233,65 +231,63 @@ impl<'a> LineMatches<'a> {
         &mut self,
         resource: &ResourceRef,
         line_number: u32,
-        start: usize,
+        found: Range<usize>,
     ) -> WorkspaceSearchMatch {
-        let column_number = self.column(start);
-        let (line, max_chars) = (self.line, self.max_preview_chars);
-        let preview = if line.len() <= max_chars {
-            self.preview
-                .get_or_insert_with(|| bounded_preview_around(line, start, max_chars))
-                .clone()
-        } else {
-            bounded_preview_around(line, start, max_chars)
-        };
+        let column_number = self.column(found.start);
+        let (preview, preview_match) =
+            bounded_preview_around(self.line, found, self.max_preview_chars);
         WorkspaceSearchMatch {
             resource: resource.clone(),
             line_number,
             column_number,
             preview,
+            preview_match,
         }
     }
 }
 
-fn bounded_preview_around(line: &str, match_byte: usize, max_chars: usize) -> String {
-    let trimmed_start = line.trim_start();
-    let leading_ws = line.len().saturating_sub(trimmed_start.len());
-    let trimmed = trimmed_start.trim_end();
-    let total_chars = trimmed.chars().count();
+fn bounded_preview_around(
+    line: &str,
+    found: Range<usize>,
+    max_chars: usize,
+) -> (String, Range<usize>) {
+    let from = (line.len() - line.trim_start().len()).min(found.start);
+    let to = line.trim_end().len().max(found.end);
+    let shown = &line[from..to];
+    let found = found.start - from..found.end - from;
+    let total_chars = shown.chars().count();
     if total_chars <= max_chars {
-        return trimmed.into();
+        return (shown.into(), found);
     }
-    let rel_byte = match_byte.saturating_sub(leading_ws).min(trimmed.len());
-    let mut safe_byte = rel_byte;
-    while safe_byte > 0 && !trimmed.is_char_boundary(safe_byte) {
-        safe_byte -= 1;
-    }
-    let match_char = trimmed[..safe_byte].chars().count();
-    if match_char.saturating_add(24) < max_chars {
-        let mut preview = trimmed
-            .chars()
-            .take(max_chars.saturating_sub(1))
-            .collect::<String>();
-        preview.push('…');
-        return preview;
-    }
-    let half = max_chars / 2;
-    let start_char = match_char
-        .saturating_sub(half)
-        .min(total_chars.saturating_sub(max_chars.saturating_sub(1)));
-    let has_prefix = start_char > 0;
-    let budget = max_chars.saturating_sub(usize::from(has_prefix));
-    let has_suffix = start_char.saturating_add(budget) < total_chars;
-    let body_chars = budget.saturating_sub(usize::from(has_suffix));
-    let mut preview = String::with_capacity(max_chars + 6);
-    if has_prefix {
-        preview.push('…');
-    }
-    preview.extend(trimmed.chars().skip(start_char).take(body_chars));
-    if has_suffix {
-        preview.push('…');
-    }
-    preview
+    let match_char = shown[..found.start].chars().count();
+    let start_char = if match_char.saturating_add(24) < max_chars {
+        0
+    } else {
+        match_char
+            .saturating_sub(max_chars / 2)
+            .min(total_chars.saturating_sub(max_chars.saturating_sub(1)))
+    };
+    let prefix = if start_char > 0 { "…" } else { "" };
+    let budget = max_chars.saturating_sub(prefix.chars().count());
+    let suffix = if start_char.saturating_add(budget) < total_chars {
+        "…"
+    } else {
+        ""
+    };
+    let body_start = byte_of_char(shown, start_char);
+    let body = &shown[body_start..];
+    let body = &body[..byte_of_char(body, budget.saturating_sub(suffix.chars().count()))];
+    let in_preview = |byte: usize| prefix.len() + (byte - body_start).min(body.len());
+    (
+        format!("{prefix}{body}{suffix}"),
+        in_preview(found.start)..in_preview(found.end),
+    )
+}
+
+fn byte_of_char(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map_or(text.len(), |(byte, _)| byte)
 }
 
 pub(super) fn one_based(zero_based: usize) -> u32 {

@@ -147,8 +147,8 @@ impl SearchEngine {
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);
             query
                 .literal
-                .for_each_match(line, query.whole_word, |(start, _)| {
-                    let found_match = found.at(&resource, line_number, start);
+                .for_each_match(line, query.whole_word, |(start, end)| {
+                    let found_match = found.at(&resource, line_number, start..end);
                     if line_number > cursor.line_number
                         || found_match.column_number > cursor.column_number
                     {

@@ -38,7 +38,9 @@ mod rail_rows;
 mod rail_search;
 mod rail_search_filters;
 pub mod rail_search_model;
+pub mod rail_search_results;
 mod rail_search_rows;
+mod rail_search_view;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
@@ -60,7 +62,7 @@ use crate::settings::EditorSettingsTab;
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
-use crate::state::WorkbenchState;
+use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
@@ -70,6 +72,7 @@ use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
+use self::rail_search::SearchInFiles;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
@@ -371,6 +374,15 @@ impl Render for EditorView {
             .bg(palette.window)
             .text_color(palette.text_primary)
             .overflow_hidden()
+            .on_action(cx.listener(|this, _: &SearchInFiles, window, cx| {
+                this.state.update(cx, |state, cx| {
+                    state.editor_rail_tab = EditorRailTab::Search;
+                    state.sidebar_collapsed = false;
+                    cx.notify();
+                });
+                this.rail
+                    .update(cx, |rail, cx| rail.search.focus_input(window, cx));
+            }))
             .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
                 this.handle_rail_drag(event, cx);

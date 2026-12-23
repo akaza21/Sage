@@ -1,159 +1,244 @@
-//! File-group headers and highlighted match rows for the Editor Search rail (`S-23`).
-
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, SharedString, StyledText, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, HighlightStyle, KeyDownEvent, SharedString, Stateful,
+    StyledText, div, prelude::*, px, transparent_black,
 };
+use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::file_icons::render_file_icon;
 use crate::runtime::SearchHit;
 use crate::theme::SagePalette;
+use crate::ui::{Labeled as _, ghost_icon_button};
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
-use super::rail_search_model::{
-    SearchFileGroup, SearchJumpTarget, SearchQueryOptions, find_match_byte_range,
-};
+use super::rail_search::SearchState;
+use super::rail_search_model::SearchJumpTarget;
+use super::rail_search_results::{ResultScope, SearchFileGroup, SearchRow, position};
 
-pub(super) fn render_file_group_header(
-    group_idx: usize,
-    group: &SearchFileGroup,
-    collapsed: bool,
-    palette: SagePalette,
-    cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    let key = group.key.clone();
-    h_flex()
-        .id(("search-file-hdr", group_idx))
-        .mx_1()
-        .mt_1()
-        .px_2()
-        .h(px(26.0))
-        .gap_1p5()
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.search.toggle_file_collapsed(key.clone(), cx);
-        }))
-        .child(
-            Icon::new(if collapsed {
-                IconName::ChevronRight
-            } else {
-                IconName::ChevronDown
-            })
-            .size(px(11.0))
-            .flex_shrink_0()
-            .text_color(palette.text_muted),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .flex_shrink_0()
-                .max_w(px(160.0))
-                .truncate()
-                .child(group.file_name.clone()),
-        )
-        .when(!group.dir_path.is_empty(), |row| {
-            row.child(
+const TEXT_BEFORE_MATCH_CHARS: usize = 26;
+
+type Cx<'a> = Context<'a, EditorRail>;
+
+impl SearchState {
+    pub(super) fn render_row(
+        &self,
+        row: SearchRow,
+        palette: SagePalette,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
+        match row {
+            SearchRow::File(file) => {
+                let group = self.results.groups.get(file)?;
+                Some(self.render_file_row(group, palette, cx))
+            }
+            SearchRow::Match(file, found) => {
+                let group = self.results.groups.get(file)?;
+                Some(self.render_match_row(group, group.matches.get(found)?, palette, cx))
+            }
+        }
+    }
+
+    fn render_file_row(
+        &self,
+        group: &SearchFileGroup,
+        palette: SagePalette,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let key = group.key.clone();
+        let collapsed = self.results.is_collapsed(&key);
+        let scope = ResultScope::File(key.clone());
+        let chevron = if collapsed {
+            IconName::ChevronRight
+        } else {
+            IconName::ChevronDown
+        };
+        self.row_shell(&scope, palette, cx)
+            .labeled(group.resource.relative_path.clone())
+            .aria_expanded(!collapsed)
+            .pl(px(6.0))
+            .on_click(cx.listener(move |rail, _, _, cx| {
+                rail.search.selected = Some(ResultScope::File(key.clone()));
+                rail.search.results.toggle_file(key.clone());
+                cx.notify();
+            }))
+            .child(
+                Icon::new(chevron)
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(palette.text_secondary),
+            )
+            .child(render_file_icon(
+                &group.resource.relative_path,
+                14.0,
+                &palette,
+            ))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(180.0))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(group.file_name.clone()),
+            )
+            .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_muted)
                     .truncate()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_muted)
                     .child(group.dir_path.clone()),
             )
-        })
-        .when(group.dir_path.is_empty(), |row| row.child(div().flex_1()))
-        .child(
-            div()
-                .px(px(6.0))
-                .py(px(1.0))
-                .rounded_full()
-                .bg(palette.row_selected)
-                .text_size(px(10.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_secondary)
-                .flex_shrink_0()
-                .child(group.matches.len().to_string()),
-        )
-        .into_any_element()
+            .child(self.row_actions(&scope, cx))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .min_w(px(18.0))
+                    .h(px(18.0))
+                    .px(px(5.0))
+                    .rounded(px(9.0))
+                    .bg(palette.row_selected)
+                    .text_center()
+                    .text_size(px(10.0))
+                    .line_height(px(18.0))
+                    .child(group.matches.len().to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn render_match_row(
+        &self,
+        group: &SearchFileGroup,
+        hit: &SearchHit,
+        palette: SagePalette,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let scope = ResultScope::Match(group.key.clone(), position(hit));
+        let selected = scope.clone();
+        let resource = hit.resource.clone();
+        let target = SearchJumpTarget {
+            line: hit.line_number as usize,
+            found: self
+                .active_query
+                .clone()
+                .map(|query| (query, hit.column_number)),
+        };
+        self.row_shell(&scope, palette, cx)
+            .labeled(format!("Line {}: {}", hit.line_number, hit.preview.trim()))
+            .pl(px(38.0))
+            .text_color(palette.text_secondary)
+            .on_click(cx.listener(move |rail, _, _, cx| {
+                rail.search.selected = Some(selected.clone());
+                let opened = rail.state.update(cx, |state, cx| {
+                    state.open_file_tab(resource.clone(), cx);
+                    active_tab_resource(state).as_ref() == Some(&resource)
+                });
+                if opened {
+                    cx.emit(EditorRailEvent::JumpToMatch(target.clone()));
+                }
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(match_text(hit, palette)),
+            )
+            .child(self.row_actions(&scope, cx))
+            .into_any_element()
+    }
+
+    fn row_shell(&self, scope: &ResultScope, palette: SagePalette, cx: &mut Cx) -> Stateful<Div> {
+        let name = scope.name();
+        let dismissed = scope.clone();
+        h_flex()
+            .id(name.clone())
+            .debug_selector({
+                let name = name.clone();
+                move || name
+            })
+            .group(name)
+            .tab_index(0)
+            .h(px(22.0))
+            .mx(px(6.0))
+            .pr(px(6.0))
+            .gap(px(6.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(transparent_black())
+            .text_size(px(13.0))
+            .cursor_pointer()
+            .when(self.selected.as_ref() == Some(scope), |row| {
+                row.bg(palette.row_selected)
+            })
+            .hover(move |row| row.bg(palette.row_hover))
+            .focus_visible(move |row| row.border_color(palette.accent))
+            .on_key_down(cx.listener(move |rail, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "delete" | "backspace") {
+                    cx.stop_propagation();
+                    rail.dismiss_results(&dismissed, cx);
+                }
+            }))
+    }
+
+    fn row_actions(&self, scope: &ResultScope, cx: &mut Cx) -> Div {
+        let name = scope.name();
+        let dismissed = scope.clone();
+        h_flex()
+            .flex_shrink_0()
+            .gap(px(2.0))
+            .when(self.selected.as_ref() != Some(scope), |actions| {
+                actions
+                    .invisible()
+                    .group_hover(name.clone(), |actions| actions.visible())
+            })
+            .child(
+                row_button("dismiss", &name, AssetIcon::X, "Dismiss (Delete)").on_click(
+                    cx.listener(move |rail, _, _, cx| {
+                        cx.stop_propagation();
+                        rail.dismiss_results(&dismissed, cx);
+                    }),
+                ),
+            )
+    }
 }
 
-pub(super) fn render_match_row(
-    idx: usize,
-    hit: &SearchHit,
-    query_opts: Option<&SearchQueryOptions>,
-    mono: &SharedString,
-    palette: SagePalette,
-    cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    let res = hit.resource.clone();
-    let line = hit.line_number;
-    let jump_query = query_opts.cloned();
-    let snippet = hit.preview.trim();
-    let highlights = query_opts
-        .and_then(|opts| find_match_byte_range(snippet, opts))
-        .map(|range| {
-            vec![(
-                range,
-                HighlightStyle {
-                    color: Some(palette.accent_text),
-                    background_color: Some(palette.accent_surface),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..Default::default()
-                },
-            )]
-        })
-        .unwrap_or_default();
-    let styled_snippet = StyledText::new(snippet.to_owned()).with_highlights(highlights);
+impl EditorRail {
+    fn dismiss_results(&mut self, scope: &ResultScope, cx: &mut Cx<'_>) {
+        self.search.results.dismiss(scope);
+        cx.notify();
+    }
+}
 
-    h_flex()
-        .id(("search-hit", idx))
-        .mx_1()
-        .pl(px(16.0))
-        .pr_2()
-        .py(px(3.0))
-        .gap_2()
-        .items_center()
-        .rounded(px(5.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let r = res.clone();
-            let activated = this.state.update(cx, |st, cx| {
-                st.open_file_tab(r.clone(), cx);
-                active_tab_resource(st).as_ref() == Some(&r)
-            });
-            if activated {
-                cx.emit(EditorRailEvent::JumpToMatch(SearchJumpTarget {
-                    line,
-                    query: jump_query.clone(),
-                }));
-            }
-        }))
-        .child(
-            div()
-                .w(px(38.0))
-                .flex_shrink_0()
-                .text_right()
-                .font_family(mono.clone())
-                .text_size(px(10.5))
-                .text_color(palette.text_muted)
-                .child(format!("L{line}")),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .font_family(mono.clone())
-                .text_size(px(11.5))
-                .text_color(palette.text_secondary)
-                .child(styled_snippet),
-        )
-        .into_any_element()
+fn row_button(action: &str, row: &str, icon: AssetIcon, label: &'static str) -> Button {
+    let id = format!("{action}-{row}");
+    ghost_icon_button(
+        SharedString::from(id.clone()),
+        Icon::new(icon).size(px(13.0)),
+        label,
+    )
+    .debug_selector(move || id)
+    .size(px(18.0))
+}
+
+fn match_text(hit: &SearchHit, palette: SagePalette) -> StyledText {
+    let (preview, marked) = (&hit.preview, &hit.preview_match);
+    let before = preview[..marked.start].trim_start();
+    let cut = before.char_indices().rev().nth(TEXT_BEFORE_MATCH_CHARS);
+    let mut text = match cut {
+        Some((at, dropped)) => format!("…{}", &before[at + dropped.len_utf8()..]),
+        None => before.to_owned(),
+    };
+    let start = text.len();
+    text.push_str(&preview[marked.clone()]);
+    let mark = HighlightStyle {
+        color: Some(palette.text_primary),
+        background_color: Some(palette.warning.opacity(0.3)),
+        ..Default::default()
+    };
+    let highlights = [(start..text.len(), mark)];
+    text.push_str(preview[marked.end..].trim_end());
+    StyledText::new(text).with_highlights(highlights)
 }

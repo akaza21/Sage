@@ -20,6 +20,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
 - Subagents under the reply that started them: one group with how many are done, and a row for each. A subagent opened in the chat's place shows its name, computer, and result, with `Message parent` and `Open as chat`.
 - Find and replace in the Editor: `Ctrl/Cmd+F` finds and `Ctrl+H` replaces, with Match Case, Match Whole Word, and Use Regular Expression, where `$1` stands for the first group. `F3` and `Shift+F3` go to the next and previous match.
+- Search in the Editor lists every match, not only one per line, and a match, a file, or all results can be left out of the list or folded. `Ctrl/Cmd+Shift+F` opens it.
 - "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).

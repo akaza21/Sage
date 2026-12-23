@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use sage_core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
@@ -68,11 +68,12 @@ fn use_ignore_files_default() -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct WorkspaceSearchMatch {
-    pub(crate) resource: ResourceRef,
-    pub(crate) line_number: u32,
-    pub(crate) column_number: u32,
-    pub(crate) preview: String,
+pub struct WorkspaceSearchMatch {
+    pub resource: ResourceRef,
+    pub line_number: u32,
+    pub column_number: u32,
+    pub preview: String,
+    pub preview_match: Range<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

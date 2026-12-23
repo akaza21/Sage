@@ -10,13 +10,13 @@ use crate::ui::ghost_icon_button;
 use super::code_tab_find::{FindWidget, MAX_FIND_MATCHES};
 
 const TRAILING_WIDTH: f32 = 147.0;
-const MODES: [(&str, IconName, &str); 3] = [
+pub(super) const MODES: [(&str, IconName, &str); 3] = [
     ("code-find-case", IconName::CaseSensitive, "Match Case"),
     ("code-find-word", IconName::WholeWord, "Match Whole Word"),
     ("code-find-regex", IconName::Regex, "Use Regular Expression"),
 ];
 
-fn field(input: &Entity<InputState>, invalid: bool, palette: SagePalette) -> Div {
+pub(super) fn field(input: &Entity<InputState>, invalid: bool, palette: SagePalette) -> Div {
     let border = if invalid {
         palette.danger
     } else {
@@ -45,11 +45,35 @@ fn field(input: &Entity<InputState>, invalid: bool, palette: SagePalette) -> Div
         )
 }
 
-fn find_button(name: &'static str, id: EntityId, icon: IconName, label: &'static str) -> Button {
+pub(super) fn find_button(
+    name: &'static str,
+    id: EntityId,
+    icon: IconName,
+    label: &'static str,
+) -> Button {
     ghost_icon_button((name, id), Icon::new(icon).size(px(14.0)), label)
         .debug_selector(move || name.into())
         .size(px(22.0))
         .tab_index(1)
+}
+
+pub(super) fn mode_button(
+    name: &'static str,
+    id: EntityId,
+    icon: IconName,
+    label: &'static str,
+    on: bool,
+    palette: SagePalette,
+) -> Button {
+    find_button(name, id, icon, label)
+        .size(px(20.0))
+        .toggled(on)
+        .border_1()
+        .when(on, |button| {
+            button
+                .bg(palette.accent_surface)
+                .border_color(palette.accent)
+        })
 }
 
 impl FindWidget {
@@ -69,16 +93,7 @@ impl FindWidget {
             .into_iter()
             .enumerate()
             .map(|(mode, (name, icon, label))| {
-                let on = self.modes[mode];
-                find_button(name, id, icon, label)
-                    .size(px(20.0))
-                    .toggled(on)
-                    .border_1()
-                    .when(on, |button| {
-                        button
-                            .bg(palette.accent_surface)
-                            .border_color(palette.accent)
-                    })
+                mode_button(name, id, icon, label, self.modes[mode], palette)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_mode(mode, cx)))
             });
         h_flex()

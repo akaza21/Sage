@@ -15,19 +15,22 @@ use crate::runtime::SearchHit;
 
 use super::rail_git_tree::build_nested_folder_tree;
 use super::rail_search_model::{
-    SearchJumpTarget, SearchQueryOptions, find_match_byte_range, group_search_hits,
-    resolve_jump_in_document, split_file_name_and_dir,
+    SearchJumpTarget, SearchQueryOptions, find_match_byte_range, resolve_jump_in_document,
+    split_file_name_and_dir,
 };
+use super::rail_search_results::group_search_hits;
 use super::welcome_modified_files;
 
-fn make_hit(path: &str, line: usize, preview: &str) -> SearchHit {
+fn make_hit(path: &str, line: u32, preview: &str) -> SearchHit {
     SearchHit {
         resource: ResourceRef {
             root_id: "r1".into(),
             relative_path: path.into(),
         },
         line_number: line,
+        column_number: 1,
         preview: preview.into(),
+        preview_match: 0..preview.len(),
     }
 }
 
@@ -70,7 +73,7 @@ fn search_grouping_filename_first_and_jump_highlight_contract() {
         ),
         make_hit("Cargo.toml", 5, "name = \"ScopeOrShape\""),
     ];
-    let groups = group_search_hits(&hits);
+    let groups = group_search_hits(hits);
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].file_name, "batch_journal.rs");
     assert_eq!(
@@ -88,7 +91,7 @@ fn search_grouping_filename_first_and_jump_highlight_contract() {
         use_regex: false,
     };
     let line = "    Self::ScopeOrShape => \"scopeOrShape\",";
-    let range = find_match_byte_range(line, &opts).expect("case-insensitive whole-word match");
+    let range = find_match_byte_range(line, &opts, 1).expect("case-insensitive whole-word match");
     assert_eq!(&line[range], "ScopeOrShape");
 
     let doc = "line one\n    Self::ScopeOrShape => \"scopeOrShape\",\nline three\n";
@@ -96,7 +99,7 @@ fn search_grouping_filename_first_and_jump_highlight_contract() {
         doc,
         &SearchJumpTarget {
             line: 2,
-            query: Some(opts),
+            found: Some((opts, 11)),
         },
     );
     assert_eq!((line_idx, col), (1, 10));
@@ -108,7 +111,7 @@ fn search_grouping_filename_first_and_jump_highlight_contract() {
         whole_word: false,
         use_regex: true,
     };
-    let re_range = find_match_byte_range(line, &re_opts).expect("regex match");
+    let re_range = find_match_byte_range(line, &re_opts, 1).expect("regex match");
     assert_eq!(&line[re_range], "ScopeOrShape");
 }
 

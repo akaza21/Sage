@@ -178,8 +178,9 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
             include_ignored: !use_exclude_settings,
             ..Default::default()
         };
-        let (paths, truncated) = search(&dir, "needle", &options, &SearchControl::default())
+        let (mut paths, truncated) = search(&dir, "needle", &options, &SearchControl::default())
             .unwrap_or_else(|e| panic!("include={include:?} exclude={exclude:?}: {e}"));
+        paths.dedup();
         assert_eq!(
             paths, *expected,
             "include={include:?} exclude={exclude:?} excludes={use_exclude_settings}"

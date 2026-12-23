@@ -180,6 +180,10 @@ const CHORDS: (&str, &str, &str) = ("ctrl-a", "ctrl-c", "ctrl-s");
 #[cfg(target_os = "macos")]
 const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
+const SEARCH: &str = "cmd-shift-f";
+#[cfg(not(target_os = "macos"))]
+const SEARCH: &str = "ctrl-shift-f";
+#[cfg(target_os = "macos")]
 const UNDO: &str = "cmd-z";
 #[cfg(not(target_os = "macos"))]
 const REPLACE: &str = "ctrl-h";
@@ -673,5 +677,32 @@ fn find_narrows_by_case_word_and_pattern_and_replaces_with_groups(cx: &mut TestA
     vcx.simulate_input("!");
     assert_eq!(read_active_editor_text(&mut vcx), "!");
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
+    let files = [("a.txt", "foo foo\n")];
+    let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
+    let file = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "a.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let [first, second] =
+        [1, 5].map(|column| &*format!("search-match-{root_id}:a.txt:1:{column}").leak());
+    wait_until(&mut vcx, "both matches of the line", |vcx| {
+        vcx.debug_bounds(first).is_some() && vcx.debug_bounds(second).is_some()
+    });
+    click(&mut vcx, second);
+    click(&mut vcx, format!("dismiss-{second}").leak());
+    assert!(vcx.debug_bounds(first).is_some());
+    assert!(vcx.debug_bounds(second).is_none());
+    assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
     let _ = fs::remove_dir_all(&base);
 }
