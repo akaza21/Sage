@@ -83,6 +83,16 @@ impl WorkbenchView {
             .update(cx, |state, cx| state.show_messages(true, cx));
     }
 
+    pub(super) fn on_open_inbox(
+        &mut self,
+        _: &OpenInbox,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.notch
+            .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
+    }
+
     pub(super) fn on_open_project_folder(
         &mut self,
         _: &OpenProjectFolder,

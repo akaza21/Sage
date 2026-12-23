@@ -94,6 +94,13 @@ pub(super) const COMMANDS: &[Command] = &[
         &[keys("cmd-k", "ctrl-k", OUTSIDE_PAGE)],
     ),
     command(
+        "chat-toggle-voice-dictation",
+        "Chat: Toggle Voice Dictation",
+        &ToggleDictation,
+        &[Agent],
+        &[],
+    ),
+    command(
         "chat-toggle-overview",
         "Chat: Toggle Overview",
         &ToggleOverview,

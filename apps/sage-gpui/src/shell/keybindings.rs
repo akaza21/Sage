@@ -27,6 +27,7 @@ actions!(
         OpenInbox,
         OpenMenuBar,
         MarkAllDone,
+        ToggleDictation,
         ToggleOverview,
         ToggleTerminal,
         OpenSettings,

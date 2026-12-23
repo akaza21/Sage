@@ -25,11 +25,15 @@ const KEYS_WIDTH: f32 = 230.0;
 const SOURCE_WIDTH: f32 = 90.0;
 const BUTTON_SIZE: f32 = 20.0;
 
-const FIXED: [(&str, &str); 4] = [
+const FIXED: [(&str, &str); 5] = [
     ("Close What Is Open", "Escape"),
     ("Files: Move in the List", "Arrows"),
     ("Files: Open", "Enter"),
     ("Terminal: Copy and Paste", TERMINAL_CLIPBOARD),
+    (
+        "Terminal: Find",
+        crate::platform::label("⌘F", "Ctrl+Shift+F"),
+    ),
 ];
 const TERMINAL_CLIPBOARD: &str = crate::platform::label("⌘C / ⌘V", "Ctrl+Shift+C / Ctrl+Shift+V");
 

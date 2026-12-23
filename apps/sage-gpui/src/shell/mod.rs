@@ -67,8 +67,8 @@ pub use self::keybindings::{
     NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles,
     ShowMessages, ShowQuickAccess, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
-    ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
-    register_keybindings,
+    ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme,
+    ToggleWindowMode, register_keybindings,
 };
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
@@ -340,6 +340,7 @@ impl Render for WorkbenchView {
             .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
+            .on_action(cx.listener(Self::on_toggle_dictation))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)
             }))
@@ -355,10 +356,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_open_project_folder))
             .on_action(cx.listener(Self::on_rediscover_harnesses))
             .on_action(cx.listener(Self::on_show_messages))
-            .on_action(cx.listener(|this, _: &OpenInbox, window, cx| {
-                this.notch
-                    .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
-            }))
+            .on_action(cx.listener(Self::on_open_inbox))
             .on_action(cx.listener(Self::on_open_menu_bar))
             .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
