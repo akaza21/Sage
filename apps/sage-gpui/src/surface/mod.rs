@@ -1,5 +1,5 @@
+mod apps;
 mod archive;
-mod empty_page;
 mod page;
 mod projects;
 mod rail;
@@ -18,8 +18,9 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::UiTheme;
 
+use self::apps::AppsPage;
 use self::archive::ArchivePage;
-use self::empty_page::render_empty_page;
+use self::page::render_now;
 use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
 use self::threads::ThreadsPage;
@@ -37,9 +38,10 @@ pub struct SurfaceView {
     projects: Entity<ProjectsPage>,
     recents: Entity<RecentsPage>,
     archive: Entity<ArchivePage>,
+    apps: Entity<AppsPage>,
     open_usage: Option<HarnessBrand>,
     last_sig: Option<SurfaceRenderSig>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 #[derive(PartialEq)]
@@ -104,8 +106,10 @@ impl SurfaceView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let threads = cx.new(|cx| ThreadsPage::new(state.clone(), window, cx));
         let projects = cx.new(|cx| ProjectsPage::new(state.clone(), cx));
+        let apps = cx.new(|cx| AppsPage::new(state.clone(), cx));
         let _subscriptions = [
             cx.observe(&state, |this, _, cx| this.sync(cx)),
+            cx.observe(&apps, |_, _, cx| cx.notify()),
             cx.subscribe(&projects, |this, _, ShowThreads(project_id), cx| {
                 this.threads.update(cx, |threads, cx| {
                     threads.show_project(project_id.clone(), cx)
@@ -121,6 +125,7 @@ impl SurfaceView {
             projects,
             recents: cx.new(|cx| RecentsPage::new(state.clone(), cx)),
             archive: cx.new(|cx| ArchivePage::new(state.clone(), window, cx)),
+            apps,
             state,
             open_usage: None,
             _subscriptions,
@@ -166,14 +171,12 @@ impl Render for SurfaceView {
                     .border_color(palette.hairline)
                     .overflow_hidden()
                     .child(match page {
-                        SurfacePage::Now | SurfacePage::Apps => div()
-                            .size_full()
-                            .children(render_empty_page(page, &self.state, palette))
-                            .into_any_element(),
+                        SurfacePage::Now => render_now(&self.state, palette).into_any_element(),
                         SurfacePage::Threads => self.threads.clone().into_any_element(),
                         SurfacePage::Projects => self.projects.clone().into_any_element(),
                         SurfacePage::Recents => self.recents.clone().into_any_element(),
                         SurfacePage::Archive => self.archive.clone().into_any_element(),
+                        SurfacePage::Apps => self.apps.clone().into_any_element(),
                     }),
             )
             .children(self.render_usage_popover(window, cx))

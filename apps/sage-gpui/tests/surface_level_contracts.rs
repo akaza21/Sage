@@ -9,7 +9,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::TurnProjection;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 
@@ -636,4 +636,45 @@ fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppCont
     assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
     let active = bench.read(|s| s.active_chat_id.clone());
     assert_eq!(active.as_deref(), Some("t-3"));
+}
+
+#[gpui::test]
+fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.press(label("cmd-b", "ctrl-b"));
+    bench.click("surface-rail-apps");
+    assert!(bench.shows("surface-open-browser"));
+
+    let project_id = bench.project_id.clone();
+    let url = "http://localhost:5173/";
+    let (_, apps) = bench
+        .rt
+        .add_pinned_app("Preview", url, Some(&project_id))
+        .unwrap();
+    let id = apps[0].id.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.handle_backend_event(BackendEvent::PinnedAppsChanged, cx);
+    });
+    bench.settle();
+    assert!(bench.shows(&format!("surface-rail-pin-{id}")));
+
+    bench.click(format!("surface-app-{id}").leak());
+    assert_eq!(bench.place().0, WorkbenchWindowMode::Agent);
+    let tab = bench.read(|s| {
+        let tab = s.browser_tabs.last().unwrap();
+        (tab.url.clone(), tab.pinned_app_id.clone())
+    });
+    assert_eq!(tab, (Some(url.to_owned()), Some(id.clone())));
+    bench.press(label("cmd-[", "alt-left"));
+    assert_eq!(bench.place().1, SurfacePage::Apps);
+
+    bench.click(format!("surface-unpin-{id}").leak());
+    assert!(!bench.shows(&format!("surface-app-{id}")));
+    assert!(!bench.shows(&format!("surface-rail-pin-{id}")));
+    assert_eq!(
+        bench.place().1,
+        SurfacePage::Apps,
+        "unpinning opens nothing"
+    );
 }

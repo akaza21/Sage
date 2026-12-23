@@ -11,7 +11,8 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::harness::HarnessBrand;
 
-use super::{FRAME_PAD_PX, SurfaceView};
+use super::apps::{app_name, open_app_in_agent};
+use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView};
 use crate::agent::{
     QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, rail_button_shell, render_quota_card,
     render_quota_ring,
@@ -248,13 +249,27 @@ impl SurfaceView {
                 }))
             })
             .collect();
+        let apps = self.apps.read(cx).apps.iter().take(MAX_RAIL_PINS);
+        let apps: Vec<_> = apps
+            .map(|app| {
+                let (state, app) = (self.state.clone(), app.clone());
+                let icon = Icon::new(AssetIcon::Globe).text_color(palette.text_muted);
+                pin_row(
+                    format!("surface-rail-pin-{}", app.id),
+                    icon,
+                    &app_name(&app),
+                    palette,
+                )
+                .on_click(move |_, _, cx| open_app_in_agent(&state, &app, cx))
+            })
+            .collect();
         v_flex()
             .id("surface-rail-pins")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .children(
-                [("Pinned threads", threads)]
+                [("Pinned threads", threads), ("Pinned apps", apps)]
                     .into_iter()
                     .filter(|(_, rows)| !rows.is_empty())
                     .map(|(title, rows)| {

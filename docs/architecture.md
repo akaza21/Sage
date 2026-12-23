@@ -7,7 +7,7 @@ Sage is a desktop workbench built on **Rust**, **SQLite (WAL)**, **Tauri 2**, **
 The title bar owns a three-level **Surface / Agent / Editor** window switch. The level is saved in `settings.db` (`workbench_layout.window_mode`):
 
 - **Surface**
-  - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings. Open, it also lists pinned threads.
+  - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings. Open, it also lists pinned threads and pinned apps.
   - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
 - **Agent Mode**
   - Left rail: project switcher and persistent chat navigation.
