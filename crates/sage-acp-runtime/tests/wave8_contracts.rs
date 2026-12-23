@@ -758,9 +758,19 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
         let path = root.join(name).to_str().unwrap().to_owned();
         path.trim_start_matches(r"\\?\").to_owned()
     };
+    let elsewhere = sage_test_support::temp_dir::TestTempDir::new("sage-codex-elsewhere");
+    let outside = elsewhere.path().canonicalize().unwrap().join("outside.txt");
+    let outside = outside.to_str().unwrap().to_owned();
     let long = format!("{0}/{0}/{0}/long.txt", "d".repeat(200));
     std::fs::create_dir_all(root.join(&long).parent().unwrap()).unwrap();
-    for name in [&long, "old.txt", "first.txt", "second.txt", "vanishing.txt"] {
+    for name in [
+        &long,
+        &outside,
+        "old.txt",
+        "first.txt",
+        "second.txt",
+        "vanishing.txt",
+    ] {
         std::fs::write(root.join(name), "text\n").unwrap();
     }
     let change = |kind: Value, name: &str| json!({"path":native(name),"kind":kind,"diff":"text\n"});
@@ -773,6 +783,7 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     type Patch<'a> = (Vec<Value>, Box<dyn Fn() + 'a>);
     let patches: Vec<Patch> = vec![
         (vec![delete(&long)], Box::new(|| remove(&long))),
+        (vec![delete(&outside)], Box::new(|| remove(&outside))),
         (vec![delete("old.txt")], Box::new(|| remove("old.txt"))),
         (vec![add("old.txt")], Box::new(|| write("old.txt"))),
         (
@@ -795,14 +806,21 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     let started = json!({"method":"turn/started","params":{"threadId":"parent-session-1",
         "turn":{"id":"turn-1","status":"inProgress"}}});
     type Step<'a> = (Value, Option<&'a dyn Fn()>);
-    let mut frames: Vec<Step> = vec![(started, None)];
+    let item = |id: &str, (method, status): (&str, &str), changes: &[Value]| {
+        json!({"method":method,"params":{"threadId":"parent-session-1","turnId":"turn-1","item":{
+            "type":"fileChange","id":id,"status":status,"changes":changes}}})
+    };
+    let begun = ("item/started", "inProgress");
+    let done = ("item/completed", "completed");
+    let mut frames: Vec<Step> = vec![
+        (started, None),
+        (item("mixed-up", begun, &[edit("first.txt")]), None),
+        (item("mixed-up", done, &[edit("second.txt")]), None),
+    ];
     for (index, (changes, apply)) in patches.iter().enumerate() {
-        let item = |method: &str, status: &str| {
-            json!({"method":method,"params":{"threadId":"parent-session-1","turnId":"turn-1","item":{
-                "type":"fileChange","id":format!("patch-{index}"),"status":status,"changes":changes}}})
-        };
-        frames.push((item("item/started", "inProgress"), None));
-        frames.push((item("item/completed", "completed"), Some(apply)));
+        let id = format!("patch-{index}");
+        frames.push((item(&id, begun, changes), None));
+        frames.push((item(&id, done, changes), Some(apply)));
     }
     let mut refused = None;
     for (frame, before) in frames {
@@ -834,7 +852,10 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
             _ => None,
         })
         .collect();
-    assert_eq!(files[0], ("Deleted file".into(), ItemLifecycle::Started));
+    assert_eq!(
+        files[0],
+        ("Edited first.txt".into(), ItemLifecycle::Started)
+    );
     let finished = files[1..].iter().map(|(summary, lifecycle)| {
         assert_eq!(*lifecycle, ItemLifecycle::Completed);
         summary.as_str()
@@ -842,6 +863,8 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     assert_eq!(
         finished.collect::<Vec<_>>(),
         [
+            "Deleted file",
+            "Deleted file",
             "Deleted old.txt",
             "Created old.txt",
             "Edited new.txt",

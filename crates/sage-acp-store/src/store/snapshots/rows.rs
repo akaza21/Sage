@@ -101,26 +101,22 @@ fn admissible(existing: &NormalizedPayload, incoming: &NormalizedPayload) -> boo
         return true;
     }
     let has_saved_text = *pair_available || *snapshot_revision != 0;
+    let is_found_now = matches!(
+        (old, next),
+        (
+            SafeResourceLocation::Unavailable { .. },
+            SafeResourceLocation::Resource { .. }
+        )
+    );
     !has_saved_text
-        && match (old, next) {
-            (SafeResourceLocation::Unavailable { .. }, SafeResourceLocation::Resource { .. }) => {
-                true
-            }
-            (
-                SafeResourceLocation::Resource { resource },
-                SafeResourceLocation::Unavailable {
-                    display_resource: Some(gone),
-                    ..
-                },
-            ) => {
-                resource.root_id == gone.root_id
-                    && resource
+        && (is_found_now
+            || old.named().zip(next.named()).is_none_or(|(old, next)| {
+                old.root_id == next.root_id
+                    && old
                         .relative_path
                         .as_str()
-                        .eq_ignore_ascii_case(gone.relative_path.as_str())
-            }
-            _ => false,
-        }
+                        .eq_ignore_ascii_case(next.relative_path.as_str())
+            }))
 }
 
 pub(super) fn current_revision(
