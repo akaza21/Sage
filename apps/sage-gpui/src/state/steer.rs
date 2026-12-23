@@ -2,7 +2,7 @@
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
-use sage_acp_store::ItemContent;
+use sage_acp_store::{AcpChatPage, ItemContent};
 
 use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
@@ -91,12 +91,13 @@ impl WorkbenchState {
 
     fn dispatch_queued_entry(
         &mut self,
+        project_id: Option<String>,
         chat_id: String,
         queued: &QueuedPrompt,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let binding_id = self.resolve_dispatch_binding(queued.harness_id.as_deref(), cx)?;
-        let Some(project_id) = self.project_id_for_chat(&chat_id) else {
+        let Some(project_id) = project_id else {
             let msg = "Open a project folder before sending a prompt.".to_owned();
             self.push_toast(msg.clone(), true);
             cx.notify();
@@ -148,8 +149,9 @@ impl WorkbenchState {
         else {
             return false;
         };
+        let project_id = self.project_id_for_chat(chat_id);
         if self
-            .dispatch_queued_entry(chat_id.to_owned(), &queued, cx)
+            .dispatch_queued_entry(project_id, chat_id.to_owned(), &queued, cx)
             .is_ok()
         {
             self.remove_queued_prompt(chat_id, queue_id, cx);
@@ -185,17 +187,12 @@ impl WorkbenchState {
         if !idle {
             return;
         }
-        let Some(front) = self
-            .queued_prompts
-            .get(chat_id)
-            .and_then(|list| list.first())
-            .filter(|q| !q.steering)
-            .cloned()
-        else {
+        let Some(front) = self.next_queued(chat_id).cloned() else {
             return;
         };
+        let project_id = self.project_id_for_chat(chat_id);
         if self
-            .dispatch_queued_entry(chat_id.to_owned(), &front, cx)
+            .dispatch_queued_entry(project_id, chat_id.to_owned(), &front, cx)
             .is_ok()
         {
             self.remove_queued_prompt(chat_id, front.id, cx);
@@ -209,27 +206,65 @@ impl WorkbenchState {
         chat_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(front) = self
-            .queued_prompts
-            .get(chat_id)
-            .and_then(|list| list.first())
-            .filter(|q| !q.steering)
-            .cloned()
-        else {
+        let Some(front) = self.next_queued(chat_id).map(|queued| queued.id) else {
             return;
         };
-        let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
-            return;
-        };
-        let latest = page.turns.as_slice().first();
-        let completed_ok = latest.is_some_and(|t| t.state == TurnState::Completed);
-        if completed_ok
-            && self
-                .dispatch_queued_entry(chat_id.to_owned(), &front, cx)
-                .is_ok()
-        {
-            self.remove_queued_prompt(chat_id, front.id, cx);
-        }
+        self.with_unloaded_page(
+            project_id,
+            chat_id,
+            cx,
+            move |state, project, chat, page, cx| {
+                let completed = page.is_some_and(|page| {
+                    let latest = page.turns.as_slice().first();
+                    latest.is_some_and(|turn| turn.state == TurnState::Completed)
+                });
+                if !completed
+                    || state.pending_sends.contains_key(&chat)
+                    || state.pending_send_turns.contains_key(&chat)
+                {
+                    return;
+                }
+                let Some(queued) = state.next_queued(&chat).filter(|q| q.id == front).cloned()
+                else {
+                    return;
+                };
+                if state
+                    .dispatch_queued_entry(Some(project), chat.clone(), &queued, cx)
+                    .is_ok()
+                {
+                    state.remove_queued_prompt(&chat, front, cx);
+                }
+            },
+        );
+    }
+
+    fn next_queued(&self, chat_id: &str) -> Option<&QueuedPrompt> {
+        self.queued_prompts
+            .get(chat_id)?
+            .first()
+            .filter(|queued| !queued.steering)
+    }
+
+    pub(super) fn with_unloaded_page(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, String, String, Option<AcpChatPage>, &mut Context<Self>) + 'static,
+    ) {
+        let runtime = self.runtime.clone();
+        let (project, chat) = (project_id.to_owned(), chat_id.to_owned());
+        cx.spawn(async move |this, cx| {
+            let (project, chat, page) = cx
+                .background_executor()
+                .spawn(async move {
+                    let page = runtime.load_chat_page(&project, &chat).ok();
+                    (project, chat, page)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| then(state, project, chat, page, cx));
+        })
+        .detach();
     }
 
     pub fn cancel_turn_for_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {

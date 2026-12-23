@@ -3,7 +3,7 @@
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
-use super::{DRAFT_CHAT_KEY, WorkbenchState};
+use super::{DRAFT_CHAT_KEY, WorkbenchState, is_unsent_key};
 
 impl WorkbenchState {
     pub(super) fn persisted_access_mode_for(
@@ -30,7 +30,7 @@ impl WorkbenchState {
         mode: SessionAccessMode,
         cx: &mut Context<Self>,
     ) {
-        if chat_key == DRAFT_CHAT_KEY {
+        if is_unsent_key(chat_key) {
             return;
         }
         let Some(project_id) = self.strict_project_id_for_chat(chat_key) else {

@@ -91,7 +91,7 @@ impl AgentSidebar {
     }
 }
 
-pub(super) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> String {
+pub(crate) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> String {
     let Some(ts) = updated_at else {
         return String::new();
     };

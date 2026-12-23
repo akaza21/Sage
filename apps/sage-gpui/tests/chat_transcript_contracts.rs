@@ -950,6 +950,7 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
 
     let state = cx.new(|_| {
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.active_chat_id = Some(cid_a.clone());
         s.sidebar_collapsed = true;
         // Pixel-anchored resize contract: keep the transcript viewport free of the Overview dock.
@@ -1463,6 +1464,7 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
     let view = cache.apply_page(&page).clone();
     let state = cx.new(|_| {
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.active_chat_id = Some(cid.clone());
         s.sidebar_collapsed = true;
         s.chat_pages
@@ -1732,6 +1734,7 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     cx.update(gpui_component::init);
     let state = cx.new(|_| {
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.active_chat_id = Some(cid.clone());
         s.sidebar_collapsed = true;
         s.chat_pages
@@ -2288,6 +2291,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let state = cx.new(|_| {
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.active_chat_id = Some(cid.clone());
         s.sidebar_collapsed = true;
         s.chat_pages
@@ -2357,7 +2361,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         state.read_with(vcx, |s, _| {
             s.toasts
                 .iter()
-                .any(|t| t.message.starts_with("Permission failed:"))
+                .any(|t| t.message.starts_with("Your answer wasn't sent"))
         }),
         "R9/L-S2: pressing Enter in approval write-in must invoke real resolve_permission handler"
     );
@@ -2860,6 +2864,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
     cx.update(gpui_component::init);
     let state = cx.new(|_| {
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.active_chat_id = Some(cid.clone());
         s.sidebar_collapsed = true;
         s.harnesses = vec![old_codex];
@@ -3377,6 +3382,7 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
     cx.update(gpui_component::init);
     let state = cx.new(|_| {
         let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         s.active_chat_id = Some(cid.clone());
         s.sidebar_collapsed = true;
         s.transcript_display.tool_turn_display = sage_workbench_store::ToolTurnDisplay::Grouped;

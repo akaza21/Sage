@@ -14,11 +14,12 @@ pub(super) use dispatch_model::format_model_parts;
 pub use dispatch_model::{HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode};
 
 use super::inline_popovers::{SlashAction, parse_sage_builtin_slash};
-use crate::agent::{ChatSlot, resolve_slot_chat_id};
+use crate::agent::{ChatSlot, resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
 pub(super) use crate::state::compose_prompt;
 use crate::state::{
-    ActiveOverlay, DRAFT_CHAT_KEY, LoadedChat, PendingSendSnapshot, RightPaneLens, WorkbenchState,
+    ActiveOverlay, LoadedChat, PendingSendSnapshot, RightPaneLens, UnsentPrompt, WorkbenchState,
+    is_unsent_key,
 };
 
 pub fn resolve_composer_slash_commands(
@@ -95,7 +96,7 @@ pub(super) fn compute_composer_view_model(
     project_composer_view(&ComposerAvailabilityInput {
         active_turn,
         available_binding: cur_h.is_some_and(|h| h.binding_id.is_some()),
-        chat_loading: chat_key != DRAFT_CHAT_KEY
+        chat_loading: !is_unsent_key(chat_key)
             && loaded.is_none()
             && !active_turn
             && !s.chat_load_errors.contains_key(chat_key),
@@ -181,7 +182,7 @@ pub(super) fn execute_slash_action(
         *plan_mode = !*plan_mode;
         let on = *plan_mode;
         state.update(cx, |s, cx| {
-            let key = resolve_slot_chat_id(s, slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let key = slot_chat_key(s, slot);
             if on {
                 s.composer_plan_modes.insert(key, true);
                 s.push_toast("Plan mode enabled", false);
@@ -193,9 +194,15 @@ pub(super) fn execute_slash_action(
         });
         return;
     }
+    if slot == ChatSlot::NewThread && matches!(action, SlashAction::Changes | SlashAction::Overview)
+    {
+        state.update(cx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Agent, cx)
+        });
+    }
     state.update(cx, |s, cx| match action {
         SlashAction::ClearDraft => {
-            let key = resolve_slot_chat_id(s, slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let key = slot_chat_key(s, slot);
             s.clear_composer_extras(&key, cx);
         }
         SlashAction::Changes => s.open_right_pane_lens(RightPaneLens::Changes, cx),
@@ -217,6 +224,7 @@ pub(super) fn execute_send_or_queue(
     slot: ChatSlot,
     raw: &str,
     plan_mode: &mut bool,
+    open_in_agent: bool,
     cx: &mut App,
 ) -> bool {
     // Route exact Sage-local slash commands directly; dispatch all other `/...` commands to the live harness.
@@ -227,7 +235,7 @@ pub(super) fn execute_send_or_queue(
     let current_plan_mode = *plan_mode;
     state.update(cx, |s, cx| {
         let chat_id = resolve_slot_chat_id(s, slot);
-        let chat_key = chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY).to_owned();
+        let chat_key = slot_chat_key(s, slot);
         let attachments = s.attachments_for(&chat_key).to_vec();
         let chips = s.context_chips_for(&chat_key).to_vec();
         let mut images: Vec<_> = attachments
@@ -268,14 +276,24 @@ pub(super) fn execute_send_or_queue(
                 attachments,
                 chips,
             };
-            s.dispatch_prompt_with_snapshot(
-                chat_id,
-                composed,
-                current_plan_mode,
-                images,
-                Some(snapshot),
-                cx,
-            )
+            if slot == ChatSlot::NewThread {
+                let unsent = UnsentPrompt {
+                    prompt: composed,
+                    plan_mode: current_plan_mode,
+                    images,
+                    snapshot,
+                };
+                s.start_thread(unsent, open_in_agent, cx)
+            } else {
+                s.dispatch_prompt_with_snapshot(
+                    chat_id,
+                    composed,
+                    current_plan_mode,
+                    images,
+                    Some(snapshot),
+                    cx,
+                )
+            }
             .is_ok()
         };
         if ok {

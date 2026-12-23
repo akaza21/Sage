@@ -64,6 +64,14 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 - **Center (Surface and Editor):** search pill centered in the window, `280px` wide from `1200px`, `200px` below, icon only below `900px` in Surface. Opens Search threads (`Ctrl+K`) in Surface and Quick Open (`Ctrl+P`) in Editor.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
 
+- **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
+
+### Surface · Now
+- **Content:** `1080px` wide, centered, `28px` side margins. Inbox left, `382px` column right (Running, Recent results). The columns stack when the page is narrower than `960px`. One running thread alone uses a `760px` page.
+- **Inbox:** one card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three titles under "Up next". `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms`, and Undo stays for 4 seconds. "Skip for now" moves the card to the back.
+- **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
+- **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. With no threads yet, the page is only "What should we work on?", the composer and three starters.
+
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**
   - Top: `Home`, `Recent chats`, `Projects`, `Archived chats` (`32×32`, `8px` radius) + `20px` divider.

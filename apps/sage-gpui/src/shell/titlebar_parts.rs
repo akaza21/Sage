@@ -47,22 +47,12 @@ pub fn display_chat_title(raw: &str) -> String {
 }
 
 pub(super) fn active_title(snap: &WorkbenchState) -> String {
-    if let Some(cid) = snap.active_chat_id.as_deref() {
-        if let Some(loaded) = snap.chat_pages.get(cid)
-            && !loaded.page.title.as_str().trim().is_empty()
-        {
-            return display_chat_title(loaded.page.title.as_str());
-        }
-        if let Some(rail) = snap
-            .all_chat_containers()
-            .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == cid)
-            && !rail.title.trim().is_empty()
-        {
-            return display_chat_title(&rail.title);
-        }
-    }
-    "New chat".to_owned()
+    let active = snap.active_chat_id.as_deref();
+    display_chat_title(
+        active
+            .and_then(|id| snap.chat_title(id))
+            .unwrap_or_default(),
+    )
 }
 
 pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
@@ -202,11 +192,13 @@ pub(super) fn render_search_pill(
 pub(super) fn render_mode_toggle(
     state: &Entity<WorkbenchState>,
     active_mode: WorkbenchWindowMode,
+    has_threads: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
     let segment =
         |id: &'static str, name: &'static str, tip: &'static str, target: WorkbenchWindowMode| {
             let active = active_mode == target;
+            let dimmed = !active && target != WorkbenchWindowMode::Surface && !has_threads;
             let st = state.clone();
             h_flex()
                 .id(id)
@@ -229,6 +221,7 @@ pub(super) fn render_mode_toggle(
                 .when(active, |this| {
                     this.bg(palette.seg_active).text_color(palette.text_primary)
                 })
+                .when(dimmed, |this| this.opacity(0.45))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
                 .child(name)

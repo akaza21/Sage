@@ -14,7 +14,10 @@ pub use self::types::{
     append_voice_transcript,
 };
 use self::types::{PartialChannels, apply_voice_event, flush_partial, take_matching_voice};
-use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, SettingsSection, WorkbenchState};
+use super::{
+    DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot, SettingsSection, UnsentPrompt,
+    WorkbenchState,
+};
 
 const MISSING_VOICE_MODELS_TOAST: &str =
     "Download offline voice models in Settings -> Voice to enable dictation.";
@@ -273,14 +276,23 @@ impl WorkbenchState {
         if composed.trim().is_empty() && images.is_empty() {
             return Err("Prompt is empty.".into());
         }
-        let cid = (chat_key != DRAFT_CHAT_KEY).then(|| chat_key.to_owned());
         let snap = PendingSendSnapshot {
             raw_draft: raw_prompt.clone(),
             attachments,
             chips,
         };
-        let res =
-            self.dispatch_prompt_with_snapshot(cid, composed, plan_mode, images, Some(snap), cx);
+        let res = if chat_key == NEW_THREAD_KEY {
+            let unsent = UnsentPrompt {
+                prompt: composed,
+                plan_mode,
+                images,
+                snapshot: snap,
+            };
+            self.start_thread(unsent, false, cx)
+        } else {
+            let cid = (chat_key != DRAFT_CHAT_KEY).then(|| chat_key.to_owned());
+            self.dispatch_prompt_with_snapshot(cid, composed, plan_mode, images, Some(snap), cx)
+        };
         if res.is_ok() {
             self.clear_composer_extras(chat_key, cx);
         } else {

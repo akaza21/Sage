@@ -185,6 +185,7 @@ impl WorkbenchState {
         if !had_selected_harness || self.active_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
+        self.refresh_new_thread_defaults();
         self.sync_pull_requests_from_service();
     }
 
@@ -232,8 +233,7 @@ impl WorkbenchState {
                     self.schedule_visible_chat_reload(project_id.clone(), chat_id.clone(), cx);
                     self.ensure_delegated_subthreads_loaded(&project_id, &chat_id, cx);
                 } else if !self.runtime.is_send_in_flight(&chat_id) {
-                    self.pending_send_turns.remove(&chat_id);
-                    self.pending_sends.remove(&chat_id);
+                    self.settle_background_send(&project_id, &chat_id, cx);
                     self.drain_background_queued_chat(&project_id, &chat_id, cx);
                 }
                 self.refresh_open_subagent_frames_for_projection(&project_id, &chat_id, cx);
@@ -277,6 +277,7 @@ impl WorkbenchState {
             BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
+                self.refresh_new_thread_defaults();
                 if !self.apply_default_agent_to_active_untouched_draft() {
                     let preferred = self
                         .runtime

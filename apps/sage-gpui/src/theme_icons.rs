@@ -17,6 +17,7 @@ gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
         Archive,
+        ArrowUpRight,
         Bot,
         Brain,
         CircleAlert,

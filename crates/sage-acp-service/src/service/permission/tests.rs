@@ -142,12 +142,33 @@ fn resolve_permission_decision_reaches_live_runtime_port() {
             .iter()
             .map(|(_, decision)| decision.clone())
             .collect::<Vec<_>>(),
-        vec![
-            PermissionDecision::DENY,
-            PermissionDecision::AllowOnce,
-            PermissionDecision::Ask,
-        ]
+        vec![PermissionDecision::DENY, PermissionDecision::AllowOnce]
     );
+    service.shutdown_blocking().unwrap();
+}
+
+#[test]
+fn an_answer_the_agent_refuses_leaves_the_request_open() {
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
+    let before = permission_snapshot_for(&service, "request-refused");
+    for _ in 0..2 {
+        assert!(
+            service
+                .resolve_permission_decision(PermissionDecisionIntent {
+                    project_id: owner.project_id.clone(),
+                    chat_id: owner.chat_id.clone(),
+                    session_id: owner.session_id.clone(),
+                    turn_id: SageTurnId::parse("turn-permission").unwrap(),
+                    runtime_epoch: owner.runtime_epoch,
+                    request_id: SageServerRequestId::parse("request-refused").unwrap(),
+                    decision: PermissionDecision::DENY,
+                })
+                .is_err()
+        );
+        assert_eq!(permission_snapshot_for(&service, "request-refused"), before);
+    }
+    assert!(commands.lock().unwrap().is_empty());
     service.shutdown_blocking().unwrap();
 }
 
