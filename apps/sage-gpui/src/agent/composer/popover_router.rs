@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, Context, Entity, Hsla, IntoElement, ParentElement, ScrollHandle, Styled, Window,
+    div,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
@@ -15,6 +16,7 @@ use sage_git::LocalBranchList;
 use sage_workbench_store::{DevicePreferences, PullRequestRecord};
 
 use super::branch_menu::{BranchPopoverProps, render_branch_popover};
+use super::carried_summary::CarriedEditor;
 use super::citation_popover::render_citations_popover;
 use super::context_popover::{ContextUsage, render_context_popover};
 use super::dispatch::extract_mention_query;
@@ -197,6 +199,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub repositories: &'a ProjectRepositoryStatus,
     pub chat_prs: &'a [PullRequestRecord],
     pub chips: &'a [ComposerContextChip],
+    pub carried_editor: Option<&'a Entity<CarriedEditor>>,
 }
 
 pub(super) fn render_active_popover(
@@ -306,6 +309,9 @@ pub(super) fn render_active_popover(
             state,
             composer,
         ),
+        ComposerPopover::Carried => div()
+            .children(ctx.carried_editor.cloned())
+            .into_any_element(),
         ComposerPopover::Access => h_flex()
             .w_full()
             .justify_end()

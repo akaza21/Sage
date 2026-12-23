@@ -76,6 +76,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 - **Inbox:** one card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three titles under "Up next". `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms`, and Undo stays for 4 seconds. "Skip for now" moves the card to the back. A command or plan that does not fit offers "Show all" in place of the allowing answers until it is opened. A held key answers one card. When a request ends by itself, a half-typed reply moves to that chat's text box and the numbers wait for the next click, Tab or Escape.
 - **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
 - **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. With no threads yet, the page is only "What should we work on?", the composer and three starters.
+- **Continue in Surface:** a chat's `···` menu in Agent opens Now with a `30px` row in the composer: branch icon, "Title · Summary + file", close. A click opens the summary to read and edit; an edited one says "Your summary". It holds the first and latest request, the last answer and up to 20 changed files. While it loads nothing is sent. If it fails, the row says why and offers "Try again" and "Write it yourself".
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**
@@ -91,7 +92,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Chat Row Interactions (`S02–S06`, `S16–S17`):**
     - Trailing status when not hovered: `Approval` blue pill, blue spinner (`Working`), `#4C9DF3` unread dot, or muted age (`2h`).
     - On hover (`S02`): 5 quick icons (`Open to the side`, `Pin`, `Mark as done`, `Archive`, `···`) + floating `240px` hover card tooltip.
-    - Context / `···` menu (`S03–S04`): `Open to the side`, `Pin chat`, `Mark as done`, `Move to project ›`, `Rename chat` (inline input + green check / ×, `S05`), `Mark unread`, separator, `Archive chat` (bottom Undo toast, `S06`).
+    - Context / `···` menu (`S03–S04`): `Open to the side`, `Pin chat`, `Mark as done`, `Move to project ›`, `Rename chat` (inline input + green check / ×, `S05`), `Continue in Surface`, `Copy title`, `Mark unread`, separator, `Archive chat` (bottom Undo toast, `S06`).
     - **Bottom `Done` Footer (`S16–S17`):** Border-top collapsible `Done <count>` bar with green check-circle; expanded rows reveal `Reopen` button on hover.
   - **Search Chats Modal (`S13`, `Ctrl+K`):** Centered `600px` `#262624` dialog with `Quick actions` (`New chat`, `New project`), highlighted `Chats` matches, and bottom `All | Actions | Chats` + `All folders ▾` scope bar.
 

@@ -102,6 +102,14 @@ pub(super) fn render_chat_menu(
             false,
         ),
         (
+            "ca-continue",
+            IconName::ArrowRight,
+            "Continue in Surface",
+            false,
+            ChatOp::Continue,
+            false,
+        ),
+        (
             "ca-copy",
             IconName::Copy,
             "Copy title",
@@ -152,7 +160,7 @@ pub(super) fn render_chat_menu(
     if let Some(sub) = sub_card {
         let top_pad = match submenu {
             ChatSubmenu::Move => 96.0,
-            ChatSubmenu::Enrichment => 180.0,
+            ChatSubmenu::Enrichment => 212.0,
             ChatSubmenu::None => 0.0,
         };
         h_flex()

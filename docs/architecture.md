@@ -8,7 +8,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 
 - **Surface**
   - Left rail: Now, Threads, Projects, Recents, Apps, usage rings, device, and Settings.
-  - Now: open requests and unread results one at a time, running threads, recent results, and a composer with its own draft and project. An answer is held for four seconds so it can be undone. `settings.db` (`last_seen`) keeps when the window was last active, for "Since you left".
+  - Now: open requests and unread results one at a time, running threads, recent results, and a composer with its own draft and project. An answer is held for four seconds so it can be undone. `settings.db` (`last_seen`) keeps when the window was last active, for "Since you left". "Continue in Surface" puts a summary of a chat into this composer. Sage writes it from stored rows without a model call, and only reads the old chat.
   - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
 - **Agent Mode**
   - Left rail: project switcher and persistent chat navigation.
