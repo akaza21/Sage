@@ -28,7 +28,7 @@ fn restart_recovery_commits_delivery_unknown_and_converges_to_cold_zero_runtime(
     let mut connection = Connection::open_in_memory().unwrap();
     connection.execute_batch(
         "CREATE TABLE chats(id TEXT PRIMARY KEY, project_id TEXT, projection_revision INTEGER, updated_at INTEGER);
-         CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, state TEXT, residency TEXT, revision INTEGER, projection_revision INTEGER, updated_at INTEGER, terminal_at INTEGER);
+         CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, state TEXT, residency TEXT, revision INTEGER, projection_revision INTEGER, updated_at INTEGER, terminal_at INTEGER, external_session_id TEXT, capabilities_json TEXT);
          CREATE TABLE chat_session_heads(session_id TEXT PRIMARY KEY);
          CREATE TABLE session_runtime_epochs(session_id TEXT, runtime_epoch INTEGER, state TEXT, terminal_at INTEGER, exit_kind TEXT, started_at INTEGER, PRIMARY KEY(session_id,runtime_epoch));
          CREATE TABLE turns(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, runtime_epoch INTEGER, ordinal INTEGER NOT NULL, client_intent_id TEXT, state TEXT, delivery_state TEXT, revision INTEGER, updated_at INTEGER, terminal_at INTEGER);
@@ -41,7 +41,7 @@ fn restart_recovery_commits_delivery_unknown_and_converges_to_cold_zero_runtime(
          CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
          CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, shared_payload_bytes INTEGER, revision INTEGER);
          INSERT INTO chats VALUES('chat-one','project-one',0,0);
-         INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','active','hot',0,0,0,NULL);
+         INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','active','hot',0,0,0,NULL,NULL,'{}');
          INSERT INTO chat_session_heads VALUES('session-one');
          INSERT INTO session_runtime_epochs VALUES('session-one',1,'running',NULL,NULL,0);
          INSERT INTO turns VALUES('turn-one','project-one','chat-one','session-one',1,0,'intent-one','sending','writing',0,0,NULL);
@@ -178,7 +178,7 @@ fn recovery_connection() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
     connection.execute_batch(
         "CREATE TABLE chats(id TEXT PRIMARY KEY, project_id TEXT, projection_revision INTEGER, updated_at INTEGER);
-         CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, state TEXT, residency TEXT, revision INTEGER, projection_revision INTEGER, updated_at INTEGER, terminal_at INTEGER);
+         CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, state TEXT, residency TEXT, revision INTEGER, projection_revision INTEGER, updated_at INTEGER, terminal_at INTEGER, external_session_id TEXT, capabilities_json TEXT);
          CREATE TABLE chat_session_heads(session_id TEXT PRIMARY KEY);
          CREATE TABLE session_runtime_epochs(session_id TEXT, runtime_epoch INTEGER, state TEXT, terminal_at INTEGER, exit_kind TEXT, started_at INTEGER, PRIMARY KEY(session_id,runtime_epoch));
          CREATE TABLE turns(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, runtime_epoch INTEGER, ordinal INTEGER NOT NULL, client_intent_id TEXT, state TEXT, delivery_state TEXT, revision INTEGER, updated_at INTEGER, terminal_at INTEGER);
@@ -191,7 +191,7 @@ fn recovery_connection() -> Connection {
          CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
          CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, shared_payload_bytes INTEGER, revision INTEGER);
          INSERT INTO chats VALUES('chat-one','project-one',0,0);
-         INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','active','hot',0,0,0,NULL);
+         INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','active','hot',0,0,0,NULL,NULL,'{}');
          INSERT INTO chat_session_heads VALUES('session-one');
          INSERT INTO session_runtime_epochs VALUES('session-one',1,'running',NULL,NULL,0);
          INSERT INTO turns VALUES('turn-one','project-one','chat-one','session-one',1,0,'intent-one','running','correlated',0,0,NULL);
@@ -246,7 +246,7 @@ fn add_second_live_tree(connection: &Connection) {
     connection
         .execute_batch(
             "INSERT INTO chats VALUES('chat-two','project-one',0,0);
-             INSERT INTO agent_sessions VALUES('session-two','project-one','chat-two','active','hot',0,0,0,NULL);
+             INSERT INTO agent_sessions VALUES('session-two','project-one','chat-two','active','hot',0,0,0,NULL,NULL,'{}');
              INSERT INTO chat_session_heads VALUES('session-two');
              INSERT INTO session_runtime_epochs VALUES('session-two',1,'running',NULL,NULL,1);
              INSERT INTO acp_session_usage VALUES('session-two',0,0,0,0);",

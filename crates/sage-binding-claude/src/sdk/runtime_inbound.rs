@@ -13,6 +13,16 @@ use sage_acp_core::{
 };
 use sage_acp_protocol::{contract::RequiredText, intent::ExternalId};
 
+fn conversation_missing(sdk: &Value) -> bool {
+    sdk["type"] == "result"
+        && sdk["errors"].as_array().is_some_and(|errors| {
+            errors
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|error| error.starts_with("No conversation found with session ID"))
+        })
+}
+
 impl ClaudeSdkRuntime {
     pub(super) fn ingest_sdk(
         &mut self,
@@ -21,6 +31,9 @@ impl ClaudeSdkRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.started.is_some() {
             return Err(AdapterRuntimeError::Operation);
+        }
+        if self.active.is_none() && conversation_missing(&sdk) {
+            return Err(AdapterRuntimeError::SessionNotFound);
         }
         self.log_init_tool_roster(&sdk);
         let mut inbound = self

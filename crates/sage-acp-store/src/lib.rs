@@ -179,7 +179,9 @@ pub use store::session_head::{
     EndedHead, chat_head_session_binding, ended_head, preceding_session, runs_next_send,
     session_chat_and_binding,
 };
-pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
+pub use store::session_notice::{
+    SessionNoticeCommand, record_session_notice, store_session_notice,
+};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{
     ResumeEarlierSessionCommand, link_resumed_session, unstarted_continuation,
