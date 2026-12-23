@@ -1,4 +1,4 @@
-use gpui::{Context, Entity, KeyDownEvent};
+use gpui::{Context, Entity, KeyDownEvent, ScrollStrategy};
 use sage_domain::project::WorkspaceEntry;
 
 use crate::state::WorkbenchState;
@@ -6,6 +6,7 @@ use crate::state::WorkbenchState;
 use super::rail::EditorRail;
 use super::rail_explorer::ExplorerState;
 use super::rail_explorer_move::folder_of;
+use super::rail_explorer_view::ExplorerRow;
 
 const ROWS_PER_PAGE_KEY: usize = 10;
 
@@ -16,10 +17,10 @@ impl ExplorerState {
         cx: &Context<EditorRail>,
     ) -> Option<WorkspaceEntry> {
         let selected = self.selected_resource.as_ref()?;
-        let sections = self.sections(state.read(cx)).0;
-        let mut rows = sections.into_iter().flat_map(|section| section.rows);
-        rows.find(|row| row.entry.resource == *selected)
+        let rows = self.rows(state.read(cx)).into_iter();
+        rows.filter_map(ExplorerRow::into_entry)
             .map(|row| row.entry)
+            .find(|entry| entry.resource == *selected)
     }
 
     pub(super) fn press_key(
@@ -31,15 +32,9 @@ impl ExplorerState {
         if event.keystroke.modifiers.modified() {
             return false;
         }
-        let mut item = 0;
-        let mut rows = Vec::new();
-        for section in self.sections(state.read(cx)).0 {
-            item += usize::from(section.title.is_some());
-            for row in section.rows {
-                rows.push((item, row));
-                item += 1;
-            }
-        }
+        let rows = self.rows(state.read(cx)).into_iter().enumerate();
+        let rows = rows.filter_map(|(item, row)| Some((item, row.into_entry()?)));
+        let rows: Vec<_> = rows.collect();
         let selected = self.selected_resource.as_ref();
         let current = rows
             .iter()
@@ -82,7 +77,7 @@ impl ExplorerState {
         };
         if let Some((item, row)) = rows.get(next.min(last)) {
             self.selected_resource = Some(row.entry.resource.clone());
-            self.scroll.scroll_to_item(*item);
+            self.scroll.scroll_to_item(*item, ScrollStrategy::Nearest);
             cx.notify();
         }
         true
