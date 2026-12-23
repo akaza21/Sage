@@ -11,24 +11,22 @@ use std::{
 
 #[cfg(feature = "fixture")]
 use sage_acp_core::{
-    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, IntentSnapshot,
-    TreeExit,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, TreeExit,
 };
-use sage_acp_core::{EgressTransport, FrameWriteOutcome, OutboundFrame};
+use sage_acp_core::{EgressTransport, FrameWriteOutcome, IntentSnapshot, OutboundFrame};
 #[cfg(feature = "fixture")]
-use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SageTurnId};
+use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
     contract::{ClientIntentId, ProjectionRevision, RuntimeEpoch, SageChatId, SageProjectId},
     intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::{RuntimeOwner, Scheduler},
 };
-#[cfg(feature = "fixture")]
-use sage_acp_store::PrepareTurnCommand;
 #[cfg(test)]
 use sage_acp_store::SessionMutation;
 use sage_acp_store::{
-    AcpStore, ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand,
-    load_chat_page,
+    AcpStore, ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand,
+    StartSessionCommand, load_chat_page,
 };
 use sage_db::{database::Database, error::SqliteResultExt};
 #[cfg(feature = "fixture")]
@@ -37,17 +35,13 @@ use sage_process::error::LaunchError;
 use super::super::super::{DriverClock, StdinTransport};
 #[cfg(feature = "fixture")]
 use super::super::super::{DriverMailbox, ProcessTreeControl};
-#[cfg(feature = "fixture")]
-use crate::ProjectIntentAuthority;
 use crate::{
     ActivationJournal, BoundedThread, CoordinatorActivationJournal, JournalHandle,
-    ProjectionMailbox, SessionCoordinator,
+    ProjectIntentAuthority, ProjectionMailbox, SessionCoordinator,
 };
 
-#[cfg(feature = "fixture")]
-pub(super) struct Authority(pub(super) IntentSnapshot);
+pub(crate) struct Authority(pub(crate) IntentSnapshot);
 
-#[cfg(feature = "fixture")]
 impl ProjectIntentAuthority for Authority {
     fn current_snapshot(&self, _: &PrepareTurnCommand) -> Option<IntentSnapshot> {
         Some(self.0.clone())
