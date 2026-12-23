@@ -109,10 +109,10 @@ impl BackendRuntime {
         explicit_intent_id: Option<ClientIntentId>,
         cancelled: &AtomicBool,
     ) -> AppResult<()> {
-        self.wait_until_forked(&req.chat_id).await;
         self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id).map_err(invalid)?;
         let chat_typed = SageChatId::parse(&req.chat_id).map_err(invalid)?;
+        self.wait_until_sendable(&proj_id, &chat_typed).await;
         let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid)?;
         let generation = ProjectGeneration::new(1).map_err(invalid)?;
         let roots = DirectProjectRoots {

@@ -3085,7 +3085,8 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'account/read') {{
     send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
   }} else if (msg.method === 'model/list') {{
-    send({{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }});
+    const models = {{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}], nextCursor: null }} }};
+    if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
   }} else if (msg.method === 'thread/start') {{
@@ -3612,7 +3613,7 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
 }
 
 #[test]
-fn after_stop_codex_gets_no_message_it_already_has() {
+fn a_message_sent_the_moment_an_answer_stops_or_ends_goes_once_and_alone() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
     let _shutdown = ShutdownRuntime(rt.clone());
@@ -3622,24 +3623,43 @@ fn after_stop_codex_gets_no_message_it_already_has() {
     let page = rt.load_chat_page(&project, &chat).unwrap();
     let turn = &page.turns.as_slice()[0];
     let (session, turn) = (turn.session_id.as_str(), turn.id.as_str());
-    rt.cancel_turn(&project, &chat, session, turn, "codex-app-server")
-        .unwrap();
     std::fs::write(codex.mode_file(), "ok").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while current_session(&rt, &project, &chat).state
-        != sage_acp_protocol::lifecycle::SessionState::Ready
-    {
-        assert!(Instant::now() < deadline, "the turn stopped");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-
+    rt.cancel_turn_async(
+        project.clone(),
+        chat.clone(),
+        session.into(),
+        turn.into(),
+        "codex-app-server".into(),
+    );
     for (completed, text) in [(2, "second"), (3, "third")] {
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), text));
         codex.wait_turn_complete(&rt, &project, &chat, completed);
     }
     let turns = codex.sent_turns();
-    assert_eq!(turns[2]["input"][0]["text"], "second");
-    assert_eq!(turns[3]["input"][0]["text"], "third");
+    let sent: Vec<_> = turns[2..].iter().map(|t| &t["input"][0]["text"]).collect();
+    assert_eq!(sent, ["second", "third"]);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn stopping_while_the_models_are_read_does_not_hold_up_the_next_message() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    std::fs::write(codex.mode_file(), "silent_models").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "first"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while codex.count_rpc("model/list") == 0 {
+        assert!(Instant::now() < deadline, "the models are being read");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rt.cancel_pending_send(&chat));
+    std::fs::write(codex.mode_file(), "ok").unwrap();
+    rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "second"));
+    codex.wait_turn_complete(&rt, &project, &chat, 1);
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

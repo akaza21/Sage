@@ -1,32 +1,43 @@
 use super::*;
 
+pub(in crate::service) struct CancelOnDrop {
+    gate: Arc<CodexOperationGate>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        let cancellation = {
+            let mut active = self
+                .gate
+                .active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.cancelled.store(true, Ordering::Release);
+            active
+                .running
+                .iter_mut()
+                .find(|slot| Arc::ptr_eq(&slot.cancelled, &self.cancelled))
+                .and_then(|slot| {
+                    slot.cancel_requested = true;
+                    slot.cancellation.clone()
+                })
+        };
+        if let Some(cancellation) = cancellation {
+            let _ = cancellation
+                .request_parent_shutdown_until(Instant::now() + Duration::from_millis(1));
+        }
+    }
+}
+
 impl CodexOperationGate {
-    pub(in crate::service) fn cancellation(
+    pub(in crate::service) fn cancel_on_drop(
         self: &Arc<Self>,
         prepared: &PreparedCodexOperation,
-    ) -> impl FnOnce() + Send + 'static + use<> {
-        let gate = Arc::clone(self);
-        let cancelled = Arc::clone(&prepared.cancelled);
-        move || {
-            let cancellation = {
-                let mut active = gate
-                    .active
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                cancelled.store(true, Ordering::Release);
-                active
-                    .running
-                    .iter_mut()
-                    .find(|slot| Arc::ptr_eq(&slot.cancelled, &cancelled))
-                    .and_then(|slot| {
-                        slot.cancel_requested = true;
-                        slot.cancellation.clone()
-                    })
-            };
-            if let Some(cancellation) = cancellation {
-                let _ = cancellation
-                    .request_parent_shutdown_until(Instant::now() + Duration::from_millis(1));
-            }
+    ) -> CancelOnDrop {
+        CancelOnDrop {
+            gate: Arc::clone(self),
+            cancelled: Arc::clone(&prepared.cancelled),
         }
     }
 
