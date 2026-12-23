@@ -24,6 +24,7 @@ mod filters;
 mod history;
 mod identity;
 mod in_progress;
+pub mod last_commit;
 #[cfg(test)]
 mod leftover_lock_tests;
 mod merge_commit;

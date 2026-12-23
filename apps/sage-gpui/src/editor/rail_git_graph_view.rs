@@ -13,7 +13,7 @@ use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, copy_and_toast, ghost_icon_button};
 
-use super::git_rules::{current_local_branch, has_conflicts, root_display_labels, usual_remote};
+use super::git_rules::{Transport, has_conflicts, push_remote, root_display_labels, usual_remote};
 use super::rail::EditorRail;
 use super::rail_git_graph::{CommitGraph, GraphMenu, Repository, repositories};
 use super::rail_git_rows::reveal;
@@ -88,7 +88,7 @@ impl CommitGraph {
         let remote = usual_remote(root);
         let can_use = !git.busy && !root.truncated && !has_conflicts(root) && remote.is_some();
         let can_pull = can_use && root.upstream.is_some();
-        let can_push = can_use && current_local_branch(root.branch.as_deref()).is_some();
+        let can_push = can_use && push_remote(root).is_some();
         let root_id = root.root_id.clone();
         let remote = remote.unwrap_or_default();
         let button =
@@ -116,7 +116,7 @@ impl CommitGraph {
                 can_use,
                 |rail, root, remote, cx| {
                     rail.git
-                        .remote_transport(&rail.state, root, remote, false, cx);
+                        .remote_transport(&rail.state, root, remote, Transport::Fetch, cx);
                 },
             ),
             button(
@@ -135,7 +135,7 @@ impl CommitGraph {
                 can_push,
                 |rail, root, remote, cx| {
                     rail.git
-                        .remote_transport(&rail.state, root, remote, true, cx);
+                        .remote_transport(&rail.state, root, remote, Transport::Push, cx);
                 },
             ),
         ];

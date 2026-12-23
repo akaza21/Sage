@@ -4,6 +4,7 @@ use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
 use gpui_component::{Icon, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::shell::{OpenSettings, with_keys};
 use crate::state::EditorRailTab;
 use crate::theme::SagePalette;
 use crate::ui::icon_button;
@@ -58,7 +59,7 @@ pub(super) fn render_activity_bar(
             bar_button(
                 "editor-rail-settings",
                 AssetIcon::Settings,
-                crate::platform::label("Settings (Cmd+,)", "Settings (Ctrl+,)"),
+                with_keys("Settings", &OpenSettings, cx),
                 false,
                 palette,
             )
@@ -71,7 +72,7 @@ pub(super) fn render_activity_bar(
 fn bar_button(
     id: &'static str,
     icon: AssetIcon,
-    label: &'static str,
+    label: impl Into<SharedString>,
     open: bool,
     palette: SagePalette,
 ) -> gpui::Stateful<Div> {

@@ -22,7 +22,7 @@ type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct ContextMenuItem {
     id: SharedString,
     label: SharedString,
-    keys: &'static str,
+    keys: SharedString,
     enabled: bool,
     run: Command,
 }
@@ -36,18 +36,18 @@ impl ContextMenuItem {
         Self {
             id: id.into(),
             label: label.into(),
-            keys: "",
+            keys: SharedString::default(),
             enabled: true,
             run: Rc::new(run),
         }
     }
 
-    pub const fn keys(mut self, keys: &'static str) -> Self {
-        self.keys = keys;
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = keys.into();
         self
     }
 
-    pub const fn only_if(mut self, possible: bool) -> Self {
+    pub fn only_if(mut self, possible: bool) -> Self {
         self.enabled = possible;
         self
     }

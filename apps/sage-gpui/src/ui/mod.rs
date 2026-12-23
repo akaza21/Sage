@@ -7,6 +7,7 @@ mod context_menu;
 mod controls;
 mod dialog;
 mod icon_button;
+mod key_caps;
 mod menu;
 mod motion;
 mod section_heading;
@@ -19,8 +20,10 @@ pub use controls::{
     section_header, segment_pill, segmented_bar, status_badge, switch_control, switch_track,
     text_button,
 };
-pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card};
+pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
 pub use icon_button::{Labeled, ghost_icon_button, icon_button, quiet_button};
+pub use key_caps::key_caps;
+pub(crate) use menu::step_menu_focus;
 pub use menu::{
     MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
 };

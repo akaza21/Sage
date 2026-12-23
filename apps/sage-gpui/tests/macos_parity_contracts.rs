@@ -1,8 +1,7 @@
 //! Black-box contract tests for PR-14 macOS GPUI platform parity.
 //!
 //! Contracts:
-//! 1. macOS bindings use `cmd` without `ctrl`/`ctrl-f4`/`alt-d`; every Settings shortcut table row
-//!    translates 1-to-1 to its exact macOS chord while Windows preserves labels unchanged.
+//! 1. macOS bindings use `cmd` without `ctrl`/`ctrl-f4`/`alt-d`.
 //! 2. macOS titlebar geometry centers traffic lights vertically and clears their cluster with no
 //!    duplicate custom controls; Windows/Linux preserve 0px inset and custom controls.
 //! 3. macOS Chromium discovery covers `/Applications` and `~/Applications` across 5 bundles.
@@ -11,13 +10,9 @@ use std::path::PathBuf;
 
 use gpui::{Action, KeyBinding, KeyContext, Keymap, Keystroke};
 use sage_gpui::platform::{
-    ChromiumDiscoveryEnv, TargetPlatform as Os, back_to_chat_tooltip, chromium_binary_candidates,
-    format_shortcut_for, titlebar_chrome,
+    ChromiumDiscoveryEnv, TargetPlatform as Os, chromium_binary_candidates, titlebar_chrome,
 };
-use sage_gpui::settings::{
-    BROWSER_SHORTCUTS, EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS,
-};
-use sage_gpui::shell::{FindInChat, NavigateBack, NavigateForward, workbench_bindings_for};
+use sage_gpui::shell::{FindInChat, NavigateBack, NavigateForward, command_bindings_for};
 
 fn has(bs: &[gpui::KeyBinding], k: &str, mods: (bool, bool, bool, bool)) -> bool {
     bs.iter().any(|b| {
@@ -28,13 +23,14 @@ fn has(bs: &[gpui::KeyBinding], k: &str, mods: (bool, bool, bool, bool)) -> bool
     })
 }
 
-#[test]
-fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
-    let (mac, win) = (
-        workbench_bindings_for(Os::MacOs),
-        workbench_bindings_for(Os::Windows),
-    );
-    assert_eq!(mac.len(), win.len());
+#[gpui::test]
+fn macos_and_windows_keybindings_contract(cx: &mut gpui::TestAppContext) {
+    let (mac, win) = cx.update(|cx| {
+        (
+            command_bindings_for(Os::MacOs, cx),
+            command_bindings_for(Os::Windows, cx),
+        )
+    });
     for (k, mask) in [
         ("b", 0),
         ("e", 2),
@@ -60,26 +56,6 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
                 .iter()
                 .all(|b| b.keystrokes().iter().all(|ks| !ks.modifiers().control))
     );
-    let expected_mac = "Cmd+1|Cmd+2|Cmd+3|Cmd+Shift+E|Cmd+B|Cmd+Alt+B|Cmd+N|Cmd+K|Cmd+I|Cmd+F|Cmd+P|Cmd+Shift+P / F1|Cmd+Alt+O|Cmd+` / Cmd+J|Cmd+Shift+D|Cmd+,|Cmd+Shift+L|Cmd+[|Cmd+]|Escape|Cmd+W|Cmd+\\|F6|Cmd+Enter|Cmd+Alt+Right|Cmd+Alt+Left|Cmd+Shift+PageDown|Cmd+Shift+PageUp|Arrows / Enter|Cmd+X / Cmd+V|F2 / Cmd+Backspace|Cmd+F|Cmd+Alt+F|F3 / Shift+F3|Cmd+Alt+Enter|Cmd+Shift+F|Cmd+G|Cmd+Shift+O|Cmd+S|Cmd+Shift+U|Alt+F5|Shift+Alt+F5|Escape|Cmd+C|Cmd+V|Cmd+T|Cmd+W|Cmd+L / F6|Cmd+F|Cmd+Shift+.|Cmd+Shift+J / F12";
-    let rows: Vec<&str> = WORKBENCH_SHORTCUTS
-        .iter()
-        .chain(EDITOR_SHORTCUTS)
-        .chain(TERMINAL_SHORTCUTS)
-        .chain(BROWSER_SHORTCUTS)
-        .map(|&(k, _)| k)
-        .collect();
-    let expected: Vec<&str> = expected_mac.split('|').collect();
-    assert_eq!(rows.len(), expected.len());
-    for (wk, exp) in rows.into_iter().zip(expected) {
-        assert_eq!(format_shortcut_for(Os::MacOs, wk), exp);
-        assert_eq!(format_shortcut_for(Os::Windows, wk), wk);
-    }
-    assert_eq!(back_to_chat_tooltip("PR", Os::MacOs), "Back to PR (Cmd+[)");
-    assert_eq!(
-        back_to_chat_tooltip("PR", Os::Windows),
-        "Back to PR (Alt+Left)"
-    );
-
     gpui::actions!(test_input_clash, [FakeOutdent, FakeIndent, FakeSearch]);
     let mut keymap = Keymap::new(vec![
         KeyBinding::new("cmd-[", FakeOutdent, Some("Input")),
@@ -107,7 +83,7 @@ fn macos_and_windows_keybindings_and_shortcut_labels_contract() {
         ("cmd-f", &composer, FindInChat.name()),
         ("cmd-[", &editor, FakeOutdent.name()),
         ("cmd-]", &editor, FakeIndent.name()),
-        ("cmd-f", &editor, FakeSearch.name()),
+        ("cmd-f", &editor, "sage_code_editor::FindInFile"),
     ] {
         assert_eq!(top(chord, stack), want);
     }

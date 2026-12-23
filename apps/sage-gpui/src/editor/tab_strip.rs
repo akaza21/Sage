@@ -9,6 +9,7 @@ use sage_domain::resource::ResourceRef;
 
 use crate::back_button::BackButton;
 use crate::file_icons::render_file_icon;
+use crate::shell::{NavigateBack, with_keys};
 use crate::state::{EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -309,8 +310,7 @@ impl EditorView {
             .as_ref()?
             .chat_title
             .clone();
-        let tip =
-            crate::platform::back_to_chat_tooltip(&title, crate::platform::TargetPlatform::CURRENT);
+        let tip = with_keys(&format!("Back to {title}"), &NavigateBack, cx);
         let state = self.state.clone();
         let max_width = match f32::from(window.viewport_size().width) {
             width if width < 860.0 => 34.0,

@@ -94,6 +94,7 @@ gpui_kit_assets::icon_assets!(
         SquareSplitHorizontal,
         Tag,
         Terminal,
+        Trash,
         Undo2,
         UnfoldVertical,
         WholeWord,

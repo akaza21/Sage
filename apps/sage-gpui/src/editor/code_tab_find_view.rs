@@ -1,9 +1,13 @@
-use gpui::{App, Context, Div, Entity, EntityId, Focusable as _, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, EntityId, Focusable as _, SharedString, Window, div, prelude::*, px,
+};
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
+use crate::editor::ReplaceAllInFile;
+use crate::shell::with_keys;
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
@@ -57,7 +61,7 @@ pub(super) fn find_button(
     name: &'static str,
     id: EntityId,
     icon: IconName,
-    label: &'static str,
+    label: impl Into<SharedString>,
 ) -> Button {
     ghost_icon_button((name, id), Icon::new(icon).size(px(14.0)), label)
         .debug_selector(move || name.into())
@@ -185,10 +189,7 @@ impl FindWidget {
                             "code-replace-all",
                             id,
                             IconName::ReplaceAll,
-                            crate::platform::label(
-                                "Replace all (Cmd+Alt+Enter)",
-                                "Replace all (Ctrl+Alt+Enter)",
-                            ),
+                            with_keys("Replace all", &ReplaceAllInFile, cx),
                         )
                         .disabled(none)
                         .on_click(cx.listener(|this, _, window, cx| {

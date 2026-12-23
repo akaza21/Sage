@@ -23,11 +23,12 @@ impl CodeTabView {
         self.match_decorations.set(Vec::new(), cx);
         self.editor.update(cx, |editor, cx| {
             let (old, new) = changed_ranges(&editor.value(), &text);
-            let (cursor, scroll_top) = (editor.selected_range().end, editor.scroll_y_f64());
+            let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
+            let scroll_top = editor.scroll_y_f64();
             editor.set_value(text, window, cx);
             if read_again {
-                let cursor = moved(cursor, &old, &new);
-                editor.set_selected_range(cursor..cursor, cx);
+                let selected = moved(selected.start, &old, &new)..moved(selected.end, &old, &new);
+                editor.set_selected_range_with_direction(selected, reversed, cx);
                 editor.set_scroll_y_f64(scroll_top, cx);
             }
         });
@@ -48,7 +49,7 @@ impl CodeTabView {
                 return;
             }
             let (old, new) = changed_ranges(&shown, &text);
-            let selected = editor.selected_range();
+            let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
             let scroll_top = editor.scroll_y_f64();
             editor.set_selected_range(old.clone(), cx);
             editor.replace(text[new.clone()].to_owned(), window, cx);
@@ -56,7 +57,7 @@ impl CodeTabView {
                 editor.set_value(text.clone(), window, cx);
             }
             let selected = moved(selected.start, &old, &new)..moved(selected.end, &old, &new);
-            editor.set_selected_range(selected, cx);
+            editor.set_selected_range_with_direction(selected, reversed, cx);
             editor.set_scroll_y_f64(scroll_top, cx);
         });
     }

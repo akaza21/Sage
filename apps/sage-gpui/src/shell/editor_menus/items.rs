@@ -4,7 +4,6 @@ use std::rc::Rc;
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
 use gpui_base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_component::kbd::Kbd;
 use sage_workbench_store::{EditorValue, UiTheme};
 
 use crate::editor::diff_tab::{NextChange, PreviousChange};
@@ -15,10 +14,10 @@ use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
     OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme,
+    ToggleTheme, keys_of,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState};
-use crate::terminal::TerminalDock;
+use crate::terminal::{TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
     "File",
@@ -120,13 +119,7 @@ impl Contents<'_> {
         let target = targets
             .find(|target| self.window.is_action_available_in(&action, target))
             .cloned();
-        let keymap = self.cx.key_bindings();
-        let keys = keymap
-            .borrow()
-            .bindings_for_action(&action)
-            .next_back()
-            .and_then(|binding| binding.keystrokes().first())
-            .map(|key| Kbd::format(key.inner()));
+        let keys = Some(keys_of(&action, self.cx)).filter(|keys| !keys.is_empty());
         let enabled = target.is_some();
         let run = move |window: &mut Window, cx: &mut App| {
             if let Some(target) = &target {
@@ -293,27 +286,14 @@ impl Contents<'_> {
     fn terminal(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
         let running = state.terminal_open && self.terminal.read(self.cx).active_tab_id().is_some();
-        let (opened, new) = (self.state.clone(), self.terminal.clone());
-        let (cleared, closed) = (self.terminal.clone(), self.terminal.clone());
         Rc::new([
-            MenuItem::command("New Terminal", move |_, cx| {
-                new.update(cx, |dock, cx| dock.open_or_spawn_tab(true, cx));
-                opened.update(cx, |state, cx| state.show_editor_panel(cx));
-            })
-            .only_if(state.active_project.is_some()),
+            self.action("New Terminal", TerminalCommand::New)
+                .only_if(state.active_project.is_some()),
             MenuItem::Separator,
-            MenuItem::command("Clear Terminal", move |_, cx| {
-                cleared.update(cx, |dock, cx| dock.clear_active(cx));
-            })
-            .only_if(running),
-            MenuItem::command("Close Terminal", move |_, cx| {
-                closed.update(cx, |dock, cx| {
-                    if let Some(tab) = dock.active_tab_id() {
-                        dock.close_tab_by_id(tab, cx);
-                    }
-                });
-            })
-            .only_if(running),
+            self.action("Clear Terminal", TerminalCommand::Clear)
+                .only_if(running),
+            self.action("Kill Terminal", TerminalCommand::Kill)
+                .only_if(running),
         ])
     }
 
