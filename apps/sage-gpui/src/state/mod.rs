@@ -76,7 +76,9 @@ pub use composer::{
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
-pub use editor_folders::{EditorSide, UnsavedFiles};
+pub use editor_folders::{
+    EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
+};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,

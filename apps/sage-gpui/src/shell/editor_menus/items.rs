@@ -6,7 +6,8 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_component::kbd::Kbd;
 use sage_workbench_store::{EditorValue, UiTheme};
 
-use crate::editor::{EditorView, FindInFile, GoToLine, SaveFile};
+use crate::editor::{EditorView, FindInFile, GoToLine, RunSideCommand, SaveFile};
+use crate::shell::commands::{COMMANDS, CommandId};
 use crate::shell::keybindings::{
     CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenQuickOpen, OpenSettings,
     ToggleSidebar, ToggleTerminal, ToggleTheme,
@@ -240,10 +241,18 @@ impl Contents<'_> {
             MenuItem::Separator,
             self.action(theme, ToggleTheme),
         ]);
+        let layout = COMMANDS.iter().filter_map(|spec| match spec.id {
+            CommandId::Side(command) => Some(
+                self.action(spec.label, RunSideCommand(command))
+                    .only_if(state.can_run_side_command(command)),
+            ),
+            _ => None,
+        });
         Rc::new([
             self.action("Command Palette…", OpenCommandPalette),
             MenuItem::Separator,
             MenuItem::submenu("Appearance", appearance),
+            MenuItem::submenu("Editor Layout", layout.collect()),
             MenuItem::Separator,
             self.show_side_bar("Explorer", EditorRailTab::Explorer),
             self.show_side_bar("Search", EditorRailTab::Search),

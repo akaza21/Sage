@@ -1,10 +1,13 @@
 use std::time::Duration;
 
-use gpui::{Context, Task};
+use gpui::{Context, Entity, Task, Window};
+use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
 use sage_workbench_store::EditorPlace;
 
-use super::code_tab::CodeTabView;
-use crate::state::WorkbenchState;
+use crate::state::{EditorSideAt, WorkbenchState};
+
+use super::code_tab::{CodeTabEvent, CodeTabView};
+use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
 
@@ -14,9 +17,9 @@ pub(super) struct PlaceMemory {
 }
 
 impl PlaceMemory {
-    pub(super) fn of_tab(tab_id: &str, state: &WorkbenchState) -> Self {
+    pub(super) fn of_tab(side: EditorSideAt, tab_id: &str, state: &WorkbenchState) -> Self {
         Self {
-            to_restore: state.editor_place(tab_id),
+            to_restore: state.editor_place(side, tab_id),
             recording: None,
         }
     }
@@ -37,7 +40,10 @@ impl CodeTabView {
     }
 
     pub(super) fn record_place_soon(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.place.to_restore.is_some() || self.place.recording.is_some() {
+        if self.has_old_text(cx)
+            || self.place.to_restore.is_some()
+            || self.place.recording.is_some()
+        {
             return;
         }
         self.place.recording = Some(cx.spawn(async move |this, cx| {
@@ -49,10 +55,78 @@ impl CodeTabView {
                     cursor: editor.selected_range().end,
                     scroll_top: editor.scroll_y_f64(),
                 };
+                let tab_id = view.document.read(cx).tab_id.clone();
                 view.state.update(cx, |st, cx| {
-                    st.record_editor_place(&view.tab_id, place, cx);
+                    st.record_editor_place(view.side, &tab_id, place, cx);
                 });
             });
         }));
+    }
+
+    pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_match(SearchJumpTarget { line, query: None }, window, cx);
+    }
+
+    pub(super) fn go_to_match(
+        &mut self,
+        target: SearchJumpTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_old_text(cx) {
+            self.pending_jump = Some(target);
+            cx.notify();
+            return;
+        }
+        self.apply_jump_to_match(target, window, cx);
+    }
+
+    pub(super) fn apply_jump_to_match(
+        &mut self,
+        target: SearchJumpTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self.editor.read(cx).value().to_string();
+        let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
+        let pos = Position::new(line_idx as u32, col as u32);
+        self.editor.update(cx, |ed, cx| {
+            ed.set_cursor_position(pos, window, cx);
+        });
+        if !self.find_open {
+            let palette = self.state.read(cx).palette();
+            let decs = highlight_range
+                .map(|range| {
+                    vec![
+                        RangeDecoration::new(range.clone())
+                            .with_style(RangeDecorationStyle::Fill)
+                            .with_color(palette.accent_surface),
+                        RangeDecoration::new(range)
+                            .with_style(RangeDecorationStyle::Frame)
+                            .with_color(palette.accent),
+                    ]
+                })
+                .unwrap_or_default();
+            self.match_decorations.set(decs, cx);
+        }
+        let next = (line_idx + 1, col + 1);
+        self.last_cursor = next;
+        cx.emit(CodeTabEvent::CursorChanged);
+        cx.notify();
+    }
+
+    pub(super) fn sync_cursor_position(
+        &mut self,
+        editor: Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_place_soon(cx);
+        let pos = editor.read(cx).cursor_position();
+        let next = (pos.line as usize + 1, pos.character as usize + 1);
+        if next == self.last_cursor {
+            return;
+        }
+        self.last_cursor = next;
+        cx.emit(CodeTabEvent::CursorChanged);
     }
 }

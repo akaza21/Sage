@@ -16,25 +16,32 @@ use super::{
 };
 
 impl WorkbenchState {
-    /// Evicts the oldest clean, non-Settings tab if at capacity; refuses if all tabs are dirty.
-    fn ensure_editor_tab_slot(&mut self) -> bool {
-        if self.editor_tabs.len() < MAX_EDITOR_TABS {
+    /// Closes the oldest clean, non-Settings tab. Unsaved tabs always stay.
+    pub(super) fn evict_editor_tab(&mut self, keep_active: bool) -> bool {
+        let active = self.active_editor_tab_id.as_deref().filter(|_| keep_active);
+        let oldest = self.editor_tabs.iter().position(|tab| {
+            Some(tab.id.as_str()) != active
+                && match &tab.kind {
+                    EditorTabKind::File { dirty, .. } => !dirty,
+                    EditorTabKind::Diff { .. } => true,
+                    EditorTabKind::Settings => false,
+                }
+        });
+        oldest.map(|index| self.editor_tabs.remove(index)).is_some()
+    }
+
+    pub(super) fn ensure_editor_tab_slot(&mut self) -> bool {
+        if self.editor_tabs.len() < MAX_EDITOR_TABS
+            || self.evict_editor_tab(true)
+            || self.evict_editor_tab(false)
+        {
             return true;
         }
-        if let Some(idx) = self.editor_tabs.iter().position(|tab| match &tab.kind {
-            EditorTabKind::File { dirty, .. } => !dirty,
-            EditorTabKind::Diff { .. } => true,
-            EditorTabKind::Settings => false,
-        }) {
-            self.editor_tabs.remove(idx);
-            true
-        } else {
-            self.push_toast(
-                "All open tabs have unsaved edits. Save or close a tab first.",
-                true,
-            );
-            false
-        }
+        self.push_toast(
+            "All open tabs have unsaved edits. Save or close a tab first.",
+            true,
+        );
+        false
     }
 
     pub fn open_file_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -62,13 +69,14 @@ impl WorkbenchState {
                 cx.notify();
                 return false;
             }
+            let dirty = self.has_dirty_editor_tab(&project_id, &resource);
             self.editor_tabs.push(EditorTab {
                 id: id.clone(),
                 title,
                 kind: EditorTabKind::File {
                     project_id,
                     resource,
-                    dirty: false,
+                    dirty,
                 },
                 place: EditorPlace::default(),
             });
@@ -148,6 +156,7 @@ impl WorkbenchState {
 
     pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
         let id = "settings".to_owned();
+        self.use_side_of_tab(&id);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
             if !self.ensure_editor_tab_slot() {
                 cx.notify();

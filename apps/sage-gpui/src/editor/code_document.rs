@@ -1,0 +1,142 @@
+use gpui::{Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
+use sage_domain::editor::{DocumentVersion, FileDiff};
+use sage_domain::resource::ResourceRef;
+
+use crate::state::WorkbenchState;
+
+use super::code_tab::CodeTabView;
+
+pub(super) enum DocumentEvent {
+    Edited,
+    GutterChanged,
+}
+
+pub(super) struct CodeDocument {
+    pub(super) state: Entity<WorkbenchState>,
+    pub(super) tab_id: String,
+    pub(super) project_id: String,
+    pub(super) resource: ResourceRef,
+    pub(super) text: SharedString,
+    pub(super) loads: u64,
+    pub(super) last_edited_in: WeakEntity<CodeTabView>,
+    pub(super) saved_content: String,
+    pub(super) doc_base: Option<DocumentVersion>,
+    pub(super) conflict_disk: Option<DocumentVersion>,
+    pub(super) doc_line_ending: String,
+    pub(super) doc_revision: u64,
+    pub(super) edit_seq: u64,
+    pub(super) conflict_message: Option<String>,
+    pub(super) confirm_revert: bool,
+    pub(super) dirty: bool,
+    pub(super) saving: bool,
+    pub(super) loading: bool,
+    pub(super) load_error: Option<String>,
+    pub(super) last_diff: Option<FileDiff>,
+    pub(super) last_git_rev: u64,
+    pub(super) last_save_rev: u64,
+    pub(super) last_doc_rev: u64,
+    pub(super) disk_stale: bool,
+    pub(super) load_task: Option<Task<()>>,
+    pub(super) save_task: Option<Task<()>>,
+    pub(super) gutter_task: Option<Task<()>>,
+    pub(super) disk_sync_task: Option<Task<()>>,
+}
+
+impl EventEmitter<DocumentEvent> for CodeDocument {}
+
+impl CodeDocument {
+    pub(super) fn new(
+        state: Entity<WorkbenchState>,
+        tab_id: String,
+        project_id: String,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (last_git_rev, last_save_rev) = {
+            let state = state.read(cx);
+            (state.git_revision, state.editor_save_revision)
+        };
+        let mut document = Self {
+            state,
+            tab_id,
+            project_id,
+            resource,
+            text: SharedString::default(),
+            loads: 0,
+            last_edited_in: WeakEntity::new_invalid(),
+            saved_content: String::new(),
+            doc_base: None,
+            conflict_disk: None,
+            doc_line_ending: "none".into(),
+            doc_revision: 0,
+            edit_seq: 0,
+            conflict_message: None,
+            confirm_revert: false,
+            dirty: false,
+            saving: false,
+            loading: true,
+            load_error: None,
+            last_diff: None,
+            last_git_rev,
+            last_save_rev,
+            last_doc_rev: 0,
+            disk_stale: false,
+            load_task: None,
+            save_task: None,
+            gutter_task: None,
+            disk_sync_task: None,
+        };
+        document.spawn_load_document(cx);
+        document.refresh_git_gutter(cx);
+        document
+    }
+
+    pub(super) fn replace_text(&mut self, text: String) {
+        self.text = text.into();
+        self.loads += 1;
+    }
+
+    pub(super) fn edit(
+        &mut self,
+        text: SharedString,
+        edited_in: WeakEntity<CodeTabView>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading || self.text == text {
+            return;
+        }
+        self.text = text;
+        self.last_edited_in = edited_in;
+        self.confirm_revert = false;
+        let dirty = self.conflict_message.is_some() || self.text != self.saved_content;
+        if dirty || self.dirty {
+            self.edit_seq = self.edit_seq.wrapping_add(1);
+            self.disk_sync_task = None;
+        }
+        if self.dirty != dirty {
+            self.dirty = dirty;
+            self.sync_tab_dirty(dirty, cx);
+        }
+        cx.emit(DocumentEvent::Edited);
+        cx.notify();
+    }
+
+    pub(super) const fn can_save(&self) -> bool {
+        self.dirty && !self.saving && self.load_error.is_none()
+    }
+
+    pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
+        self.disk_sync_task = None;
+        self.save(false, cx);
+    }
+
+    pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
+        self.disk_sync_task = None;
+        self.save(true, cx);
+    }
+
+    pub(super) fn ask_to_revert(&mut self, ask: bool, cx: &mut Context<Self>) {
+        self.confirm_revert = ask;
+        cx.notify();
+    }
+}

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+    size,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
 use sage_domain::editor::BufferSnapshotRequest;
@@ -18,9 +19,9 @@ use sage_workbench_store::{
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
-const SAVE: &str = "cmd-s";
+const MOD: &str = "cmd";
 #[cfg(not(target_os = "macos"))]
-const SAVE: &str = "ctrl-s";
+const MOD: &str = "ctrl";
 
 struct TempDir(PathBuf);
 
@@ -88,7 +89,10 @@ fn two_folders(
     VisualTestContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_component::init);
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
     let base = TempDir(std::env::temp_dir().join(format!("sage-folder-tabs-{}", Uuid::new_v4())));
     let rt = BackendRuntime::open_in(base.0.join("profile")).unwrap();
     let web = add_folder(&rt, &base.0, "web");
@@ -142,6 +146,27 @@ fn type_text(keys: &str, vcx: &mut VisualTestContext) {
     settle(vcx);
     vcx.simulate_keystrokes(keys);
     settle(vcx);
+}
+
+fn press(key: &str, vcx: &mut VisualTestContext) {
+    vcx.simulate_keystrokes(&format!("{MOD}-{key}"));
+    settle(vcx);
+}
+
+fn sides(state: &Entity<WorkbenchState>, vcx: &VisualTestContext) -> Vec<(Vec<String>, bool)> {
+    state.read_with(vcx, |state, _| {
+        let sides = state.shown_editor_sides().into_iter();
+        sides
+            .map(|side| {
+                let titles = side.tabs.into_iter().map(|tab| tab.title);
+                (titles.collect(), side.is_active)
+            })
+            .collect()
+    })
+}
+
+fn side(titles: &[&str], is_active: bool) -> (Vec<String>, bool) {
+    (tabs(titles, "").0, is_active)
 }
 
 fn shown(state: &Entity<WorkbenchState>, vcx: &VisualTestContext) -> (Vec<String>, String) {
@@ -267,7 +292,8 @@ fn unsaved_text_waits_in_its_folder_and_is_counted(cx: &mut TestAppContext) {
     assert_eq!(shown(&state, &vcx), tabs(&["one.txt"], "one.txt"));
     assert_eq!(unsaved(&state, &vcx), (one, none.clone()));
 
-    type_text(SAVE, &mut vcx);
+    type_text("end", &mut vcx);
+    press("s", &mut vcx);
     wait_until(&mut vcx, "the file to be saved", |vcx| {
         unsaved(&state, vcx).0 == none
     });
@@ -365,13 +391,31 @@ fn a_save_that_ends_during_the_quit_question_goes_on_with_quitting(cx: &mut Test
         cx.notify();
     });
     settle(&mut vcx);
-    type_text(SAVE, &mut vcx);
+    press("s", &mut vcx);
     quit(&mut vcx);
     wait_until(&mut vcx, "the question to go away", |vcx| {
         overlay(vcx).is_none()
     });
     let saved = fs::read_to_string(api.path.join("one.txt")).unwrap();
     assert!(saved.contains('x'));
+}
+
+fn click(target: &'static str, vcx: &mut VisualTestContext) {
+    let bounds = vcx.debug_bounds(target).expect(target);
+    vcx.simulate_click(bounds.center(), Modifiers::default());
+    settle(vcx);
+}
+
+fn remove_project(state: &Entity<WorkbenchState>, folder: &Folder, vcx: &mut VisualTestContext) {
+    state.update(vcx, |s, cx| {
+        s.set_window_mode(Surface, cx);
+        s.open_surface_page(SurfacePage::Projects, cx);
+    });
+    settle(vcx);
+    let more = format!("surface-more-{}", folder.project_id).leak();
+    for target in [&*more, "pa-rm", "proj-rm-ok"] {
+        click(target, vcx);
+    }
 }
 
 #[gpui::test]
@@ -403,21 +447,13 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     state.update(&mut vcx, |s, _| s.flush_editor_tabs());
 
     let (state, mut vcx) = open_window(&rt, cx);
-    state.update(&mut vcx, |s, cx| {
-        s.set_window_mode(Surface, cx);
-        s.open_surface_page(SurfacePage::Projects, cx);
-    });
-    settle(&mut vcx);
-    let more = format!("surface-more-{}", api.project_id).leak();
-    for target in [&*more, "pa-rm", "proj-rm-ok"] {
-        let bounds = vcx.debug_bounds(target).expect(target);
-        vcx.simulate_click(bounds.center(), Modifiers::default());
-        settle(&mut vcx);
-    }
-    let kept = state.read_with(&vcx, |s, _| {
-        s.projects.iter().any(|p| p.id == api.project_id)
-    });
-    assert!(kept);
+    remove_project(&state, &api, &mut vcx);
+    let is_listed = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            s.projects.iter().any(|p| p.id == api.project_id)
+        })
+    };
+    assert!(is_listed(&vcx));
     assert_eq!(stored(), [api.file("one.txt")]);
 
     switch(&state, &api, &mut vcx);
@@ -426,4 +462,94 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
         tabs(&["one.txt", "two.txt"], "two.txt")
     );
     assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
+
+    fs::remove_dir_all(&api.path).unwrap();
+    let tab = vcx.debug_bounds("editor-tab-left-0").unwrap();
+    vcx.simulate_mouse_move(tab.center(), None, Modifiers::default());
+    settle(&mut vcx);
+    let close = point(tab.right() - px(16.0), tab.center().y);
+    vcx.simulate_click(close, Modifiers::default());
+    settle(&mut vcx);
+    click("editor-close-discard", &mut vcx);
+    wait_until(&mut vcx, "the text to be discarded", |_| {
+        stored().is_empty()
+    });
+    remove_project(&state, &api, &mut vcx);
+    assert!(!is_listed(&vcx));
+}
+
+#[gpui::test]
+fn one_file_on_both_sides_has_one_text(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    let saved = || fs::read_to_string(api.path.join("one.txt")).unwrap();
+    let is_unsaved = |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.unsaved_files().count);
+    open(&state, api.file("one.txt"), &mut vcx);
+    press("\\", &mut vcx);
+    assert_eq!(
+        sides(&state, &vcx),
+        [side(&["one.txt"], false), side(&["one.txt"], true)]
+    );
+    vcx.simulate_keystrokes("a");
+    vcx.simulate_keystrokes("f6");
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("b");
+    settle(&mut vcx);
+    assert_eq!(is_unsaved(&vcx), 1);
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "both letters in the file", |_| {
+        saved().contains('a') && saved().contains('b')
+    });
+
+    vcx.simulate_keystrokes("end c");
+    vcx.simulate_keystrokes("f6");
+    settle(&mut vcx);
+    press("z", &mut vcx);
+    assert_eq!(is_unsaved(&vcx), 0);
+    vcx.simulate_keystrokes("d");
+    settle(&mut vcx);
+    press("w", &mut vcx);
+    assert_eq!(sides(&state, &vcx), [side(&["one.txt"], true)]);
+    assert_eq!(is_unsaved(&vcx), 1);
+    press("w", &mut vcx);
+    assert_eq!(sides(&state, &vcx), [side(&["one.txt"], true)]);
+}
+
+#[gpui::test]
+fn tabs_move_between_sides_by_keyboard_and_come_back(cx: &mut TestAppContext) {
+    let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
+    for name in ["one.txt", "two.txt", "long.txt"] {
+        open(&state, api.file(name), &mut vcx);
+    }
+    press("alt-right", &mut vcx);
+    let moved = [
+        side(&["one.txt", "two.txt"], false),
+        side(&["long.txt"], true),
+    ];
+    assert_eq!(sides(&state, &vcx), moved);
+    vcx.simulate_keystrokes("f6");
+    press("shift-pageup", &mut vcx);
+    let reordered = [
+        side(&["two.txt", "one.txt"], true),
+        side(&["long.txt"], false),
+    ];
+    assert_eq!(sides(&state, &vcx), reordered);
+
+    switch(&state, &web, &mut vcx);
+    assert_eq!(sides(&state, &vcx), [side(&[], true)]);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    assert_eq!(sides(&state, &vcx), reordered);
+
+    vcx.simulate_resize(size(px(720.0), px(800.0)));
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("editor-side-right").is_none());
+    let other = vcx.debug_bounds("editor-other-side").unwrap();
+    vcx.simulate_click(other.center(), Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("editor-side-right").is_some());
+    assert!(vcx.debug_bounds("editor-side-left").is_none());
+
+    press("w", &mut vcx);
+    assert_eq!(sides(&state, &vcx), [side(&["two.txt", "one.txt"], true)]);
 }

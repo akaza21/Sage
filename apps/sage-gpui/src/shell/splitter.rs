@@ -20,6 +20,7 @@ pub(crate) enum SplitterKind {
     AgentRightPane,
     AgentSplitChats,
     EditorToolRail,
+    EditorSides,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
