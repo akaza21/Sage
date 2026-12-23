@@ -57,6 +57,7 @@ pub(super) struct PillProps<'a> {
     pub context_pct: Option<u32>,
     pub attachments: &'a [ComposerAttachment],
     pub chips: &'a [ComposerContextChip],
+    pub workbench: &'a WorkbenchState,
     pub carried_load: Option<&'a CarriedLoad>,
 }
 

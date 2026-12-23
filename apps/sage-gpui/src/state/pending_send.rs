@@ -368,6 +368,10 @@ impl WorkbenchState {
                         if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
+                        state
+                            .chat_selections
+                            .entry(draft_key.to_owned())
+                            .or_insert(req.selection);
                         state.record_failed_send_draft(
                             draft_key.to_owned(),
                             req.prompt,

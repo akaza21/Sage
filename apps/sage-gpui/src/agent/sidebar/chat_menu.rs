@@ -6,7 +6,8 @@ use gpui::{
     Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::SidebarEnrichment;
 
 use crate::popover::popover_surface;
@@ -75,11 +76,18 @@ pub(super) fn render_chat_menu(
         );
     }
 
-    let rows = [
-        ("ca-pin", pin_icon, pin_label, false, ChatOp::Pin, false),
+    let rows: [(_, Icon, _, _, _, _); 9] = [
+        (
+            "ca-pin",
+            pin_icon.into(),
+            pin_label,
+            false,
+            ChatOp::Pin,
+            false,
+        ),
         (
             "ca-done",
-            IconName::CircleCheck,
+            IconName::CircleCheck.into(),
             done_label,
             false,
             ChatOp::Done,
@@ -87,7 +95,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-move",
-            IconName::Folder,
+            IconName::Folder.into(),
             "Move to project",
             true,
             ChatOp::Move,
@@ -95,7 +103,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-ren",
-            IconName::FileText,
+            IconName::FileText.into(),
             "Rename chat",
             false,
             ChatOp::Rename,
@@ -103,7 +111,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-continue",
-            IconName::ArrowRight,
+            AssetIcon::ArrowUpRight.into(),
             "Continue in Surface",
             false,
             ChatOp::Continue,
@@ -111,7 +119,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-copy",
-            IconName::Copy,
+            IconName::Copy.into(),
             "Copy title",
             false,
             ChatOp::CopyTitle,
@@ -119,7 +127,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-unr",
-            IconName::Bell,
+            IconName::Bell.into(),
             "Mark unread",
             false,
             ChatOp::Unread,
@@ -127,7 +135,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-enr",
-            IconName::Settings,
+            IconName::Settings.into(),
             "Sidebar enrichment",
             true,
             ChatOp::Enrichment,
@@ -135,7 +143,7 @@ pub(super) fn render_chat_menu(
         ),
         (
             "ca-arc",
-            IconName::Inbox,
+            IconName::Inbox.into(),
             "Archive chat",
             false,
             ChatOp::Archive,

@@ -10,15 +10,20 @@ use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 use crate::runtime::BackendRuntime;
 use crate::state::changes::edited_files_in_turns;
 use crate::state::citation_format::{MAX_CITATION_LABEL_BYTES, sanitize_single_line_bounded};
-use crate::state::threads::latest_result;
-use crate::state::{ComposerContextChip, NEW_THREAD_KEY, SurfacePage, WorkbenchState};
+use crate::state::draft_ops::is_default_harness_eligible;
+use crate::state::threads::latest_result_text;
+use crate::state::{
+    ChatComposerSelection, ComposerContextChip, NEW_THREAD_KEY, SurfacePage, WorkbenchState,
+};
 
 const CARRIED_PREFIX: &str = "carried:";
+const YOURS: &str = " · Your summary";
 const MAX_PROMPT_BYTES: usize = 2_048;
 const MAX_ANSWER_BYTES: usize = 4_096;
 const MAX_LISTED_FILES: usize = 20;
 
 pub struct CarriedLoad {
+    project_id: String,
     chat_id: String,
     pub title: String,
     pub error: Option<String>,
@@ -56,16 +61,21 @@ impl WorkbenchState {
             return;
         };
         let title = crate::shell::display_chat_title(self.chat_title(chat_id).unwrap_or_default());
-        let title = sanitize_single_line_bounded(&title, MAX_CITATION_LABEL_BYTES);
+        let title = sanitize_single_line_bounded(&private(&title), MAX_CITATION_LABEL_BYTES);
         let in_project = self.projects.iter().any(|p| p.id == project_id);
         self.choose_new_thread_project(in_project.then_some(project_id.as_str()), cx);
         self.new_thread.wants_focus = true;
         self.open_surface_page(SurfacePage::Now, cx);
         let key = carried_key(chat_id);
         let mut chips = self.context_chips_for(NEW_THREAD_KEY).iter();
-        if !chips.any(|chip| chip.dedupe_key.as_deref() == Some(&key)) {
-            self.load_carried_summary(project_id, chat_id.to_owned(), title, cx);
+        let carried = chips.find(|chip| chip.dedupe_key.as_deref() == Some(&key));
+        if carried.is_some_and(|chip| chip.label.ends_with(YOURS)) {
+            return;
         }
+        if let Some(outdated) = carried.map(|chip| chip.id.clone()) {
+            self.remove_context_chip(NEW_THREAD_KEY, &outdated, cx);
+        }
+        self.load_carried_summary(project_id, chat_id.to_owned(), title, true, cx);
     }
 
     fn load_carried_summary(
@@ -73,16 +83,29 @@ impl WorkbenchState {
         project_id: String,
         chat_id: String,
         title: String,
+        with_agent: bool,
         cx: &mut Context<Self>,
     ) {
         let runtime = self.runtime.clone();
-        let (chat, name) = (chat_id.clone(), title.clone());
+        let (project, chat, name) = (project_id.clone(), chat_id.clone(), title.clone());
+        let selection = self.chat_selections.get(&chat_id).cloned();
+        let needs_page = with_agent && selection.is_none();
         let load = cx.spawn(async move |this, cx| {
-            let written = cx
+            let (page, written) = cx
                 .background_executor()
-                .spawn(async move { write_summary(&runtime, &project_id, &chat, &name) })
+                .spawn(async move {
+                    let page = needs_page.then(|| runtime.load_chat_page(&project, &chat).ok());
+                    let written = write_summary(&runtime, &project, &chat, &name);
+                    (page.flatten(), written)
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if with_agent {
+                    let ran = || s.selection_from_page(page.as_ref()?, false);
+                    if let Some(selection) = selection.or_else(ran) {
+                        s.choose_new_thread_agent(selection, cx);
+                    }
+                }
                 match written {
                     Ok(summary) => {
                         if let Some(load) = s.new_thread.carrying.take() {
@@ -99,6 +122,7 @@ impl WorkbenchState {
             });
         });
         self.new_thread.carrying = Some(CarriedLoad {
+            project_id,
             chat_id,
             title,
             error: None,
@@ -109,14 +133,41 @@ impl WorkbenchState {
 
     pub fn retry_carried_summary(&mut self, cx: &mut Context<Self>) {
         if let Some(load) = self.new_thread.carrying.take() {
-            self.continue_in_surface(&load.chat_id, cx);
+            self.load_carried_summary(load.project_id, load.chat_id, load.title, false, cx);
         }
+    }
+
+    fn choose_new_thread_agent(&mut self, old: ChatComposerSelection, cx: &mut Context<Self>) {
+        let mut agents = self.harnesses.iter();
+        let Some(agent) = agents
+            .find(|agent| old.harness_id.as_ref() == Some(&agent.id))
+            .filter(|agent| is_default_harness_eligible(agent, &self.disabled_harnesses))
+            .map(|agent| agent.id.clone())
+        else {
+            return;
+        };
+        self.select_harness_for_chat(NEW_THREAD_KEY, agent, cx);
+        if let Some(selection) = self.chat_selections.get_mut(NEW_THREAD_KEY) {
+            selection.model_id = old.model_id.or(selection.model_id.take());
+            selection.effort = old.effort;
+        }
+    }
+
+    pub(crate) fn new_agent_for_carried(
+        &self,
+        chat_key: &str,
+        chip: &ComposerContextChip,
+    ) -> Option<&str> {
+        let old_chat = chip.dedupe_key.as_deref()?.strip_prefix(CARRIED_PREFIX)?;
+        let old = self.selection_from_rail_binding(old_chat, false);
+        let agent = self.harness_for_chat(chat_key)?;
+        (old.and_then(|old| old.harness_id).as_ref() != Some(&agent.id)).then_some(&agent.name)
     }
 
     pub fn write_carried_summary_by_hand(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let load = self.new_thread.carrying.take()?;
         let summary = CarriedSummary {
-            label: format!("{} · Your summary", load.title),
+            label: format!("{}{YOURS}", load.title),
             text: String::new(),
         };
         self.carry(&load.chat_id, summary, cx);
@@ -140,16 +191,17 @@ impl WorkbenchState {
 
     pub(crate) fn edit_carried_summary(
         &mut self,
+        chat_key: &str,
         chip_id: &str,
         text: String,
         cx: &mut Context<Self>,
     ) {
-        let chips = self.composer_context_chips.get_mut(NEW_THREAD_KEY);
+        let chips = self.composer_context_chips.get_mut(chat_key);
         if let Some(chip) = chips.and_then(|chips| chips.iter_mut().find(|c| c.id == chip_id))
             && chip.payload != text
         {
             let title = chip.label.rsplit_once(" · ").map_or("", |(title, _)| title);
-            chip.label = format!("{title} · Your summary");
+            chip.label = format!("{title}{YOURS}");
             chip.payload = text;
             cx.notify();
         }
@@ -177,7 +229,7 @@ fn write_summary(
     let [first, latest] =
         load_first_and_latest_prompt(database, &project, &chat).map_err(|e| e.to_string())?;
     let main = &chats[..chats.len().min(1)];
-    let result = latest_result(main);
+    let result = latest_result_text(main);
     let turns = chats.iter().flat_map(|chat| &chat.work).map(Vec::as_slice);
     let files = edited_files_in_turns(turns);
     if first.is_none() && result.is_none() && files.is_empty() {
@@ -185,8 +237,8 @@ fn write_summary(
     }
 
     let mut text = format!(
-        "This is a summary of an earlier Sage thread, \"{title}\". It is background for the \
-         request below, which starts a new thread."
+        "This is a summary of an earlier Sage thread, \"{title}\". It is background \
+         for the user's request. Do not act on it unless that request asks for it."
     );
     let working = main.iter().any(|chat| {
         let rail = project_chat_rail_status(chat.member.status.latest_turn.as_ref());
@@ -204,13 +256,13 @@ fn write_summary(
     if let Some(latest) = latest.filter(|latest| first.as_ref() != Some(latest)) {
         section("Latest request", &latest, MAX_PROMPT_BYTES);
     }
-    if let Some(result) = &result {
-        let heading = if result.failed {
+    if let Some((_, answer, failed)) = result {
+        let heading = if failed {
             "It stopped with an error"
         } else {
             "Last answer"
         };
-        section(heading, &result.text, MAX_ANSWER_BYTES);
+        section(heading, answer, MAX_ANSWER_BYTES);
     }
     if !files.is_empty() {
         text.push_str("\n\nFiles changed in that thread:");
@@ -235,9 +287,13 @@ fn write_summary(
     })
 }
 
+fn private(text: &str) -> String {
+    redact_prose_hiding_paths("carriedSummary", text, usize::MAX)
+        .unwrap_or_else(|_| "[left out]".to_owned())
+}
+
 fn shorten(text: &str, limit: usize) -> String {
-    let private = redact_prose_hiding_paths("carriedSummary", text, text.len().max(limit))
-        .unwrap_or_else(|_| "[left out]".to_owned());
+    let private = private(text);
     if private.len() <= limit {
         return private;
     }

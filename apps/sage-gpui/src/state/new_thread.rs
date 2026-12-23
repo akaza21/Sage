@@ -100,9 +100,13 @@ impl WorkbenchState {
         } else {
             DraftArrival::StayInSurface
         };
+        let continues = unsent.snapshot.chips.iter().any(|chip| chip.is_carried());
         let started = self.dispatch_unsent(unsent, project_id, arrival, cx);
         if started.is_ok() {
             self.new_thread.carrying = None;
+            if continues {
+                self.chat_selections.remove(NEW_THREAD_KEY);
+            }
         }
         started
     }

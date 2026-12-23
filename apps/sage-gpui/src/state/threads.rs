@@ -314,20 +314,24 @@ fn summarize_thread(
     }))
 }
 
-pub(super) fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
-    let item: &ItemProjection = chats
+pub(super) fn latest_result_text(chats: &[ThreadChat]) -> Option<(&ItemProjection, &str, bool)> {
+    let item = chats
         .iter()
         .filter(|chat| !chat.member.subagent)
         .filter_map(|chat| chat.result.as_ref())
         .max_by_key(|item| item.created_at)?;
-    let (text, failed) = match &item.content {
-        ItemContent::Text { text, .. } => (text.as_str(), false),
-        ItemContent::Error { message, .. } => (message.as_str(), true),
-        _ => return None,
-    };
+    match &item.content {
+        ItemContent::Text { text, .. } => Some((item, text.as_str().trim(), false)),
+        ItemContent::Error { message, .. } => Some((item, message.as_str().trim(), true)),
+        _ => None,
+    }
+}
+
+fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
+    let (item, text, failed) = latest_result_text(chats)?;
     Some(ThreadResult {
         chat_id: item.chat_id.as_str().to_owned(),
-        text: clip_utf8(text.trim(), MAX_RESULT_BYTES).to_owned(),
+        text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
         failed,
         created_at: item.created_at,
     })
