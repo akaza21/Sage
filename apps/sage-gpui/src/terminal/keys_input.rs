@@ -151,7 +151,7 @@ impl TerminalDock {
         }
         if keystroke.key.eq_ignore_ascii_case("escape")
             && (self.context_menu_pos.take().is_some()
-                || std::mem::take(&mut self.other_projects_menu_open)
+                || self.header_menu.take().is_some()
                 || self.pending_paste.take().is_some()
                 || std::mem::take(&mut self.find_open))
         {

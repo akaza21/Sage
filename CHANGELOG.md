@@ -40,6 +40,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Agent right-pane multi-file `Changes` review lens with 1-click handoff to scoped Editor Source Control, diff review stepper, inline diff comments, and dismissible Editor review chat popover.
 - CI supply-chain hardening: SHA-pinned GitHub Actions, `persist-credentials: false`, Dependabot automation, `cargo-deny` license allow-list, Linux Playwright smoke lane, and `npm ci --dry-run` lockfile sync gate.
 - Open-source governance and documentation: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.github/CODEOWNERS`, `CHANGELOG.md`, and `docs/architecture.md`.
+- A list of terminals in the Editor's bottom panel, and a menu to open a terminal with another shell. Rename and reorder them with the mouse, the keyboard, or the command list. ``Ctrl+Shift+` `` opens a new one.
 
 ### Changed
 

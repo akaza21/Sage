@@ -90,6 +90,7 @@ gpui_kit_assets::icon_assets!(
         SquarePen,
         SquareSplitHorizontal,
         Terminal,
+        Trash,
         Undo2,
         UnfoldVertical,
         WholeWord,

@@ -20,10 +20,10 @@ impl TerminalCapacityError {
     pub const fn message(self) -> &'static str {
         match self {
             Self::PerProjectLimit => {
-                "Maximum 4 terminals per project reached. Close a tab to open another."
+                "Maximum 4 terminals per project reached. Kill one to open another."
             }
             Self::GlobalLimit => {
-                "Maximum 8 open terminals reached across projects. Close a tab or use the other-projects menu."
+                "Maximum 8 open terminals reached across projects. Kill one or use the other-projects menu."
             }
         }
     }

@@ -55,7 +55,7 @@ use crate::editor::{
 };
 use crate::platform::{TargetPlatform, choose};
 use crate::state::SideCommand;
-use crate::terminal::OutputCommand;
+use crate::terminal::{OutputCommand, TerminalCommand};
 
 /// Picks the macOS (`cmd-`) or Windows/Linux (`ctrl-`) static keystroke literal
 /// (`gpui::KeyBinding::new` parses without an OS argument, so `"secondary-"` is rejected).
@@ -104,6 +104,8 @@ pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
         KeyBinding::new(c("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
         KeyBinding::new(c("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
         KeyBinding::new(c("cmd-shift-u", "ctrl-shift-u"), OutputCommand::Toggle, ctx),
+        KeyBinding::new(c("cmd-~", "ctrl-~"), TerminalCommand::New, ctx),
+        KeyBinding::new(c("cmd-shift-`", "ctrl-shift-`"), TerminalCommand::New, ctx),
         KeyBinding::new(c("cmd-,", "ctrl-,"), OpenSettings, ctx),
         KeyBinding::new(c("cmd-shift-l", "ctrl-shift-l"), ToggleTheme, ctx),
         KeyBinding::new(c("cmd-[", "alt-left"), NavigateBack, ctx),

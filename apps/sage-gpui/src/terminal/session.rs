@@ -14,6 +14,7 @@ use super::events::{
     Osc7Scanner, TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write,
     friendly_shell_name,
 };
+use super::header_menu::HeaderMenu;
 use super::is_terminal_visible_in_ui;
 use super::pty::{
     PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty, terminate_spawned_session,
@@ -78,6 +79,16 @@ impl TerminalDock {
         focus_after: bool,
         cx: &mut Context<Self>,
     ) {
+        self.spawn_shell(None, queued_command, focus_after, cx);
+    }
+
+    pub(super) fn spawn_shell(
+        &mut self,
+        chosen_shell: Option<String>,
+        queued_command: Option<String>,
+        focus_after: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(scope) = self.project_authority.current_scope() else {
             self.status = Some(TerminalStatus::Error(
                 "Invalid active project identifier.".into(),
@@ -96,7 +107,7 @@ impl TerminalDock {
                 if cap == TerminalCapacityError::GlobalLimit
                     && !self.registry.other_project_tabs(&active_key).is_empty()
                 {
-                    self.other_projects_menu_open = true;
+                    self.header_menu = Some(HeaderMenu::OtherProjects);
                 }
                 let msg = cap.message().to_owned();
                 self.status = Some(TerminalStatus::Error(msg.clone()));
@@ -115,6 +126,7 @@ impl TerminalDock {
                     EditorValue::Text(s) => Some((*s).to_owned()),
                     _ => None,
                 });
+            let shell = chosen_shell.or(shell);
             (snap.runtime.clone(), shell, snap.window_mode)
         };
         if idle && mode == sage_domain::chat::WorkbenchWindowMode::Editor {
