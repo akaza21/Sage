@@ -119,13 +119,19 @@ pub(crate) fn ensure_success(output: &GitOutput) -> AppResult<()> {
         .split_once("Unable to create '")
         .and_then(|(_, rest)| rest.split_once("': File exists"))
         .map(|(lock, _)| lock)
+        .filter(|lock| lock.ends_with(".lock"))
     {
         return Err(AppError::InvalidRequest(format!(
             "Another Git program is using this repository, or one stopped and left its lock behind. \
              Wait for it to finish and retry. If no Git program is running, delete {lock}"
         )));
     }
-    Err(AppError::Git(
-        process::credential_helpers::scrub_credentials(stderr.trim()),
+    Err(failure(output))
+}
+
+pub(crate) fn failure(output: &GitOutput) -> AppError {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    AppError::Git(process::credential_helpers::scrub_credentials(
+        stderr.trim(),
     ))
 }

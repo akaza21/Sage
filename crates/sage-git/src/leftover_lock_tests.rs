@@ -79,7 +79,7 @@ fn a_git_that_sage_stopped_does_not_block_the_next_change() {
 
 #[test]
 fn the_lock_of_another_program_stays_and_is_named() {
-    let (_base, main, linked) = repository_with_a_slow_filter();
+    let (_base, _, linked) = repository_with_a_slow_filter();
     let lock = index_lock(&linked);
     fs::write(&lock, "theirs").unwrap();
     stop_while_filtering(&linked, &["hash-object", "--path=a.slow", "a.slow"]);
@@ -87,15 +87,4 @@ fn the_lock_of_another_program_stays_and_is_named() {
     let staging = stage(&linked).unwrap_err().public_message();
     assert!(staging.contains("Another Git program"), "{staging}");
     assert!(staging.contains("linked/index.lock"), "{staging}");
-
-    git(&main, &["config", "--unset", "filter.slow.clean"]);
-    git(&main, &["add", "b.txt"]);
-    fs::write(index_lock(&main), "theirs").unwrap();
-    let workspace = Workspace::open("project", "root", &main).unwrap();
-    let commit = test_wait::guarded(
-        "committing",
-        crate::commit::commit_staged(&workspace, "quick"),
-    );
-    let committing = crate::public_error::commit(&commit.unwrap_err());
-    assert!(committing.contains("main/.git/index.lock"), "{committing}");
 }

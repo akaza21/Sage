@@ -16,21 +16,14 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
-    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
-    SetInformationJobObject, TerminateJobObject,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject,
 };
 
 use crate::error::LaunchError;
 use crate::handle::NativeHandle;
 
 const MAX_LISTED_PROCESSES: usize = 64;
-
-#[repr(C)]
-struct JobProcessIds {
-    assigned: u32,
-    listed: u32,
-    ids: [usize; MAX_LISTED_PROCESSES],
-}
 
 #[repr(C)]
 struct FileProcessIds {
@@ -112,11 +105,6 @@ impl JobBoundary {
             listed: 0,
             ids: [0; MAX_LISTED_PROCESSES],
         };
-        let mut members = JobProcessIds {
-            assigned: 0,
-            listed: 0,
-            ids: [0; MAX_LISTED_PROCESSES],
-        };
         let mut status = IO_STATUS_BLOCK::default();
         // SAFETY: the caller's file handle is live, `users` is writable for the
         // size passed, and its layout is the one this information class fills.
@@ -129,20 +117,13 @@ impl JobBoundary {
                 FileProcessIdsUsingFileInformation,
             )
         };
-        // SAFETY: the Job is live, `members` is writable for the size passed,
-        // and its layout is the one this information class fills.
-        let listed = unsafe {
-            QueryInformationJobObject(
-                self.0.raw(),
-                JobObjectBasicProcessIdList,
-                (&raw mut members).cast(),
-                size_of::<JobProcessIds>() as u32,
-                null_mut(),
-            )
-        };
-        let users = users.ids.iter().take(users.listed as usize);
-        let members = members.ids.iter().take(members.listed as usize);
-        queried == 0 && listed != 0 && users.into_iter().any(|id| members.clone().any(|m| m == id))
+        let members = crate::pipe_spawn::query_job_member_pids(self.0.raw());
+        queried == 0
+            && users
+                .ids
+                .iter()
+                .take(users.listed as usize)
+                .any(|&id| members.iter().any(|&member| member as usize == id))
     }
 
     fn accounting(&self) -> Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, LaunchError> {
