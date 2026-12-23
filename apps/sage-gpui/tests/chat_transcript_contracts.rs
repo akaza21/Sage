@@ -3282,16 +3282,19 @@ rl.on('line', (line) => {{
             std::thread::sleep(Duration::from_millis(20));
         }
         let turn = items();
-        rt.steer_turn_async(sage_gpui::runtime::SteerTurnRequest {
-            project_id: project.into(),
-            chat_id: chat.into(),
-            session_id: turn.session_id.as_str().into(),
-            turn_id: turn.id.as_str().into(),
-            binding_id: "codex-app-server".into(),
-            queue_id: 1,
-            prompt_text: text.into(),
-            images: Vec::new(),
-        });
+        rt.steer_turn_async(
+            sage_gpui::runtime::SteerTurnRequest {
+                project_id: project.into(),
+                chat_id: chat.into(),
+                session_id: turn.session_id.as_str().into(),
+                turn_id: turn.id.as_str().into(),
+                binding_id: "codex-app-server".into(),
+                queue_id: 1,
+                prompt_text: text.into(),
+                images: Vec::new(),
+            },
+            Box::new(|| ()),
+        );
         while items().items.as_slice().len() < 3 {
             assert!(Instant::now() < deadline, "the message was accepted");
             std::thread::sleep(Duration::from_millis(20));
@@ -3591,7 +3594,10 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert_eq!(codex.count_rpc("thread/start"), 1);
         assert_eq!(codex.count_rpc("thread/resume"), 1);
         assert!(page.session_notices.is_empty());
-        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "third"));
+        rt.send_prompt_async(
+            codex_prompt(&project, &chat, Some("high"), "third"),
+            Box::new(|| ()),
+        );
         codex.wait_turn_complete(&rt, &project, &chat, 3);
         let sent = codex.sent_messages();
         assert!(
@@ -3726,7 +3732,10 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
             .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
             .unwrap();
         for (chat, turns) in [(&used_at_once, 2), (&parent_id, 2)] {
-            rt.send_prompt_async(codex_prompt(&proj.id, chat, None, "right after the fork"));
+            rt.send_prompt_async(
+                codex_prompt(&proj.id, chat, None, "right after the fork"),
+                Box::new(|| ()),
+            );
             codex.wait_turn_complete(&rt, &proj.id, chat, turns);
         }
         codex.stop_agent(&rt, &proj.id, &parent_id);
@@ -3745,7 +3754,10 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
             while codex.count_rpc("thread/resume") == resumes {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            rt.send_prompt_async(codex_prompt(&proj.id, &parent_id, None, "during the fork"));
+            rt.send_prompt_async(
+                codex_prompt(&proj.id, &parent_id, None, "during the fork"),
+                Box::new(|| ()),
+            );
             fork.join()
                 .unwrap()
                 .expect("the fork outlives a new message");
@@ -3782,7 +3794,10 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
             "P3-1: in-place v41 rebind adds 0 extra session rows on child1 (parent + 1 child)"
         );
         std::fs::write(codex.base.join("thr-fork-4.writer"), "archived").unwrap();
-        rt.send_prompt_async(codex_prompt(&proj_id, &left_archived, None, "unarchived"));
+        rt.send_prompt_async(
+            codex_prompt(&proj_id, &left_archived, None, "unarchived"),
+            Box::new(|| ()),
+        );
         codex.wait_turn_complete(&rt, &proj_id, &left_archived, 2);
     }
 
