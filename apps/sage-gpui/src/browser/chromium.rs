@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 pub(super) use super::cdp_pipe::CdpError;
-use super::cdp_pipe::CdpPipeBus;
+use super::cdp_pipe::{CdpPipeBus, CommandReply};
 use super::chromium_launch::detect_chromium_binary;
 use super::media_guard::AudioGuard;
 use super::preview_fallback::LaunchError;
@@ -67,6 +67,7 @@ pub(super) struct ChromiumSession {
     /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
     pub(super) capture_count: Arc<AtomicU64>,
     pub(super) last_title_poll: Option<Instant>,
+    pub(super) unanswered_wheel: Option<(Instant, CommandReply)>,
     pub(super) last_title: String,
     pub(super) last_url: String,
     pub(super) last_can_go_back: bool,
@@ -136,6 +137,7 @@ impl ChromiumSession {
             settle_echo: None,
             capture_count: Arc::default(),
             last_title_poll: None,
+            unanswered_wheel: None,
             last_title: String::new(),
             last_url: String::new(),
             last_can_go_back: false,
