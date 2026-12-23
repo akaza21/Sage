@@ -947,7 +947,7 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "back_button.rs",
         "agent/chat_pane/header.rs",
         "browser/toolbar.rs",
-        "shell/titlebar.rs",
+        "shell/titlebar_parts.rs",
         "editor/code_tab_find.rs",
         "editor/review_bar.rs",
         "settings/data_ops.rs",

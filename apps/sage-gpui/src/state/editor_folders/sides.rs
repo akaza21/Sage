@@ -260,6 +260,17 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn pick_editor_tab(
+        &mut self,
+        at: EditorSideAt,
+        tab_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.use_editor_side(at, cx);
+        self.editor_folders.focus_requests += 1;
+        self.select_editor_tab(tab_id, cx);
+    }
+
     fn finish_side_change(&mut self, cx: &mut Context<Self>) {
         self.drop_empty_editor_side();
         self.editor_folders.focus_requests += 1;
@@ -361,8 +372,7 @@ impl WorkbenchState {
                 let tab = self.editor_tabs.remove(old_index);
                 let index = index.min(self.editor_tabs.len());
                 self.editor_tabs.insert(index, tab);
-                self.save_editor_tabs_soon(cx);
-                cx.notify();
+                self.finish_side_change(cx);
             }
             TabLanding::Side(at) | TabLanding::Strip { at, .. } => {
                 if !self.has_two_editor_sides() {
