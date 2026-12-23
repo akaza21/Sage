@@ -22,9 +22,8 @@ use super::images_strip::{
     ViewedImagesProps, collect_attached_user_images, render_viewed_images_section,
 };
 use super::items::AssistantMdProps;
-use super::plan_card::{
-    is_persistent_plan_card_item, render_plan_user_feedback_note, render_proposed_plan,
-};
+use super::plan_card::{is_persistent_plan_card_item, render_plan_user_feedback_note};
+use super::proposed_plan::render_proposed_plan;
 use super::shimmer::render_working_turn_indicator;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::turn_work::TurnWork;

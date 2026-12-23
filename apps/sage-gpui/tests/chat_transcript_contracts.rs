@@ -3129,7 +3129,9 @@ rl.on('line', (line) => {{
       send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
       return;
     }}
-    send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
+    const plans = msg.params.collaborationMode?.mode === 'plan';
+    const item = plans ? {{ type: 'plan', text: '# Add a file\n\n1. Create `a.txt`' }} : {{ type: 'agentMessage', text: 'ok' }};
+    send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, ...item }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
   }} else if (msg.method === 'turn/interrupt') {{
     send({{ id: msg.id, result: {{}} }});
@@ -3924,6 +3926,20 @@ fn show_one_turn(
         }],
     )
     .unwrap();
+    let (_, vcx) = show_chat(cx, rt, page, collapse);
+    (base, vcx)
+}
+
+fn show_chat(
+    cx: &mut TestAppContext,
+    rt: BackendRuntime,
+    page: sage_acp_store::AcpChatPage,
+    collapse: bool,
+) -> (
+    gpui::Entity<sage_gpui::state::WorkbenchState>,
+    &mut gpui::VisualTestContext,
+) {
+    let cid = page.chat_id.as_str().to_owned();
     let mut cache = ChatViewModelCache::new();
     let view = cache.apply_page(&page).clone();
 
@@ -3944,7 +3960,7 @@ fn show_one_turn(
     let (_host, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
     settle(vcx);
-    (base, vcx)
+    (state, vcx)
 }
 
 fn settle(vcx: &mut gpui::VisualTestContext) {
@@ -4056,4 +4072,78 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
         }
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+#[gpui::test]
+fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let mut events = rt.subscribe();
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    let mut wait_for_turns = |vcx: &mut gpui::VisualTestContext, turns| {
+        codex.wait_turn_complete(&rt, &project, &chat, turns);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.read_with(vcx, |s, _| {
+            s.is_chat_busy(&chat) || s.chat_pages[&chat].page.turns.as_slice().len() < turns
+        }) {
+            assert!(Instant::now() < deadline, "the window shows turn {turns}");
+            while let Ok(event) = events.try_recv() {
+                state.update(vcx, |s, cx| s.handle_backend_event(event, cx));
+            }
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        settle(vcx);
+    };
+    let button = |vcx: &mut gpui::VisualTestContext| {
+        let item = state.read_with(vcx, |s, _| {
+            s.chat_pages[&chat]
+                .page
+                .turns
+                .as_slice()
+                .iter()
+                .flat_map(|turn| turn.items.as_slice())
+                .find(|item| matches!(item.content, ItemContent::Plan { .. }))
+                .map(|item| item.id.as_str().to_owned())
+        });
+        let item = item.expect("the plan is kept");
+        let card = format!("transcript-plan-card-plan-primary-{item}");
+        assert!(vcx.debug_bounds(card.leak()).is_some(), "the plan is shown");
+        vcx.debug_bounds(format!("implement-plan-primary-{item}").leak())
+    };
+
+    state.update(vcx, |s, cx| {
+        s.composer_plan_modes.insert(chat.clone(), true);
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "add a file".into(), true, cx)
+            .unwrap();
+    });
+    wait_for_turns(vcx, 2);
+    let at = button(vcx)
+        .expect("a finished plan can be started")
+        .center();
+    vcx.simulate_click(at, gpui::Modifiers::default());
+    vcx.simulate_click(at, gpui::Modifiers::default());
+    wait_for_turns(vcx, 3);
+    assert!(button(vcx).is_none(), "a started plan is not offered again");
+    assert!(state.read_with(vcx, |s, _| !s.composer_plan_modes.contains_key(&chat)));
+
+    let sent = codex.sent_turns();
+    let [_, plan, implement] = sent.as_slice() else {
+        panic!("the plan is sent once: {sent:?}");
+    };
+    assert_eq!(plan["collaborationMode"]["mode"], "plan");
+    assert_eq!(plan["approvalPolicy"], "never");
+    assert_eq!(plan["sandboxPolicy"]["type"], "readOnly");
+    assert_eq!(implement["collaborationMode"]["mode"], "default");
+    assert_eq!(implement["sandboxPolicy"]["type"], "workspaceWrite");
+    let text = implement["input"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Implement this plan:\n\n# Add a file"),
+        "{text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&codex.base);
 }
