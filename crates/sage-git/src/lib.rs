@@ -53,7 +53,10 @@ pub use crate::branch_diff::{
     MAX_BRANCH_DIFF_ROOTS, MultiRepoBranchDiff, RootBranchDiff, multi_repo_branch_diff,
     root_branch_diff,
 };
-pub use crate::branches::{LocalBranchList, list_local_branches};
+pub use crate::branches::{
+    BranchDetail, LocalBranchList, delete_merged_branch, list_branches_by_last_commit,
+    list_local_branches,
+};
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;
 pub(crate) use crate::cli::{

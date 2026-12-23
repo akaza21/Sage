@@ -14,6 +14,7 @@ use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path};
 use super::rail::MovedFile;
+use super::rail_git_branches::BranchAction;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
@@ -70,6 +71,18 @@ impl EditorView {
         self.state.update(cx, |state, cx| {
             state.show_editor_code();
             cx.notify();
+        });
+    }
+
+    pub(crate) fn run_branch_action(
+        &mut self,
+        root_id: String,
+        action: BranchAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail.update(cx, |rail, cx| {
+            rail.run_branch_action(root_id, action, window, cx);
         });
     }
 

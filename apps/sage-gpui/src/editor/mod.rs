@@ -115,11 +115,13 @@ use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_explorer::{CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile};
+pub(crate) use self::rail_git_branches::BranchAction;
 pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_views_of_moved_tabs};
+pub use self::status_bar::SwitchBranch;
 pub use self::status_bar::welcome_modified_files;
 use crate::file_actions::FileMenu;
 

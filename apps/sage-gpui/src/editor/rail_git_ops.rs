@@ -1,11 +1,11 @@
-//! Async branch, remote transport, sequence, and batch-discard operations for `GitRailState`.
+//! Async remote transport, sequence, and batch-discard operations for `GitRailState`.
 
 use gpui::{Context, Entity, Window};
 
 use crate::popover::PopoverDismissRegistry;
 use crate::state::WorkbenchState;
 
-use super::git_rules::{ExclusiveSequence, Transport, admit_local_branch_name};
+use super::git_rules::{ExclusiveSequence, Transport};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
@@ -59,28 +59,6 @@ impl GitRailState {
         cx.notify();
     }
 
-    pub(super) fn toggle_branch_picker(
-        &mut self,
-        root_id: String,
-        window: &Window,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let open = self.branch_picker_root.as_deref() == Some(root_id.as_str());
-        let id = format!("scm-branch-{root_id}");
-        if !PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
-            self.branch_picker_root = None;
-            self.branch_create_mode = false;
-            self.branch_confirm_switch = None;
-        } else {
-            self.branch_picker_root = Some(root_id);
-            self.branch_create_mode = false;
-            self.branch_confirm_switch = None;
-            self.more_menu_root = None;
-            self.clear_branch_input_pending = true;
-        }
-        cx.notify();
-    }
-
     pub(super) fn toggle_more_menu(
         &mut self,
         root_id: String,
@@ -96,7 +74,6 @@ impl GitRailState {
             self.more_menu_root = Some(root_id);
             self.commit_menu_root = None;
             self.recent_commits_root = None;
-            self.branch_picker_root = None;
         }
         cx.notify();
     }
@@ -111,71 +88,6 @@ impl GitRailState {
         let opens = PopoverDismissRegistry::should_open_on_toggle(COMMIT_MENU, open, window, cx);
         self.commit_menu_root = opens.then_some(root_id);
         cx.notify();
-    }
-
-    pub(super) fn checkout_branch(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        branch: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy {
-            return;
-        }
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        self.branch_picker_root = None;
-        self.branch_confirm_switch = None;
-        self.question = None;
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Switched to branch {branch}")),
-            err_prefix: "Checkout failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .git_checkout_branch(&pid, &root_id, &branch)
-                    .map_err(|err| sage_git::public_error::checkout(&err))
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn create_branch(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy {
-            return;
-        }
-        let name = self.branch_input.read(cx).value().trim().to_owned();
-        if !admit_local_branch_name(&name) {
-            return;
-        }
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        self.branch_picker_root = None;
-        self.branch_create_mode = false;
-        self.clear_branch_input_pending = true;
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Created & switched to {name}")),
-            err_prefix: "Create branch failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .git_create_branch(&pid, &root_id, &name)
-                    .map_err(|err| sage_git::public_error::create_branch(&err))
-            },
-            cx,
-        );
     }
 
     pub(super) fn pull_root(
