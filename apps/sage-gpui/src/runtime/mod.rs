@@ -6,6 +6,7 @@
 
 mod acp;
 mod artifacts;
+mod attachment_names;
 mod chats;
 mod delegation;
 mod discovery;
@@ -39,7 +40,8 @@ mod turn_steer;
 mod voice;
 mod workspace;
 
-pub use self::preferences::{default_os_sage_profile_dir, resolve_profile_dir};
+pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
@@ -168,6 +170,7 @@ pub(super) struct RuntimeInner {
     pub profile_dir: PathBuf,
     pub tokio: tokio::runtime::Handle,
     _tokio_rt: BackgroundTokioRuntime,
+    attachment_names: attachment_names::ProfileAttachmentNames,
     pub database: Database,
     pub settings: SettingsStore,
     pub repo_state: sage_repo_state::RepoStateService,
@@ -277,6 +280,7 @@ impl BackendRuntime {
             profile_dir,
             tokio: tokio_handle,
             _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
+            attachment_names: Default::default(),
             database,
             settings,
             repo_state,

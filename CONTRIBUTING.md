@@ -31,7 +31,9 @@ $env:SAGE_PROFILE_DIR = "<new folder>\sample"
 cargo run -p sage-gpui --bin sage-gpui
 ```
 
-Without `SAGE_PROFILE_DIR`, Sage opens your real profile.
+Without `SAGE_PROFILE_DIR`, Sage opens your real profile. If it is set but empty, or
+names something that cannot be a folder, Sage refuses to start. PowerShell before
+7.5 removes a variable that you set to an empty text, so check the path in scripts.
 
 Run the `ask` command while Sage is open. It adds running turns and open requests
 with no agent behind them, so answering one reaches nobody. They hold 6 of the 8

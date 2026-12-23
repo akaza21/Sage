@@ -10,6 +10,7 @@ use sage_acp_store::{FileChangeProjection, FileOperation};
 use sage_domain::resource::ResourceRef;
 
 use super::ChatPane;
+use super::format::changed_file_name;
 use super::items::subcard_box;
 use crate::file_icons::render_file_icon;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -304,15 +305,12 @@ fn render_file_edit_row(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> FileEditRow {
-    let (path_text, clickable) = match &ch.resource {
-        SafeResourceLocation::Resource { resource } => (
-            resource.relative_path.as_str().to_owned(),
-            Some(ResourceRef {
-                root_id: resource.root_id.as_str().to_owned(),
-                relative_path: resource.relative_path.as_str().to_owned(),
-            }),
-        ),
-        SafeResourceLocation::Unavailable { label, .. } => (label.as_str().to_owned(), None),
+    let clickable = match &ch.resource {
+        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
+            root_id: resource.root_id.as_str().to_owned(),
+            relative_path: resource.relative_path.as_str().to_owned(),
+        }),
+        SafeResourceLocation::Unavailable { .. } => None,
     };
     let (op_tag, op_color) = match ch.operation {
         FileOperation::Created => ("A", palette.success),
@@ -320,7 +318,7 @@ fn render_file_edit_row(
         FileOperation::Deleted => ("D", palette.danger),
     };
     FileEditRow {
-        path_text,
+        path_text: changed_file_name(&ch.resource).to_owned(),
         clickable,
         op_tag,
         op_color,

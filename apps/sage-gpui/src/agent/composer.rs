@@ -18,7 +18,6 @@ mod model_drill;
 mod model_flyouts;
 mod model_menu;
 mod model_menu_parts;
-pub(in crate::agent) mod native_picker;
 pub(super) mod outdated_banner;
 mod pill;
 mod pill_tail;

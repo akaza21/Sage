@@ -9,7 +9,7 @@ use gpui::{Image, ImageFormat};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
-use super::native_picker::remember_attached_image_name;
+use crate::runtime::BackendRuntime;
 use crate::state::ComposerAttachment;
 
 pub(super) const MAX_ATTACHMENT_BYTES: usize = 32 * 1024;
@@ -17,6 +17,7 @@ pub(super) const MAX_ATTACHMENT_BYTES: usize = 32 * 1024;
 pub(super) fn read_bounded_attachment(
     attach_id: String,
     path: PathBuf,
+    runtime: &BackendRuntime,
 ) -> Result<ComposerAttachment, String> {
     let label = path
         .file_name()
@@ -50,7 +51,7 @@ pub(super) fn read_bounded_attachment(
             ));
         }
         let byte_len = png.len();
-        remember_attached_image_name(&png, &label);
+        runtime.remember_attached_image_name(&png, &label);
         let preview = Arc::new(Image::from_bytes(ImageFormat::Png, png.clone()));
         return Ok(ComposerAttachment {
             id: attach_id,
@@ -85,7 +86,7 @@ pub(super) fn read_bounded_attachment(
             ));
         }
         let byte_len = buf.len();
-        remember_attached_image_name(&buf, &label);
+        runtime.remember_attached_image_name(&buf, &label);
         let preview = Arc::new(Image::from_bytes(img_fmt, buf.clone()));
         return Ok(ComposerAttachment {
             id: attach_id,
