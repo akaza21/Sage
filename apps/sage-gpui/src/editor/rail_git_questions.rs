@@ -162,8 +162,22 @@ impl GitRailState {
         question: Question,
         cx: &mut Context<EditorRail>,
     ) {
+        self.confirm_discard = None;
         self.question = Some((root_id, question));
         self.question_opens = true;
+        cx.notify();
+    }
+
+    pub(super) fn ask_to_discard(
+        &mut self,
+        row_id: String,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.question = None;
+        self.confirm_discard = Some(row_id);
+        self.focus_before_question = window.focused(cx);
+        window.focus(&self.question_focus, cx);
         cx.notify();
     }
 
@@ -186,8 +200,9 @@ impl GitRailState {
         }
     }
 
-    fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+    pub(super) fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
         self.question = None;
+        self.confirm_discard = None;
         self.return_focus(window, cx);
         cx.notify();
     }

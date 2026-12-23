@@ -264,6 +264,10 @@ fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     settle(vcx);
     click(vcx, disc);
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds(ok).is_none());
+    click(vcx, disc);
     click(vcx, ok);
 }
 

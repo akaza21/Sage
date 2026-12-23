@@ -1,8 +1,9 @@
 //! Tabs that are not files: Settings and Welcome, and what Editor shows at the start.
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use sage_domain::project::ProjectListItem;
 use sage_workbench_store::{EditorPlace, EditorValue};
 
@@ -80,7 +81,32 @@ impl WorkbenchState {
             .filter(|project| Some(&project.id) != open_id)
             .collect();
         others.sort_by_key(|project| Reverse(project.last_opened_at));
+        let mut listed = HashSet::new();
+        others.retain(|project| listed.insert((&project.parent_path, &project.name)));
         others.truncate(10);
         others
+    }
+
+    pub(crate) fn open_recent_folder(&self, project: &ProjectListItem, cx: &mut Context<Self>) {
+        let (id, name, runtime) = (
+            project.id.clone(),
+            project.name.clone(),
+            self.runtime.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let project_id = id.clone();
+            let gone = cx
+                .background_spawn(async move { runtime.missing_project_folder(&project_id) })
+                .await;
+            let _ = this.update(cx, |state, cx| match gone {
+                Some(folder) => {
+                    let words = format!("The folder of “{name}” is gone: {}", folder.display());
+                    state.push_toast(words, true);
+                    cx.notify();
+                }
+                None => state.open_project_folder(&id, cx),
+            });
+        })
+        .detach();
     }
 }

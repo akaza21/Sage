@@ -7,6 +7,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
+use crate::shell::DismissOverlay;
 use crate::ui::{confirm_buttons, first_click, panel_icon_button};
 
 use super::git_rules::{is_safe_discard, is_untracked};
@@ -93,10 +94,9 @@ impl ChangeRows<'_> {
                         panel_icon_button(name, IconName::Undo2, label)
                             .debug_selector(move || selector)
                             .disabled(self.git.busy)
-                            .on_click(cx.listener(move |rail, _, _, cx| {
+                            .on_click(cx.listener(move |rail, _, window, cx| {
                                 cx.stop_propagation();
-                                rail.git.confirm_discard = Some(question.clone());
-                                cx.notify();
+                                rail.git.ask_to_discard(question.clone(), window, cx);
                             })),
                     );
                 }
@@ -143,11 +143,9 @@ impl ChangeRows<'_> {
             id,
             label,
             p,
-            move |_, cx| {
-                cancel.update(cx, |rail, cx| {
-                    rail.git.confirm_discard = None;
-                    cx.notify();
-                });
+            Some(&self.git.question_focus),
+            move |window, cx| {
+                cancel.update(cx, |rail, cx| rail.git.cancel_question(window, cx));
             },
             move |_, cx| {
                 let (root_id, changed, new) = (root_id.clone(), changed.clone(), new.clone());
@@ -158,6 +156,9 @@ impl ChangeRows<'_> {
             },
         );
         v_flex()
+            .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
+                rail.git.cancel_question(window, cx);
+            }))
             .py(px(4.0))
             .pr(px(6.0))
             .gap(px(4.0))
