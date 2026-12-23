@@ -3,7 +3,6 @@ use gpui_component::h_flex;
 
 use crate::theme::SagePalette;
 
-/// One cap for each key of `keys`, which is written like `Ctrl+Shift+P`.
 pub fn key_caps(keys: &str, palette: SagePalette) -> Div {
     let plus = keys.ends_with('+').then_some("+");
     let names = keys.split('+').filter(|key| !key.is_empty());

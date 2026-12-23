@@ -2,6 +2,7 @@ mod app;
 mod editor;
 
 use gpui::Action;
+use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use sage_domain::chat::WorkbenchWindowMode::{self, Agent, Editor, Surface};
 
 use super::keybindings::WORKBENCH_KEY_CONTEXT;
@@ -24,21 +25,67 @@ const OTHER_FIELDS: &str = "Workbench > (Input && !CodeEditor)";
 const FILES: &str = "FileTree";
 
 pub(crate) struct Command {
+    pub(super) id: &'static str,
     pub(crate) label: &'static str,
     pub(crate) action: &'static (dyn Action + Sync),
     pub(super) levels: &'static [WorkbenchWindowMode],
-    pub(super) keys: &'static [Keys],
+    keys: &'static [Keys],
 }
 
-pub(super) struct Keys {
+struct Keys {
     mac: &'static str,
     other: &'static str,
-    pub(super) place: &'static str,
+    place: &'static str,
 }
 
 impl Keys {
-    pub(super) fn on(&self, platform: TargetPlatform) -> Option<&'static str> {
+    fn on(&self, platform: TargetPlatform) -> Option<&'static str> {
         Some(choose(platform, self.mac, self.other)).filter(|keys| !keys.is_empty())
+    }
+
+    fn part(&self) -> Option<&'static str> {
+        match self.place {
+            BROWSER | FILES => Some(self.place),
+            place if place.starts_with(ANYWHERE) => None,
+            _ => Some(CODE),
+        }
+    }
+}
+
+const TEXT_ACTIONS: [&(dyn Action + Sync); 6] = [&Copy, &Cut, &Paste, &Redo, &SelectAll, &Undo];
+
+pub(super) fn is_text_action(action: &dyn Action) -> bool {
+    TEXT_ACTIONS.iter().any(|text| text.partial_eq(action))
+}
+
+impl Command {
+    pub(super) fn default_keys(
+        &self,
+        platform: TargetPlatform,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let keys = self.keys.iter();
+        keys.filter_map(move |keys| Some((keys.on(platform)?, keys.place)))
+    }
+
+    pub(super) fn places(&self, platform: TargetPlatform) -> Vec<&'static str> {
+        let places = self.default_keys(platform).map(|(_, place)| place);
+        let mut places: Vec<_> = places.collect();
+        places.sort_unstable();
+        places.dedup();
+        if places.is_empty() {
+            places.push(ANYWHERE);
+        }
+        places
+    }
+
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        let anywhere = self.keys.is_empty() || other.keys.is_empty();
+        let mut parts = self.keys.iter().map(Keys::part);
+        anywhere
+            || parts.any(|part| {
+                let mut others = other.keys.iter().map(Keys::part);
+                others.any(|other| part.is_none() || other.is_none() || part == other)
+            })
     }
 }
 
@@ -59,12 +106,14 @@ const fn other(on_others: &'static str, place: &'static str) -> Keys {
 }
 
 const fn command(
+    id: &'static str,
     label: &'static str,
     action: &'static (dyn Action + Sync),
     levels: &'static [WorkbenchWindowMode],
     keys: &'static [Keys],
 ) -> Command {
     Command {
+        id,
         label,
         action,
         levels,

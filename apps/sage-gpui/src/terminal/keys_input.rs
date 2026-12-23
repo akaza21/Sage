@@ -5,18 +5,19 @@ use std::ops::Range;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
 use gpui::{
-    Bounds, ClipboardItem, Context, EntityInputHandler, Focusable as _, Pixels, Point, Size,
-    UTF16Selection, Window, px,
+    App, Bounds, ClipboardItem, Context, EntityInputHandler, Focusable as _, Keystroke, Pixels,
+    Point, Size, UTF16Selection, Window, px,
 };
 
-use super::TerminalDock;
 use super::is_terminal_visible_in_ui;
 use super::render::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
 use super::selection::needs_multiline_paste_guard;
 use super::vt_keys::{
     encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_paste_shortcut,
-    is_toggle_dock_shortcut, wrap_bracketed_paste,
+    wrap_bracketed_paste,
 };
+use super::{OutputCommand, TerminalCommand, TerminalDock};
+use crate::shell::ToggleTerminal;
 
 impl TerminalDock {
     pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
@@ -143,10 +144,10 @@ impl TerminalDock {
 
     pub(super) fn handle_keystroke(
         &mut self,
-        keystroke: &gpui::Keystroke,
+        keystroke: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !is_terminal_visible_in_ui(self.state.read(cx)) || is_toggle_dock_shortcut(keystroke) {
+        if !is_terminal_visible_in_ui(self.state.read(cx)) || runs_panel_command(keystroke, cx) {
             return false;
         }
         if keystroke.key.eq_ignore_ascii_case("escape")
@@ -314,4 +315,16 @@ impl EntityInputHandler for TerminalDock {
     fn accepts_text_input(&self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         is_terminal_visible_in_ui(self.state.read(cx)) && self.active_tab().is_some()
     }
+}
+
+pub(super) fn runs_panel_command(keystroke: &Keystroke, cx: &App) -> bool {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    keymap.bindings().any(|binding| {
+        let command = binding.action().as_any();
+        (command.is::<ToggleTerminal>()
+            || command.is::<OutputCommand>()
+            || command.is::<TerminalCommand>())
+            && binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false)
+    })
 }

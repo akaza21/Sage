@@ -1,16 +1,13 @@
 use std::any::Any;
 
 use gpui::{Action, Context, FocusHandle, Window};
-use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use sage_domain::chat::WorkbenchWindowMode::Editor;
 
 use super::WorkbenchView;
-use super::command_list::{Command, all_commands};
+use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
 use crate::editor::RunSideCommand;
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
-
-const TEXT_ACTIONS: [&(dyn Action + Sync); 6] = [&Copy, &Cut, &Paste, &Redo, &SelectAll, &Undo];
 
 pub(super) struct CommandPlaces {
     pub(super) field_in_use: Option<FocusHandle>,
@@ -20,9 +17,8 @@ pub(super) struct CommandPlaces {
 
 impl CommandPlaces {
     pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
-        let is_text_action = TEXT_ACTIONS.iter().any(|text| text.partial_eq(action));
         let others = self.open_file.iter().chain([&self.window]);
-        let others = others.take(if is_text_action { 0 } else { 2 });
+        let others = others.take(if is_text_action(action) { 0 } else { 2 });
         let mut places = self.field_in_use.iter().chain(others);
         places.find(|place| window.is_action_available_in(action, place))
     }
@@ -30,7 +26,8 @@ impl CommandPlaces {
     pub(super) fn shortcut_of(&self, action: &dyn Action, window: &Window) -> String {
         self.place_of(action, window)
             .and_then(|place| window.highest_precedence_binding_for_action_in(action, place))
-            .map_or_else(String::new, |binding| keys_text(&binding))
+            .and_then(|binding| binding_text(&binding))
+            .unwrap_or_default()
     }
 }
 
