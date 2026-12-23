@@ -129,20 +129,7 @@ pub(super) fn resolve_delegated_turn_access_mode(
         Some(mode) => mode,
         None => {
             let key = Arc::as_ptr(&rt.inner) as usize;
-            let saved = rt
-                .load_chat_page(project_id, chat_id)
-                .ok()
-                .and_then(|page| page.current_session_id)
-                .and_then(|sid| rt.inner.settings.chat_access(sid.as_str()).ok().flatten());
-            saved
-                .or_else(|| {
-                    rt.inner
-                        .settings
-                        .chat_draft_access(chat_id)
-                        .ok()
-                        .flatten()
-                        .map(|d| d.mode)
-                })
+            rt.saved_access_mode(project_id, chat_id)
                 .or_else(|| grants().lookup(key, project_id, chat_id).map(|(m, _)| m))
                 .unwrap_or(SessionAccessMode::ReadOnly)
         }
@@ -168,6 +155,18 @@ pub(super) fn resolve_delegated_turn_access_mode(
 }
 
 impl BackendRuntime {
+    pub(crate) fn saved_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Option<SessionAccessMode> {
+        let settings = &self.inner.settings;
+        let page = self.load_chat_page(project_id, chat_id).ok();
+        page.and_then(|page| page.current_session_id)
+            .and_then(|session_id| settings.chat_access(session_id.as_str()).ok().flatten())
+            .or_else(|| Some(settings.chat_draft_access(chat_id).ok().flatten()?.mode))
+    }
+
     /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
     pub fn resolve_delegated_access_mode(
         &self,

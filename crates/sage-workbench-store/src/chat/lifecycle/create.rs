@@ -2,7 +2,7 @@ use rusqlite::params;
 use uuid::Uuid;
 
 use super::{require_one, validate_chat_identifier};
-use crate::workbench::persistence::persist_layout_in;
+use crate::{side_chat_storage::link_side_thread_in, workbench::persistence::persist_layout_in};
 use sage_acp_core::{SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
 use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::{
@@ -107,16 +107,8 @@ impl ChatCreateStore for Database {
         let transaction = connection.transaction().db()?;
         crate::side_chat_storage::refuse_persistence(&transaction, main_chat_id)?;
         let chat_id = create_chat_in(&transaction, project_id, current_layout, None, None)?;
-        let linked = transaction
-            .execute(
-                "UPDATE workbench_tabs SET metadata_json=json_object('parentChatId',?3)
-                 WHERE project_id=?1 AND id=?2
-                   AND EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?3)",
-                params![project_id, chat_id, main_chat_id],
-            )
-            .db()?;
         require_one(
-            linked,
+            link_side_thread_in(&transaction, project_id, &chat_id, main_chat_id)?,
             "The thread's main chat is no longer in this project",
         )?;
         transaction.commit().db()?;
