@@ -6365,7 +6365,6 @@ dependencies = [
 name = "sage-binding-pi"
 version = "0.1.0"
 dependencies = [
- "libc",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
