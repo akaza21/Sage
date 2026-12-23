@@ -2541,7 +2541,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         turn_has_target: true,
         next_turn_has_target: true,
         turn_in_current_session: true,
-        turn_is_terminal: true,
+        turn_state: TurnState::Completed,
         turn_is_latest: true,
         turn_has_file_changes: true,
         session_is_hot: true,
@@ -2637,6 +2637,11 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         !missing_parent.can_fork && missing_parent.fork_disabled_reason.is_some(),
         "P2-3: Fork must be disabled with a reason when the parent chat was deleted"
     );
+    let cut_off = resolve_turn_message_actions(TurnActionInput {
+        turn_state: TurnState::Cancelled,
+        ..base_in
+    });
+    assert!(!cut_off.can_fork && cut_off.fork_disabled_reason.unwrap().contains("cut off"));
     let missing_harness = resolve_turn_message_actions(TurnActionInput {
         harness_available: false,
         ..base_in
@@ -3049,6 +3054,13 @@ const logPath = path.join(root, 'rpc.jsonl');
 const modePath = path.join(root, 'mode.txt');
 const seqPath = path.join(root, 'seq.txt');
 const effortPath = path.join(root, 'effort.txt');
+const writerPath = (thread) => path.join(root, `${{thread}}.writer`);
+const heldElsewhere = (thread) => {{
+  if (!fs.existsSync(writerPath(thread))) return false;
+  const writer = fs.readFileSync(writerPath(thread), 'utf8');
+  if (writer === 'archived') return true;
+  try {{ return Number(writer) !== process.pid && process.kill(Number(writer), 0); }} catch {{ return false; }}
+}};
 const nextSeq = () => {{
   const n = Number(fs.readFileSync(seqPath, 'utf8').trim() || '0') + 1;
   fs.writeFileSync(seqPath, String(n));
@@ -3081,10 +3093,19 @@ rl.on('line', (line) => {{
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: 'gpt-5.4' }} }});
   }} else if (msg.method === 'thread/fork') {{
     const n = nextSeq();
+    fs.writeFileSync(writerPath(`thr-fork-${{n}}`), String(process.pid));
     send({{ id: msg.id, result: {{ thread: {{ id: `thr-fork-${{n}}`, forkedFromId: msg.params?.threadId ?? 'thr-parent' }}, model: 'gpt-5.4' }} }});
+  }} else if (msg.method === 'thread/archive') {{
+    fs.writeFileSync(writerPath(msg.params.threadId), 'archived');
+    send({{ id: msg.id, result: {{}} }});
+  }} else if (msg.method === 'thread/unarchive') {{
+    fs.rmSync(writerPath(msg.params.threadId));
+    send({{ id: msg.id, result: {{ thread: {{ id: msg.params.threadId }} }} }});
   }} else if (msg.method === 'thread/resume') {{
     const tid = msg.params?.threadId ?? '';
-    if (mode === 'not_found' && tid === 'thr-fork-2') {{
+    if (heldElsewhere(tid)) {{
+      send({{ id: msg.id, error: {{ code: -32600, message: `thread ${{tid}} already has an active writer` }} }});
+    }} else if (mode === 'not_found' && tid === 'thr-fork-2') {{
       send({{ id: msg.id, error: {{ code: -32600, message: 'no rollout found for thread' }} }});
     }} else if (mode === 'damaged') {{
       send({{ id: msg.id, error: {{ code: -32603, message: 'failed to read the thread history' }} }});
@@ -3096,7 +3117,8 @@ rl.on('line', (line) => {{
       send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
     }} else {{
       const reasoningEffort = fs.existsSync(effortPath) ? fs.readFileSync(effortPath, 'utf8') : null;
-      send({{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }});
+      const reply = {{ id: msg.id, result: {{ thread: {{ id: tid }}, model: 'gpt-5.4', reasoningEffort }} }};
+      setTimeout(() => send(reply), mode === 'slow_resume' ? 700 : 0);
     }}
   }} else if (msg.method === 'turn/start') {{
     if (msg.params?.effort) fs.writeFileSync(effortPath, msg.params.effort);
@@ -3105,9 +3127,14 @@ rl.on('line', (line) => {{
     const turnId = `turn-${{n}}`;
     send({{ id: msg.id, result: {{ turn: {{ id: turnId }} }} }});
     send({{ method: 'turn/started', params: {{ threadId: tid, turn: {{ id: turnId, status: 'inProgress' }} }} }});
-    if (mode === 'busy') return;
+    if (mode === 'busy') {{
+      send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
+      return;
+    }}
     send({{ method: 'item/completed', params: {{ threadId: tid, turnId, item: {{ id: `msg-${{n}}`, type: 'agentMessage', text: 'ok' }} }} }});
     send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+  }} else if (msg.method === 'turn/steer') {{
+    send({{ id: msg.id, result: {{ turnId: msg.params.expectedTurnId }} }});
   }} else {{
     send({{ id: msg.id, result: {{}} }});
   }}
@@ -3231,6 +3258,46 @@ rl.on('line', (line) => {{
             assert!(Instant::now() < deadline, "the second turn started");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn send_during_the_turn(&self, rt: &BackendRuntime, project: &str, chat: &str, text: &str) {
+        let items = || {
+            let page = rt.load_chat_page(project, chat).unwrap();
+            page.turns.as_slice()[0].clone()
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while items().items.as_slice().len() < 2 {
+            assert!(Instant::now() < deadline, "the answer started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let turn = items();
+        rt.steer_turn_async(sage_gpui::runtime::SteerTurnRequest {
+            project_id: project.into(),
+            chat_id: chat.into(),
+            session_id: turn.session_id.as_str().into(),
+            turn_id: turn.id.as_str().into(),
+            binding_id: "codex-app-server".into(),
+            queue_id: 1,
+            prompt_text: text.into(),
+            images: Vec::new(),
+        });
+        while items().items.as_slice().len() < 3 {
+            assert!(Instant::now() < deadline, "the message was accepted");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn sent_messages(&self) -> Vec<String> {
+        self.rpc_log()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|rpc| rpc["method"] == "turn/start")
+            .filter_map(|rpc| {
+                rpc["params"]["input"][0]["text"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect()
     }
 
     fn wait_turn_complete(
@@ -3491,6 +3558,7 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
             let _shutdown = ShutdownRuntime(rt.clone());
             let (project, chat) = codex.chat_with_one_turn(&rt);
             codex.start_unfinished_turn(&rt, &project, &chat);
+            codex.send_during_the_turn(&rt, &project, &chat, "also this");
             if crashed {
                 rt.database()
                     .connection()
@@ -3511,6 +3579,18 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
         assert_eq!(codex.count_rpc("thread/start"), 1);
         assert_eq!(codex.count_rpc("thread/resume"), 1);
         assert!(page.session_notices.is_empty());
+        rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "third"));
+        codex.wait_turn_complete(&rt, &project, &chat, 3);
+        let sent = codex.sent_messages();
+        assert!(
+            sent[2].contains("\n\nAssistant: half an")
+                && sent[2].contains("\n\nUser: also this\n")
+                && sent[2].ends_with("second"),
+            "{sent:?}"
+        );
+        assert_eq!(sent[3], "third");
+        let shown = &page.turns.as_slice()[0].items.as_slice()[0].content;
+        assert!(matches!(shown, ItemContent::Text { text, .. } if text.as_str() == "second"));
         let _ = std::fs::remove_dir_all(&codex.base);
     }
 }
@@ -3598,7 +3678,7 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
     let repo = codex.base.join("repo");
     let mode_file = codex.mode_file();
     // Phase 1: send turn on parent, fork child1 and child2, then drop runtime (full restart).
-    let (proj_id, child1_id, child2_id) = {
+    let (proj_id, child1_id, child2_id, left_archived) = {
         let rt = codex.open_runtime();
         let _shutdown = ShutdownRuntime(rt.clone());
         let proj = rt.create_project(&repo).unwrap().project.unwrap();
@@ -3612,7 +3692,40 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
         let c2 = rt
             .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
             .expect("fork child2");
-        (proj.id, c1, c2)
+        let left_archived = rt
+            .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
+            .unwrap();
+        let used_at_once = rt
+            .fork_chat_from_turn(&proj.id, &parent_id, &turn1)
+            .unwrap();
+        for (chat, turns) in [(&used_at_once, 2), (&parent_id, 2)] {
+            rt.send_prompt_async(codex_prompt(&proj.id, chat, None, "right after the fork"));
+            codex.wait_turn_complete(&rt, &proj.id, chat, turns);
+        }
+        codex.stop_agent(&rt, &proj.id, &parent_id);
+        std::fs::write(&mode_file, "slow_resume").unwrap();
+        let page = rt.load_chat_page(&proj.id, &parent_id).unwrap();
+        let latest = page
+            .turns
+            .as_slice()
+            .iter()
+            .max_by_key(|turn| turn.ordinal)
+            .unwrap();
+        let latest = latest.id.as_str();
+        let resumes = codex.count_rpc("thread/resume");
+        std::thread::scope(|scope| {
+            let fork = scope.spawn(|| rt.fork_chat_from_turn(&proj.id, &parent_id, latest));
+            while codex.count_rpc("thread/resume") == resumes {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            rt.send_prompt_async(codex_prompt(&proj.id, &parent_id, None, "during the fork"));
+            fork.join()
+                .unwrap()
+                .expect("the fork outlives a new message");
+        });
+        codex.wait_turn_complete(&rt, &proj.id, &parent_id, 3);
+        std::fs::write(&mode_file, "ok").unwrap();
+        (proj.id, c1, c2, left_archived)
     };
 
     // Phase 2: restart runtime with -32600 no-rollout on child1 -> re-forks ONCE and succeeds.
@@ -3621,6 +3734,11 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
     {
         let rt = codex.open_runtime();
         let _shutdown = ShutdownRuntime(rt.clone());
+        let session = current_session(&rt, &proj_id, &child1_id).id;
+        assert_eq!(
+            rt.settings().chat_access(session.as_str()).unwrap(),
+            Some(M::WorkspaceWrite)
+        );
         rt.send_prompt_async(codex_prompt(&proj_id, &child1_id, None, "after restart"));
         let c1_page = codex.wait_turn_complete(&rt, &proj_id, &child1_id, 2);
         assert_eq!(
@@ -3633,6 +3751,9 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
             2,
             "P3-1: in-place v41 rebind adds 0 extra session rows on child1 (parent + 1 child)"
         );
+        std::fs::write(codex.base.join("thr-fork-4.writer"), "archived").unwrap();
+        rt.send_prompt_async(codex_prompt(&proj_id, &left_archived, None, "unarchived"));
+        codex.wait_turn_complete(&rt, &proj_id, &left_archived, 2);
     }
 
     // Phase 3: restart runtime with -32000 sign-in required on child2 -> surfaces sign-in error, ZERO re-fork.
@@ -3669,12 +3790,15 @@ fn p2_6_fork_restart_send_and_signed_out_refusal_contract() {
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
-#[gpui::test]
-fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext};
+fn show_one_turn(
+    cx: &mut TestAppContext,
+    state: TurnState,
+    contents: Vec<ItemContent>,
+    collapse: bool,
+) -> (std::path::PathBuf, &mut gpui::VisualTestContext) {
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
-    let base = std::env::temp_dir().join(format!("sage-thought-{}", Uuid::new_v4()));
+    let base = std::env::temp_dir().join(format!("sage-one-turn-{}", Uuid::new_v4()));
     let (profile, ws) = (base.join("profile"), base.join("ws"));
     std::fs::create_dir_all(&profile).unwrap();
     std::fs::create_dir_all(&ws).unwrap();
@@ -3682,30 +3806,30 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
     let proj = rt.create_project(&ws).unwrap().project.unwrap();
     let cid = rt.create_chat(&proj.id).unwrap();
     let mut page = rt.load_chat_page(&proj.id, &cid).unwrap();
-    let sid = SageAgentSessionId::parse("sess-thought").unwrap();
-    let tid = SageTurnId::parse("t-thought").unwrap();
-    let thought = |id: &str, ordinal: u64, summary: &str| ItemProjection {
-        id: SageItemId::parse(id).unwrap(),
-        project_id: SageProjectId::parse(&proj.id).unwrap(),
-        chat_id: SageChatId::parse(&cid).unwrap(),
-        session_id: sid.clone(),
-        turn_id: tid.clone(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        ordinal,
-        origin: ItemOrigin::Primary,
-        activity_id: None,
-        lifecycle: ItemLifecycle::Completed,
-        revision: EntityRevision::new(1).unwrap(),
-        created_at: 1_000,
-        updated_at: 4_000,
-        terminal_at: Some(4_000),
-        tool_state: None,
-        content: ItemContent::ThoughtSummary {
-            summary: SafeText::new("thought", summary).unwrap(),
-            duration_ms: Some(3_000),
-            estimated_tokens: None,
-        },
-    };
+    let sid = SageAgentSessionId::parse("sess-one").unwrap();
+    let tid = SageTurnId::parse("t-one").unwrap();
+    let items = contents
+        .into_iter()
+        .enumerate()
+        .map(|(idx, content)| ItemProjection {
+            id: SageItemId::parse(format!("i-{idx}")).unwrap(),
+            project_id: SageProjectId::parse(&proj.id).unwrap(),
+            chat_id: SageChatId::parse(&cid).unwrap(),
+            session_id: sid.clone(),
+            turn_id: tid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: idx as u64 + 1,
+            origin: ItemOrigin::Primary,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at: 4_000,
+            terminal_at: Some(4_000),
+            tool_state: None,
+            content,
+        })
+        .collect();
     page.turns = BoundedVec::new(
         "turns",
         vec![TurnProjection {
@@ -3717,21 +3841,14 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
             session_id: sid.clone(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
             ordinal: 1,
-            state: TurnState::Running,
+            state,
             revision: EntityRevision::new(1).unwrap(),
             created_at: 1_000,
             updated_at: 4_000,
             terminal_at: None,
             usage: None,
             terminal_reason: None,
-            items: BoundedVec::new(
-                "items",
-                vec![
-                    thought("i-th-empty", 1, " \n \n "),
-                    thought("i-th-full", 2, "Weighing the two options."),
-                ],
-            )
-            .unwrap(),
+            items: BoundedVec::new("items", items).unwrap(),
             activities: BoundedVec::default(),
             browser_operations: BoundedVec::default(),
             browser_operations_collapsed: 0,
@@ -3750,7 +3867,7 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
         s.sidebar_collapsed = true;
         s.transcript_display.tool_turn_display = sage_workbench_store::ToolTurnDisplay::Grouped;
         s.transcript_display.auto_expand_reasoning = false;
-        s.transcript_display.collapse_completed_tool_turns = false;
+        s.transcript_display.collapse_completed_tool_turns = collapse;
         s.chat_pages
             .insert(cid.clone(), LoadedChat { page, cache, view });
         s
@@ -3758,33 +3875,46 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
     let st_win = state.clone();
     let (_host, vcx) =
         cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
-    let settle = |vcx: &mut VisualTestContext| {
-        for _ in 0..4 {
-            vcx.update(|w, cx| w.draw(cx).clear(cx));
-            vcx.run_until_parked();
-        }
-    };
     settle(vcx);
+    (base, vcx)
+}
+
+fn settle(vcx: &mut gpui::VisualTestContext) {
+    for _ in 0..4 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut TestAppContext) {
+    let thought = |summary: &str| ItemContent::ThoughtSummary {
+        summary: SafeText::new("thought", summary).unwrap(),
+        duration_ms: Some(3_000),
+        estimated_tokens: None,
+    };
+    let thoughts = vec![thought(" \n \n "), thought("Weighing the two options.")];
+    let (base, vcx) = show_one_turn(cx, TurnState::Running, thoughts, false);
 
     // (row, chevron, body, toggles): only a Thought with a summary is a disclosure.
     for (row, chev, body, toggles) in [
         (
-            "primary-t-i-th-empty",
-            "primary-t-i-th-empty-chevron",
-            "thought-md-primary-i-th-empty-body",
+            "primary-t-i-0",
+            "primary-t-i-0-chevron",
+            "thought-md-primary-i-0-body",
             false,
         ),
         (
-            "primary-t-i-th-full",
-            "primary-t-i-th-full-chevron",
-            "thought-md-primary-i-th-full-body",
+            "primary-t-i-1",
+            "primary-t-i-1-chevron",
+            "thought-md-primary-i-1-body",
             true,
         ),
     ] {
         let at = vcx.debug_bounds(row).expect(row).center();
         assert_eq!(vcx.debug_bounds(chev).is_some(), toggles, "{chev}");
         assert!(vcx.debug_bounds(body).is_none(), "{body} starts collapsed");
-        vcx.simulate_click(at, Modifiers::default());
+        vcx.simulate_click(at, gpui::Modifiers::default());
         settle(vcx);
         assert_eq!(
             vcx.debug_bounds(body).is_some(),
@@ -3793,4 +3923,69 @@ fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut Te
         );
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mut TestAppContext) {
+    let words = |text: &str| SafeText::new("text", text).unwrap();
+    let says = |role, text: &str| ItemContent::Text {
+        role,
+        text: words(text),
+        phase: None,
+    };
+    let thought = || ItemContent::ThoughtSummary {
+        summary: words("Checking"),
+        duration_ms: Some(3_000),
+        estimated_tokens: None,
+    };
+    let contents = vec![
+        says(TextRole::User, "first request"),
+        thought(),
+        says(TextRole::Assistant, "first answer"),
+        ItemContent::UserPrompt {
+            text: words("sent during the answer"),
+        },
+        thought(),
+        thought(),
+        says(TextRole::Assistant, "last answer"),
+    ];
+    let answer = "wmd-primary-i-2";
+    for (state, items, answer, last) in [
+        (
+            TurnState::Running,
+            7,
+            Some(answer),
+            "turn-work-preview-t-one",
+        ),
+        (
+            TurnState::Failed,
+            7,
+            Some(answer),
+            "turn-work-hdr:closed:Worked for 3s · 2 actions",
+        ),
+        (
+            TurnState::Failed,
+            5,
+            None,
+            "turn-work-hdr:closed:Worked for 3s · 1 action",
+        ),
+    ] {
+        let (base, vcx) = show_one_turn(cx, state, contents[..items].to_vec(), true);
+        let mut shown_above = gpui::px(0.0);
+        for part in [
+            Some("user-prompt-primary-i-0"),
+            Some("turn-work-hdr:closed:Worked · 1 action"),
+            answer,
+            Some("user-prompt-primary-i-3"),
+            Some(last),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let top = vcx.debug_bounds(part).expect(part).top();
+            assert!(top > shown_above, "{part} is out of order while {state:?}");
+            shown_above = top;
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

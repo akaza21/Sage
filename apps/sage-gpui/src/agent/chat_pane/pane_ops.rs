@@ -270,6 +270,7 @@ impl ChatPane {
                     if idx == found.turn_idx {
                         let item = p.items.as_slice().get(found.item_idx.checked_sub(base)?)?;
                         let in_working = vm.final_answer_id.as_ref() != Some(&item.id)
+                            && !vm.always_visible_item_ids.contains(&item.id)
                             && vm.working_item_ids.iter().any(|w| w == &item.id);
                         return in_working.then(|| p.id.as_str().to_owned());
                     }
