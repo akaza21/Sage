@@ -30,6 +30,12 @@ pub trait ProjectIntentAuthority: Send + Sync {
     ) -> Option<&'static str> {
         None
     }
+    fn access_chosen_since_message(
+        &self,
+        _owner: &sage_acp_protocol::scheduler::RuntimeOwner,
+    ) -> bool {
+        true
+    }
     fn harness_turn_access(
         &self,
         _owner: &sage_acp_protocol::scheduler::RuntimeOwner,

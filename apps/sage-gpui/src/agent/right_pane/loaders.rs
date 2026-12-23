@@ -172,7 +172,7 @@ impl AgentRightPane {
                 .spawn(async move {
                     runtime
                         .git_scoped_file_diff(&pid, &resource, git_scope)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.public_message())
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
