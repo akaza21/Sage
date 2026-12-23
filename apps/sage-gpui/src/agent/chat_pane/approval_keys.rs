@@ -54,7 +54,9 @@ impl ChatPane {
             self.sync_question_inputs(chat_id, window, cx);
             if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
                 cx.defer_in(window, move |pane, window, cx| {
-                    if own_field_is_empty || !in_a_field(window) {
+                    let writing =
+                        in_a_field(window) || pane.composer.read(cx).is_dictating_slot(cx);
+                    if own_field_is_empty || !writing {
                         window.focus(&pane.approval_focus, cx);
                     }
                 });
