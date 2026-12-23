@@ -46,8 +46,8 @@ impl InboxCard {
             )
             .child(
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_shrink_0()
+                    .max_w(px(200.0))
                     .gap(px(6.0))
                     .items_center()
                     .text_size(px(12.0))
@@ -64,7 +64,13 @@ impl InboxCard {
                             .map(|mark| harness_mark(&mark, 12.0, palette)),
                     ),
             )
-            .child(open_in_agent("now-card-open", &self.state, thread, palette))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .flex_shrink_0()
+                    .justify_end()
+                    .child(open_in_agent("now-card-open", &self.state, thread, palette)),
+            )
     }
 
     fn render_details(&self, palette: &SagePalette) -> Option<AnyElement> {
