@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -129,8 +130,82 @@ fn select_input_config(device: &cpal::Device) -> Result<SupportedStreamConfig, V
     Ok(best.with_sample_rate(rate))
 }
 
+pub type SoundSource = Box<dyn Any>;
+
+pub type OpenSoundSource = fn(Option<&str>, CaptureFeed) -> Result<SoundSource, VoiceError>;
+
+struct MicrophoneStream(Stream);
+
+impl Drop for MicrophoneStream {
+    fn drop(&mut self) {
+        let _ = self.0.pause();
+    }
+}
+
+pub(crate) fn open_microphone(
+    device_id: Option<&str>,
+    feed: CaptureFeed,
+) -> Result<SoundSource, VoiceError> {
+    ensure_microphone_permission_for_capture()?;
+    let device = select_input_device(device_id)?;
+    let supported = select_input_config(&device)?;
+    let format = supported.sample_format();
+    let stream = build_stream(&device, supported.into(), format, feed)?;
+    stream
+        .play()
+        .map_err(|err| match capture_device_error(&err) {
+            VoiceError::OpenStream(detail) => VoiceError::StartCapture(detail),
+            mapped => mapped,
+        })?;
+    Ok(Box::new(MicrophoneStream(stream)))
+}
+
+pub struct CaptureFeed {
+    producer: AudioRingProducer,
+    rms_bits: Arc<AtomicU32>,
+    peak_rms_bits: Arc<AtomicU32>,
+    fatal_error: Arc<OnceLock<String>>,
+}
+
+impl CaptureFeed {
+    pub fn callbacks(
+        self,
+        sample_rate: u32,
+        channels: u16,
+    ) -> (
+        impl FnMut(&[f32]) + Send + 'static,
+        impl FnMut(cpal::Error) + Send + 'static,
+    ) {
+        let Self {
+            producer,
+            rms_bits,
+            peak_rms_bits,
+            fatal_error,
+        } = self;
+        let mut resampler = StreamResampler::new(sample_rate, channels);
+        let mut out_buf: Vec<f32> = Vec::with_capacity(2048);
+        let on_samples = move |samples: &[f32]| {
+            update_rms_meters(
+                &rms_bits,
+                &peak_rms_bits,
+                resampler.process_f32(samples, &mut out_buf),
+            );
+            producer.push_slice(&out_buf);
+        };
+        let on_error = move |err: cpal::Error| {
+            if let Some(fatal) = capture_stream_error(&err) {
+                tracing::warn!(?err, "microphone input stream error");
+                let _ = fatal_error.set(fatal.to_string());
+            } else {
+                tracing::debug!(?err, "recoverable microphone stream glitch");
+            }
+        };
+        (on_samples, on_error)
+    }
+}
+
 pub(crate) struct AudioCapture {
-    stream: Option<Stream>,
+    source: Option<SoundSource>,
     consumer: AudioRingConsumer,
     rms_bits: Arc<AtomicU32>,
     peak_rms_bits: Arc<AtomicU32>,
@@ -138,33 +213,25 @@ pub(crate) struct AudioCapture {
 }
 
 impl AudioCapture {
-    pub(crate) fn start(device_id: Option<&str>) -> Result<Self, VoiceError> {
-        ensure_microphone_permission_for_capture()?;
-        let device = select_input_device(device_id)?;
-        let supported = select_input_config(&device)?;
-        let format = supported.sample_format();
-        let config: StreamConfig = supported.into();
+    pub(crate) fn start(
+        open: OpenSoundSource,
+        device_id: Option<&str>,
+    ) -> Result<Self, VoiceError> {
         let (producer, consumer) = audio_ring(MAX_AUDIO_RING_SAMPLES);
         let rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let peak_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let fatal_error = Arc::new(OnceLock::new());
-        let stream = build_stream(
-            &device,
-            config,
-            format,
-            producer,
-            Arc::clone(&rms_bits),
-            Arc::clone(&peak_rms_bits),
-            Arc::clone(&fatal_error),
+        let source = open(
+            device_id,
+            CaptureFeed {
+                producer,
+                rms_bits: Arc::clone(&rms_bits),
+                peak_rms_bits: Arc::clone(&peak_rms_bits),
+                fatal_error: Arc::clone(&fatal_error),
+            },
         )?;
-        stream
-            .play()
-            .map_err(|err| match capture_device_error(&err) {
-                VoiceError::OpenStream(detail) => VoiceError::StartCapture(detail),
-                mapped => mapped,
-            })?;
         Ok(Self {
-            stream: Some(stream),
+            source: Some(source),
             consumer,
             rms_bits,
             peak_rms_bits,
@@ -173,10 +240,7 @@ impl AudioCapture {
     }
 
     pub(crate) fn stop(&mut self) {
-        if let Some(stream) = self.stream.take() {
-            let _ = stream.pause();
-            drop(stream);
-        }
+        self.source = None;
         self.rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
         self.peak_rms_bits
             .store(0.0f32.to_bits(), Ordering::Relaxed);
@@ -238,29 +302,9 @@ fn build_stream(
     device: &cpal::Device,
     config: StreamConfig,
     format: SampleFormat,
-    producer: AudioRingProducer,
-    rms_bits: Arc<AtomicU32>,
-    peak_rms_bits: Arc<AtomicU32>,
-    fatal_error: Arc<OnceLock<String>>,
+    feed: CaptureFeed,
 ) -> Result<Stream, VoiceError> {
-    let err_fn = move |err: cpal::Error| {
-        if let Some(fatal) = capture_stream_error(&err) {
-            tracing::warn!(?err, "microphone input stream error");
-            let _ = fatal_error.set(fatal.to_string());
-        } else {
-            tracing::debug!(?err, "recoverable microphone stream glitch");
-        }
-    };
-    let mut resampler = StreamResampler::new(config.sample_rate, config.channels);
-    let mut out_buf: Vec<f32> = Vec::with_capacity(2048);
-    let mut push = move |samples: &[f32]| {
-        update_rms_meters(
-            &rms_bits,
-            &peak_rms_bits,
-            resampler.process_f32(samples, &mut out_buf),
-        );
-        producer.push_slice(&out_buf);
-    };
+    let (mut push, err_fn) = feed.callbacks(config.sample_rate, config.channels);
     let stream = match format {
         SampleFormat::F32 => {
             device.build_input_stream(config, move |d: &[f32], _| push(d), err_fn, None)

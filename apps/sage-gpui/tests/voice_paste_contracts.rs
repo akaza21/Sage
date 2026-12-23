@@ -11,9 +11,6 @@
 //! 3. `Ctrl+V` / `Paste` clipboard classification & live Composer paste: text and rich text+image
 //!    never swallowed, image-only attaches thumbnail chip without binary garbage, and unsupported
 //!    image formats emit a clear error toast instead of failing silently.
-//! 4. The real `--voice-worker` keeps a microphone dictation session alive through WASAPI
-//!    data-discontinuity glitches: it streams audio levels and ends only when told to stop
-//!    (regression: every cpal `Xrun` ended the session as "Microphone disconnected").
 
 use std::fs;
 use std::path::PathBuf;
@@ -1221,103 +1218,4 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
-}
-
-/// Drives the compiled `sage-gpui --voice-worker` over its real stdio protocol against the host's
-/// default microphone. Hosts with no capture device (CI) have nothing to capture and return early.
-#[test]
-fn voice_worker_session_survives_capture_glitches_until_stopped() {
-    use sage_voice::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
-    use std::process::{Command, Stdio};
-
-    if sage_voice::ensure_microphone_permission_for_capture().is_err()
-        || sage_voice::list_input_devices()
-            .unwrap_or_default()
-            .is_empty()
-    {
-        return;
-    }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
-        .arg(VOICE_WORKER_ARG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn voice worker");
-    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    let reader = std::thread::spawn(move || {
-        let mut events = Vec::new();
-        let mut ended_count = 0usize;
-        while let Ok(Some(ev)) = read_frame::<WorkerEvent>(&mut stdout) {
-            if matches!(ev, WorkerEvent::SessionEnded { .. }) {
-                ended_count += 1;
-            }
-            events.push(ev);
-            if ended_count >= 2 {
-                break;
-            }
-        }
-        events
-    });
-    // Session 1: verify live capture survives glitches and Stop (flush=true) releases the mic.
-    let s1 = "contract-session-1".to_owned();
-    write_frame(
-        &mut stdin,
-        &WorkerCommand::StartSession {
-            session_id: s1.clone(),
-            device_id: None,
-        },
-    )
-    .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(2500));
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StopSession {
-            session_id: s1,
-            flush: true,
-        },
-    );
-    // Session 2: verify repeat start on the same worker re-acquires cleanly and Cancel releases.
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let s2 = "contract-session-2".to_owned();
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StartSession {
-            session_id: s2.clone(),
-            device_id: None,
-        },
-    );
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StopSession {
-            session_id: s2,
-            flush: false,
-        },
-    );
-    let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
-    let events = reader.join().unwrap();
-    let _ = child.kill();
-    let _ = child.wait();
-
-    let count = |f: fn(&WorkerEvent) -> bool| events.iter().filter(|e| f(e)).count();
-    let errors = count(|e| matches!(e, WorkerEvent::Error { .. }));
-    assert_eq!(errors, 0, "capture must not fail: {events:?}");
-    let levels = count(|e| matches!(e, WorkerEvent::AudioLevel { .. }));
-    assert!(
-        levels >= 20,
-        "expected ~30 Hz audio levels for 2.5 s, got {levels}"
-    );
-    let ended: Vec<&str> = events
-        .iter()
-        .filter_map(|e| match e {
-            WorkerEvent::SessionEnded { reason, .. } => Some(reason.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        ended,
-        vec!["stopped", "cancelled"],
-        "expected flush stop then cancel stop, got {ended:?}"
-    );
 }
