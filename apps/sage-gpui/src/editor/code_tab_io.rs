@@ -111,14 +111,15 @@ impl CodeTabView {
     pub(super) fn sync_tab_dirty(&self, dirty: bool, cx: &mut Context<Self>) {
         let tab_id = self.tab_id.clone();
         self.state.update(cx, |st, cx| {
-            if let Some(tab) = st.editor_tabs.iter_mut().find(|t| t.id == tab_id)
-                && let EditorTabKind::File {
+            for tab in st.every_editor_tab_mut().filter(|t| t.id == tab_id) {
+                if let EditorTabKind::File {
                     dirty: tab_dirty, ..
                 } = &mut tab.kind
-            {
-                *tab_dirty = dirty;
-                cx.notify();
+                {
+                    *tab_dirty = dirty;
+                }
             }
+            cx.notify();
         });
     }
 

@@ -299,6 +299,7 @@ impl WorkbenchState {
                         state.projects = snap.projects;
                         state.unscoped_chats = snap.unscoped_chats;
                         state.active_project = snap.project;
+                        state.show_active_folder_tabs();
                         state.active_chat_id = Some(chat_id.clone());
                         state.async_refresh.last_rail_refresh = Some(Instant::now());
                         state.rail_revision = state.rail_revision.wrapping_add(1);

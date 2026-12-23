@@ -30,7 +30,7 @@ use sage_gpui::settings::{
     resolve_displayed_default_harness_id, settings_modal_dimensions, should_poll_resources,
     summarize_harnesses, visible_harnesses_grouped,
 };
-use sage_gpui::state::{ActiveOverlay, EditorTab, EditorTabKind, SettingsSection, WorkbenchState};
+use sage_gpui::state::{ActiveOverlay, EditorTab, SettingsSection, WorkbenchState};
 use sage_gpui::theme::{DarkThemePreset, parse_hex_rgb};
 use sage_workbench_store::{
     ArtifactPreferences, BrowserPreferences, ConversationWidth, EditorValue,
@@ -177,11 +177,7 @@ fn resources_live_auto_poll_lifecycle_contract(cx: &mut TestAppContext) {
     // Editor Settings tab visibility also gates the same lifecycle cleanly.
     state.update(vcx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Editor;
-        s.editor_tabs = vec![EditorTab {
-            id: "settings".into(),
-            title: "Settings".into(),
-            kind: EditorTabKind::Settings,
-        }];
+        s.editor_tabs = vec![EditorTab::settings()];
         s.active_editor_tab_id = Some("settings".into());
         cx.notify();
     });

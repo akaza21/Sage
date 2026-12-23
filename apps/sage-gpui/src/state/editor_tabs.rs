@@ -7,6 +7,7 @@ use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, EditorReviewOrigin,
     EditorReviewScope, EnterEditorReviewPayload, reduce_editor_review,
 };
+use sage_workbench_store::EditorPlace;
 
 use super::editor_resource_ops::editor_tab_id;
 use super::{
@@ -51,6 +52,9 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
         let (id, _) = editor_tab_id("file", &project_id, &resource);
         let title = self.disambiguated_tab_title(&resource, false);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
@@ -66,6 +70,7 @@ impl WorkbenchState {
                     resource,
                     dirty: false,
                 },
+                place: EditorPlace::default(),
             });
         }
         self.activate_resource_tab(id, cx);
@@ -74,6 +79,7 @@ impl WorkbenchState {
 
     fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
+        self.save_editor_tabs_soon(cx);
         if self.window_mode == WorkbenchWindowMode::Editor {
             self.ensure_nav_history_seeded();
             self.record_current_nav_entry();
@@ -98,6 +104,9 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
+        }
         let (id, _) = editor_tab_id("diff", &project_id, &resource);
         let title = self.disambiguated_tab_title(&resource, true);
         if !self.editor_tabs.iter().any(|t| t.id == id) {
@@ -112,6 +121,7 @@ impl WorkbenchState {
                     project_id,
                     resource,
                 },
+                place: EditorPlace::default(),
             });
         }
         self.activate_resource_tab(id, cx);
@@ -131,30 +141,13 @@ impl WorkbenchState {
                         cx.notify();
                         return;
                     }
-                    self.editor_tabs.push(EditorTab {
-                        id: id.clone(),
-                        title: "Settings".into(),
-                        kind: EditorTabKind::Settings,
-                    });
+                    self.editor_tabs.push(EditorTab::settings());
                 }
                 self.active_editor_tab_id = Some(id);
+                self.save_editor_tabs_soon(cx);
             }
         }
         cx.notify();
-    }
-
-    pub fn close_editor_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if let Some(pos) = self.editor_tabs.iter().position(|t| t.id == tab_id) {
-            self.editor_tabs.remove(pos);
-            if self.active_editor_tab_id.as_deref() == Some(tab_id) {
-                self.active_editor_tab_id = self
-                    .editor_tabs
-                    .get(pos.saturating_sub(1))
-                    .or_else(|| self.editor_tabs.first())
-                    .map(|t| t.id.clone());
-            }
-            cx.notify();
-        }
     }
 
     pub(crate) fn resolve_chat_title(&self, chat_id: Option<&str>) -> String {
@@ -341,18 +334,7 @@ impl WorkbenchState {
     }
 
     pub fn prune_project_editor_state(&mut self, project_id: &str) {
-        self.editor_tabs.retain(|tab| {
-            tab.kind
-                .project_resource()
-                .is_none_or(|(p, _)| p != project_id)
-        });
-        if self
-            .active_editor_tab_id
-            .as_deref()
-            .is_some_and(|aid| !self.editor_tabs.iter().any(|t| t.id == aid))
-        {
-            self.active_editor_tab_id = self.editor_tabs.first().map(|t| t.id.clone());
-        }
+        self.forget_folder_tabs(project_id);
         if self
             .editor_origin
             .as_ref()
