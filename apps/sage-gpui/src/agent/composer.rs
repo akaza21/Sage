@@ -58,14 +58,7 @@ pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color}
 
 pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-type SlashCacheKey = (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    String,
-    u64,
-    u64,
-);
+type SlashCacheKey = ([Option<String>; 3], String, u64, u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::agent) enum ComposerPopover {

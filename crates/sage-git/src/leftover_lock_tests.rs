@@ -58,7 +58,7 @@ fn stop_while_filtering(root: &Path, args: &[&str]) {
     });
 }
 
-fn stage(root: &Path) -> AppResult<()> {
+fn stage(root: &Path) -> AppResult<usize> {
     let workspace = Workspace::open("project", "root", root).unwrap();
     let resource = ResourceRef {
         root_id: "root".into(),
