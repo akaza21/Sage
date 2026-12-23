@@ -165,7 +165,7 @@ fn render_main_button(
             .h(px(26.0))
             .justify_center()
             .bg(p.text_primary)
-            .text_color(p.text_inverse)
+            .text_color(p.card)
             .border_1()
             .border_color(p.text_primary)
     };

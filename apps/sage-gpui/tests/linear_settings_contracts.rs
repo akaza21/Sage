@@ -312,6 +312,7 @@ fn persisted_settings_sqlite_round_trip_contract() {
     patch.insert("editor.fontSize".into(), json!(16));
     patch.insert("editor.wordWrap".into(), json!(true));
     patch.insert("terminal.fontSize".into(), json!(14));
+    patch.insert("editor.lineNumbers".into(), json!(false));
     store
         .set_editor_settings(&patch)
         .expect("save editor settings");
@@ -359,6 +360,10 @@ fn persisted_settings_sqlite_round_trip_contract() {
     assert_eq!(ed.get("editor.fontSize"), Some(&EditorValue::Int(16)));
     assert_eq!(ed.get("editor.wordWrap"), Some(&EditorValue::Bool(true)));
     assert_eq!(ed.get("terminal.fontSize"), Some(&EditorValue::Int(14)));
+    assert_eq!(
+        ed.get("editor.lineNumbers"),
+        Some(&EditorValue::Text("off"))
+    );
     assert!(
         reopened
             .browser_preferences()

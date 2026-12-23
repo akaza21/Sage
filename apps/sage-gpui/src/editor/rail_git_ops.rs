@@ -238,6 +238,7 @@ impl GitRailState {
             return;
         };
         self.more_menu_root = None;
+        self.question = None;
         let (done, err_prefix) = match transport {
             Transport::Fetch => ("Fetched", "Fetch failed"),
             Transport::Push => ("Pushed to", "Push failed"),

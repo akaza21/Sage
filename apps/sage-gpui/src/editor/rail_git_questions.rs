@@ -66,7 +66,6 @@ impl Question {
             Self::Amend(last) => git.amend(state, root_id, last.sha, cx),
             Self::Abort(sequence) => git.abort_sequence(state, root_id, sequence, cx),
             Self::Sync { remote } => {
-                git.question = None;
                 git.run_transport(state, root_id, remote, Transport::Sync, cx);
             }
         }
