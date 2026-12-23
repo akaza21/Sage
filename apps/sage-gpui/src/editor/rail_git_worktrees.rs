@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::runtime::ProjectWorktree;
+use crate::runtime::{ProjectWorktree, WorktreeUsers};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
@@ -275,15 +275,22 @@ impl EditorRail {
             success_toast: asked.then(|| format!("Deleted the worktree “{name}”")),
             err_prefix: "The worktree can't be deleted",
         };
-        let done = self.state.read(cx).done_chat_ids.clone();
+        let state = self.state.read(cx);
+        let files = state.every_editor_tab();
+        let files = files.filter_map(|tab| tab.kind.project_resource());
+        let users = WorktreeUsers {
+            projects: state.projects.iter().map(|p| p.id.clone()).collect(),
+            open_files: files.map(|(id, file)| (id.into(), file.clone())).collect(),
+            done_threads: state.done_chat_ids.clone(),
+        };
         let (root, worktree) = (root_id.clone(), shown.clone());
         self.git.spawn_git_work_then(
             meta,
             move || {
                 if asked {
-                    runtime.git_remove_worktree(&project_id, &root, &worktree, &done)
+                    runtime.git_remove_worktree(&project_id, &root, &worktree, &users)
                 } else {
-                    runtime.refuse_worktree_in_use(&worktree, &done)
+                    runtime.refuse_worktree_in_use(&worktree, &users)
                 }
                 .map_err(|err| err.public_message())
             },
@@ -300,14 +307,6 @@ impl EditorRail {
         let uses = |project_id: &String| shown.used_by.contains(project_id);
         if state.active_project.as_ref().is_some_and(|p| uses(&p.id)) {
             return Some("It is open. Open another folder first.".into());
-        }
-        let mut tabs = state.every_editor_tab();
-        let tab = tabs.find(|tab| {
-            let file = tab.kind.project_resource();
-            file.is_some_and(|(id, _)| shown.used_by.iter().any(|project| project == id))
-        });
-        if let Some(tab) = tab {
-            return Some(format!("“{}” is open from it. Close it first.", tab.title));
         }
         let projects = state.projects.iter().filter(|project| uses(&project.id));
         let mut chats = projects.flat_map(|project| &project.rail_chats);

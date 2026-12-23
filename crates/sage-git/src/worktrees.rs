@@ -10,6 +10,7 @@ use crate::{GitProcessPolicy, budget, ensure_success};
 
 const MAX_WORKTREE_LIST_BYTES: usize = 1024 * 1024;
 const MAX_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_FILE_LIST_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Worktree {
@@ -107,7 +108,13 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
         return refuse(format!("Branch “{branch}” already exists."));
     }
     let add = ["worktree", "add", "--quiet", "-b", branch, "--", folder];
-    run_mutation(workspace, &add).await
+    let added = run_mutation(workspace, &add).await;
+    if matches!(added, Err(AppError::Git(_))) {
+        let commit = String::from_utf8_lossy(&head.stdout);
+        let undo = ["update-ref", "-d", &reference, commit.trim()];
+        let _ = run_mutation(workspace, &undo).await;
+    }
+    added
 }
 
 pub async fn remove_worktree(workspace: &Workspace, path: &Path) -> AppResult<()> {
@@ -155,7 +162,8 @@ pub async fn remove_worktree(workspace: &Workspace, path: &Path) -> AppResult<()
 }
 
 async fn refuse_unsaved_work(path: &Path) -> AppResult<()> {
-    let status = status_without_index_refresh(&Workspace::open("", "", path)?).await?;
+    let workspace = Workspace::open("", "", path)?;
+    let status = status_without_index_refresh(&workspace).await?;
     if status.state != "repository" {
         return refuse("Git can't read this folder.");
     }
@@ -168,6 +176,22 @@ async fn refuse_unsaved_work(path: &Path) -> AppResult<()> {
     }
     if !status.changes.is_empty() || status.changes_overflowed {
         return refuse("It has changes that are not committed.");
+    }
+    let files = run_git(&workspace, &["ls-files", "-v", "-z"], MAX_FILE_LIST_BYTES).await?;
+    ensure_success(&files)?;
+    if files.stdout_truncated {
+        return refuse("It has too many files for Sage to check.");
+    }
+    let files = String::from_utf8_lossy(&files.stdout);
+    let overlooked = files.split('\0').find_map(|file| {
+        let (mark, name) = file.split_once(' ')?;
+        let is_overlooked = mark == "S" || mark.starts_with(|c: char| c.is_ascii_lowercase());
+        (is_overlooked && path.join(name).symlink_metadata().is_ok()).then_some(name)
+    });
+    if let Some(name) = overlooked {
+        return refuse(format!(
+            "Git was told to overlook changes in “{name}”, so Sage can't tell if it is saved. Undo that with “git update-index” first."
+        ));
     }
     Ok(())
 }

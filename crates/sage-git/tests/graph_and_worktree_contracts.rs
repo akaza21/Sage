@@ -242,12 +242,30 @@ fn a_worktree_is_added_and_removed_only_when_nothing_is_lost() {
             .block_on(add_worktree(&workspace, "new", "work"))
             .is_err()
     );
+    let blocked = base.path().join("file");
+    fs::write(&blocked, "").unwrap();
+    let blocked = blocked.join("work");
+    let blocked = blocked.to_str().unwrap();
+    let failed = runtime.block_on(add_worktree(&workspace, "agent/work", blocked));
+    assert!(failed.is_err());
     add("agent/work").unwrap();
     assert!(add("other").is_err());
     assert_eq!(git_stdout(&root, &["branch", "--list", "other"]), "");
     assert_eq!(listed()[1].branch.as_deref(), Some("agent/work"));
     refused(0, "main folder");
 
+    let tracked = folder.join("readme.txt");
+    let committed = fs::read(&tracked).unwrap();
+    for (hide, show) in [
+        ("--skip-worktree", "--no-skip-worktree"),
+        ("--assume-unchanged", "--no-assume-unchanged"),
+    ] {
+        git(&folder, &["update-index", hide, "readme.txt"]);
+        fs::write(&tracked, "mine\n").unwrap();
+        refused(1, "readme.txt");
+        fs::write(&tracked, &committed).unwrap();
+        git(&folder, &["update-index", show, "readme.txt"]);
+    }
     git(&root, &["config", "status.showUntrackedFiles", "no"]);
     fs::write(folder.join("new.txt"), "mine\n").unwrap();
     refused(1, "not committed");

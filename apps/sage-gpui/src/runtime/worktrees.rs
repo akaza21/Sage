@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_store::{list_threads, load_thread_members};
 use sage_core::error::{AppError, AppResult};
+use sage_domain::resource::ResourceRef;
 use sage_git::worktrees::{Worktree, add_worktree, list_worktrees, remove_worktree};
 use sage_project::conservative_overlap_key;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
@@ -16,6 +17,12 @@ pub struct ProjectWorktree {
     pub worktree: Worktree,
     pub opens: Option<String>,
     pub used_by: Vec<String>,
+}
+
+pub struct WorktreeUsers {
+    pub projects: Vec<String>,
+    pub open_files: Vec<(String, ResourceRef)>,
+    pub done_threads: HashSet<String>,
 }
 
 impl BackendRuntime {
@@ -75,9 +82,9 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         shown: &ProjectWorktree,
-        done_threads: &HashSet<String>,
+        users: &WorktreeUsers,
     ) -> AppResult<()> {
-        self.refuse_worktree_in_use(shown, done_threads)?;
+        self.refuse_worktree_in_use(shown, users)?;
         let path = shown.worktree.path.clone();
         self.git_mutation(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
@@ -87,16 +94,12 @@ impl BackendRuntime {
     pub fn refuse_worktree_in_use(
         &self,
         shown: &ProjectWorktree,
-        done_threads: &HashSet<String>,
+        users: &WorktreeUsers,
     ) -> AppResult<()> {
         let store = |error: sage_acp_store::StoreError| AppError::InvalidRequest(error.to_string());
-        let refuse = |why: String| Err(AppError::InvalidRequest(why));
+        self.refuse_files_in_use(&shown.worktree.path, users)?;
         let threads = list_threads(self.database(), None).map_err(store)?;
         for project_id in &shown.used_by {
-            if let Some(file) = self.database().unsaved_editor_files(project_id)?.pop() {
-                let file = file.relative_path;
-                return refuse(format!("“{file}” has text that is not saved."));
-            }
             let started = threads
                 .iter()
                 .filter(|thread| thread.project_id == *project_id && thread.binding_id.is_some());
@@ -116,7 +119,7 @@ impl BackendRuntime {
             }
             if let Some(open) = started
                 .clone()
-                .find(|t| !done_threads.contains(&t.thread_id))
+                .find(|t| !users.done_threads.contains(&t.thread_id))
             {
                 let title = &open.title;
                 return refuse(format!(
@@ -126,6 +129,35 @@ impl BackendRuntime {
         }
         Ok(())
     }
+
+    fn refuse_files_in_use(&self, folder: &Path, users: &WorktreeUsers) -> AppResult<()> {
+        let folder = folder_key(folder);
+        for project_id in &users.projects {
+            let roots = self.database().root_records(project_id)?;
+            let is_inside = |file: &ResourceRef| {
+                let root = roots.iter().find(|root| root.id == file.root_id);
+                root.is_some_and(|root| {
+                    let file = root.absolute_path.join(&file.relative_path);
+                    folder_key(&file).starts_with(&folder)
+                })
+            };
+            let unsaved = self.database().unsaved_editor_files(project_id)?;
+            if let Some(file) = unsaved.iter().find(|file| is_inside(file)) {
+                let file = &file.relative_path;
+                return refuse(format!("“{file}” has text that is not saved."));
+            }
+            let mut open = users.open_files.iter().filter(|(id, _)| id == project_id);
+            if let Some((_, file)) = open.find(|(_, file)| is_inside(file)) {
+                let file = &file.relative_path;
+                return refuse(format!("“{file}” is open in the Editor. Close it first."));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn refuse<T>(why: String) -> AppResult<T> {
+    Err(AppError::InvalidRequest(why))
 }
 
 fn folder_key(folder: &Path) -> PathBuf {

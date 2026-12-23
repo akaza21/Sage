@@ -1699,7 +1699,7 @@ fn right_click(vcx: &mut VisualTestContext, selector: &'static str) {
 fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestAppContext) {
     const ROW: &str = "scm-worktree-work";
     let files = [("a.txt", "one\n")];
-    let (base, repo, rt, pid, _root_id, state, mut vcx) = setup_repo_workbench(cx, "wt", &files);
+    let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "wt", &files);
     let vcx = &mut vcx;
     refresh_git_state(&rt, &pid, &state, vcx);
     click(vcx, "scm-part-Worktrees");
@@ -1710,7 +1710,7 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
     vcx.simulate_input("agent/work");
     vcx.update(|window, cx| window.focus_next(cx));
     vcx.simulate_keystrokes(CHORDS.0);
-    let folder = base.join("trees").join("work");
+    let folder = repo.join("trees").join("work");
     vcx.simulate_input(folder.to_str().unwrap());
     vcx.simulate_keystrokes("enter");
     wait_until(vcx, "the new worktree", |vcx| {
@@ -1763,6 +1763,18 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
     refused(vcx, "Mark it as done");
     assert!(vcx.debug_bounds("scm-question-ok").is_none());
     state.update(vcx, |s, cx| s.set_done(&chat, true, cx));
+
+    let nested = ResourceRef {
+        root_id,
+        relative_path: "trees/work/a.txt".into(),
+    };
+    state.update(vcx, |s, cx| s.open_file_tab(nested, cx));
+    ask(vcx);
+    refused(vcx, "a.txt” is open");
+    state.update(vcx, |s, cx| {
+        let tab = s.active_editor_tab_id.clone().unwrap();
+        s.close_editor_tab(&tab, cx);
+    });
 
     fs::write(folder.join("new.txt"), "mine\n").unwrap();
     ask(vcx);
