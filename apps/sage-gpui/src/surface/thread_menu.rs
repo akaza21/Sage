@@ -56,11 +56,25 @@ impl<V: 'static> PageMenu<'_, V> {
             gap_above: 4.0,
             gap_below: 4.0,
         });
-        let (view, close) = (cx.weak_entity(), self.close);
+        let (view, close, menu) = (cx.weak_entity(), self.close, self.focus.clone());
         Some(render_anchored_popover(
             self.id,
             div().absolute().left(px(placed.left)).top(px(placed.top)),
-            content.track_focus(self.focus).into_any_element(),
+            content
+                .track_focus(self.focus)
+                .on_key_down(move |event, window, cx| {
+                    let before = window.focused(cx);
+                    match event.keystroke.key.as_str() {
+                        "down" => window.focus_next(cx),
+                        "up" => window.focus_prev(cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
+                        window.focus(&before, cx);
+                    }
+                })
+                .into_any_element(),
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
             cx,
         ))

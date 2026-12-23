@@ -2,12 +2,13 @@
 //! and persisted `AgentRailView` / `EditorSettings` helpers.
 
 use gpui::Context;
-use sage_acp_protocol::session_config::ConfigKind;
+use sage_acp_protocol::session_config::{ConfigKind, SessionConfig};
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
+    composer::resolve_harness_id_for_binding, is_unsent_key,
 };
 
 impl WorkbenchState {
@@ -60,7 +61,8 @@ impl WorkbenchState {
             .chat_pages
             .get(chat_id)
             .and_then(|loaded| self.selection_from_page(&loaded.page, true))
-            .or_else(|| self.selection_from_rail_binding(chat_id, true));
+            .or_else(|| self.selection_from_rail_binding(chat_id, true))
+            .or_else(|| self.selection_from_saved_draft(chat_id));
         if let Some(seeded) = seeded {
             self.insert_chat_selection(chat_id.to_owned(), seeded);
         }
@@ -81,44 +83,28 @@ impl WorkbenchState {
             &self.harnesses,
             session.binding_id.as_str(),
         );
-        let mut model_id = session.model_id.as_ref().map(|m| m.as_str().to_owned());
-        let mut effort: Option<String> = None;
-        if let Some(opts) = page
+        let config = page
             .session_config
             .as_ref()
-            .map(|c| c.config.config_options.as_slice())
-            .or_else(|| {
-                page.restored_session_config
-                    .as_ref()
-                    .map(|c| c.config.config_options.as_slice())
-            })
-        {
-            for opt in opts {
-                let is_effort = opt
-                    .category
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.as_str(), "effort" | "thought_level"))
-                    || matches!(opt.id.as_str(), "effort" | "thought_level");
-                let is_model = opt.category.as_ref().is_some_and(|c| c.as_str() == "model")
-                    || opt.id.as_str() == "model";
-                if let ConfigKind::Select { current_value, .. } = &opt.kind {
-                    if is_effort && !current_value.as_str().eq_ignore_ascii_case("default") {
-                        effort = Some(current_value.as_str().to_owned());
-                    } else if is_model && model_id.is_none() {
-                        model_id = Some(current_value.as_str().to_owned());
-                    }
-                }
-            }
-        }
-        if model_id.is_none()
-            && let Some(hid) = harness_id.as_deref()
-        {
-            model_id = ModelOption::launched(self.cached_models_for_harness(hid), None)
-                .map(|m| m.id.clone());
-        }
+            .map(|c| &c.config)
+            .or_else(|| page.restored_session_config.as_ref().map(|c| &c.config));
+        let (model_id, effort) = self.model_and_effort(
+            harness_id.as_deref(),
+            config,
+            session.model_id.as_ref().map(|m| m.as_str().to_owned()),
+        );
         let access_mode = read_persisted
             .then(|| {
-                self.persisted_access_mode_for(Some(session.id.as_str()), page.chat_id.as_str())
+                let saved = sage_acp_store::current_or_last_session(
+                    self.runtime.database(),
+                    page.project_id.as_str(),
+                    page.chat_id.as_str(),
+                );
+                self.persisted_access_mode_for(
+                    saved.as_ref().map(Option::as_ref),
+                    session.binding_id.as_str(),
+                    page.chat_id.as_str(),
+                )
             })
             .flatten();
         Some(ChatComposerSelection {
@@ -129,16 +115,66 @@ impl WorkbenchState {
         })
     }
 
+    pub(super) fn model_and_effort(
+        &self,
+        harness_id: Option<&str>,
+        config: Option<&SessionConfig>,
+        started_model: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        let current = |keys: &[&str]| {
+            config?.config_options.as_slice().iter().find_map(|opt| {
+                let matches = opt
+                    .category
+                    .as_ref()
+                    .is_some_and(|c| keys.contains(&c.as_str()))
+                    || keys.contains(&opt.id.as_str());
+                match &opt.kind {
+                    ConfigKind::Select { current_value, .. } if matches => {
+                        Some(current_value.as_str().to_owned())
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let model_id = current(&["model"]).or(started_model).or_else(|| {
+            ModelOption::launched(self.cached_models_for_harness(harness_id?), None)
+                .map(|m| m.id.clone())
+        });
+        let effort = current(&["effort", "thought_level"])
+            .filter(|effort| !effort.eq_ignore_ascii_case("default"));
+        (model_id, effort)
+    }
+
+    fn is_open_or_unsent(&self, chat_key: &str) -> bool {
+        is_unsent_key(chat_key)
+            || self.active_chat_id.as_deref() == Some(chat_key)
+            || self.visible_chat_ids().iter().any(|id| id == chat_key)
+            || self.composer_drafts.contains_key(chat_key)
+            || !self.attachments_for(chat_key).is_empty()
+            || !self.context_chips_for(chat_key).is_empty()
+            || !self.queued_prompts_for(chat_key).is_empty()
+    }
+
+    fn selection_from_saved_draft(&self, chat_id: &str) -> Option<ChatComposerSelection> {
+        let saved = self.runtime.settings().chat_draft_access(chat_id);
+        let saved = saved.ok().flatten()?;
+        let harness_id = resolve_harness_id_for_binding(&self.harnesses, &saved.binding_id)?;
+        let (model_id, effort) = self.model_and_effort(Some(&harness_id), None, None);
+        Some(ChatComposerSelection {
+            harness_id: Some(harness_id),
+            model_id,
+            effort,
+            access_mode: Some(saved.mode),
+        })
+    }
+
     pub(super) fn insert_chat_selection(&mut self, chat_key: String, sel: ChatComposerSelection) {
         if !self.chat_selections.contains_key(&chat_key)
             && self.chat_selections.len() >= MAX_CHAT_SELECTIONS
             && let Some(evict) = self
                 .chat_selections
                 .keys()
-                .find(|k| {
-                    self.active_chat_id.as_deref() != Some(k.as_str())
-                        && !self.visible_chat_ids().iter().any(|v| v == *k)
-                })
+                .find(|key| !self.is_open_or_unsent(key))
                 .cloned()
         {
             self.chat_selections.remove(&evict);

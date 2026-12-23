@@ -191,85 +191,107 @@ pub(super) fn render_palette_shell(
         )
 }
 
+type UndoAction = fn(&mut WorkbenchState, &mut Context<WorkbenchState>);
+
+fn undo_toast(
+    id: &'static str,
+    message: String,
+    [undo, keep]: [UndoAction; 2],
+    state: &Entity<WorkbenchState>,
+    palette: SagePalette,
+) -> impl IntoElement + use<> {
+    let (undo_state, keep_state) = (state.clone(), state.clone());
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(10.0))
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_md()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    Icon::new(IconName::Inbox)
+                        .small()
+                        .flex_shrink_0()
+                        .text_color(palette.accent),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(palette.text_primary)
+                        .child(message),
+                ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap_1()
+                .flex_shrink_0()
+                .child(
+                    Button::new(format!("{id}-btn"))
+                        .debug_selector(move || format!("{id}-btn"))
+                        .ghost()
+                        .xsmall()
+                        .label("Undo")
+                        .bg(palette.fill_soft)
+                        .on_click(move |_, _, cx| {
+                            undo_state.update(cx, undo);
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .debug_selector(move || format!("{id}-dismiss"))
+                        .child(
+                            ghost_icon_button(format!("{id}-dismiss"), IconName::Close, "Dismiss")
+                                .on_click(move |_, _, cx| {
+                                    keep_state.update(cx, keep);
+                                }),
+                        ),
+                ),
+        )
+}
+
 pub(super) fn render_toasts(
     state: &Entity<WorkbenchState>,
     toasts: &[ToastMessage],
     undo_archive: Option<&ArchivedUndo>,
+    marked_done: Option<usize>,
     palette: SagePalette,
 ) -> impl IntoElement {
     let undo_row = undo_archive.map(|undo| {
-        let (restore_st, dismiss_st) = (state.clone(), state.clone());
-        h_flex()
-            .id("toast-undo-archive")
-            .debug_selector(|| "toast-undo-archive".into())
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .rounded(px(10.0))
-            .bg(palette.row_selected)
-            .border_1()
-            .border_color(palette.hairline_strong)
-            .shadow_md()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        Icon::new(IconName::Inbox)
-                            .small()
-                            .flex_shrink_0()
-                            .text_color(palette.accent),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(palette.text_primary)
-                            .child(format!("Archived {}", undo.title)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .child(
-                        Button::new("toast-undo-archive-btn")
-                            .ghost()
-                            .xsmall()
-                            .label("Undo")
-                            .bg(palette.fill_soft)
-                            .on_click(move |_, _, cx| {
-                                restore_st.update(cx, |s, cx| s.restore_last_archived(cx));
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .debug_selector(|| "toast-undo-archive-dismiss".into())
-                            .child(
-                                ghost_icon_button(
-                                    "toast-undo-archive-dismiss",
-                                    IconName::Close,
-                                    "Dismiss",
-                                )
-                                .on_click(move |_, _, cx| {
-                                    dismiss_st.update(cx, |s, cx| {
-                                        s.undo_archive = None;
-                                        cx.notify();
-                                    });
-                                }),
-                            ),
-                    ),
-            )
+        let message = format!("Archived {}", undo.title);
+        let keep: UndoAction = |state, cx| {
+            state.undo_archive = None;
+            cx.notify();
+        };
+        let actions = [WorkbenchState::restore_last_archived, keep];
+        undo_toast("toast-undo-archive", message, actions, state, palette)
+    });
+    let marked_done_row = marked_done.map(|count| {
+        let threads = if count == 1 { "thread" } else { "threads" };
+        let message = format!("Marked {count} {threads} as done");
+        let actions = [
+            WorkbenchState::undo_mark_all_done,
+            WorkbenchState::keep_marked_done,
+        ];
+        undo_toast("toast-undo-done", message, actions, state, palette)
     });
 
     // W55-P3-3 / W56-P2-4: anchor bottom-right above the composer/dock band (`bottom >= 148px`)
@@ -282,7 +304,8 @@ pub(super) fn render_toasts(
         .right(px(16.0))
         .w(px(320.0))
         .gap_2()
-        .when_some(undo_row, |col, row| col.child(row))
+        .children(undo_row)
+        .children(marked_done_row)
         .children(toasts.iter().map(|toast| {
             let id = toast.id;
             let dismiss_state = state.clone();

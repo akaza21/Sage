@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::cdp_pipe::CdpPipeBus;
+use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::cdp_wire::lock;
 use super::chromium_launch::{ClientIdentity, LaunchedTarget, spawn_headless_target};
 use super::popup_target::{PopupTargetAction, classify_popup_target};
@@ -344,17 +344,17 @@ pub fn shared_host_memory_bytes() -> u64 {
 }
 
 /// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently
-/// running shared Chromium host (`BP-7`, `P3-9`). Returns `false` if no shared host is alive.
-pub(super) fn run_on_live_shared_host(f: impl FnOnce(&CdpPipeBus, &str)) -> bool {
+/// running shared Chromium host (`BP-7`, `P3-9`). Returns `Ok(false)` if no shared host is alive.
+pub(super) fn run_on_live_shared_host(
+    f: impl FnOnce(&CdpPipeBus, &str) -> Result<(), CdpError>,
+) -> Result<bool, String> {
     let Some(host) = lock(&SHARED_HOST).upgrade().filter(|h| h.is_alive()) else {
-        return false;
+        return Ok(false);
     };
-    let Ok((target_id, session_id)) = host.create_page_target() else {
-        return false;
-    };
-    f(&host.bus, &session_id);
+    let (target_id, session_id) = host.create_page_target()?;
+    let done = f(&host.bus, &session_id);
     host.close_page_target(&target_id, Some(&session_id));
-    true
+    done.map(|()| true).map_err(CdpError::into_message)
 }
 
 /// Returns the persistent Chromium profile directory of the currently live shared host, if any.

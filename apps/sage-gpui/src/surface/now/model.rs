@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,9 +7,10 @@ use sage_acp_service::SubthreadView;
 use sage_acp_store::OpenRequest;
 use sage_core::text::clip_utf8;
 use sage_domain::harness::HarnessBrand;
-use sage_domain::project::{AgentRailChat, ProjectListItem};
+use sage_domain::project::AgentRailChat;
 use sage_ui_model::{HarnessMark, SubagentUiState};
 
+use super::super::threads::filter::ThreadFilter;
 use crate::agent::{chat_brands, is_chat_unread, resolve_chat_brand};
 use crate::requests::RequestCard;
 use crate::shell::{clean_search_snippet_markdown, display_chat_title};
@@ -17,6 +19,7 @@ use crate::ui::Status;
 
 const MAX_LINE_BYTES: usize = 240;
 const MAX_SUBAGENTS: usize = 6;
+pub(super) const SHORT_LIST: usize = 3;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct ThreadRow {
@@ -27,6 +30,7 @@ pub(super) struct ThreadRow {
     pub line: String,
     pub brand: Option<HarnessBrand>,
     pub status: Status,
+    pub unread: bool,
     pub at: Option<i64>,
     pub subagents: Vec<(String, String, Status)>,
 }
@@ -63,6 +67,25 @@ impl InboxItem {
         }
     }
 
+    pub(super) fn next_line(&self) -> String {
+        match self {
+            Self::Request { card, .. } if card.takes_reply && !card.context.is_empty() => {
+                let asked = clip_utf8(card.context.trim_start(), MAX_LINE_BYTES);
+                let asked = asked.lines().next().unwrap_or_default();
+                format!("{}: {asked}", card.question)
+            }
+            _ => self.headline(),
+        }
+    }
+
+    pub(super) const fn order(&self) -> InboxOrder {
+        match self {
+            Self::Request { .. } => InboxOrder::Request,
+            Self::Result(thread) if thread.unread => InboxOrder::New,
+            Self::Result(_) => InboxOrder::Seen,
+        }
+    }
+
     pub(super) fn mark(&self) -> Option<HarnessMark> {
         match self {
             Self::Request { card, .. } => Some(card.mark),
@@ -78,6 +101,13 @@ impl InboxItem {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum InboxOrder {
+    Request,
+    New,
+    Seen,
+}
+
 #[derive(Default, PartialEq)]
 pub(super) struct NowModel {
     pub ready: bool,
@@ -85,6 +115,7 @@ pub(super) struct NowModel {
     pub error: Option<String>,
     pub scope: String,
     pub device: String,
+    pub in_inbox: Option<usize>,
     pub inbox: Vec<InboxItem>,
     pub running: Vec<ThreadRow>,
     pub results: Vec<ThreadRow>,
@@ -101,6 +132,7 @@ impl NowModel {
                 _ => "All projects".to_owned(),
             },
             device: s.local_device_name().to_owned(),
+            in_inbox: threads_in_inbox(s),
             ..Self::default()
         };
         let brands = chat_brands(s);
@@ -128,10 +160,20 @@ impl NowModel {
                 continue;
             };
             let started = summary.and_then(|summary| summary.rail).is_some();
+            let unread = send_error.is_some()
+                || read_marks.is_some_and(|marks| {
+                    let read_through = marks.get(&chat.id).copied().unwrap_or_default();
+                    is_chat_unread(
+                        &chat,
+                        summary.and_then(|summary| summary.rail),
+                        None,
+                        read_through,
+                    )
+                });
             let row = ThreadRow {
                 id: chat.id.clone(),
-                project_id: Some(project.id.clone()),
-                project: project_name(s, &project.id),
+                project_id: Some(project.to_owned()),
+                project: project_name(s, project),
                 title: match unsent {
                     Some(prompt) if !started => first_line(prompt),
                     _ => display_chat_title(&chat.title),
@@ -147,8 +189,9 @@ impl NowModel {
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),
                 },
-                brand: resolve_chat_brand(chat, &brands, &s.harnesses),
+                brand: resolve_chat_brand(&chat, &brands, &s.harnesses),
                 status,
+                unread,
                 at: match status {
                     Status::Running => summary.and_then(|summary| summary.started_at),
                     _ => chat.finished_at.or(chat.updated_at),
@@ -167,30 +210,21 @@ impl NowModel {
                         .collect()
                 }),
             };
-            let unread = read_marks.is_some_and(|marks| {
-                let read_through = marks.get(&chat.id).copied().unwrap_or_default();
-                is_chat_unread(
-                    chat,
-                    summary.and_then(|summary| summary.rail),
-                    None,
-                    read_through,
-                )
-            });
+            let listed = started || error.is_some();
             match status {
                 Status::Running => model.running.push(row),
                 Status::NeedsInput if waits_to_start_subagent(summary) => {
                     model.inbox.push(InboxItem::Result(ThreadRow {
                         line: "Wants to start a subagent. Open it to answer.".to_owned(),
+                        unread: true,
                         ..row
                     }));
                 }
                 Status::NeedsInput => {}
-                Status::Review | Status::Failed if unread || send_error.is_some() => {
+                Status::Review | Status::Failed if listed || send_error.is_some() => {
                     model.inbox.push(InboxItem::Result(row));
                 }
-                _ if started || error.is_some() => {
-                    model.results.push(row);
-                }
+                _ if listed => model.results.push(row),
                 _ => {}
             }
         }
@@ -207,13 +241,16 @@ impl NowModel {
                 line: "Starting…".to_owned(),
                 brand: None,
                 status: Status::Running,
+                unread: false,
                 at: Some(pending.created_at_ms),
                 subagents: Vec::new(),
             });
         }
         model.running.sort_by_key(|row| Reverse(row.at));
         model.results.sort_by_key(|row| Reverse(row.at));
-        model.inbox.sort_by_key(|item| Reverse(item.at()));
+        model
+            .inbox
+            .sort_by_key(|item| (item.order(), Reverse(item.at())));
         let waiting = s.open_requests.waiting().filter_map(|request| {
             let card = RequestCard::new(s, request)?;
             let thread = ThreadRow {
@@ -224,6 +261,7 @@ impl NowModel {
                 line: String::new(),
                 brand: None,
                 status: Status::NeedsInput,
+                unread: true,
                 at: Some(request.item.created_at),
                 subagents: Vec::new(),
             };
@@ -263,19 +301,64 @@ impl NowModel {
     }
 }
 
+fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
+    let threads = s.thread_list();
+    let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
+    let count = threads.rows().iter().filter(waiting).count();
+    threads.loaded().then_some(count)
+}
+
 pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
     left_at < at && at <= back_at
 }
 
-pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&ProjectListItem, &AgentRailChat)> {
-    let mut threads: Vec<_> = s
+pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRailChat>)> {
+    let mut listed: HashMap<&str, _> = s
+        .thread_list()
+        .rows()
+        .iter()
+        .map(|row| (row.thread.thread_id.as_str(), row))
+        .collect();
+    let rank = |row: &Arc<_>| match s.listed_thread_status(row) {
+        status if ThreadFilter::Running.shows(status) => 0,
+        status if ThreadFilter::Inbox.shows(status) => 1,
+        Some(_) => 2,
+        None => 3,
+    };
+    let in_sidebar = s
         .all_chat_containers()
         .flat_map(|project| project.rail_chats.iter().map(move |chat| (project, chat)))
-        .filter(|(_, chat)| s.is_started_thread(chat))
+        .filter(|(_, chat)| s.is_started_thread(chat));
+    let mut threads: Vec<_> = in_sidebar
+        .map(|(project, chat)| {
+            let rank = listed.remove(chat.id.as_str()).map_or(0, rank);
+            (rank, project.id.as_str(), Cow::Borrowed(chat))
+        })
         .collect();
-    threads.sort_by_key(|(_, chat)| Reverse(chat.updated_at));
-    threads.truncate(MAX_THREADS_PER_CALL);
-    threads
+    let older = listed.into_values().map(|row| (rank(row), row));
+    let older = older.filter(|(rank, _)| *rank < 2);
+    threads.extend(older.map(|(rank, row)| {
+        let thread = &row.thread;
+        let chat = AgentRailChat {
+            id: thread.thread_id.clone(),
+            title: thread.title.clone(),
+            pinned: thread.pinned,
+            position: 0,
+            status: None,
+            updated_at: Some(thread.updated_at),
+            finished_at: Some(row.settled_at),
+            last_binding_id: thread.binding_id.clone(),
+            active_subagent_count: 0,
+        };
+        (rank, thread.project_id.as_str(), Cow::Owned(chat))
+    }));
+    threads.sort_by_key(|(rank, _, chat)| (*rank, Reverse(chat.updated_at)));
+    let mut done = threads.split_off(threads.partition_point(|(rank, ..)| *rank < 2));
+    threads.truncate(MAX_THREADS_PER_CALL - done.len().min(SHORT_LIST));
+    done.truncate(MAX_THREADS_PER_CALL - threads.len());
+    threads.append(&mut done);
+    let threads = threads.into_iter();
+    threads.map(|(_, project, chat)| (project, chat)).collect()
 }
 
 fn project_name(s: &WorkbenchState, project_id: &str) -> String {

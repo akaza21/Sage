@@ -269,9 +269,7 @@ impl CodexAdapter {
         if kind == RequestKind::Fork {
             self.pending_fork = None;
         }
-        if matches!(kind, RequestKind::ForkRelease | RequestKind::ForkDelete) {
-            self.forks.release_unwritten(id);
-        }
+        self.forks.release_unwritten(id);
         let removed = self.remove_pending(id);
         debug_assert_eq!(removed, Some(kind));
         Ok(())

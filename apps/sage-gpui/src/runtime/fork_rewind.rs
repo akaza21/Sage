@@ -28,7 +28,29 @@ fn hot_epoch(
         .and_then(|s| s.runtime_epoch)
 }
 
+struct ForkingChat<'a>(&'a BackendRuntime, &'a str);
+
+impl Drop for ForkingChat<'_> {
+    fn drop(&mut self) {
+        self.0.inner.forking_chats.send_modify(|chats| {
+            chats.remove(self.1);
+        });
+    }
+}
+
 impl BackendRuntime {
+    fn hold_sends_while_forking<'a>(&'a self, chat_id: &'a str) -> ForkingChat<'a> {
+        self.inner.forking_chats.send_modify(|chats| {
+            chats.insert(chat_id.to_owned());
+        });
+        ForkingChat(self, chat_id)
+    }
+
+    pub(super) async fn wait_until_forked(&self, chat_id: &str) {
+        let mut forking = self.inner.forking_chats.subscribe();
+        let _ = forking.wait_for(|chats| !chats.contains(chat_id)).await;
+    }
+
     /// Wakes a cold chat head session via the single shared `activate_cold_session` path (`P2-1`, `P2-3`, `P3-2`).
     pub(super) async fn wake_session(
         &self,
@@ -209,6 +231,7 @@ impl BackendRuntime {
                 .ok_or_else(|| {
                     bad_req("This turn cannot be forked right now; start or finish the chat first.")
                 })?;
+        let _forking = self.hold_sends_while_forking(target_cid.as_str());
         let source = match sage_acp_store::fork_source(
             &self.inner.database,
             &pid,

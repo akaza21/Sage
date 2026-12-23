@@ -343,7 +343,9 @@ impl SettingsView {
                             parts.push(format!("{} history entries", report.history_removed));
                         }
                         if report.cookies_cleared {
-                            parts.push("cookies & site data".to_owned());
+                            parts.push(
+                                "all cookies, stored data of the sites in your history".to_owned(),
+                            );
                         }
                         if report.cache_cleared {
                             parts.push("cache".to_owned());

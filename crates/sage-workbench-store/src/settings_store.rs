@@ -184,6 +184,7 @@ fn connect(path: &Path) -> AppResult<Connection> {
 fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
     let pragma = match table {
         "editor_appearance" => "PRAGMA table_info(editor_appearance)",
+        "saved_thread_views" => "PRAGMA table_info(saved_thread_views)",
         "ui_appearance" => "PRAGMA table_info(ui_appearance)",
         _ => {
             return Err(AppError::InvalidRequest(

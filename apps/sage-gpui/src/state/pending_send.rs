@@ -335,6 +335,8 @@ impl WorkbenchState {
                                 .insert(chat_id.clone(), super::LoadedChat { page, cache, view });
                         }
                         state.sync_shown_chats();
+                        let chosen = state.effective_access_mode_for(&chat_id, false);
+                        state.push_live_chat_access_mode(&chat_id, None, chosen, cx);
                         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
                             state.insert_pending_send(chat_id.clone(), snap, turn);
                             state.mark_sending(&chat_id, None);

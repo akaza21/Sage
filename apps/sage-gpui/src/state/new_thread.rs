@@ -17,6 +17,7 @@ pub use carried_summary::CarriedLoad;
 pub(super) struct NewThreadDraft {
     chosen_project: Option<Option<String>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
+    pub(super) own_selection: Option<ChatComposerSelection>,
     pub(super) carrying: Option<CarriedLoad>,
     pub(super) wants_focus: bool,
 }
@@ -103,9 +104,14 @@ impl WorkbenchState {
         let continues = unsent.snapshot.chips.iter().any(|chip| chip.is_carried());
         let started = self.dispatch_unsent(unsent, project_id, arrival, cx);
         if started.is_ok() {
+            self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
-            if continues {
+            let own = self.new_thread.own_selection.take();
+            if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
+                if own != self.selection_for_chat(NEW_THREAD_KEY) {
+                    self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
+                }
             }
         }
         started
@@ -134,7 +140,6 @@ impl WorkbenchState {
             DraftArrival::ActiveDraft => draft_key.to_owned(),
             _ => client_intent_id.clone(),
         };
-        self.composer_drafts.remove(draft_key);
         self.insert_pending_send(pending_key.clone(), snapshot, turn);
         self.mark_sending(&pending_key, None);
         let auto_pin = self.sidebar_auto_pin;

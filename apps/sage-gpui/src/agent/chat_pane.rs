@@ -52,6 +52,7 @@ mod tool_extra;
 mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
+mod tool_wording;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;
@@ -291,12 +292,11 @@ impl Render for ChatPane {
             return render_right_pane_subagent(self, &pane, window, cx);
         }
         let (slot_tag, find_query) = (self.slot.tag(), self.find_debounced_query.clone());
-        let vp = window.viewport_size();
-        let (viewport_w, viewport_h) = (f32::from(vp.width), f32::from(vp.height));
+        let vp = window.viewport_size().map(f32::from);
         let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let (split, pw) = compute_chat_pane_width(s, viewport_w);
+            let (split, pw) = compute_chat_pane_width(s, vp.width);
             let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
             (
                 cid,
@@ -404,7 +404,7 @@ impl Render for ChatPane {
                 self,
                 &pane,
                 body,
-                (overview, viewport_h),
+                (overview, vp.height),
                 palette,
                 cx,
             ))

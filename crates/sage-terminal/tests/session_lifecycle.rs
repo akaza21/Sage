@@ -12,7 +12,7 @@ use sage_terminal::{
     INPUT_BYTES, MAX_COLUMNS, MAX_PER_CHAT, MAX_ROWS, TerminalError, TerminalEventSink,
     TerminalHandle, TerminalOutputPushEvent, TerminalRevision, TerminalSessionPort,
 };
-use sage_test_support::temp_dir::TestTempDir;
+use sage_test_support::{temp_dir::TestTempDir, test_wait::HANG_GUARD};
 
 #[derive(Default)]
 struct RecordingSink(Mutex<Vec<u8>>);
@@ -29,16 +29,19 @@ impl TerminalEventSink for RecordingSink {
     }
 }
 
-async fn wait_for_text(sink: &RecordingSink, needle: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !sink.text().contains(needle) {
-        assert!(
-            Instant::now() < deadline,
-            "missing {needle:?} in {:?}",
-            sink.text()
-        );
+async fn until<T>(label: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + HANG_GUARD;
+    loop {
+        if let Some(value) = ready() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "{label}");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+async fn wait_for_text(sink: &RecordingSink, needle: &str) {
+    until(needle, || sink.text().contains(needle).then_some(())).await;
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -127,37 +130,31 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
 
     let pid_file = temp.path().join("child.pid");
     let spawn_cmd = if cfg!(windows) {
-        "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command','$PID | Set-Content child.pid; Start-Sleep 30'\r\n"
+        "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command','$PID | Set-Content child.pid; Start-Sleep 600'\r\n"
     } else {
-        "sh -c 'trap \"\" HUP; sleep 60 & echo $! > child.pid'\n"
+        "sh -c 'trap \"\" HUP; sleep 600 & echo $! > child.pid'\n"
     };
     port.write_input(&auth, &scope, c.handle, spawn_cmd)
         .await
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(12);
-    let pid: u32 = loop {
-        if let Ok(raw) = std::fs::read_to_string(&pid_file)
-            && let Ok(p) = raw.trim().parse::<u32>()
-        {
-            break p;
-        }
-        assert!(Instant::now() < deadline, "child.pid was not written");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
+    let pid = until("child.pid was not written", || {
+        std::fs::read_to_string(&pid_file)
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    })
+    .await;
     port.close(&auth, &scope, c.handle).await.unwrap();
     assert_eq!(port.active_session_count().unwrap(), 0);
     assert_eq!(
         port.read_output(&auth, &scope, c.handle, 0, false).await,
         Err(TerminalError::UnknownSession)
     );
-    let kill_deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) {
-        assert!(
-            Instant::now() < kill_deadline,
-            "descendant pid {pid} survived close"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    until("the descendant survived close", || {
+        (!pid_alive(pid)).then_some(())
+    })
+    .await;
 
     // Clean exit path reports Ended on subsequent input, and shell override is honored.
     let c2 = port
@@ -182,7 +179,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
     )
     .await
     .unwrap();
-    let end_deadline = Instant::now() + Duration::from_secs(10);
+    let end_deadline = Instant::now() + HANG_GUARD;
     let mut exit_cursor = 0u64;
     let mut drained = Vec::new();
     let mut saw_exited = false;

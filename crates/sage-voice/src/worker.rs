@@ -2,7 +2,7 @@ use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use crate::capture::AudioCapture;
+use crate::capture::{AudioCapture, OpenSoundSource, open_microphone};
 use crate::decoder::ParakeetEngine;
 use crate::error::VoiceError;
 use crate::pipeline::PreLoadBuffer;
@@ -18,10 +18,14 @@ const STOP_DRAIN_SETTLE: Duration = Duration::from_millis(24);
 const COMMAND_QUEUE_CAP: usize = 16;
 
 pub fn run_stdio_worker_if_requested() {
+    run_stdio_worker_with_source_if_requested(open_microphone);
+}
+
+pub fn run_stdio_worker_with_source_if_requested(open: OpenSoundSource) {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(VOICE_WORKER_ARG)) {
         return;
     }
-    let code = match run_worker_loop() {
+    let code = match run_worker_loop(open) {
         Ok(()) => 0,
         Err(err) => {
             let _ = write_frame(
@@ -46,7 +50,7 @@ struct ActiveSession {
     last_partial_emitted: Option<(u64, StabilizedPartial)>,
 }
 
-fn run_worker_loop() -> Result<(), VoiceError> {
+fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Option<WorkerCommand>>(COMMAND_QUEUE_CAP);
     std::thread::Builder::new()
         .name("sage-voice-stdin".into())
@@ -104,7 +108,7 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                     }
                     // Open microphone at 0 ms before/while ONNX loads so initial speech buffers
                     // cleanly into `PreLoadBuffer` and is never dropped.
-                    match AudioCapture::start(device_id.as_deref()) {
+                    match AudioCapture::start(open, device_id.as_deref()) {
                         Ok(capture) => {
                             session = Some(ActiveSession {
                                 session_id,

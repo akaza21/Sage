@@ -60,8 +60,8 @@ pub use self::commands::{
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
-    CloseEditorTab, DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat,
-    OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
+    CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack, NavigateForward,
+    NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenQuickOpen, OpenSettings, QuitApp,
     SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleOverview, ToggleRightPane,
     ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
     workbench_bindings_for,
@@ -94,6 +94,7 @@ pub struct WorkbenchView {
     pub(super) saved_focus: Option<FocusHandle>,
     pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
     pub(super) was_settings_open: bool,
+    pub(super) focus_before_terminal: Option<FocusHandle>,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -203,6 +204,7 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
+        let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
@@ -255,6 +257,7 @@ impl WorkbenchView {
             saved_focus: None,
             focus_before_settings: None,
             was_settings_open,
+            focus_before_terminal: None,
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,
@@ -273,6 +276,7 @@ impl WorkbenchView {
                 activation_sub,
                 bounds_sub,
                 appearance_sub,
+                focus_sub,
                 state_sub,
                 quit_persist_sub,
             ],
@@ -289,7 +293,8 @@ impl Render for WorkbenchView {
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
-            || snap.undo_archive.is_some();
+            || snap.undo_archive.is_some()
+            || snap.marked_done_count().is_some();
 
         v_flex()
             .size_full()
@@ -301,11 +306,7 @@ impl Render for WorkbenchView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if !this.focus_handle.contains_focused(window, cx) {
-                        window.focus(&this.focus_handle, cx);
-                    }
-                }),
+                cx.listener(|this, _, window, cx| this.keep_keyboard(window, cx)),
             )
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);

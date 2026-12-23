@@ -356,13 +356,17 @@ impl WorkbenchState {
     }
 
     pub fn clear_composer_extras(&mut self, chat_key: &str, cx: &mut Context<Self>) {
-        let a = self.composer_attachments.remove(chat_key).is_some();
-        let chips = self.composer_context_chips.remove(chat_key);
-        let c = chips.is_some();
-        for mut chip in chips.into_iter().flatten() {
-            drop_chip_thumbnails(&mut chip, cx);
+        if self.composer_attachments.remove(chat_key).is_some() {
+            cx.notify();
         }
-        if a || c {
+        self.clear_context_chips(chat_key, cx);
+    }
+
+    pub fn clear_context_chips(&mut self, chat_key: &str, cx: &mut Context<Self>) {
+        if let Some(chips) = self.composer_context_chips.remove(chat_key) {
+            for mut chip in chips {
+                drop_chip_thumbnails(&mut chip, cx);
+            }
             cx.notify();
         }
     }

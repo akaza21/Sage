@@ -26,7 +26,7 @@ pub struct ThreadRow {
     pub chat_ids: Vec<String>,
     pub rail: Option<ChatRailStatusViewModel>,
     pub loaded: bool,
-    settled_at: i64,
+    pub settled_at: i64,
 }
 
 #[derive(Default)]

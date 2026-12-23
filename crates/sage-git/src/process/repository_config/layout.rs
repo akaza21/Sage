@@ -104,6 +104,18 @@ pub(super) fn resolve(
     })
 }
 
+#[cfg(windows)]
+pub(in crate::process) fn index_lock(root: &Path) -> Option<PathBuf> {
+    let entry = root.join(GIT_DIR_NAME);
+    let git_dir = match std::fs::read(&entry) {
+        Ok(gitfile) => walk(root, paths::gitfile_path(&gitfile)?, &mut |path| {
+            Fingerprint::of(&path)
+        })?,
+        Err(_) => entry,
+    };
+    Some(git_dir.join("index.lock"))
+}
+
 struct Reported {
     git_dir: PathBuf,
     common_dir: PathBuf,

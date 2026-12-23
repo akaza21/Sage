@@ -6,12 +6,11 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_core::time::now_millis;
 
 use super::NowPage;
+use super::model::SHORT_LIST;
 use super::thread_rows::{only_thread, thread_list};
 use crate::state::SurfacePage;
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, section_heading};
-
-const SHORT_LIST: usize = 3;
 
 impl NowPage {
     pub(super) fn section_head(

@@ -11,9 +11,6 @@
 //! 3. `Ctrl+V` / `Paste` clipboard classification & live Composer paste: text and rich text+image
 //!    never swallowed, image-only attaches thumbnail chip without binary garbage, and unsupported
 //!    image formats emit a clear error toast instead of failing silently.
-//! 4. The real `--voice-worker` keeps a microphone dictation session alive through WASAPI
-//!    data-discontinuity glitches: it streams audio levels and ends only when told to stop
-//!    (regression: every cpal `Xrun` ended the session as "Microphone disconnected").
 
 use std::fs;
 use std::path::PathBuf;
@@ -196,6 +193,8 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         s.select_chat(cid.clone(), cx);
         s.composer_drafts
             .insert(cid.clone(), "Explain the send pipeline".into());
+        s.composer_drafts
+            .insert(DRAFT_CHAT_KEY.into(), "Another chat".into());
 
         let img_att = ComposerAttachment {
             id: "att-1".into(),
@@ -237,6 +236,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         assert_eq!(pending.baseline_turn_count, 0);
         assert!(s.is_chat_busy(&cid));
         assert!(!s.composer_drafts.contains_key(&cid));
+        assert_eq!(s.composer_drafts[DRAFT_CHAT_KEY], "Another chat");
 
         // Intermediate session-start ProjectionChanged (still 0 turns) must NOT clear PendingSendTurn.
         let empty_page = synthetic_page(&pid, &cid, &[]);
@@ -325,6 +325,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
             cx,
         );
         assert_eq!(draft_res.as_deref(), Ok(DRAFT_CHAT_KEY));
+        assert_eq!(s.composer_drafts[DRAFT_CHAT_KEY], "Another chat");
         assert!(s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
         assert!(s.is_chat_busy(DRAFT_CHAT_KEY));
         s.cancel_active_send_or_turn(DRAFT_CHAT_KEY, cx);
@@ -336,9 +337,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
 }
 
 #[gpui::test]
-fn the_whole_draft_returns_when_a_send_fails_before_or_after_its_turn_appears(
-    cx: &mut TestAppContext,
-) {
+fn the_whole_draft_returns_after_a_failure_and_retry_sends_it_once(cx: &mut TestAppContext) {
     let profile = temp_dir("late-failure-profile");
     let repo = temp_dir("late-failure-repo");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
@@ -347,6 +346,7 @@ fn the_whole_draft_returns_when_a_send_fails_before_or_after_its_turn_appears(
     let chats = [false, true].map(|appears| (runtime.create_chat(&pid).unwrap(), appears));
     let shown = runtime.create_chat(&pid).expect("create chat");
 
+    let held_send = runtime.harnesses().lock_rediscovery();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.harnesses = vec![stub_available_harness()];
@@ -414,15 +414,28 @@ fn the_whole_draft_returns_when_a_send_fails_before_or_after_its_turn_appears(
             assert_eq!(s.attachments_for(&chat).len(), 1);
             assert_eq!(s.context_chips_for(&chat).len(), 1);
             assert!(!s.pending_sends.contains_key(&chat));
+
+            s.composer_drafts
+                .insert(chat.clone(), "First message".into());
+            let sent = sage_gpui::state::compose_prompt(
+                "First message",
+                s.attachments_for(&chat),
+                s.context_chips_for(&chat),
+            );
+            s.retry_sent_prompt(chat.clone(), sent, cx);
+            assert!(s.pending_send_turns.contains_key(&chat));
+            assert!(!s.composer_drafts.contains_key(&chat));
+            assert!(s.attachments_for(&chat).is_empty() && s.context_chips_for(&chat).is_empty());
         }
     });
 
+    drop(held_send);
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }
 
 #[gpui::test]
-fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_first_turn(
+fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_component::init);
@@ -442,7 +455,11 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
         s.select_chat(chat.clone(), cx);
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
-        s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        for _ in 0..2 {
+            s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+        }
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert_eq!(
             s.pending_send_turns[&chat].display_text,
             "Fix this\n\nComment on main.rs"
@@ -456,6 +473,9 @@ fn a_failed_retry_adds_nothing_to_the_box_and_a_queued_message_shows_before_the_
             cx,
         );
         assert!(!s.restored_drafts.contains_key(&chat));
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Fix this".into(), false, cx)
+            .unwrap();
+        assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert!(s.queue_prompt(&chat, "Next".into(), cx));
         cx.notify();
     });
@@ -1177,103 +1197,4 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
 
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
-}
-
-/// Drives the compiled `sage-gpui --voice-worker` over its real stdio protocol against the host's
-/// default microphone. Hosts with no capture device (CI) have nothing to capture and return early.
-#[test]
-fn voice_worker_session_survives_capture_glitches_until_stopped() {
-    use sage_voice::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
-    use std::process::{Command, Stdio};
-
-    if sage_voice::ensure_microphone_permission_for_capture().is_err()
-        || sage_voice::list_input_devices()
-            .unwrap_or_default()
-            .is_empty()
-    {
-        return;
-    }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
-        .arg(VOICE_WORKER_ARG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn voice worker");
-    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    let reader = std::thread::spawn(move || {
-        let mut events = Vec::new();
-        let mut ended_count = 0usize;
-        while let Ok(Some(ev)) = read_frame::<WorkerEvent>(&mut stdout) {
-            if matches!(ev, WorkerEvent::SessionEnded { .. }) {
-                ended_count += 1;
-            }
-            events.push(ev);
-            if ended_count >= 2 {
-                break;
-            }
-        }
-        events
-    });
-    // Session 1: verify live capture survives glitches and Stop (flush=true) releases the mic.
-    let s1 = "contract-session-1".to_owned();
-    write_frame(
-        &mut stdin,
-        &WorkerCommand::StartSession {
-            session_id: s1.clone(),
-            device_id: None,
-        },
-    )
-    .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(2500));
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StopSession {
-            session_id: s1,
-            flush: true,
-        },
-    );
-    // Session 2: verify repeat start on the same worker re-acquires cleanly and Cancel releases.
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let s2 = "contract-session-2".to_owned();
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StartSession {
-            session_id: s2.clone(),
-            device_id: None,
-        },
-    );
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let _ = write_frame(
-        &mut stdin,
-        &WorkerCommand::StopSession {
-            session_id: s2,
-            flush: false,
-        },
-    );
-    let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
-    let events = reader.join().unwrap();
-    let _ = child.kill();
-    let _ = child.wait();
-
-    let count = |f: fn(&WorkerEvent) -> bool| events.iter().filter(|e| f(e)).count();
-    let errors = count(|e| matches!(e, WorkerEvent::Error { .. }));
-    assert_eq!(errors, 0, "capture must not fail: {events:?}");
-    let levels = count(|e| matches!(e, WorkerEvent::AudioLevel { .. }));
-    assert!(
-        levels >= 20,
-        "expected ~30 Hz audio levels for 2.5 s, got {levels}"
-    );
-    let ended: Vec<&str> = events
-        .iter()
-        .filter_map(|e| match e {
-            WorkerEvent::SessionEnded { reason, .. } => Some(reason.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        ended,
-        vec!["stopped", "cancelled"],
-        "expected flush stop then cancel stop, got {ended:?}"
-    );
 }

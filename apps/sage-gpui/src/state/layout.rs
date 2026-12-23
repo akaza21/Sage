@@ -294,6 +294,7 @@ impl WorkbenchState {
         if opening && self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
         }
+        self.set_overview_popover_open(self.overview_dock.popover_open && !opening, cx);
         self.persist_layout();
         cx.notify();
     }
@@ -303,17 +304,14 @@ impl WorkbenchState {
             self.right_pane_tabs.push(lens);
         }
         self.right_pane_lens = lens;
+        self.set_overview_popover_open(false, cx);
         let active_browser_id = match lens {
             super::RightPaneLens::Browser(id) => Some(id),
             _ => None,
         };
         self.update_active_browser_tab_marker(active_browser_id, cx);
-        let expanded = self.right_pane_expanded;
-        if !self.right_pane_open {
-            self.set_right_pane(true, expanded, cx);
-        } else {
-            cx.notify();
-        }
+        self.set_right_pane(true, self.right_pane_expanded, cx);
+        cx.notify();
     }
 
     pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {

@@ -254,7 +254,8 @@ impl BrowserPane {
                 copy_and_toast(&self.state, p.text, "Copied selection.", cx);
             }
             SelectionIntent::Copy => {}
-            SelectionIntent::Annotate(anchor) => {
+            SelectionIntent::Annotate { press, .. } if press != self.pointer_presses => {}
+            SelectionIntent::Annotate { anchor, .. } => {
                 if let Some(handler) = self.sandbox_selection.clone() {
                     let sel =
                         (!p.text.is_empty() || !p.quote.is_empty() || p.clicked_mark_id.is_some())

@@ -33,6 +33,10 @@ impl Grouping {
             Self::Project => "By project",
         }
     }
+
+    fn from_label(label: &str) -> Option<Self> {
+        Self::EACH.into_iter().find(|each| each.label() == label)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -133,6 +137,20 @@ impl Board {
             top_cards: Vec::new(),
             follow_selected: false,
         }
+    }
+
+    pub(super) const fn layout(&self) -> &'static str {
+        if self.shown {
+            self.grouping.label()
+        } else {
+            "List"
+        }
+    }
+
+    pub(super) fn show_layout(&mut self, layout: &str) {
+        let grouping = Grouping::from_label(layout);
+        self.shown = grouping.is_some();
+        self.grouping = grouping.unwrap_or(self.grouping);
     }
 
     pub(super) fn threads_near(&self, table: &ThreadTable) -> Vec<Arc<ThreadRow>> {

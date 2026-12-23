@@ -39,7 +39,7 @@ use super::peek::Peek;
 use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
 use crate::popover::BoundsCell;
-use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
+use crate::state::{SubagentTranscriptRequest, SurfacePage, ThreadRow, WorkbenchState};
 use crate::ui::Status;
 
 const ROWS_LOADED_AHEAD: usize = 12;
@@ -181,9 +181,7 @@ impl ThreadsPage {
         self.focus_list |= opened;
         if changed || !current {
             self.rebuild(cx);
-            if self.board.shown {
-                self.sync(cx);
-            }
+            self.sync(cx);
         }
     }
 
@@ -306,6 +304,33 @@ impl ThreadsPage {
         toggle_done(&self.state, thread_id, cx);
         self.focus_list = true;
         cx.notify();
+    }
+
+    fn finished_threads<'a>(
+        &'a self,
+        state: &'a WorkbenchState,
+    ) -> impl Iterator<Item = &'a ThreadRow> {
+        let shown = (self.filter == ThreadFilter::Inbox).then_some(&self.table.threads);
+        let finished = shown
+            .into_iter()
+            .flatten()
+            .filter(|thread| matches!(thread.status, Some(Status::Review | Status::Failed)));
+        finished.map(|thread| &*thread.row).filter(|row| {
+            !row.chat_ids.iter().any(|id| {
+                state.pending_send_turns.contains_key(id)
+                    || !state.queued_prompts_for(id).is_empty()
+            })
+        })
+    }
+
+    fn mark_all_done(&mut self, cx: &mut Context<Self>) {
+        let finished: Vec<_> = self
+            .finished_threads(self.state.read(cx))
+            .map(|row| (row.thread.thread_id.clone(), row.settled_at))
+            .collect();
+        self.focus_list |= !finished.is_empty();
+        self.state
+            .update(cx, |state, cx| state.mark_all_done(finished, cx));
     }
 
     fn open_item(&mut self, key: &str, cx: &mut Context<Self>) {

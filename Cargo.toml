@@ -202,10 +202,12 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 # Native lane only: prints the webview creation errors Tauri and wry only log.
 log = { version = "=0.4.33", default-features = false, features = ["std"] }
 windows-sys = { version = "=0.61.2", default-features = false, features = [
+  "Wdk_Storage_FileSystem",
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
+  "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_Performance",

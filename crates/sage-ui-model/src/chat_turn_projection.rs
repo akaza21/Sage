@@ -8,7 +8,10 @@ use sage_acp_store::{
     ToolPresentation, TurnProjection,
 };
 
-use crate::chat_turn::{MAX_TOOL_ROLLUP_ITEMS, ToolRollupFamily, ToolRollupView, TurnViewModel};
+use crate::chat_turn::{
+    MAX_TOOL_ROLLUP_ITEMS, ToolRollupFamily, ToolRollupView, TurnViewModel,
+    mid_turn_messages_and_answers,
+};
 
 const COMPACTED_LABEL: &str = "Context automatically compacted";
 
@@ -156,8 +159,7 @@ pub(crate) fn project_turn(
     let prompt_set: HashSet<&SageItemId> = prompt_item_ids.iter().collect();
     let last_prompt_ord = primary
         .iter()
-        .rev()
-        .find(|i| prompt_set.contains(&i.id))
+        .rfind(|i| prompt_set.contains(&i.id))
         .map(|i| i.ordinal);
     let first_answer_ord = primary
         .iter()
@@ -238,14 +240,10 @@ pub(crate) fn project_turn(
     }
 
     let final_answer = tail_item.filter(|item| is_text_role(item, TextRole::Assistant));
-    let failure_item = if failed {
-        items
-            .iter()
-            .rev()
-            .find(|i| matches!(i.content, ItemContent::Error { kind: None, .. }))
-    } else {
-        None
-    };
+    let failure_item = items
+        .iter()
+        .rfind(|i| failed && matches!(i.content, ItemContent::Error { kind: None, .. }));
+    let always_visible_item_ids = mid_turn_messages_and_answers(&chrono);
 
     let working_items: Vec<&ItemProjection> = chrono
         .into_iter()
@@ -312,6 +310,7 @@ pub(crate) fn project_turn(
         failure_item_id: failure_item.map(|i| i.id.clone()),
         live_thought_id: live_thought.map(|i| i.id.clone()),
         working_item_ids,
+        always_visible_item_ids,
         tool_rollups,
     }
 }

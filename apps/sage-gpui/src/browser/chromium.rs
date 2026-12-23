@@ -66,6 +66,7 @@ pub(super) struct ChromiumSession {
     pub(super) settle_echo: Option<Option<u64>>,
     /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
     pub(super) capture_count: Arc<AtomicU64>,
+    pub(super) input_frame_due: Option<Instant>,
     pub(super) last_title_poll: Option<Instant>,
     pub(super) last_title: String,
     pub(super) last_url: String,
@@ -135,6 +136,7 @@ impl ChromiumSession {
             settle_capture_at: None,
             settle_echo: None,
             capture_count: Arc::default(),
+            input_frame_due: None,
             last_title_poll: None,
             last_title: String::new(),
             last_url: String::new(),

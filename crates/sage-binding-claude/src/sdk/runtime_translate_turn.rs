@@ -376,6 +376,16 @@ impl SdkTranslator {
     }
 }
 
+pub(in crate::sdk) fn conversation_missing(sdk: &serde_json::Value) -> bool {
+    sdk["type"] == "result"
+        && sdk["errors"].as_array().is_some_and(|errors| {
+            errors
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|error| error.starts_with("No conversation found with session ID"))
+        })
+}
+
 pub(in crate::sdk) fn auth_refusal_detail(message: &str) -> Option<RefusalDetail> {
     let trimmed = message.trim();
     let msg = (!trimmed.is_empty()).then(|| super::super::bridge::notices_clip(trimmed, 512));
@@ -388,14 +398,4 @@ fn clean_terminal_message(detail: &str) -> Option<SafeText<8192>> {
     (!trimmed.is_empty())
         .then(|| SafeText::new("turnTerminalReasonMessage", trimmed).ok())
         .flatten()
-}
-
-pub(in crate::sdk) fn conversation_missing(sdk: &serde_json::Value) -> bool {
-    sdk["type"] == "result"
-        && sdk["errors"].as_array().is_some_and(|errors| {
-            errors
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .any(|error| error.starts_with("No conversation found with session ID"))
-        })
 }

@@ -417,7 +417,7 @@ impl HarnessAdapter for PiRuntime {
         &mut self,
         _resources: &dyn ResourceMapper,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.advance_questions()
+        self.follow_delivered_answers()
     }
     fn decline_turn(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
         self.decline_questions()
