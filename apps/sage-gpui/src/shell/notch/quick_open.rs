@@ -363,9 +363,9 @@ impl QuickOpen {
                 }
             }
             Run::Branch(action) => {
-                if let Some(root_id) = self.state.read(cx).branch_repository.clone() {
+                if let Some(root_id) = self.state.read(cx).branch_repository() {
                     self.editor.update(cx, |editor, cx| {
-                        editor.run_branch_action(root_id, action, cx);
+                        editor.run_branch_action(root_id, action, window, cx);
                     });
                 }
             }

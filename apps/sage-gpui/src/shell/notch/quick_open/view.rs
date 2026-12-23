@@ -68,7 +68,7 @@ impl QuickOpen {
                 .size(px(14.0))
                 .children(status.map(|status| status.icon(palette)))
                 .into_any_element(),
-            EntryIcon::Glyph(icon) => Icon::new(icon.clone())
+            EntryIcon::Glyph(icon) => Icon::new(*icon)
                 .size(px(14.0))
                 .flex_shrink_0()
                 .text_color(palette.text_secondary)

@@ -60,28 +60,39 @@ impl BranchList {
                 .collect(),
             BranchStep::Switch => {
                 let steps = [
-                    ("Create new branch…", BranchStep::Name { from: None }),
-                    ("Create new branch from…", BranchStep::Base),
-                    ("Delete branch…", BranchStep::Delete),
+                    (
+                        "Create new branch…",
+                        AssetIcon::Plus,
+                        Run::BranchStep(BranchStep::Name { from: None }),
+                    ),
+                    (
+                        "Create new branch from…",
+                        AssetIcon::Plus,
+                        Run::BranchStep(BranchStep::Base),
+                    ),
+                    (
+                        "Create new worktree…",
+                        AssetIcon::FolderGit2,
+                        Run::Branch(BranchAction::CreateWorktree),
+                    ),
+                    (
+                        "Delete branch…",
+                        AssetIcon::Trash,
+                        Run::BranchStep(BranchStep::Delete),
+                    ),
                 ];
-                let steps = steps.into_iter().filter(|(label, _)| fits(label));
+                let steps = steps.into_iter().filter(|(label, ..)| fits(label));
                 let mut entries: Vec<_> = steps
-                    .map(|(label, step)| Entry {
-                        icon: Some(EntryIcon::Glyph(match step {
-                            BranchStep::Delete => AssetIcon::Trash,
-                            _ => AssetIcon::Plus,
-                        })),
+                    .map(|(label, icon, run)| Entry {
+                        icon: Some(EntryIcon::Glyph(icon)),
                         label: label.to_owned(),
-                        run: Some(Run::BranchStep(step)),
+                        run: Some(run),
                         ..Default::default()
                     })
                     .collect();
                 let first = entries.len();
                 entries.extend(branches.map(|branch| {
-                    let action = match &branch.other_worktree {
-                        Some(folder) => BranchAction::OpenElsewhere(folder.clone()),
-                        None => BranchAction::Switch(branch.name.clone()),
-                    };
+                    let action = BranchAction::Switch(branch.name.clone());
                     entry(branch, Run::Branch(action))
                 }));
                 if let Some(first) = entries.get_mut(first) {
@@ -165,7 +176,7 @@ impl QuickOpen {
         }
         let state = self.state.read(cx);
         let project = state.active_project.as_ref().map(|it| it.id.clone());
-        let (Some(project), Some(root)) = (project, state.branch_repository.clone()) else {
+        let (Some(project), Some(root)) = (project, state.branch_repository()) else {
             return;
         };
         let runtime = state.runtime.clone();

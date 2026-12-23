@@ -25,6 +25,7 @@ pub(super) enum Question {
     Amend(GitRecentCommit),
     Abort(ExclusiveSequence),
     Switch(String),
+    OpenWorktree(ProjectWorktree),
     Stash,
     DropStash(Stash),
     CreateWorktree,
@@ -36,6 +37,7 @@ impl Question {
         matches!(
             self,
             Self::Switch(_)
+                | Self::OpenWorktree(_)
                 | Self::Stash
                 | Self::DropStash(_)
                 | Self::CreateWorktree
@@ -68,6 +70,11 @@ impl Question {
             Self::Switch(branch) => format!(
                 "Switch to “{branch}”? Your changes go along. Git refuses when they don't fit."
             ),
+            Self::OpenWorktree(shown) => format!(
+                "“{}” is open in the worktree “{}”.",
+                shown.worktree.branch.as_deref().unwrap_or_default(),
+                shown.name()
+            ),
             Self::Stash => {
                 "Stash all changes? Staged and new files too. The folder is clean afterwards."
                     .into()
@@ -96,6 +103,7 @@ impl Question {
             Self::Amend(_) => "Amend".into(),
             Self::Abort(sequence) => format!("Abort {}", sequence.label()).into(),
             Self::Switch(_) => "Switch".into(),
+            Self::OpenWorktree(_) => "Open Worktree".into(),
             Self::Stash => "Stash".into(),
             Self::DropStash(_) => "Drop".into(),
             Self::CreateWorktree => "Create Worktree".into(),
@@ -154,7 +162,11 @@ pub(super) fn render_question(
     }
     let loses_work = !matches!(
         question,
-        Question::StageAll(_) | Question::Switch(_) | Question::Stash | Question::CreateWorktree
+        Question::StageAll(_)
+            | Question::Switch(_)
+            | Question::OpenWorktree(_)
+            | Question::Stash
+            | Question::CreateWorktree
     );
     let inputs = match question {
         Question::Stash => vec![&git.stash_message],
@@ -197,6 +209,7 @@ pub(super) fn render_question(
                 Question::Switch(branch) => {
                     git.checkout_branch(state, root_id, branch.clone(), cx);
                 }
+                Question::OpenWorktree(shown) => rail.open_worktree(shown, cx),
                 Question::Stash => git.save_stash(state, root_id, cx),
                 Question::DropStash(stash) => git.drop_stash(state, root_id, stash.oid.clone(), cx),
                 Question::CreateWorktree => git.create_worktree(state, root_id, cx),

@@ -240,7 +240,7 @@ impl GitRailState {
             .when(!is_current && !self.busy, |row| {
                 row.on_click(first_click(cx.listener(move |rail, _, _, cx| {
                     let (root_id, name) = (root_id.clone(), name.clone());
-                    rail.git.switch_branch(&rail.state, root_id, name, cx);
+                    rail.switch_branch(root_id, name, cx);
                 })))
             })
             .child(row_icon(icon, p))

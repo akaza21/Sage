@@ -45,6 +45,7 @@ pub(super) struct EditorFolders {
     parked: Vec<(Option<String>, FolderTabs)>,
     changed: BTreeSet<String>,
     save_task: Option<Task<()>>,
+    pub branch_repository: Option<String>,
 }
 
 impl Default for EditorFolders {
@@ -58,6 +59,7 @@ impl Default for EditorFolders {
             shown: None,
             parked: Vec::new(),
             changed: BTreeSet::new(),
+            branch_repository: None,
             save_task: None,
         }
     }

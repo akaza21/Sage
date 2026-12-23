@@ -327,8 +327,12 @@ impl WorkbenchState {
         of_file.or(roots.first())
     }
 
+    pub(crate) fn branch_repository(&self) -> Option<String> {
+        self.editor_folders.branch_repository.clone()
+    }
+
     pub(crate) fn pick_branch(&mut self, root_id: String, cx: &mut Context<Self>) {
-        self.branch_repository = Some(root_id);
+        self.editor_folders.branch_repository = Some(root_id);
         self.overlay = Some(ActiveOverlay::Branches);
         cx.notify();
     }

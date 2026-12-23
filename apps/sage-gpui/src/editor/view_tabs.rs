@@ -12,7 +12,7 @@ use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path};
 use super::rail::MovedFile;
-use super::rail_git_ops::BranchAction;
+use super::rail_git_branches::BranchAction;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
@@ -76,10 +76,12 @@ impl EditorView {
         &mut self,
         root_id: String,
         action: BranchAction,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.rail
-            .update(cx, |rail, cx| rail.run_branch_action(root_id, action, cx));
+        self.rail.update(cx, |rail, cx| {
+            rail.run_branch_action(root_id, action, window, cx);
+        });
     }
 
     pub(crate) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
