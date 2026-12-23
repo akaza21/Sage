@@ -239,7 +239,7 @@ fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mu
         settle(vcx);
     };
     let copied = |vcx: &mut VisualTestContext| {
-        vcx.executor().advance_clock(Duration::from_millis(200));
+        vcx.executor().advance_clock(Duration::from_millis(600));
         settle(vcx);
         vcx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
         vcx.simulate_keystrokes("secondary-a secondary-c");
@@ -260,13 +260,18 @@ fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mu
     click(vcx, "output-clear");
     assert!(!copied(vcx).contains("file.rs"));
 
-    click(vcx, "panel-tab-output");
-    vcx.simulate_keystrokes("secondary-j");
-    settle(vcx);
-    vcx.simulate_keystrokes("secondary-j");
-    settle(vcx);
-    assert!(vcx.debug_bounds("panel-output").is_none());
-    click(vcx, "panel-tab-output");
+    for (keys, shows_output) in [
+        ("secondary-shift-u", false),
+        ("secondary-j", false),
+        ("secondary-shift-u", true),
+        ("secondary-shift-u", false),
+        ("secondary-shift-u", true),
+    ] {
+        vcx.simulate_keystrokes(keys);
+        settle(vcx);
+        assert_eq!(vcx.debug_bounds("panel-output").is_some(), shows_output);
+    }
+    assert!(!copied(vcx).contains("file.rs"));
     click(vcx, "panel-tab-terminal");
     let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
     let deadline = Instant::now() + Duration::from_secs(10);

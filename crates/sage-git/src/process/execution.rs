@@ -206,7 +206,12 @@ pub(super) async fn run_admitted(
         }),
     };
 
-    crate::command_log::record(args, started.elapsed());
+    crate::command_log::record(
+        root,
+        args,
+        started.elapsed(),
+        !(policy.mutation || policy.remote_transport),
+    );
     match completed {
         Ok(output) => Ok(output),
         Err(failure) => {

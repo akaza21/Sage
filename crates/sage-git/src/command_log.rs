@@ -1,6 +1,6 @@
 //! The Git commands Sage ran since it started, for the Editor's Output tab. Kept in memory only.
 
-use std::{collections::VecDeque, sync::LazyLock, time::Duration};
+use std::{collections::VecDeque, fmt, path::Path, sync::LazyLock, time::Duration};
 
 use tokio::sync::watch;
 
@@ -17,31 +17,62 @@ const SECRET_NAMES: [&str; 6] = [
     "cookie",
 ];
 
-static LINES: LazyLock<watch::Sender<VecDeque<String>>> = LazyLock::new(watch::Sender::default);
+static COMMANDS: LazyLock<watch::Sender<VecDeque<LoggedCommand>>> =
+    LazyLock::new(watch::Sender::default);
 
-pub fn subscribe() -> watch::Receiver<VecDeque<String>> {
-    LINES.subscribe()
+#[derive(Clone)]
+pub struct LoggedCommand {
+    line: String,
+    took: Duration,
+    only_reads: bool,
+}
+
+impl fmt::Display for LoggedCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} [{}ms]", self.line, self.took.as_millis())
+    }
+}
+
+pub fn subscribe() -> watch::Receiver<VecDeque<LoggedCommand>> {
+    COMMANDS.subscribe()
 }
 
 pub fn clear() {
-    LINES.send_modify(VecDeque::clear);
+    COMMANDS.send_modify(VecDeque::clear);
 }
 
-pub(crate) fn record(args: &[&str], took: Duration) {
-    let line = line(args, took);
-    LINES.send_modify(|lines| {
-        if lines.len() == MAX_LINES {
-            lines.pop_front();
+/// A repeated read replaces its earlier line, and reads leave first, so the checks Sage makes in
+/// the background never push out a commit or a push.
+pub(crate) fn record(root: &Path, args: &[&str], took: Duration, only_reads: bool) {
+    let logged = LoggedCommand {
+        line: line(root, args),
+        took,
+        only_reads,
+    };
+    COMMANDS.send_modify(|commands| {
+        let repeated = |earlier: &LoggedCommand| only_reads && earlier.line == logged.line;
+        if let Some(earlier) = commands.iter().position(repeated) {
+            commands.remove(earlier);
+        } else if commands.len() == MAX_LINES {
+            let read = commands.iter().position(|command| command.only_reads);
+            commands.remove(read.unwrap_or(0));
         }
-        lines.push_back(line);
+        commands.push_back(logged);
     });
 }
 
-fn line(args: &[&str], took: Duration) -> String {
+fn line(root: &Path, args: &[&str]) -> String {
     let settings = 2 * args.chunks(2).take_while(|pair| pair[0] == "-c").count();
-    let mut line = "> git".to_owned();
+    let folder = root.file_name().unwrap_or_default().to_string_lossy();
+    let mut line = format!("{folder}> git");
+    let mut is_message = false;
     for arg in args.iter().skip(settings) {
-        let arg = without_secrets(arg);
+        let arg = if is_message || arg.starts_with("--message=") {
+            "<message>".to_owned()
+        } else {
+            without_secrets(arg)
+        };
+        is_message = matches!(arg.as_str(), "-m" | "--message");
         line.push(' ');
         if arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c.is_control()) {
             line.push_str(&format!("{arg:?}"));
@@ -54,7 +85,7 @@ fn line(args: &[&str], took: Duration) -> String {
             break;
         }
     }
-    format!("{line} [{}ms]", took.as_millis())
+    line
 }
 
 fn without_secrets(arg: &str) -> String {

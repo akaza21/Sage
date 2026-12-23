@@ -285,7 +285,8 @@ async fn read_host_config(
     }
     tree.close();
     let shown = [&["config", "--list", "-z"], scope].concat();
-    crate::command_log::record(&shown, started.elapsed());
+    let folder = repository.map_or(Path::new(""), |(root, _)| root);
+    crate::command_log::record(folder, &shown, started.elapsed(), true);
     let (st, out, e) = done?;
     if !out.truncated && st.success() {
         Ok(out.bytes)

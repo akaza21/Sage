@@ -151,11 +151,16 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
 async fn the_command_log_hides_what_signs_in_to_a_remote() {
     let dir = sage_test_support::temp_dir::TestTempDir::new("sage-git-command-log");
     sage_test_support::factories::init_fixture_git_repo(dir.path());
-    let lines = sage_git::command_log::subscribe();
+    let folder = dir.path().file_name().unwrap().to_string_lossy();
+    let commands = sage_git::command_log::subscribe();
     for (args, shown) in [
         (
             &["-c", "http.extraHeader=X-Key: hush", "status", "a b"][..],
             r#"> git status "a b" ["#,
+        ),
+        (
+            &["commit-tree", "HEAD^{tree}", "-m", "hush"],
+            "> git commit-tree HEAD^{tree} -m <message> [",
         ),
         (
             &["ls-remote", "http://me:hush@127.0.0.1:1/r?access=hush"],
@@ -166,12 +171,15 @@ async fn the_command_log_hides_what_signs_in_to_a_remote() {
             r#"> git config --get http.extraHeader Private-Token:<redacted> ["#,
         ),
     ] {
-        let _ = sage_git::run_git(dir.path(), args, 1024).await;
-        let logged = lines.borrow().iter().cloned().collect::<Vec<_>>();
-        assert!(
-            logged.iter().any(|line| line.starts_with(shown)),
-            "{logged:#?}"
-        );
+        for _ in 0..2 {
+            let _ = sage_git::run_git(dir.path(), args, 1024).await;
+        }
+        let commands = commands.borrow();
+        let logged = commands.iter().map(ToString::to_string);
+        let logged = logged.collect::<Vec<_>>();
+        let shown = format!("{folder}{shown}");
+        let listed = logged.iter().filter(|line| line.starts_with(&shown));
+        assert_eq!(listed.count(), 1, "{logged:#?}");
         assert!(!logged.iter().any(|line| line.contains("hush")));
     }
 }

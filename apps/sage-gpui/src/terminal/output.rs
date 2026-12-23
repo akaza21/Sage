@@ -3,23 +3,54 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
+    Action, AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement as _, ParentElement as _, Stateful, Styled as _, Window,
     div, px, relative,
 };
 use gpui_component::h_flex;
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_git::command_log;
 
 use super::TerminalDock;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{SegmentSize, ghost_icon_button, segment_pill};
 
-const REFRESH_PAUSE: Duration = Duration::from_millis(100);
+const REFRESH_PAUSE: Duration = Duration::from_millis(500);
 const LINE_HEIGHT_PX: f32 = 17.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = sage_output, no_json)]
+pub enum OutputCommand {
+    Toggle,
+    Show,
+    Clear,
+}
+
 impl TerminalDock {
+    pub(crate) fn run_output_command(
+        &mut self,
+        command: OutputCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if state.window_mode != WorkbenchWindowMode::Editor {
+            return;
+        }
+        match command {
+            OutputCommand::Clear => command_log::clear(),
+            OutputCommand::Toggle if state.terminal_open && self.output_on_top() => {
+                self.state.update(cx, |state, cx| {
+                    state.terminal_open = false;
+                    cx.notify();
+                });
+            }
+            OutputCommand::Toggle | OutputCommand::Show => self.show_output(window, cx),
+        }
+    }
+
     pub(super) fn output_on_top(&self) -> bool {
         self.output_feed.is_some()
     }
@@ -39,21 +70,31 @@ impl TerminalDock {
     }
 
     fn show_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut lines = command_log::subscribe();
+        self.state.update(cx, |state, cx| {
+            state.terminal_open = true;
+            cx.notify();
+        });
+        let mut commands = command_log::subscribe();
         self.output_feed = Some(cx.spawn_in(window, async move |dock, cx| {
             loop {
-                let text = Vec::from(lines.borrow_and_update().clone()).join("\n");
+                let text = {
+                    let commands = commands.borrow_and_update();
+                    let lines = commands.iter().map(ToString::to_string);
+                    lines.collect::<Vec<_>>().join("\n")
+                };
                 let shown = dock.update_in(cx, |dock, window, cx| {
                     dock.output
                         .update(cx, |output, cx| fill(output, text, window, cx));
                 });
-                if shown.is_err() || lines.changed().await.is_err() {
+                if shown.is_err() || commands.changed().await.is_err() {
                     return;
                 }
                 cx.background_executor().timer(REFRESH_PAUSE).await;
             }
         }));
-        window.focus(&self.output.focus_handle(cx), cx);
+        cx.defer_in(window, |dock, window, cx| {
+            window.focus(&dock.panel_focus_handle(cx), cx);
+        });
         cx.notify();
     }
 }
@@ -128,7 +169,9 @@ pub(super) fn render_output_actions(palette: SagePalette) -> Div {
         .child(
             ghost_icon_button("output-clear", AssetIcon::Eraser, "Clear Output")
                 .debug_selector(|| "output-clear".to_owned())
-                .on_click(|_, _, _| command_log::clear()),
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(OutputCommand::Clear.boxed_clone(), cx);
+                }),
         )
 }
 

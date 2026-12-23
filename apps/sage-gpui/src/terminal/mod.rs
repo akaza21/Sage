@@ -38,6 +38,7 @@ use crate::state::{RightPaneLens, WorkbenchState};
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::events::{TerminalEventListener, TerminalUiEvent};
 use self::find::TerminalFindMatch;
+pub use self::output::OutputCommand;
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
     TerminalCapacityError, TerminalTabRegistry,
@@ -239,7 +240,7 @@ impl TerminalDock {
             this.last_mode = mode;
             let can_auto_start = active_pid.is_some() || !is_agent;
             if visible && (!this.was_visible || project_switched) {
-                let focus_after = !project_switched;
+                let focus_after = !project_switched && !this.output_on_top();
                 if can_auto_start {
                     this.auto_start_session_for_active_project(focus_after, cx);
                 }
