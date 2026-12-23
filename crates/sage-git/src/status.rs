@@ -283,7 +283,7 @@ pub async fn project_status(
     for (index, root_id, task) in tasks {
         results[index] = Some(match task.await {
             Ok(Ok(status)) => status,
-            Ok(Err(error)) => RootRepositoryStatus::unavailable(root_id, error.to_string()),
+            Ok(Err(error)) => RootRepositoryStatus::unavailable(root_id, error.public_message()),
             Err(error) => RootRepositoryStatus::unavailable(
                 root_id,
                 format!("Git status task failed: {error}"),

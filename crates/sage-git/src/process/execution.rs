@@ -224,9 +224,16 @@ pub(super) async fn run_admitted(
             )
             .await
             .map_err(|error| match error {
-                AppError::Git(detail) | AppError::GitEffectUnknown(detail) if timed_out => {
-                    AppError::GitTimedOut { seconds, detail }
-                }
+                AppError::Git(detail) if timed_out => AppError::GitTimedOut {
+                    seconds,
+                    may_be_done: false,
+                    detail,
+                },
+                AppError::GitEffectUnknown(detail) if timed_out => AppError::GitTimedOut {
+                    seconds,
+                    may_be_done: true,
+                    detail,
+                },
                 error => error,
             })
         }

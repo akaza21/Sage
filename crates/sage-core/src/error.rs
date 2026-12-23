@@ -126,7 +126,11 @@ pub enum AppError {
     GitEffectUnknown(String),
 
     #[error("Git was stopped after {seconds} seconds: {detail}")]
-    GitTimedOut { seconds: u64, detail: String },
+    GitTimedOut {
+        seconds: u64,
+        may_be_done: bool,
+        detail: String,
+    },
 
     #[error("Git process containment is active: {message}")]
     GitContainment {
@@ -154,15 +158,25 @@ impl AppError {
             Self::InvalidRequest(message) => message.clone(),
             Self::TaskInterrupted(_) => "Sage could not finish this change; try again.".into(),
             Self::Database(_) => "Sage could not save this change; try again.".into(),
-            Self::GitTimedOut { seconds, .. } => format!(
-                "Git took longer than {seconds} seconds, so Sage stopped it. Check the file list \
-                 and try again."
+            Self::GitTimedOut {
+                seconds,
+                may_be_done: true,
+                ..
+            } => format!(
+                "Git took longer than {seconds} seconds, so Sage stopped it. Part of it may \
+                 already be done. Check before you try again."
             ),
+            Self::GitTimedOut { seconds, .. } => {
+                format!("Git took longer than {seconds} seconds, so Sage stopped it. Try again.")
+            }
             Self::GitEffectUnknown(_) => {
-                "Git was interrupted before it finished. Check the file list and try again.".into()
+                "Git was interrupted. Part of it may already be done. Check before you try again."
+                    .into()
             }
             Self::GitContainment { .. } => {
-                "An earlier Git command is still closing. Wait a moment and try again.".into()
+                "Git is still closing. Your last action may already be done. Wait a moment and \
+                 check before you try again."
+                    .into()
             }
             other => other.to_string(),
         }
