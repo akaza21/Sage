@@ -4958,9 +4958,6 @@ fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut Te
     let (project, chat) = codex.chat_that_is_asked(&rt, "asks_question");
     let page = rt.load_chat_page(&project, &chat).unwrap();
     let turn = &page.turns.as_slice()[0];
-    let asked = (turn.items.as_slice().iter())
-        .find(|item| matches!(item.content, ItemContent::PermissionRequest { .. }))
-        .unwrap();
     let submit = "q-submit-primary";
     let retry: &'static str = format!("err-retry-primary-{}", turn.id.as_str()).leak();
     let (state, vcx) = show_chat(cx, rt.clone(), page, false);
