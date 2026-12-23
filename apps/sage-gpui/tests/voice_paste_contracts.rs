@@ -167,14 +167,6 @@ fn loaded_chat(page: AcpChatPage) -> LoadedChat {
     LoadedChat { page, cache, view }
 }
 
-fn wait_for_send_to_end(runtime: &BackendRuntime, chat_id: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while runtime.is_send_in_flight(chat_id) {
-        assert!(std::time::Instant::now() < deadline, "the send never ended");
-        std::thread::yield_now();
-    }
-}
-
 #[gpui::test]
 fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_cancel(
     cx: &mut TestAppContext,
@@ -185,6 +177,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
     let snap = runtime.create_project(&repo).expect("create project");
     let pid = snap.project.expect("project").id;
     let cid = runtime.create_chat(&pid).expect("create chat");
+    let held_send = runtime.harnesses().lock_rediscovery();
 
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
@@ -255,7 +248,8 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
             .insert(cid.clone(), loaded_chat(persisted_page));
         assert!(s.reconcile_pending_send_for_chat(&cid));
         assert!(!s.pending_send_turns.contains_key(&cid));
-        wait_for_send_to_end(&runtime, &cid);
+        assert!(s.pending_sends.contains_key(&cid));
+        assert!(runtime.cancel_pending_send(&cid));
         s.reconcile_pending_send_for_chat(&cid);
         assert!(!s.pending_sends.contains_key(&cid));
 
@@ -331,6 +325,7 @@ fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_c
         assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
     });
 
+    drop(held_send);
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }
