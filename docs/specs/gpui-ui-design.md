@@ -68,6 +68,15 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
   - **Search (`Ctrl+K`):** a `48px` field over recent threads or, once text is typed, threads whose title, project or messages match. Each row has status, title, project, harness mark and age, and a second line with the matching message. About six rows show, the rest scroll. `Up`/`Down` pick, `Enter` or a click opens the thread in Agent. `Tab` stays in the field. Escape or an outside click closes it, and an answer that can still be undone shows again. A request that arrives meanwhile only raises the count. Back returns to the page, file or pair of chats it was opened from, and unsent text stays in its chat.
   - **Answered:** `430px` wide, with Undo for 4 seconds, then the answer is sent. If Sage closes first, the answer is sent and a typed instruction waits in the chat's text box. A request ignores answers for its first 350 ms.
 - **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
+- **Threads (Surface):** thread rows are `63px`, subagent rows `45px`. Columns are Thread, Subagents, Latest update, Status, and Updated; Subagents and Latest update drop out when the page is narrower than `820px`. `/` focuses search, arrows move, `Enter` opens, and Back returns to the same filters and scroll position.
+
+- **Before the first thread:** Agent and Editor are dimmed in the level switch and still open when clicked.
+
+### Surface · Now
+- **Content:** `1080px` wide, centered, `28px` side margins. Inbox left, `382px` column right (Running, Recent results). The columns stack when the page is narrower than `960px`. One running thread alone uses a `760px` page.
+- **Inbox:** one card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three titles under "Up next". `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms`, and Undo stays for 4 seconds. "Skip for now" moves the card to the back. A command or plan that does not fit offers "Show all" in place of the allowing answers until it is opened. A held key answers one card. When a request ends by itself, a half-typed reply moves to that chat's text box and the numbers wait for the next click, Tab or Escape.
+- **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
+- **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. With no threads yet, the page is only "What should we work on?", the composer and three starters.
 
 ### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
 - **48px Icon Rail (always visible):**

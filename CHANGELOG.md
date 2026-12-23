@@ -10,6 +10,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Surface level beside Agent and Editor in the title bar, with a rail for Now, Threads, Projects, Recents, and Apps. `Ctrl/Cmd+1`, `2`, `3` now open Surface, Agent, and Editor.
+- Threads page in Surface: every thread across projects with its subagents, latest update, and status, plus search, filters, Done and Reopen, and a row menu.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
 - Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.
 - Live real-time editorial built-in artifacts (`sage_create_artifact`, `sage_patch_artifact`, `sage_update_artifact`) across harnesses with Markdown, Mermaid diagram, and sandboxed HTML previews.
@@ -21,6 +22,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
 - Reconciled Windows bundle configuration (`src-tauri/tauri.windows.conf.json`) to target NSIS with SHA-256 package checksums.
+
+### Fixed
+
+- Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 
 ## [0.1.0] - Initial Architecture Milestone
 

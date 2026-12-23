@@ -23,6 +23,10 @@ use crate::ui::Labeled as _;
 const RAIL_CLOSED_PX: f32 = 56.0;
 const RAIL_OPEN_PX: f32 = 228.0;
 
+pub(super) const fn rail_width(open: bool) -> f32 {
+    if open { RAIL_OPEN_PX } else { RAIL_CLOSED_PX }
+}
+
 fn page_items() -> [(SurfacePage, &'static str, Icon, &'static str); 5] {
     [
         (
@@ -144,7 +148,7 @@ impl SurfaceView {
         let device_tip = format!("{device_name} · Local machine (click to rename)");
 
         v_flex()
-            .w(px(if open { RAIL_OPEN_PX } else { RAIL_CLOSED_PX }))
+            .w(px(rail_width(open)))
             .flex_shrink_0()
             .h_full()
             .px(px(8.0))
@@ -193,11 +197,7 @@ impl SurfaceView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let brand = self.open_usage?;
-        let rail_px = if self.state.read(cx).surface_rail_open {
-            RAIL_OPEN_PX
-        } else {
-            RAIL_CLOSED_PX
-        };
+        let rail_px = rail_width(self.state.read(cx).surface_rail_open);
         let viewport_h = f32::from(window.viewport_size().height);
         let anchor = div()
             .absolute()

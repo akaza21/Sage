@@ -36,7 +36,7 @@ pub mod window_placement;
 mod workbench_actions;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -225,7 +225,7 @@ impl WorkbenchView {
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
         let editor_view =
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
-        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), cx));
+        let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let titlebar_buttons = BoundsCell::default();
         let notch = cx.new(|cx| Notch::new(state.clone(), titlebar_buttons.clone(), window, cx));

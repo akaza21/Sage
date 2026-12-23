@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Div, ElementId, Hsla, IntoElement as _, ParentElement as _,
-    Styled as _, percentage, px,
+    Animation, AnimationExt as _, AnyElement, Div, ElementId, Hsla, IntoElement as _,
+    ParentElement as _, Styled as _, percentage, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
+use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus, SubagentUiState};
 
 use crate::theme::SagePalette;
 
@@ -30,6 +30,21 @@ impl Status {
             Some(RailSessionStatus::Failed) => Self::Failed,
             Some(RailSessionStatus::Interrupted) => Self::Interrupted,
             Some(RailSessionStatus::Idle | RailSessionStatus::Complete) | None => Self::Review,
+        }
+    }
+
+    pub const fn of_subagent(state: SubagentUiState) -> Self {
+        match state {
+            SubagentUiState::WaitingApproval
+            | SubagentUiState::WaitingInput
+            | SubagentUiState::WaitingSpawnApproval => Self::NeedsInput,
+            SubagentUiState::Starting | SubagentUiState::Running => Self::Running,
+            SubagentUiState::Queued => Self::Waiting,
+            SubagentUiState::Completed => Self::Done,
+            SubagentUiState::Failed | SubagentUiState::TimedOut | SubagentUiState::Orphaned => {
+                Self::Failed
+            }
+            SubagentUiState::Cancelled | SubagentUiState::Unknown => Self::Interrupted,
         }
     }
 
@@ -58,23 +73,21 @@ impl Status {
     }
 }
 
+pub fn status_mark(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> AnyElement {
+    let icon = status.icon(palette);
+    if status != Status::Running {
+        return icon.into_any_element();
+    }
+    let turn = Animation::new(Duration::from_secs(1))
+        .repeat()
+        .with_max_fps(20.0);
+    icon.with_animation(id, turn, |icon, turn| icon.rotate(percentage(turn)))
+        .into_any_element()
+}
+
 pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
     let (label, _, color) = status.look(palette);
     let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
-    let icon = if status == Status::Running {
-        status
-            .icon(palette)
-            .with_animation(
-                id,
-                Animation::new(Duration::from_secs(1))
-                    .repeat()
-                    .with_max_fps(20.0),
-                |icon, turn| icon.rotate(percentage(turn)),
-            )
-            .into_any_element()
-    } else {
-        status.icon(palette).into_any_element()
-    };
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
@@ -83,6 +96,6 @@ pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePale
         .text_size(px(12.0))
         .font_medium()
         .text_color(if asks { color } else { palette.text_secondary })
-        .child(icon)
+        .child(status_mark(id, status, palette))
         .child(label)
 }

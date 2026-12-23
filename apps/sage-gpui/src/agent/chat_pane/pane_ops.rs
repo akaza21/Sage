@@ -68,6 +68,7 @@ impl ChatPane {
             let has_new = pending_approval_id.is_some();
             self.last_approval_request_id = pending_approval_id;
             self.selected_approval_idx = pending_info.map_or(0, |(_, idx)| idx);
+            self.approval_summary = Default::default();
             self.question_choices.clear();
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));

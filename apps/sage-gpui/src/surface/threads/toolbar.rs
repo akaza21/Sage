@@ -1,0 +1,291 @@
+use gpui::{
+    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    transparent_black,
+};
+use gpui_component::input::Input;
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+
+use super::ThreadsPage;
+use super::filter::{ProjectFilter, ThreadFilter};
+use super::layout::Layout;
+use super::menus::OpenMenu;
+use crate::popover::bounds_tracker;
+use crate::theme::SagePalette;
+use crate::ui::icon_button;
+
+impl ThreadsPage {
+    pub(super) fn render_header(
+        &self,
+        layout: Layout,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let empty = self.search.read(cx).value().is_empty();
+        h_flex()
+            .h(px(38.0))
+            .flex_shrink_0()
+            .gap(px(16.0))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(30.0))
+                    .line_height(px(38.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text_primary)
+                    .child("Threads"),
+            )
+            .child(
+                h_flex()
+                    .debug_selector(|| "threads-search".to_owned())
+                    .w(px(360.0))
+                    .min_w_0()
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .rounded(px(9.0))
+                    .bg(palette.input_bg)
+                    .border_1()
+                    .border_color(palette.hairline_strong)
+                    .child(
+                        Icon::new(IconName::Search)
+                            .size(px(14.0))
+                            .flex_shrink_0()
+                            .text_color(palette.text_muted),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .small()
+                                .appearance(false)
+                                .bordered(false)
+                                .cleanable(true),
+                        ),
+                    )
+                    .when(empty && layout != Layout::Narrow, |field| {
+                        field.child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(palette.text_muted)
+                                .child("/"),
+                        )
+                    }),
+            )
+    }
+
+    pub(super) fn render_filters(
+        &self,
+        layout: Layout,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let tabs = ThreadFilter::EACH.into_iter().zip(self.table.counts);
+        let tabs = tabs.map(|(filter, count)| {
+            let active = filter == self.filter;
+            h_flex()
+                .id(filter.selector())
+                .debug_selector(move || filter.selector().to_owned())
+                .role(Role::Tab)
+                .aria_label(format!("{}, {count}", filter.label()))
+                .aria_selected(active)
+                .tab_index(0)
+                .h(px(30.0))
+                .px(px(if layout == Layout::Narrow { 7.0 } else { 10.0 }))
+                .gap(px(7.0))
+                .flex_shrink_0()
+                .items_center()
+                .rounded(px(7.0))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if active {
+                    palette.text_primary
+                } else {
+                    palette.text_secondary
+                })
+                .when(active, |tab| tab.bg(palette.row_selected))
+                .hover(move |style| style.text_color(palette.text_primary))
+                .focus_visible(move |style| style.border_color(palette.accent))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
+                .child(filter.label())
+                .child(
+                    div()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(palette.text_muted)
+                        .child(count.to_string()),
+                )
+        });
+        h_flex()
+            .mt(px(20.0))
+            .h(px(30.0))
+            .flex_shrink_0()
+            .gap(px(3.0))
+            .items_center()
+            .child(
+                h_flex()
+                    .id("threads-filters")
+                    .role(Role::TabList)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(3.0))
+                    .overflow_x_scroll()
+                    .children(tabs),
+            )
+            .child(self.render_project_button(layout, palette, cx))
+            .child(
+                icon_button(
+                    "threads-collapse-all",
+                    Icon::new(AssetIcon::ChevronsDownUp)
+                        .size(px(14.0))
+                        .text_color(if self.expanded.is_empty() {
+                            palette.text_disabled
+                        } else {
+                            palette.text_secondary
+                        }),
+                    "Hide all subagents",
+                )
+                .debug_selector(|| "threads-collapse-all".to_owned())
+                .tab_index(0)
+                .border_1()
+                .border_color(transparent_black())
+                .hover(move |style| style.bg(palette.row_hover))
+                .focus_visible(move |style| style.border_color(palette.accent))
+                .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+            )
+    }
+
+    fn render_project_button(
+        &self,
+        layout: Layout,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let name = self
+            .table
+            .projects
+            .iter()
+            .find(|(project, _)| *project == self.project)
+            .map_or_else(|| "All projects".into(), |(_, name)| name.clone());
+        h_flex()
+            .id("threads-project")
+            .debug_selector(|| "threads-project".to_owned())
+            .relative()
+            .tab_index(0)
+            .h(px(30.0))
+            .px(px(9.0))
+            .gap(px(7.0))
+            .flex_shrink_0()
+            .items_center()
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(transparent_black())
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .text_color(if self.project == ProjectFilter::All {
+                palette.text_secondary
+            } else {
+                palette.text_primary
+            })
+            .hover(move |style| style.bg(palette.row_hover))
+            .focus_visible(move |style| style.border_color(palette.accent))
+            .role(Role::Button)
+            .aria_label(format!("Project: {name}"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_menu(OpenMenu::Projects, window, cx);
+            }))
+            .child(bounds_tracker(self.project_button.clone()))
+            .child(Icon::new(IconName::Folder).size(px(13.0)))
+            .when(layout != Layout::Narrow, |button| {
+                button.child(div().max_w(px(180.0)).truncate().child(name))
+            })
+            .child(Icon::new(IconName::ChevronDown).size(px(12.0)))
+    }
+
+    pub(super) fn render_footer(
+        &self,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let total = self.table.threads.len();
+        let (top, bottom) = (-self.scroll.offset().y, self.scroll.max_offset().y);
+        let more_below = top + px(1.0) < bottom;
+        let overdrawn = usize::from(more_below && self.visible.len() > 1);
+        let last = self.table.items.len().min(self.visible.end) - overdrawn;
+        let shown = self.table.items.get(self.visible.start..last);
+        let range = shown.and_then(|items| {
+            let (first, last) = (items.first()?.thread() + 1, items.last()?.thread() + 1);
+            Some(format!("{first}–{last} of {total}"))
+        });
+        let error = self.state.read(cx).thread_list().error();
+        let hint = match error {
+            Some(error) => format!("Couldn't refresh threads: {error}"),
+            None => format!(
+                "Enter to open · {} to switch threads",
+                crate::platform::label("⌘K", "Ctrl+K")
+            ),
+        };
+        h_flex()
+            .h(px(44.0))
+            .flex_shrink_0()
+            .gap(px(8.0))
+            .items_center()
+            .text_size(px(12.0))
+            .text_color(palette.text_muted)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(error.is_some(), |hint| hint.text_color(palette.danger))
+                    .child(hint),
+            )
+            .children(range.map(|range| {
+                h_flex()
+                    .debug_selector(|| "threads-range".to_owned())
+                    .flex_shrink_0()
+                    .gap(px(4.0))
+                    .items_center()
+                    .child(range)
+                    .child(self.render_page_button(-1.0, top > px(0.0), palette, cx))
+                    .child(self.render_page_button(1.0, more_below, palette, cx))
+            }))
+    }
+
+    fn render_page_button(
+        &self,
+        direction: f32,
+        enabled: bool,
+        palette: SagePalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, icon, label) = if direction < 0.0 {
+            (
+                "threads-previous",
+                IconName::ChevronLeft,
+                "Previous threads",
+            )
+        } else {
+            ("threads-next", IconName::ChevronRight, "Next threads")
+        };
+        icon_button(
+            id,
+            Icon::new(icon).size(px(14.0)).text_color(if enabled {
+                palette.text_secondary
+            } else {
+                palette.text_disabled
+            }),
+            label,
+        )
+        .debug_selector(move || id.to_owned())
+        .when(enabled, |button| {
+            button
+                .hover(move |style| style.bg(palette.row_hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.scroll_page(direction, cx)))
+        })
+    }
+}

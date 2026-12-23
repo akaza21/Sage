@@ -71,6 +71,7 @@ impl WorkbenchState {
             return;
         }
         self.cache_harness_models(harness_id.clone(), models.clone());
+        self.refresh_new_thread_defaults();
         let active_key = self
             .active_chat_id
             .clone()

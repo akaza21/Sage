@@ -6,7 +6,9 @@ use sage_acp_protocol::session_config::ConfigKind;
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
-use super::{ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, WorkbenchState};
+use super::{
+    ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
+};
 
 impl WorkbenchState {
     pub fn active_chat_key(&self) -> String {
@@ -20,7 +22,11 @@ impl WorkbenchState {
         if let Some(sel) = self.chat_selections.get(chat_key) {
             return sel.clone();
         }
-        if chat_key != DRAFT_CHAT_KEY {
+        if chat_key == NEW_THREAD_KEY {
+            if let Some(sel) = &self.new_thread.default_selection {
+                return sel.clone();
+            }
+        } else if chat_key != DRAFT_CHAT_KEY {
             if let Some(loaded) = self.chat_pages.get(chat_key)
                 && let Some(seeded) = self.selection_from_page(&loaded.page, false)
             {

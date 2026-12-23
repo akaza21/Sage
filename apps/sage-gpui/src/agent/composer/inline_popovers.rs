@@ -18,6 +18,8 @@ use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_
 use super::ComposerView;
 use super::location_menus::render_mention_no_project_row;
 use super::popovers::section_head;
+use super::target::slot_project;
+use crate::agent::ChatSlot;
 use crate::popover::popover_surface;
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
@@ -387,6 +389,7 @@ fn empty_hint(text: &'static str, palette: &SagePalette) -> impl IntoElement {
 
 pub(super) fn spawn_mention_walk(
     state: &Entity<WorkbenchState>,
+    slot: ChatSlot,
     mention_project_id: &mut Option<String>,
     mention_walked_project_id: &mut Option<String>,
     mention_loading: &mut bool,
@@ -395,9 +398,7 @@ pub(super) fn spawn_mention_walk(
 ) -> Option<Task<()>> {
     let (pid, rt) = {
         let s = state.read(cx);
-        let pid = (!s.is_active_project_private())
-            .then(|| s.active_project.as_ref().map(|p| p.id.clone()))
-            .flatten();
+        let pid = slot_project(s, slot).map(|project| project.id);
         (pid, s.runtime.clone())
     };
     let pid = pid?;

@@ -3,13 +3,15 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
+use sage_project::MAX_PROJECTS;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-const MAX_DONE_CHATS: usize = 500;
+const MAX_DONE_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
 const DEFAULT_DONE_TRAY_HEIGHT: f32 = 148.0;
 
 const fn default_true() -> bool {
@@ -375,13 +377,33 @@ impl SettingsStore {
             .prepare("SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1")
             .db()?;
         let rows = stmt
-            .query_map(params![MAX_DONE_CHATS as i64], |r| r.get::<_, String>(0))
+            .query_map(params![MAX_DONE_CHATS], |r| r.get::<_, String>(0))
             .db()?;
         let mut out = HashSet::new();
         for id in rows {
             out.insert(id.db()?);
         }
         Ok(out)
+    }
+
+    pub fn reopen_done_before<'a>(
+        &self,
+        results: impl Iterator<Item = (&'a str, i64)>,
+    ) -> AppResult<Vec<String>> {
+        let connection = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut reopen = connection
+            .prepare("DELETE FROM done_chats WHERE chat_id = ?1 AND marked_at_ms < ?2")
+            .db()?;
+        let mut reopened = Vec::new();
+        for (chat_id, finished_at) in results {
+            if reopen.execute(params![chat_id, finished_at]).db()? > 0 {
+                reopened.push(chat_id.to_owned());
+            }
+        }
+        Ok(reopened)
     }
 
     pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
@@ -406,7 +428,7 @@ impl SettingsStore {
                 "DELETE FROM done_chats WHERE chat_id NOT IN (
                    SELECT chat_id FROM done_chats ORDER BY marked_at_ms DESC LIMIT ?1
                  )",
-                params![MAX_DONE_CHATS as i64],
+                params![MAX_DONE_CHATS],
             );
         } else {
             connection

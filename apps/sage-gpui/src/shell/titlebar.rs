@@ -175,6 +175,7 @@ fn render_right(
     buttons: &BoundsCell,
 ) -> impl IntoElement {
     let mode = snap.window_mode;
+    let has_threads = snap.has_threads();
     let is_agent = mode == WorkbenchWindowMode::Agent;
     let ov_open = snap.overview_visible();
     let right_open = snap.right_pane_open;
@@ -302,7 +303,7 @@ fn render_right(
                     }),
             )
         })
-        .child(render_mode_toggle(state, mode, palette))
+        .child(render_mode_toggle(state, mode, has_threads, palette))
         .child(track_buttons(notch, buttons));
 
     // Keep the outer spacer non-occluding so the empty right half of the

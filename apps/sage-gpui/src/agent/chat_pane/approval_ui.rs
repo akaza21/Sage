@@ -222,7 +222,7 @@ fn status_label(state: ServerRequestState) -> &'static str {
     }
 }
 
-pub(super) fn render_question_url_row(
+pub(crate) fn render_question_url_row(
     slot_tag: &str,
     item_id: &str,
     url: &UserInputUrl,

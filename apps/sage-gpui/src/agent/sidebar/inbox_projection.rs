@@ -324,7 +324,7 @@ pub(super) fn resolve_chat_branch<'a>(
 
 /// Resolves a chat's true harness brand from loaded sessions or SQLite `last_binding_id`,
 /// returning `None` (generic icon) when unknown — never inheriting the composer's selected harness.
-pub(super) fn resolve_chat_brand(
+pub(crate) fn resolve_chat_brand(
     chat: &AgentRailChat,
     chat_brands: &HashMap<String, HarnessBrand>,
     harnesses: &[HarnessDefinition],
