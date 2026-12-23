@@ -24,7 +24,8 @@ pub enum TerminalCommand {
 impl TerminalDock {
     pub(crate) fn run_terminal_command(
         &mut self,
-        command: TerminalCommand,
+        command: &TerminalCommand,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let state = self.state.read(cx);
