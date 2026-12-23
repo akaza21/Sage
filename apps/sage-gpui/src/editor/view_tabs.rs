@@ -1,7 +1,7 @@
 use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
 
 use crate::settings::EditorSettingsTab;
-use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide};
+use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -35,6 +35,11 @@ impl EditorView {
             state.active_editor_tab_id.clone()?,
         );
         self.diff_tabs.get(&key).cloned()
+    }
+
+    pub(super) fn active_document(&self, cx: &App) -> Option<Entity<CodeDocument>> {
+        let (project, file) = self.state.read(cx).active_editor_file()?;
+        self.document_of(&editor_tab_id("file", project, file).0, cx)
     }
 
     fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {

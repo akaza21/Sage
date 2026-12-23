@@ -10,6 +10,7 @@ use sage_git::diff::GitDiffScope;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, WorkbenchState};
 
+use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
 use super::rail_activity::{ACTIVITY_BAR_WIDTH_PX, render_activity_bar};
 use super::rail_explorer::ExplorerState;
@@ -112,7 +113,12 @@ impl EditorRail {
         }
     }
 
-    pub(super) fn follow_file(&self, code: Option<Entity<CodeTabView>>, cx: &mut Context<Self>) {
+    pub(super) fn follow_file(
+        &self,
+        code: Option<Entity<CodeTabView>>,
+        document: Option<Entity<CodeDocument>>,
+        cx: &mut Context<Self>,
+    ) {
         let state = self.state.read(cx);
         if state.sidebar_collapsed || state.editor_rail_tab != EditorRailTab::Explorer {
             return;
@@ -121,8 +127,9 @@ impl EditorRail {
         self.timeline.update(cx, |timeline, cx| {
             timeline.follow(file.clone(), revision, cx)
         });
-        self.outline
-            .update(cx, |outline, cx| outline.follow(file, code, revision, cx));
+        self.outline.update(cx, |outline, cx| {
+            outline.follow(file, code, document, revision, cx)
+        });
     }
 
     pub(super) fn toggle_view(&mut self, view: EditorRailTab, cx: &mut Context<Self>) {

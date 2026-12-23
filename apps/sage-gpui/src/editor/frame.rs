@@ -152,8 +152,9 @@ impl Render for EditorView {
 
         let review_bar = render_review_bar(&self.state, palette, cx);
         let (sides, active_meta) = self.render_sides(palette, window, cx);
-        let code = self.active_code_view(cx);
-        self.rail.update(cx, |rail, cx| rail.follow_file(code, cx));
+        let (code, document) = (self.active_code_view(cx), self.active_document(cx));
+        self.rail
+            .update(cx, |rail, cx| rail.follow_file(code, document, cx));
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
         let tab_menu = render_tab_context_menu(self, window, cx);
         let panel_height = clamp_panel_height(self.panel_height, window);

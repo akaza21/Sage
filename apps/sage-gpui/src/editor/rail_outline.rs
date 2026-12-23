@@ -11,6 +11,7 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
+use super::code_document::CodeDocument;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_rows::{notice_text, pane_header};
 use super::symbols::{DocumentSymbol, document_symbols};
@@ -30,13 +31,14 @@ pub(super) struct Outline {
     open: bool,
     file: Option<OpenFile>,
     code: Option<Entity<CodeTabView>>,
+    document: Option<Entity<CodeDocument>>,
     git_revision: u64,
     read_text: Option<SharedString>,
     symbols: Vec<DocumentSymbol>,
     current: Option<usize>,
     scroll: UniformListScrollHandle,
     task: Option<Task<()>>,
-    _code_subscriptions: Option<[Subscription; 2]>,
+    _subscriptions: [Option<Subscription>; 2],
 }
 
 impl EventEmitter<JumpToLine> for Outline {}
@@ -48,13 +50,14 @@ impl Outline {
             open: false,
             file: None,
             code: None,
+            document: None,
             git_revision: 0,
             read_text: None,
             symbols: Vec::new(),
             current: None,
             scroll: UniformListScrollHandle::new(),
             task: None,
-            _code_subscriptions: None,
+            _subscriptions: [None, None],
         }
     }
 
@@ -62,33 +65,37 @@ impl Outline {
         &mut self,
         file: Option<OpenFile>,
         code: Option<Entity<CodeTabView>>,
+        document: Option<Entity<CodeDocument>>,
         git_revision: u64,
         cx: &mut Context<Self>,
     ) {
         let is_same_file = self.file == file;
         if is_same_file
             && self.code == code
-            && (code.is_some() || self.git_revision == git_revision)
+            && self.document == document
+            && (document.is_some() || self.git_revision == git_revision)
         {
             return;
         }
         if !is_same_file {
             self.symbols.clear();
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            self.read_text = None;
+            (self.read_text, self.task) = (None, None);
         }
-        self._code_subscriptions = code.as_ref().map(|code| {
-            let document = code.read(cx).document.clone();
-            [
+        self._subscriptions = [
+            code.as_ref().map(|code| {
                 cx.subscribe(code, |this, _, event, cx| {
                     if matches!(event, CodeTabEvent::CursorChanged) {
                         this.follow_cursor(cx);
                     }
-                }),
-                cx.observe(&document, |this, _, cx| this.read_symbols(cx)),
-            ]
-        });
-        (self.file, self.code, self.git_revision) = (file, code, git_revision);
+                })
+            }),
+            document
+                .as_ref()
+                .map(|document| cx.observe(document, |this, _, cx| this.read_symbols(cx))),
+        ];
+        (self.file, self.code) = (file, code);
+        (self.document, self.git_revision) = (document, git_revision);
         self.follow_cursor(cx);
         self.read_symbols(cx);
     }
@@ -113,13 +120,12 @@ impl Outline {
 
     fn read_symbols(&mut self, cx: &mut Context<Self>) {
         let Some((project, file)) = self.file.clone().filter(|_| self.open) else {
-            self.task = None;
+            if self.task.take().is_some() {
+                self.read_text = None;
+            }
             return;
         };
-        let text = self
-            .code
-            .as_ref()
-            .map(|code| code.read(cx).document.read(cx));
+        let text = self.document.as_ref().map(|document| document.read(cx));
         if text.is_some_and(|it| it.loading || self.read_text.as_ref() == Some(&it.text)) {
             return;
         }
@@ -197,9 +203,9 @@ impl Outline {
     fn render_body(&self, palette: SagePalette, cx: &mut Context<Self>) -> AnyElement {
         let is_reading = self.task.is_some()
             || self
-                .code
+                .document
                 .as_ref()
-                .is_some_and(|code| code.read(cx).document.read(cx).loading);
+                .is_some_and(|document| document.read(cx).loading);
         match &self.file {
             _ if !self.symbols.is_empty() => {
                 let rows = cx.processor(move |this, range: Range<usize>, _, cx| {

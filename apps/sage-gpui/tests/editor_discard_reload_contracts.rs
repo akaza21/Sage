@@ -952,7 +952,7 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     };
     state.update(&mut vcx, |s, cx| {
         s.show_editor_side_bar(EditorRailTab::Explorer, cx);
-        s.open_file_tab(file, cx);
+        s.open_file_tab(file.clone(), cx);
     });
     wait_until(&mut vcx, "notes loaded", |vcx| {
         read_active_editor_text(vcx) == text
@@ -975,5 +975,18 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("up");
     settle(&mut vcx);
     assert!(vcx.debug_bounds("outline-sym-L3-current").is_some());
+
+    vcx.simulate_input("mod fourth {}\n");
+    click(&mut vcx, "rail-pane-outline");
+    click(&mut vcx, "rail-pane-outline");
+    wait_until(&mut vcx, "the symbols are read again", |vcx| {
+        vcx.debug_bounds("outline-sym-L5").is_some()
+    });
+
+    state.update(&mut vcx, |s, cx| s.open_diff_tab(file, cx));
+    settle(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("outline-sym-L5").is_some());
     let _ = fs::remove_dir_all(&base);
 }
