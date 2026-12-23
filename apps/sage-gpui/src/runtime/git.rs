@@ -178,6 +178,7 @@ impl BackendRuntime {
         Fut: Future<Output = AppResult<T>>,
     {
         let _hold = self.inner.repo_state.hold_refresh(project_id);
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, op)
     }
 
@@ -388,6 +389,7 @@ impl BackendRuntime {
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::pull::pull_fast_forward(&ws).await
         })
@@ -411,6 +413,7 @@ impl BackendRuntime {
     }
 
     pub fn git_sync_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
+        let _writer = self.git_writer();
         let remote = remote.to_owned();
         let result = self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::sync_listed_remote(&ws, &remote).await
