@@ -1,3 +1,4 @@
+mod choice_row;
 mod view;
 
 use std::collections::HashMap;

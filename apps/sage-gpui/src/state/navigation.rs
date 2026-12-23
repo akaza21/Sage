@@ -2,11 +2,10 @@
 //! and Done/Undo archive transitions.
 
 use gpui::{App, Context, Entity, PathPromptOptions};
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
-use super::{LoadedChat, MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
+use super::{LoadedChat, MAX_DONE_CHATS, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
 
 /// Opens a native folder picker and registers the chosen directory as a Sage project.
 pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
