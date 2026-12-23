@@ -622,6 +622,46 @@ fn command_approval_receipt_never_projects_untrusted_command_text() {
 }
 
 #[test]
+fn a_turn_that_ends_while_a_helper_asks_completes_and_answers_the_helper() {
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    arm_turn(&mut adapter, 2, "client-helper");
+    adapter.feed_ok(&json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}));
+    adapter.feed_ok(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
+        "type":"subAgentActivity","id":"spawn-1","agentThreadId":"thread-2","agentPath":"/root/worker","kind":"started"
+    }}}));
+    let asks = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls"});
+    approval_card(
+        &mut adapter,
+        "helper",
+        "item/commandExecution/requestApproval",
+        asks,
+    );
+    let ended = json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}});
+    let ended = events(adapter.feed_ok(&ended));
+    let [
+        IncomingEvent::PermissionResolved { .. },
+        IncomingEvent::HostToolReply { bytes },
+        IncomingEvent::Turn {
+            state: sage_acp_protocol::lifecycle::TurnState::Completed,
+            ..
+        },
+    ] = &ended[..]
+    else {
+        panic!("the question is withdrawn before the turn completes")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap(),
+        json!({"id":"helper","result":{"decision":"decline"}})
+    );
+    let late = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper"}});
+    assert!(matches!(
+        adapter.feed_ok(&late),
+        IngressDisposition::IgnoredLate
+    ));
+}
+
+#[test]
 fn unresolved_permission_requests_are_bounded_at_exact_and_plus_one() {
     let mut adapter = adapter();
     ready(&mut adapter);
