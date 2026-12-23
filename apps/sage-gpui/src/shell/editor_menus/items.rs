@@ -298,10 +298,7 @@ impl Contents<'_> {
         Rc::new([
             MenuItem::command("New Terminal", move |_, cx| {
                 new.update(cx, |dock, cx| dock.open_or_spawn_tab(true, cx));
-                opened.update(cx, |state, cx| {
-                    state.terminal_open = true;
-                    cx.notify();
-                });
+                opened.update(cx, |state, cx| state.show_editor_panel(cx));
             })
             .only_if(state.active_project.is_some()),
             MenuItem::Separator,

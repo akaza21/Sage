@@ -363,8 +363,7 @@ impl WorkbenchState {
     /// (entered from Surface, which has no terminal), bottom dock in Editor mode.
     pub fn open_terminal_surface(&mut self, cx: &mut Context<Self>) {
         if self.window_mode == WorkbenchWindowMode::Editor {
-            self.terminal_open = true;
-            cx.notify();
+            self.show_editor_panel(cx);
         } else {
             self.set_window_mode(WorkbenchWindowMode::Agent, cx);
             self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);

@@ -70,10 +70,8 @@ impl TerminalDock {
     }
 
     fn show_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            state.terminal_open = true;
-            cx.notify();
-        });
+        self.state
+            .update(cx, |state, cx| state.show_editor_panel(cx));
         let mut commands = command_log::subscribe();
         self.output_feed = Some(cx.spawn_in(window, async move |dock, cx| {
             loop {

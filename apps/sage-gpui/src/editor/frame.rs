@@ -11,6 +11,7 @@ use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_horizontal_splitter,
     render_vertical_splitter_with_click,
 };
+use crate::state::editor_chat::EditorPart;
 use crate::theme::SagePalette;
 
 use super::rail_activity::ACTIVITY_BAR_WIDTH_PX;
@@ -76,9 +77,9 @@ impl EditorView {
         let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
         let fits_one = is_narrow(window) || code < CODE_MIN_WIDTH_PX;
         let chat_has_keyboard = self.review_popover.read(cx).has_keyboard(window, cx);
-        let asks_for_code = self
+        let asked = self
             .state
-            .update(cx, |state, _| std::mem::take(&mut state.editor_code_asked));
+            .update(cx, |state, _| std::mem::take(&mut state.editor_part_asked));
         self.stepped_aside.side_bar &= !open.side_bar;
         self.stepped_aside.chat &= !open.chat;
         if !fits_one {
@@ -93,7 +94,8 @@ impl EditorView {
             });
             return;
         }
-        let code_is_wanted = is_narrow(window) && (asks_for_code || open.panel != before.panel);
+        let code_is_wanted = is_narrow(window) && (asked.is_some() || open.panel != before.panel);
+        let panel_is_new = asked == Some(EditorPart::Panel) || (open.panel && !before.panel);
         if !open.chat || !(open.side_bar || code_is_wanted) {
             return;
         }
@@ -107,7 +109,7 @@ impl EditorView {
         self.stepped_aside.chat = true;
         let closed = EditorChatPopoverMode::Closed;
         self.state.update(cx, |state, cx| {
-            if open.panel && !before.panel {
+            if panel_is_new {
                 state.place_editor_chat(closed, cx);
             } else {
                 state.set_editor_chat_mode(closed, cx);

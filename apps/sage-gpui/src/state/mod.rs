@@ -14,7 +14,7 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
-mod editor_chat;
+pub(crate) mod editor_chat;
 mod editor_folders;
 mod editor_resource_ops;
 mod editor_tabs;
@@ -211,7 +211,7 @@ pub struct WorkbenchState {
     pub(super) nav_replaying: bool,
     pub terminal_open: bool,
     pub editor_panel_fills_center: bool,
-    pub(crate) editor_code_asked: bool,
+    pub(crate) editor_part_asked: Option<editor_chat::EditorPart>,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
     pub confirm_quit_active_turns: usize,
@@ -376,7 +376,7 @@ impl WorkbenchState {
             nav_replaying: false,
             terminal_open: false,
             editor_panel_fills_center: false,
-            editor_code_asked: false,
+            editor_part_asked: None,
             pending_terminal_command: None,
             overlay: None,
             confirm_quit_active_turns: 0,

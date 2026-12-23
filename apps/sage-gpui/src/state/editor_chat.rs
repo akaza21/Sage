@@ -4,6 +4,12 @@ use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 
 use super::WorkbenchState;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EditorPart {
+    Code,
+    Panel,
+}
+
 impl WorkbenchState {
     pub fn editor_chat(&self) -> Option<(&str, EditorChatPopoverMode)> {
         let (project_id, chat_id, mode) = match (&self.editor_review.session, &self.editor_origin) {
@@ -82,7 +88,13 @@ impl WorkbenchState {
 
     pub(crate) fn show_editor_code(&mut self) {
         self.editor_panel_fills_center = false;
-        self.editor_code_asked = true;
+        self.editor_part_asked = Some(EditorPart::Code);
+    }
+
+    pub(crate) fn show_editor_panel(&mut self, cx: &mut Context<Self>) {
+        self.terminal_open = true;
+        self.editor_part_asked = Some(EditorPart::Panel);
+        cx.notify();
     }
 
     pub fn toggle_right_side(&mut self, cx: &mut Context<Self>) {
