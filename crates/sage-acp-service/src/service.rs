@@ -158,6 +158,7 @@ pub struct AcpService {
     codex_discovery: Arc<CodexDiscoveryManager>,
     codex_auth: Arc<CodexAuthManager>,
     codex_shared_hosts: Arc<codex_live::CodexSharedHostPool>,
+    live_trees: Arc<sage_acp_core::TreeCapacityPool>,
     quota_changed: usage::QuotaChangedSlot,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,

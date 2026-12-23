@@ -3197,12 +3197,13 @@ rl.on('line', (line) => {{
     }
 
     fn chat_with_one_turn(&self, rt: &BackendRuntime) -> (String, String) {
-        let project = rt
-            .create_project(&self.base.join("repo"))
-            .unwrap()
-            .project
-            .unwrap()
-            .id;
+        self.chat_with_one_turn_in(rt, "repo")
+    }
+
+    fn chat_with_one_turn_in(&self, rt: &BackendRuntime, repo: &str) -> (String, String) {
+        let repo = self.base.join(repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        let project = rt.create_project(&repo).unwrap().project.unwrap().id;
         let chat = rt.create_chat(&project).unwrap();
         rt.send_prompt_async(codex_prompt(&project, &chat, Some("high"), "first"));
         self.wait_turn_complete(rt, &project, &chat, 1);
@@ -3334,6 +3335,17 @@ fn a_message_after_a_request_the_agent_never_answered_continues_the_same_convers
     codex.wait_turn_complete(&rt, &project, &chat, 2);
     assert_eq!(codex.count_rpc("thread/start"), 1);
     assert_eq!(codex.count_rpc("thread/resume"), 1);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn a_ninth_project_starts_codex_while_eight_others_keep_it_open() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    for project in 0..=sage_core::limits::LIMITS.process.operational_live_trees {
+        codex.chat_with_one_turn_in(&rt, &format!("repo-{project}"));
+    }
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
