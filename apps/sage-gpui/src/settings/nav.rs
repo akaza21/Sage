@@ -113,8 +113,8 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => {
             "appearance theme linear charcoal obsidian warm slate light system palette font size \
-             density compact comfortable surface colors device hostname laptop name sidebar \
-             enrichment hover overview motion width context tray background close quit minimize"
+             density compact comfortable surface colors device hostname laptop name thread \
+             details project branch pull request harness diff hover overview motion width context tray background close quit minimize"
         }
         SettingsSection::Surface => {
             "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you"

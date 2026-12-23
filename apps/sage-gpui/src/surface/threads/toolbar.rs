@@ -198,6 +198,25 @@ impl ThreadsPage {
                 )
             })
             .child({
+                let order = self.order.label();
+                let (name, label) = if self.has_pull_request {
+                    let label = format!("Has pull request, sorted by {}", order.to_lowercase());
+                    ("Has pull request", label)
+                } else {
+                    (order, format!("Sorted by {}", order.to_lowercase()))
+                };
+                let icon = AssetIcon::ListFilter;
+                render_menu_button("threads-order", icon, name.into(), layout, palette)
+                    .when(self.has_pull_request, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_menu(OpenMenu::Order, window, cx);
+                    }))
+                    .child(bounds_tracker(self.order_button.clone()))
+            })
+            .child({
                 let name = self.table.project_name(&self.project);
                 let label = format!("Project: {name}");
                 render_menu_button("threads-project", AssetIcon::Folder, name, layout, palette)

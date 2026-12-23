@@ -15,7 +15,7 @@ pub use carried_summary::CarriedLoad;
 
 #[derive(Default)]
 pub(super) struct NewThreadDraft {
-    chosen_project: Option<Option<String>>,
+    pub(super) chosen_project: Option<Option<String>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
     pub(super) own_selection: Option<ChatComposerSelection>,
     pub(super) carrying: Option<CarriedLoad>,
@@ -55,6 +55,19 @@ impl WorkbenchState {
         self.projects.iter().find(|project| project.id == id)
     }
 
+    pub fn new_thread_target_gone(&self) -> Option<&'static str> {
+        let agent = self.chat_selections.get(NEW_THREAD_KEY);
+        let agent = agent.and_then(|chosen| chosen.harness_id.as_ref());
+        let chose_project = matches!(self.new_thread.chosen_project, Some(Some(_)));
+        if chose_project && self.bootstrap_error.is_none() && self.new_thread_project().is_none() {
+            Some("The project chosen for this thread is no longer in Sage. Choose where it goes.")
+        } else if agent.is_some_and(|id| self.harnesses.iter().all(|agent| agent.id != *id)) {
+            Some("The agent chosen for this thread is no longer in Sage. Choose another one.")
+        } else {
+            None
+        }
+    }
+
     pub fn choose_new_thread_project(&mut self, project_id: Option<&str>, cx: &mut Context<Self>) {
         if let Some(project_id) = project_id {
             self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
@@ -85,7 +98,7 @@ impl WorkbenchState {
         } else if self.carried_load().is_some_and(CarriedLoad::is_loading) {
             Some("The summary is still being put together. Send again in a moment.")
         } else {
-            None
+            self.new_thread_target_gone()
         };
         if let Some(message) = refusal {
             let message = message.to_owned();

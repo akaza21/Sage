@@ -10,10 +10,11 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::project_menu::{ProjectMenuHost, render_project_menu};
 use super::row_list::{ListPage, RowList};
 use super::threads::Inputs;
 use super::threads::filter::ThreadFilter;
-use crate::agent::{ProjectMenuHost, create_chat_in_project, render_project_menu};
+use crate::agent::create_chat_in_project;
 use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
 use crate::ui::action_button;
 

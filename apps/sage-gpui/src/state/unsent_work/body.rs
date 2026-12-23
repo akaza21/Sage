@@ -149,7 +149,7 @@ fn read_citation(saved: &Value) -> Option<ComposerCitationMeta> {
     })
 }
 
-fn text(saved: &Value) -> Option<String> {
+pub(super) fn text(saved: &Value) -> Option<String> {
     saved.as_str().map(str::to_owned)
 }
 

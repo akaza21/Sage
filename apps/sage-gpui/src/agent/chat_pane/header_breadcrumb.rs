@@ -1,4 +1,4 @@
-//! Pane header breadcrumb trail (`<folder> Project / Chat / [<harness> Subagent …]`)
+//! Pane header breadcrumb trail (`Chat / [<harness> Subagent …]`)
 //! with clickable parent navigation, tooltips on truncation, and a `…` overflow popover
 //! past 3 subagent levels (`F2`).
 
@@ -43,11 +43,9 @@ pub(super) type OverflowToggleHandler = std::rc::Rc<dyn Fn(bool, &mut App)>;
 
 pub(super) struct HeaderBreadcrumbProps<'a> {
     pub slot_tag: &'a str,
-    pub project_name: Option<String>,
     pub chat_title: String,
     pub subagent_stack: &'a [SubagentTranscriptView],
     pub overflow_open: bool,
-    pub collapse_project_label: bool,
     pub on_toggle_overflow: OverflowToggleHandler,
 }
 
@@ -72,42 +70,8 @@ pub(super) fn render_header_breadcrumb(
         .items_center()
         .gap(px(4.0));
 
-    if let Some(pname) = props.project_name {
-        let tip = pname.clone();
-        let show_label = !props.collapse_project_label;
-        let proj_lbl_sel = format!("hdr-crumb-project-label-{slot_tag}");
-        trail = trail
-            .child(
-                h_flex()
-                    .id(SharedString::from(format!("hdr-crumb-project-{slot_tag}")))
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(6.0))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    .child(
-                        Icon::new(IconName::Folder)
-                            .size(px(14.0))
-                            .flex_shrink_0()
-                            .text_color(palette.text_muted),
-                    )
-                    .when(show_label, |row| {
-                        row.child(
-                            div()
-                                .id(SharedString::from(proj_lbl_sel.clone()))
-                                .debug_selector(move || proj_lbl_sel.clone())
-                                .max_w(px(140.0))
-                                .truncate()
-                                .text_size(px(12.5))
-                                .text_color(palette.text_muted)
-                                .child(pname),
-                        )
-                    }),
-            )
-            .when(show_label, |row| row.child(crumb_separator(palette)));
-    }
-
     let chat_tip = props.chat_title.clone();
-    if has_subagents {
+    if props.subagent_stack.len() > 1 {
         let st_chat = state.clone();
         let close_ov = props.on_toggle_overflow.clone();
         let chat_id = SharedString::from(format!("hdr-crumb-chat-{slot_tag}"));
@@ -142,7 +106,7 @@ pub(super) fn render_header_breadcrumb(
                         .child(props.chat_title),
                 ),
         );
-    } else {
+    } else if !has_subagents {
         trail = trail.child(
             div()
                 .id(SharedString::from(format!("hdr-crumb-chat-{slot_tag}")))
@@ -262,10 +226,11 @@ pub(super) fn render_header_breadcrumb(
         let sub = &props.subagent_stack[idx];
         let is_current = idx == last_idx;
         let tip = sub.identity.tooltip_for_state(sub.ui_state);
-        let leaf_model = sub.identity.model_display_name.clone();
         let crumb_id = SharedString::from(format!("hdr-crumb-sub-{slot_tag}-{idx}"));
         let crumb_sel = crumb_id.clone();
-        trail = trail.child(crumb_separator(palette));
+        if last_idx > 0 {
+            trail = trail.child(crumb_separator(palette));
+        }
         if is_current {
             trail = trail.child(
                 h_flex()
@@ -278,11 +243,6 @@ pub(super) fn render_header_breadcrumb(
                     .gap(px(6.0))
                     .items_center()
                     .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    .child(div().flex_shrink_0().child(harness_mark(
-                        &sub.identity.mark,
-                        13.0,
-                        palette,
-                    )))
                     .child(
                         div()
                             .min_w_0()
@@ -291,24 +251,7 @@ pub(super) fn render_header_breadcrumb(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text_primary)
                             .child(sub.role_label.clone()),
-                    )
-                    .when_some(leaf_model, |crumb, model| {
-                        crumb.child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(px(150.0))
-                                .truncate()
-                                .h(px(18.0))
-                                .px(px(6.0))
-                                .rounded(px(5.0))
-                                .bg(palette.fill_soft)
-                                .flex()
-                                .items_center()
-                                .text_size(px(10.5))
-                                .text_color(palette.text_muted)
-                                .child(model),
-                        )
-                    }),
+                    ),
             );
         } else {
             let st_jump = state.clone();

@@ -167,24 +167,6 @@ impl WorkbenchState {
         }
     }
 
-    pub(crate) fn resolve_chat_title(&self, chat_id: Option<&str>) -> String {
-        let raw = chat_id
-            .and_then(|cid| {
-                self.chat_pages
-                    .get(cid)
-                    .map(|l| l.page.title.as_str().to_owned())
-                    .filter(|t| !t.trim().is_empty())
-                    .or_else(|| {
-                        self.all_chat_containers()
-                            .flat_map(|p| p.rail_chats.iter())
-                            .find(|c| c.id == cid)
-                            .map(|c| c.title.clone())
-                    })
-            })
-            .unwrap_or_default();
-        crate::shell::display_chat_title(&raw)
-    }
-
     /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.
     fn prepare_editor_origin_from_chat(&self, cx: &gpui::App) -> Option<EditorOriginChat> {
         if self.window_mode != WorkbenchWindowMode::Agent {
@@ -199,7 +181,7 @@ impl WorkbenchState {
         Some(EditorOriginChat {
             project_id: project.id.clone(),
             chat_id: chat_id.clone(),
-            chat_title: self.resolve_chat_title(Some(chat_id)),
+            chat_title: self.shown_chat_title(chat_id),
             scroll_y: saved.map(|s| s.scroll_y),
             following: saved.is_none_or(|s| s.following),
         })

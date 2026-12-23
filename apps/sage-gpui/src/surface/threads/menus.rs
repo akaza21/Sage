@@ -11,11 +11,12 @@ use super::super::thread_menu::{
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::ProjectFilter;
+use super::order::ThreadOrder;
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, popover_surface,
 };
 use crate::theme::SagePalette;
-use crate::ui::MenuRow;
+use crate::ui::{MenuRow, menu_separator};
 
 const MAX_PROJECTS_H: f32 = 300.0;
 pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
@@ -24,6 +25,7 @@ pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
 pub(super) enum OpenMenu {
     SavedViews,
     Grouping,
+    Order,
     Projects,
     Thread {
         thread_id: String,
@@ -36,6 +38,7 @@ impl OpenMenu {
         match self {
             Self::SavedViews => "threads-pop-saved-views".to_owned(),
             Self::Grouping => "threads-pop-grouping".to_owned(),
+            Self::Order => "threads-pop-order".to_owned(),
             Self::Projects => "threads-pop-projects".to_owned(),
             Self::Thread { thread_id, .. } => format!("threads-pop-{thread_id}"),
         }
@@ -113,6 +116,16 @@ impl ThreadsPage {
                     anchor_from_button_bounds(&self.grouping_button, bounds.center()),
                 )
             }
+            OpenMenu::Order => {
+                let bounds = self.order_button.get()?;
+                (
+                    popover_surface(palette)
+                        .w(px(MENU_W))
+                        .child(self.render_order_rows(palette, cx)),
+                    (ThreadOrder::EACH.len() + 1) as f32 * MENU_ROW_H + MENU_EDGE,
+                    anchor_from_button_bounds(&self.order_button, bounds.center()),
+                )
+            }
             OpenMenu::Projects => {
                 let rows = self.table.projects.len() + 1;
                 let bounds = self.project_button.get()?;
@@ -131,15 +144,22 @@ impl ThreadsPage {
                 let mark_all = self.finished_threads(self.state.read(cx)).next().map(|_| {
                     let row = MenuRow::new("threads-menu-all-done", MARK_ALL_DONE)
                         .icon(AssetIcon::CircleCheck);
-                    menu_item(row, 7, palette, cx, |this: &mut Self, cx| {
+                    menu_item(row, 9, palette, cx, |this: &mut Self, cx| {
                         this.close_menu(cx);
                         this.mark_all_done(cx);
                     })
                 });
                 let height = THREAD_MENU_SIZE.1 + mark_all.iter().len() as f32 * MENU_ROW_H;
                 (
-                    thread_menu(thread, &self.state, Self::close_menu, palette, cx)
-                        .children(mark_all),
+                    thread_menu(
+                        thread,
+                        &self.state,
+                        &self.menu_focus,
+                        Self::close_menu,
+                        mark_all,
+                        palette,
+                        cx,
+                    ),
                     height,
                     *anchor,
                 )
@@ -168,6 +188,35 @@ impl ThreadsPage {
             })
         });
         v_flex().children(rows).into_any_element()
+    }
+
+    fn render_order_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
+        let orders = ThreadOrder::EACH.into_iter().enumerate();
+        let orders = orders.map(|(index, order)| {
+            let row = MenuRow::new(format!("threads-order-{}", order.key()), order.label())
+                .checked(order == self.order);
+            menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
+                this.close_menu(cx);
+                this.set_order(order, cx);
+            })
+        });
+        let only_linked = self.has_pull_request;
+        let linked =
+            MenuRow::new("threads-has-pull-request", "Has pull request").checked(only_linked);
+        v_flex()
+            .children(orders)
+            .child(menu_separator(palette))
+            .child(menu_item(
+                linked,
+                ThreadOrder::EACH.len(),
+                palette,
+                cx,
+                move |this: &mut Self, cx| {
+                    this.close_menu(cx);
+                    this.set_has_pull_request(!only_linked, cx);
+                },
+            ))
+            .into_any_element()
     }
 
     fn render_project_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {

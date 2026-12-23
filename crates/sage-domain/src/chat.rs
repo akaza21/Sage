@@ -91,6 +91,7 @@ pub struct MoveChatRequest {
 pub struct ArchivedChatSummary {
     pub id: String,
     pub title: String,
+    pub other_chats: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

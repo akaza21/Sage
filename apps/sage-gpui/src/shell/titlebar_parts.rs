@@ -46,15 +46,6 @@ pub fn display_chat_title(raw: &str) -> String {
     }
 }
 
-pub(super) fn active_title(snap: &WorkbenchState) -> String {
-    let active = snap.active_chat_id.as_deref();
-    display_chat_title(
-        active
-            .and_then(|id| snap.chat_title(id))
-            .unwrap_or_default(),
-    )
-}
-
 pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
     match &snap.active_project {
         None => "Search files".to_owned(),

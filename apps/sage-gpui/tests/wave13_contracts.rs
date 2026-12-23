@@ -1,19 +1,16 @@
 //! Wave 13 black-box contract tests:
-//! 1. S-98: Cold start with persisted `chat_read_marks` classifies read finished chats into
-//!    `ReadyToReview` (never `NeedsAttention`), and `InboxBucketStabilizer::clear_pins` /
-//!    `invalidate_chat` clear stale pins on status/read-mark updates.
-//! 2. S-94: Restored `split_chats` forces `active_chat_id` into the pair on startup so the first
+//! 1. S-94: Restored `split_chats` forces `active_chat_id` into the pair on startup so the first
 //!    sidebar click replaces the focused split pane immediately.
-//! 3. S-96 + S-101: `count_loaded_turns_find_matches` counts both `ItemContent::UserPrompt` and
+//! 2. S-96 + S-101: `count_loaded_turns_find_matches` counts both `ItemContent::UserPrompt` and
 //!    `ItemContent::Text { role: User }` using the user-bubble parser (ignoring fence delimiters),
 //!    and >64 (80) unmounted Markdown items stay cached in one Find pass without FIFO thrash.
-//! 4. S-99: `resolve_agent_layout` temporarily collapses split to 1 chat + inline right pane when
+//! 3. S-99: `resolve_agent_layout` temporarily collapses split to 1 chat + inline right pane when
 //!    two 420px chats + 280px right pane don't fit, and restores split when the right pane closes.
-//! 5. S-100: Out-of-order access-mode persistence drops stale writes so final grant in memory and
+//! 4. S-100: Out-of-order access-mode persistence drops stale writes so final grant in memory and
 //!    SQLite always equals the last click.
-//! 6. S-103: Typed `'appClosed'` terminal reason maps to `RailSessionStatus::Interrupted` and calm
+//! 5. S-103: Typed `'appClosed'` terminal reason maps to `RailSessionStatus::Interrupted` and calm
 //!    `"Interrupted when Sage closed"` copy, while `'other'` and `'harnessExited'` stay `Failed`.
-//! 7. S-104 + S-105: `EarlierTurnsState` tracks newer-page error + backoff, and exited background
+//! 6. S-104 + S-105: `EarlierTurnsState` tracks newer-page error + backoff, and exited background
 //!    terminals survive project switch while global cap reaps only the oldest exited tab.
 
 use std::fs;
@@ -32,16 +29,14 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue};
 use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, StartSessionCommand, TextRole, TurnProjection,
-    TurnStatus, TurnTerminalReasonProjection, load_chat_status, record_session_config_choice,
-    start_session,
+    TurnTerminalReasonProjection, load_chat_status, record_session_config_choice, start_session,
 };
 use sage_domain::chat::AgentChatSplit;
-use sage_domain::project::AgentRailChat;
 use sage_gpui::agent::error_format::{TurnErrorSeverity, format_turn_error};
 use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectionScope};
 use sage_gpui::agent::{
-    EarlierTurnsState, InboxBucketStabilizer, InboxStatusBucket, LOAD_ERROR_BACKOFF_SECS,
-    UnmountedFindParseCache, classify_chat_bucket, count_loaded_turns_find_matches, is_chat_unread,
+    EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, UnmountedFindParseCache,
+    count_loaded_turns_find_matches,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{AgentRightPaneMode, WorkbenchState, resolve_agent_layout};
@@ -49,7 +44,6 @@ use sage_gpui::terminal::{
     MAX_TERMINAL_TABS, TerminalCapacityError, TerminalProjectAuthority, TerminalTabRegistry,
 };
 use sage_ui_model::{RailSessionStatus, project_chat_page, project_chat_rail_status};
-use sage_workbench_store::ChatReadMark;
 use uuid::Uuid;
 
 struct TempDirGuard(PathBuf);
@@ -72,82 +66,6 @@ impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-#[test]
-fn s98_cold_start_read_marks_place_read_finished_chats_in_ready_to_review() {
-    let guard = TempDirGuard::new("s98");
-    let rt = guard.open_runtime();
-    let repo = guard.0.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let cid = rt.create_chat(&pid).unwrap();
-    rt.settings()
-        .mark_chat_read(
-            &ChatReadMark {
-                chat_id: cid.clone(),
-                read_through: 5000,
-            },
-            &[],
-        )
-        .unwrap();
-
-    // Cold-start synchronous read-mark load from settings.db.
-    let marks = rt.settings().chat_read_marks().unwrap();
-    let read_through = marks
-        .marks
-        .iter()
-        .find(|m| m.chat_id == cid)
-        .map(|m| m.read_through)
-        .unwrap_or(0);
-    assert_eq!(read_through, 5000);
-
-    let rail_chat = AgentRailChat {
-        id: cid.clone(),
-        title: "Finished chat".into(),
-        pinned: false,
-        position: 0,
-        status: None,
-        updated_at: Some(4000),
-        finished_at: Some(4000),
-        last_binding_id: Some("claude-acp".into()),
-        active_subagent_count: 0,
-    };
-    let finished_vm = project_chat_rail_status(Some(&TurnStatus {
-        state: TurnState::Completed,
-        sign_in: false,
-        interrupted_on_close: false,
-        terminal_reason: None,
-        background: false,
-        updated_at: 4000,
-        created_at: 1000,
-        terminal_at: Some(4000),
-    }));
-    let unread = is_chat_unread(&rail_chat, Some(finished_vm), None, read_through);
-    assert!(!unread, "read finished chat must not be marked unread");
-    assert_eq!(
-        classify_chat_bucket(Some(finished_vm), unread),
-        InboxStatusBucket::ReadyToReview
-    );
-
-    // Stale hover pin from pre-load is cleared on initial load (`clear_pins`) and per-chat
-    // updates (`invalidate_chat`).
-    let mut stab = InboxBucketStabilizer::default();
-    stab.set_hovered(true);
-    assert_eq!(
-        stab.resolve(&cid, InboxStatusBucket::NeedsAttention),
-        InboxStatusBucket::NeedsAttention
-    );
-    stab.invalidate_chat(&cid);
-    assert_eq!(
-        stab.resolve(&cid, InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::ReadyToReview
-    );
-    stab.clear_pins();
-    assert_eq!(
-        stab.resolve(&cid, InboxStatusBucket::ReadyToReview),
-        InboxStatusBucket::ReadyToReview
-    );
 }
 
 #[gpui::test]

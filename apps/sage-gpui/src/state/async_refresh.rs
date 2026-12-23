@@ -320,21 +320,4 @@ impl WorkbenchState {
             older,
         )
     }
-
-    /// N-003/W57-P2-7: grows a truncated project rail, then reloads it on the
-    /// background executor through the same bootstrap path as rail refresh.
-    pub fn load_more_project_chats(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let cur_len = self
-            .projects
-            .iter()
-            .find(|p| p.id == project_id)
-            .map_or(0, |p| p.rail_chats.len());
-        let next_limit = cur_len
-            .saturating_add(25)
-            .min(sage_workbench_store::MAX_EXPANDED_RAIL_CHATS);
-        self.runtime.expand_project_rail(project_id, next_limit);
-        // Supersede any refresh that started before the wider limit existed.
-        self.async_refresh.rail_refresh_in_flight = false;
-        self.refresh_rail_snapshot_async(cx);
-    }
 }

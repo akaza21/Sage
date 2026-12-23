@@ -369,11 +369,14 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                 } else {
                     vec![]
                 },
-                rail_chats_truncated: false,
                 rail_archived: if attached {
                     vec![]
                 } else {
-                    vec![sage_domain::chat::ArchivedChatSummary { id: chat_id, title }]
+                    vec![sage_domain::chat::ArchivedChatSummary {
+                        id: chat_id,
+                        title,
+                        other_chats: 0,
+                    }]
                 },
             })
         })

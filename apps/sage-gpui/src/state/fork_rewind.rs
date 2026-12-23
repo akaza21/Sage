@@ -62,6 +62,8 @@ impl WorkbenchState {
                         if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
                             s.runtime.persist_active_chat_id(&pid, &child_id);
                         }
+                        let list = &mut s.async_refresh.threads.list;
+                        list.add_side_chat(&source_chat, &child_id);
                         s.reload_bootstrap_selecting(Some(child_id));
                         s.push_toast("Forked chat", false);
                     }
@@ -117,6 +119,7 @@ impl WorkbenchState {
                         if let Some(page) = refreshed_page {
                             s.apply_loaded_chat_page(&chat_id, page);
                         }
+                        s.reload_pinned_request(&chat_id, cx);
                         if let Some(prompt) = resend_prompt {
                             if !s.resend_from_box(&chat_id, &prompt, cx) {
                                 let _ = s.dispatch_prompt_to_chat(Some(chat_id), prompt, false, cx);

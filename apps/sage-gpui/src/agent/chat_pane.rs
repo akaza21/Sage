@@ -16,6 +16,7 @@ mod error_match;
 mod file_edits;
 mod find_cache;
 mod find_registry;
+mod finished_work;
 pub mod format;
 mod header;
 mod header_breadcrumb;
@@ -29,6 +30,7 @@ mod md_style;
 mod md_view;
 mod pane_ops;
 mod pending_turn;
+mod pinned_request;
 mod plan_card;
 mod question_card;
 mod resize_anchor;
@@ -43,10 +45,13 @@ mod selection_overlay;
 mod selection_scope;
 mod shell_card;
 mod shimmer;
+mod subagent_center;
+mod subagent_group;
 mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod summary_box;
+mod thread_links;
 mod tool_detail;
 mod tool_extra;
 mod tool_groups;
@@ -154,7 +159,7 @@ pub(super) struct ChatPane {
     pub(super) thought_overrides: HashMap<String, bool>,
     pub(super) expanded_prompts: HashSet<String>,
     pub(super) shell_overrides: HashMap<String, bool>,
-    pub(super) expanded_diffs: HashSet<String>,
+    pub(super) diff_overrides: HashMap<String, bool>,
     pub(super) tool_group_overrides: HashMap<String, bool>,
     pub(super) expanded_turns: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
@@ -258,7 +263,7 @@ impl ChatPane {
             thought_overrides: HashMap::new(),
             expanded_prompts: HashSet::new(),
             shell_overrides: HashMap::new(),
-            expanded_diffs: HashSet::new(),
+            diff_overrides: HashMap::new(),
             tool_group_overrides: HashMap::new(),
             expanded_turns: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
@@ -298,14 +303,8 @@ impl Render for ChatPane {
             let cid = resolve_slot_chat_id(s, self.slot);
             let (split, pw) = compute_chat_pane_width(s, vp.width);
             let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
-            (
-                cid,
-                s.projection_revision,
-                split,
-                pw,
-                s.chat_find_open && owns,
-                owns,
-            )
+            let find_open = s.chat_find_open && owns;
+            (cid, s.projection_revision, split, pw, find_open, owns)
         };
         sync_render_lifecycle(
             self,
@@ -340,7 +339,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                collapse_project_label: effective_pane_w <= 460.0,
+                narrow: effective_pane_w <= 460.0,
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },

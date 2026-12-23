@@ -8,7 +8,9 @@ use gpui_component::{Icon, IconName, h_flex};
 
 use super::page::{page_column, page_frame, page_note, row_text, search_field};
 use super::row_list::{ListPage, RowList};
-use crate::agent::{delete_archived_chat_confirmed, restore_archived_chat};
+use crate::agent::{
+    archived_place, confirm_delete_label, delete_archived_chat_confirmed, restore_archived_chat,
+};
 use crate::shell::display_chat_title;
 use crate::state::{SettingsSection, SurfacePage, WorkbenchState};
 use crate::ui::{action_button, confirm_buttons};
@@ -27,7 +29,8 @@ pub(super) struct ArchivePage {
 
 struct ArchivedChat {
     project_id: String,
-    project: SharedString,
+    place: SharedString,
+    delete_label: SharedString,
     id: String,
     title: SharedString,
 }
@@ -88,7 +91,8 @@ impl ArchivePage {
                 if in_project || title.to_lowercase().contains(&query) {
                     self.chats.push(ArchivedChat {
                         project_id: project.id.clone(),
-                        project: name.to_owned().into(),
+                        place: archived_place(name, chat.other_chats).into(),
+                        delete_label: confirm_delete_label(chat.other_chats).into(),
                         id: chat.id.clone(),
                         title: title.into(),
                     });
@@ -146,7 +150,7 @@ impl ListPage for ArchivePage {
         let (id, project_id) = (chat.id.clone(), chat.project_id.clone());
         let row = self.row(&chat.id, ROW_PX, window, cx).child(row_text(
             chat.title.clone(),
-            chat.project.clone(),
+            chat.place.clone(),
             &palette,
         ));
         if self.deleting.as_ref() == Some(&chat.id) {
@@ -154,7 +158,7 @@ impl ListPage for ArchivePage {
             return row
                 .child(confirm_buttons(
                     &format!("archive-delete-{id}"),
-                    "Confirm delete",
+                    chat.delete_label.clone(),
                     palette,
                     move |_, cx| {
                         let _ = cancel.update(cx, |this, cx| this.set_deleting(None, cx));

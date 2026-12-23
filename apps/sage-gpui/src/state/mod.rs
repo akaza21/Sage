@@ -11,6 +11,7 @@ mod citation_format;
 pub mod clipboard;
 pub mod composer;
 mod composer_chips;
+mod deleted_chats;
 mod dispatch;
 mod draft_ops;
 mod editor_resource_ops;
@@ -26,6 +27,7 @@ mod new_thread;
 mod open_requests;
 mod overview_ops;
 mod pending_send;
+mod pinned_request;
 mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
@@ -52,8 +54,8 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
-    AgentPanelPreferences, AgentRailOrdering, AgentRailOrganize, DevicePreferences, EditorSettings,
-    EditorValue, PullRequestRecord, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
+    AgentPanelPreferences, DevicePreferences, EditorSettings, EditorValue, PullRequestRecord,
+    SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
 use crate::runtime::BackendRuntime;
@@ -72,27 +74,21 @@ pub use composer::{
     access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
-pub use draft_ops::{
-    eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
-    resolve_default_agent_harness, resolve_default_model_for_harness,
-};
+pub use draft_ops::*;
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
-    AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
+    AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
 pub use new_thread::*;
 pub use open_requests::*;
-pub use pending_send::{
-    MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
-};
+pub use pending_send::*;
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
-pub use threads::{MAX_THREADS_PER_CALL, ThreadList, ThreadResult, ThreadRow, ThreadSummary};
+pub use threads::*;
 pub use types::*;
 pub use voice_ops::*;
-pub use workbench_extras::{DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT};
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -105,7 +101,6 @@ pub struct WorkbenchState {
     pub sidebar_enrichment: SidebarEnrichment,
     pub transcript_display: TranscriptDisplayPrefs,
     pub disabled_harnesses: Vec<String>,
-    pub done_tray_height: f32,
     pub chat_pull_requests: HashMap<String, Vec<PullRequestRecord>>,
     /// Bumped whenever pull-request records or forge status change.
     pub pr_revision: u64,
@@ -154,12 +149,9 @@ pub struct WorkbenchState {
     pub agent_sidebar_width: f32,
     pub agent_right_pane_width: Option<f32>,
     pub editor_tool_rail_width: f32,
-    pub sidebar_rail_tab: SidebarRailTab,
     pub surface_page: SurfacePage,
     pub surface_prefs: sage_workbench_store::SurfacePreferences,
-    pub sidebar_group_by: SidebarGroupBy,
-    pub sidebar_sort_by: SidebarSortBy,
-    pub sidebar_show_subtitle: bool,
+    pub sidebar_show_branches: bool,
     pub sidebar_show_timestamps: bool,
     pub sidebar_show_badges: bool,
     pub sidebar_auto_pin: bool,
@@ -231,6 +223,7 @@ pub struct WorkbenchState {
     pub(crate) fork_rewind_in_flight: HashSet<String>,
     pub open_requests: OpenRequests,
     new_thread: NewThreadDraft,
+    pinned_requests: HashMap<String, pinned_request::PinnedRequest>,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
     pub(crate) harness_refresh_toast_id: Option<u64>,
     pub(crate) quota_refresh_toast_id: Option<u64>,
@@ -250,7 +243,6 @@ impl WorkbenchState {
         let provider_usage = runtime.provider_usage();
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
-        let done_tray_height = runtime.done_tray_height();
         let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
@@ -258,6 +250,9 @@ impl WorkbenchState {
             editor_settings.get("editor.statusBar"),
             Some(EditorValue::Bool(false))
         );
+        let (.., sidebar_show_branches) = settings
+            .sidebar_inbox_prefs()
+            .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
@@ -276,7 +271,6 @@ impl WorkbenchState {
             sidebar_enrichment,
             transcript_display,
             disabled_harnesses: appearance.disabled_harnesses,
-            done_tray_height,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,
             subagent_stack: Vec::new(),
@@ -324,18 +318,8 @@ impl WorkbenchState {
             agent_sidebar_width: layout.agent_sidebar_width,
             agent_right_pane_width: None,
             editor_tool_rail_width: layout.editor_tool_rail_width,
-            sidebar_rail_tab: SidebarRailTab::Home,
             surface_page: SurfacePage::Now,
-            sidebar_group_by: match rail_view.organize {
-                AgentRailOrganize::Project => SidebarGroupBy::Project,
-                AgentRailOrganize::Status => SidebarGroupBy::Status,
-                AgentRailOrganize::List => SidebarGroupBy::None,
-            },
-            sidebar_sort_by: match rail_view.ordering {
-                AgentRailOrdering::Recency => SidebarSortBy::LastUpdated,
-                AgentRailOrdering::Manual => SidebarSortBy::Manual,
-            },
-            sidebar_show_subtitle: rail_view.show_subtitle,
+            sidebar_show_branches,
             sidebar_show_timestamps: rail_view.show_timestamps,
             sidebar_show_badges: rail_view.show_status_badges,
             sidebar_auto_pin: rail_view.auto_pin,
@@ -401,6 +385,7 @@ impl WorkbenchState {
             fork_rewind_in_flight: HashSet::new(),
             open_requests: OpenRequests::default(),
             new_thread: NewThreadDraft::default(),
+            pinned_requests: HashMap::new(),
             harness_refresh_toast_id: None,
             quota_refresh_toast_id: None,
             root_focus_handle: None,

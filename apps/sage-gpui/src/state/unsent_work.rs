@@ -9,6 +9,7 @@ use sage_core::time::now_millis;
 
 mod body;
 mod restore;
+mod target;
 mod writer;
 
 use self::writer::{Change, NotKept, Writer, lock};
@@ -25,6 +26,7 @@ const ATTACHMENT: &str = "attachment:";
 const CHIP: &str = "chip:";
 const QUEUED: &str = "queued:";
 const SENDING: &str = "sending";
+const TARGET: &str = "target";
 const UNKNOWN: u64 = 0;
 const TOO_LARGE: &str =
     "Some of your unsent images or files are too large to keep. If Sage quits, they will be gone.";
@@ -307,6 +309,7 @@ impl WorkbenchState {
             parts.push(((saved_chat, SENDING.to_owned()), mark));
         }
         for chat in chats {
+            let first = parts.len();
             let saved_chat = self.saved_chat(chat);
             let mut add = |part: String, body| parts.push(((saved_chat.clone(), part), body));
             let sending = sends.get(chat).map(|sending| sending.queued.as_ref());
@@ -332,6 +335,10 @@ impl WorkbenchState {
                 if !queued.steering && Some(queued.id) != sending_id {
                     add_queued(queued, &mut add);
                 }
+            }
+            if chat == NEW_THREAD_KEY && parts.len() > first {
+                let target = Part::Text(self.new_thread_target().into());
+                parts.push(((saved_chat, TARGET.to_owned()), target));
             }
         }
         parts

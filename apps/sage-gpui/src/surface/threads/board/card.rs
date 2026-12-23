@@ -15,9 +15,8 @@ use super::super::rows::{
 use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::DraggedCard;
-use crate::agent::format_relative_age;
 use crate::theme::harness_mark;
-use crate::ui::{Status, inline_pill, status_label};
+use crate::ui::{Status, inline_pill, status_label, unread_dot};
 
 impl ThreadsPage {
     pub(super) fn render_card(
@@ -125,32 +124,39 @@ impl ThreadsPage {
         let palette = look.palette;
         let id = &thread.row.thread.thread_id;
         let icon = |icon: AssetIcon| Icon::new(icon).size(px(13.0)).flex_shrink_0();
-        let age = format_relative_age(Some(thread.row.thread.updated_at), look.now_ms);
+        let details = look.details;
         let first = match (self.board.grouping, thread.status) {
-            (Grouping::Status, _) => h_flex()
-                .min_w_0()
-                .gap(px(6.0))
-                .items_center()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_body)
-                .child(icon(AssetIcon::Folder).text_color(palette.text_secondary))
-                .child(div().min_w_0().truncate().child(thread.project.clone())),
-            (Grouping::Project, Some(status)) => {
+            (Grouping::Status, _) => details.project.then(|| {
+                h_flex()
+                    .min_w_0()
+                    .gap(px(6.0))
+                    .items_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text_body)
+                    .child(icon(AssetIcon::Folder).text_color(palette.text_secondary))
+                    .child(div().min_w_0().truncate().child(thread.project.clone()))
+            }),
+            (Grouping::Project, Some(status)) => details.shows(status).then(|| {
                 let id = SharedString::from(format!("card-status-{id}"));
                 status_label(id, status, &palette)
-            }
-            (Grouping::Project, None) => div().child("Not started"),
+            }),
+            (Grouping::Project, None) => details.status.then(|| div().child("Not started")),
         };
+        let dot = first.is_some() && details.computer;
         h_flex()
             .h(px(24.0))
             .gap(px(6.0))
             .items_center()
             .text_size(px(12.0))
             .text_color(palette.text_muted)
-            .child(first)
-            .child("·")
-            .child(icon(AssetIcon::Laptop))
-            .child(div().flex_1().min_w_0().truncate().child(look.host.clone()))
+            .children(first)
+            .when(dot, |place| place.child("·"))
+            .when(details.computer, |place| {
+                place
+                    .child(icon(AssetIcon::Laptop))
+                    .child(div().min_w_0().truncate().child(look.host.clone()))
+            })
+            .child(div().flex_1())
             .child(
                 render_peek_button(id, look, cx)
                     .size(px(24.0))
@@ -161,12 +167,20 @@ impl ThreadsPage {
                     }),
             )
             .children(
-                thread
-                    .mark
-                    .as_ref()
-                    .map(|mark| harness_mark(mark, 12.0, &palette)),
+                details
+                    .mark(thread.mark)
+                    .map(|mark| harness_mark(&mark, 12.0, &palette)),
             )
-            .child(div().flex_shrink_0().text_size(px(11.5)).child(age))
+            .children(unread_dot(
+                &thread.row.thread.thread_id,
+                thread.row.unread && details.status,
+                &palette,
+            ))
+            .children(
+                details
+                    .age(thread.row.thread.updated_at, look.now_ms)
+                    .map(|age| div().flex_shrink_0().text_size(px(11.5)).child(age)),
+            )
             .child(render_more_button(id, look, cx).size(px(24.0)))
             .into_any_element()
     }

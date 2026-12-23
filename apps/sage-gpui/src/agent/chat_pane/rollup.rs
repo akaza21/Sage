@@ -20,6 +20,7 @@ use super::artifact_card::{ArtifactCardRenderCtx, is_hoisted_artifact_card_item}
 use super::display_prefs::{default_thought_expanded, resolve_disclosure, toggle_disclosure};
 use super::format::{format_work_duration, group_tool_runs, turn_work_bounds};
 use super::shimmer::render_shimmer_text;
+use super::subagent_group::is_grouped_subagent_item;
 use super::tool_groups::{ToolGroupRenderCtx, render_tool_group};
 use crate::theme::SagePalette;
 
@@ -152,6 +153,7 @@ pub(super) struct RollupRenderCtx<'a> {
     pub turn_items: &'a [ItemProjection],
     pub artifact_ctx: &'a ArtifactCardRenderCtx<'a>,
     pub exclude_hoisted_artifacts: bool,
+    pub exclude_subagents: bool,
 }
 
 pub(super) fn render_rollup(
@@ -168,6 +170,7 @@ pub(super) fn render_rollup(
         .iter()
         .filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item))
         .filter(|item| !(ctx.exclude_hoisted_artifacts && is_hoisted_artifact_card_item(item)))
+        .filter(|item| !(ctx.exclude_subagents && is_grouped_subagent_item(item)))
         .collect();
     if items.is_empty() {
         return None;

@@ -9,6 +9,7 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
 use super::super::peek::width_beside_page;
+use super::super::row_details::RowDetails;
 use super::super::{FRAME_PAD_PX, rail::rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
@@ -54,7 +55,11 @@ impl ThreadsPage {
             .mt(px(13.0))
             .flex_1()
             .min_h_0()
-            .child(render_column_names(layout, palette))
+            .child(render_column_names(
+                layout,
+                RowDetails::new(self.state.read(cx)),
+                palette,
+            ))
             .child(
                 div()
                     .relative()
@@ -205,7 +210,11 @@ impl Render for ThreadsPage {
     }
 }
 
-fn render_column_names(layout: Layout, palette: SagePalette) -> impl IntoElement {
+fn render_column_names(
+    layout: Layout,
+    details: RowDetails,
+    palette: SagePalette,
+) -> impl IntoElement {
     let columns = layout.columns();
     let name = |width: f32, label: &'static str| {
         div().w(px(width)).flex_shrink_0().truncate().child(label)
@@ -230,7 +239,11 @@ fn render_column_names(layout: Layout, palette: SagePalette) -> impl IntoElement
                 .truncate()
                 .child("Latest update")
         }))
-        .child(name(columns.status, "Status"))
-        .child(name(columns.updated, "Updated").text_right())
+        .children(details.status.then(|| name(columns.status, "Status")))
+        .children(
+            details
+                .age
+                .then(|| name(columns.updated, "Updated").text_right()),
+        )
         .child(div().w(px(columns.actions)).flex_shrink_0())
 }

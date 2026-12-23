@@ -15,13 +15,13 @@ use crate::theme::{
     split_ring_track_svg_path,
 };
 
-pub(crate) const QUOTA_RING_BRANDS: [HarnessBrand; 3] = [
+pub(super) const QUOTA_RING_BRANDS: [HarnessBrand; 3] = [
     HarnessBrand::Codex,
     HarnessBrand::Claude,
     HarnessBrand::Antigravity,
 ];
 
-pub(crate) fn quota_card_bottom(brand: HarnessBrand, viewport_h: f32) -> Pixels {
+pub(super) fn quota_card_bottom(brand: HarnessBrand, viewport_h: f32) -> Pixels {
     let beside_ring = match brand {
         HarnessBrand::Codex => 148.0,
         HarnessBrand::Antigravity => 80.0,
@@ -30,7 +30,7 @@ pub(crate) fn quota_card_bottom(brand: HarnessBrand, viewport_h: f32) -> Pixels 
     px(f32::min(beside_ring, (viewport_h - 240.0).max(16.0)))
 }
 
-pub(crate) fn render_quota_card(
+pub(super) fn render_quota_card(
     brand: HarnessBrand,
     state: &Entity<WorkbenchState>,
     on_close: CloseCard,
@@ -46,7 +46,7 @@ pub(crate) fn render_quota_card(
     render_provider_usage_popover(&view, state, Some(on_close), snap.palette())
 }
 
-pub(crate) fn probe_quota(brand: HarnessBrand, state: &WorkbenchState) {
+pub(super) fn probe_quota(brand: HarnessBrand, state: &WorkbenchState) {
     if let Some(harness) = state.harnesses.iter().find(|h| h.brand == Some(brand)) {
         state
             .runtime
@@ -56,7 +56,7 @@ pub(crate) fn probe_quota(brand: HarnessBrand, state: &WorkbenchState) {
     }
 }
 
-pub(crate) fn render_quota_ring(
+pub(super) fn render_quota_ring(
     brand: HarnessBrand,
     harnesses: &[HarnessDefinition],
     usage: Option<&ProviderUsageSummaryDto>,

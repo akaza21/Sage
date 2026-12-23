@@ -15,6 +15,7 @@ pub struct SavedThreadView {
     pub project: Option<String>,
     pub query: String,
     pub layout: String,
+    pub has_pull_request: bool,
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -25,16 +26,22 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            status TEXT NOT NULL,
            project TEXT,
            query TEXT NOT NULL,
-           layout TEXT NOT NULL DEFAULT 'List'
+           layout TEXT NOT NULL DEFAULT 'List',
+           has_pull_request INTEGER NOT NULL DEFAULT 0
          ) STRICT;",
         )
         .db()?;
-    if !table_has_column(connection, "saved_thread_views", "layout")? {
-        connection
-            .execute_batch(
-                "ALTER TABLE saved_thread_views ADD COLUMN layout TEXT NOT NULL DEFAULT 'List';",
-            )
-            .db()?;
+    for (column, definition) in [
+        ("layout", "TEXT NOT NULL DEFAULT 'List'"),
+        ("has_pull_request", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !table_has_column(connection, "saved_thread_views", column)? {
+            connection
+                .execute_batch(&format!(
+                    "ALTER TABLE saved_thread_views ADD COLUMN {column} {definition};"
+                ))
+                .db()?;
+        }
     }
     Ok(())
 }
@@ -47,7 +54,7 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut statement = connection
             .prepare(
-                "SELECT name, status, project, query, layout FROM saved_thread_views
+                "SELECT name, status, project, query, layout, has_pull_request FROM saved_thread_views
                  ORDER BY rowid LIMIT ?1",
             )
             .db()?;
@@ -59,6 +66,7 @@ impl SettingsStore {
                     project: row.get(2)?,
                     query: row.get(3)?,
                     layout: row.get(4)?,
+                    has_pull_request: row.get(5)?,
                 })
             })
             .db()?;
@@ -83,19 +91,20 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = connection
             .execute(
-                "INSERT INTO saved_thread_views(name, status, project, query, layout)
-                 SELECT ?1, ?2, ?3, ?4, ?6
+                "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request)
+                 SELECT ?1, ?2, ?3, ?4, ?6, ?7
                  WHERE (SELECT COUNT(*) FROM saved_thread_views WHERE name <> ?1) < ?5
                  ON CONFLICT(name) DO UPDATE SET
                    status = excluded.status, project = excluded.project, query = excluded.query,
-                   layout = excluded.layout",
+                   layout = excluded.layout, has_pull_request = excluded.has_pull_request",
                 params![
                     name,
                     view.status,
                     view.project,
                     view.query,
                     MAX_SAVED_VIEWS,
-                    view.layout
+                    view.layout,
+                    view.has_pull_request
                 ],
             )
             .db()?;

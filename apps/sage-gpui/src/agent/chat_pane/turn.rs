@@ -17,9 +17,9 @@ use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::approval::is_plan_approval_card;
 use super::artifact_card::render_turn_artifact_cards;
-use super::display_prefs::should_collapse_turn_work;
+use super::display_prefs::{resolve_disclosure, should_collapse_turn_work};
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
-use super::file_edits::{FileEditsProps, render_file_edits_card};
+use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{
     ViewedImagesProps, collect_attached_user_images, render_viewed_images_section,
@@ -27,6 +27,7 @@ use super::images_strip::{
 use super::items::AssistantMdProps;
 use super::plan_card::{is_persistent_plan_card_item, render_plan_user_feedback_note};
 use super::shimmer::render_working_turn_indicator;
+use super::subagent_group::render_turn_subagents;
 use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::theme::SagePalette;
@@ -215,10 +216,21 @@ pub(super) fn render_turn(
 
     col = col.children(work.after_answer);
 
+    if !ctx.read_only {
+        col = col.children(render_turn_subagents(
+            pane_ref,
+            turn.id.as_str(),
+            ctx,
+            pane,
+            palette,
+        ));
+    }
+
     let (file_changes, changes_truncated) = collect_turn_file_changes(turn.items.as_slice());
     if !file_changes.is_empty() {
         let diff_key = format!("{slot_tag}-diff-{}", turn.id.as_str());
-        let expanded = pane_ref.expanded_diffs.contains(&diff_key);
+        let few = file_changes.len() <= FILES_SHOWN_AT_FIRST;
+        let expanded = resolve_disclosure(&pane_ref.diff_overrides, &diff_key, few);
         col = col.child(render_file_edits_card(
             &FileEditsProps {
                 changes: &file_changes,

@@ -3,12 +3,17 @@ mod archive;
 mod now;
 mod page;
 mod peek;
+mod project_menu;
 mod projects;
+mod quota_ring;
 mod rail;
 mod recents;
+mod row_details;
 mod row_list;
 mod thread_menu;
 mod threads;
+mod usage_bars;
+mod usage_popover;
 
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -25,6 +30,7 @@ use self::archive::ArchivePage;
 use self::now::NowPage;
 use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
+pub(crate) use self::thread_menu::{PageMenu, THREAD_MENU_SIZE, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
 use crate::settings::SettingsView;

@@ -1,5 +1,5 @@
 //! Appearance section for `SettingsView`: Curated first-class Themes,
-//! Interface Font Size & Density, Reading Layout, Local Device identity, and Sidebar Enrichment.
+//! Interface Font Size & Density, Reading Layout, Local Device identity, and thread details.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::input::Input;
@@ -32,13 +32,14 @@ pub(super) fn render_appearance(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (active_theme, dark_preset, detected_os, enrichment, keep_in_tray) = {
+    let (active_theme, dark_preset, detected_os, enrichment, show_branches, keep_in_tray) = {
         let s = view.state.read(cx);
         (
             s.theme,
             s.dark_preset,
             s.device_prefs.detected_os_name.clone(),
             s.sidebar_enrichment,
+            s.sidebar_show_branches,
             s.keep_in_tray,
         )
     };
@@ -182,7 +183,7 @@ pub(super) fn render_appearance(
     let device_card = linear_card(palette)
         .child(setting_row(
             "Local Device Name",
-            "Shown in the composer footer, Overview host row, and sidebar rows.",
+            "Shown in the composer footer, Overview host row, and thread lists.",
             palette,
             h_flex()
                 .flex_wrap()
@@ -249,35 +250,35 @@ pub(super) fn render_appearance(
         (
             "enr-proj",
             "Project",
-            "Display the workspace project badge on chat rows.",
+            "Show the project name in Threads, Recents, and Peek.",
             enrichment.show_project,
             |e| e.show_project = !e.show_project,
         ),
         (
             "enr-dev",
             "Device",
-            "Show the originating machine name on multi-device chats.",
+            "Show the computer name in Threads, Recents, and Peek.",
             enrichment.show_device,
             |e| e.show_device = !e.show_device,
         ),
         (
             "enr-pr",
             "Pull Request",
-            "Show linked GitHub pull request numbers when detected.",
+            "Show linked GitHub pull requests in Peek.",
             enrichment.show_pr,
             |e| e.show_pr = !e.show_pr,
         ),
         (
             "enr-har",
             "Harness",
-            "Show the active coding agent icon on each sidebar row.",
+            "Show the coding agent icon in Threads, Recents, and Peek.",
             enrichment.show_harness,
             |e| e.show_harness = !e.show_harness,
         ),
         (
             "enr-diff",
             "Diff Stats",
-            "Show added and removed line counts on active chats.",
+            "Show added and removed line counts in Peek.",
             enrichment.show_diff_stats,
             |e| e.show_diff_stats = !e.show_diff_stats,
         ),
@@ -310,11 +311,21 @@ pub(super) fn render_appearance(
         ));
     }
 
+    let branch_state = view.state.clone();
+    enrich_card = enrich_card.child(divider(palette)).child(setting_row(
+        "Branch",
+        "Show the project's Git branch in Peek.",
+        palette,
+        switch_control("enr-branch", show_branches, palette, move |_, _, cx| {
+            branch_state.update(cx, |s, cx| s.set_show_branches(!show_branches, cx));
+        }),
+    ));
+
     v_flex()
         .gap(px(24.0))
         .child(section_header(
             "Appearance",
-            "Theme, text size, reading width, device name, and sidebar details.",
+            "Theme, text size, reading width, device name, and thread details.",
             palette,
         ))
         .child(card_section(
@@ -331,13 +342,13 @@ pub(super) fn render_appearance(
         ))
         .child(card_section(
             "Local Device",
-            Some("Identify this workstation in footers, Overview, and sidebar metadata."),
+            Some("Identify this workstation in footers, Overview, and thread lists."),
             device_card,
             palette,
         ))
         .child(card_section(
-            "Sidebar Details",
-            Some("Choose which badges appear on Inbox and Done rows."),
+            "Thread Details",
+            Some("Choose what Threads, Recents, and Peek show about each thread."),
             enrich_card,
             palette,
         ))
