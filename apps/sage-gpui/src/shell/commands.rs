@@ -130,6 +130,15 @@ impl WorkbenchView {
         prompt_open_project_folder(self.state.clone(), cx);
     }
 
+    pub(super) fn on_open_settings(
+        &mut self,
+        _: &OpenSettings,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| state.open_settings(cx));
+    }
+
     pub(super) fn on_show_welcome(
         &mut self,
         _: &ShowWelcome,

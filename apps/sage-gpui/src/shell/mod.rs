@@ -365,9 +365,7 @@ impl Render for WorkbenchView {
             }))
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_terminal_command))
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_output_command))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.state.update(cx, |s, cx| s.open_settings(cx))
-            }))
+            .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_show_welcome))
             .on_action(cx.listener(|this, _: &ToggleTheme, w, cx| {
                 titlebar::toggle_theme(&this.state, w, cx)

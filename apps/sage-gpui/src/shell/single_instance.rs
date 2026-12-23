@@ -83,7 +83,7 @@ pub struct SingleInstanceGuard {
     #[cfg(windows)]
     handle: Option<isize>,
     #[cfg(not(windows))]
-    _lock_file: Option<std::fs::File>,
+    lock_file: Option<std::fs::File>,
 }
 
 impl SingleInstanceGuard {
@@ -92,7 +92,7 @@ impl SingleInstanceGuard {
             #[cfg(windows)]
             handle: None,
             #[cfg(not(windows))]
-            _lock_file: None,
+            lock_file: None,
         }
     }
 }
@@ -106,6 +106,15 @@ impl Drop for SingleInstanceGuard {
             unsafe {
                 let _ = CloseHandle(HANDLE(raw as _));
             }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if let Some(file) = self.lock_file.take() {
+            let _ = file.unlock();
         }
     }
 }
@@ -199,7 +208,7 @@ fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
     }
     match file.try_lock() {
         Ok(()) => SingleInstanceStatus::Acquired(SingleInstanceGuard {
-            _lock_file: Some(file),
+            lock_file: Some(file),
         }),
         Err(TryLockError::WouldBlock) => {
             warn_lock_stderr("Sage is already running for this profile.\n");
