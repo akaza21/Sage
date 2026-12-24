@@ -8,7 +8,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, div, img,
     prelude::*, px, relative,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ChatPane;
@@ -19,7 +19,7 @@ use super::turn_actions::{
     rewind_turn_control,
 };
 use super::user_bubble_body::render_user_bubble_body;
-use crate::state::{LightboxImageItem, QueuedPrompt, SentPrompt, WorkbenchState};
+use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct UserImageChip {
@@ -259,129 +259,6 @@ pub(super) fn render_user_bubble(
                 .when_some(retry, |d, btn| d.child(btn))
                 .when_some(fork, |d, btn| d.child(btn))
                 .when_some(rewind, |d, el| d.child(el)),
-        )
-        .into_any_element()
-}
-
-/// Renders an inline pending follow-up message directly in the transcript with a quiet
-/// `↳ Waiting to be read` caption while running (or `↳ Queued · not sent` + `Send now` when idle).
-pub(super) fn render_pending_followup_bubble(
-    queued: &QueuedPrompt,
-    held_access: Option<String>,
-    chat_id: &str,
-    slot_tag: &str,
-    chat_running: bool,
-    st: Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let qid = queued.id;
-    let cid = chat_id.to_owned();
-    let send_cid = chat_id.to_owned();
-    let send_st = st.clone();
-    let hover_bg = palette.row_hover;
-    let status_caption: SharedString = if let Some(access) = held_access {
-        format!("↳ Queued · not sent · {access}").into()
-    } else if !chat_running {
-        "↳ Queued · not sent".into()
-    } else if queued.steering {
-        "↳ Sending follow-up…".into()
-    } else {
-        "↳ Waiting to be read".into()
-    };
-    let image_count = queued.images.len();
-
-    v_flex()
-        .debug_selector(move || format!("queued-prompt-{qid}"))
-        .w_full()
-        .items_end()
-        .gap(px(4.0))
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .pr(px(4.0))
-                .items_center()
-                .text_size(px(11.5))
-                .text_color(palette.text_muted)
-                .child(status_caption)
-                .when(!chat_running, |row| {
-                    row.child(
-                        div()
-                            .id(SharedString::from(format!("q-send-{slot_tag}-{qid}")))
-                            .px(px(7.0))
-                            .py(px(1.5))
-                            .rounded(px(5.0))
-                            .bg(palette.accent_surface)
-                            .cursor_pointer()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.accent_text)
-                            .hover(move |s| s.opacity(0.88))
-                            .on_click(move |_, _, cx| {
-                                send_st.update(cx, |s, cx| {
-                                    s.send_queued_now(&send_cid, qid, cx);
-                                });
-                            })
-                            .child("Send now"),
-                    )
-                })
-                .when(!queued.steering, |row| {
-                    row.child(
-                        h_flex()
-                            .id(SharedString::from(format!("q-del-{slot_tag}-{qid}")))
-                            .size(px(18.0))
-                            .rounded(px(4.0))
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(move |_, _, cx| {
-                                st.update(cx, |s, cx| s.remove_queued_prompt(&cid, qid, cx));
-                            })
-                            .child(
-                                Icon::new(IconName::Close)
-                                    .size(px(10.0))
-                                    .text_color(palette.text_dim),
-                            ),
-                    )
-                }),
-        )
-        .child(
-            v_flex()
-                .min_w_0()
-                .max_w(relative(0.80))
-                .px(px(16.0))
-                .py(px(10.0))
-                .gap(px(6.0))
-                .rounded(px(20.0))
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .child(render_user_bubble_body(
-                    &format!("q-{slot_tag}-{qid}"),
-                    &queued.text,
-                    false,
-                    FindHighlight::default(),
-                    palette,
-                ))
-                .when(image_count > 0, |b| {
-                    b.child(
-                        h_flex()
-                            .gap(px(5.0))
-                            .items_center()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(
-                                Icon::new(AssetIcon::Images)
-                                    .size(px(12.0))
-                                    .text_color(palette.accent_text),
-                            )
-                            .child(if image_count == 1 {
-                                "1 image attached".to_owned()
-                            } else {
-                                format!("{image_count} images attached")
-                            }),
-                    )
-                }),
         )
         .into_any_element()
 }

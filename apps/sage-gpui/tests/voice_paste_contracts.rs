@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
-    ImageFormat, TestAppContext,
+    ImageFormat, Modifiers, TestAppContext,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
@@ -589,6 +589,53 @@ fn a_queued_message_waits_after_an_uncertain_delivery(cx: &mut TestAppContext) {
         }
     });
 
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("edit-waiting-profile");
+    let repo = temp_dir("edit-waiting-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let chat = runtime.create_chat(&pid).expect("create chat");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let (_, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    let picture = vec![(ImageMediaType::Png, TINY_PNG.to_vec())];
+    let (planned, sending) = state.update(vcx, |s, cx| {
+        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+        s.select_chat(chat.clone(), cx);
+        s.composer_drafts.insert(chat.clone(), "Half typed".into());
+        assert!(s.queue_prompt_with_plan_and_images(&chat, "Plan it".into(), true, picture, cx));
+        assert!(s.queue_prompt(&chat, "On its way".into(), cx));
+        s.queued_prompts.get_mut(&chat).unwrap()[1].steering = true;
+        (
+            s.queued_prompts_for(&chat)[0].id,
+            s.queued_prompts_for(&chat)[1].id,
+        )
+    });
+    vcx.run_until_parked();
+    let edit = |id: u64| Box::leak(format!("queued-edit-{id}").into_boxed_str()) as &'static str;
+    assert!(vcx.debug_bounds(edit(sending)).is_none());
+    let pencil = vcx.debug_bounds(edit(planned)).expect("pencil").center();
+    vcx.simulate_click(pencil, Modifiers::default());
+    state.update(vcx, |s, cx| s.edit_queued_prompt(&chat, planned, cx));
+    vcx.run_until_parked();
+
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.composer_drafts[&chat], "Plan it\n\nHalf typed");
+        assert_eq!(s.attachments_for(&chat).len(), 1);
+        assert_eq!(s.composer_plan_modes.get(&chat), Some(&true));
+        s.edit_queued_prompt(&chat, sending, cx);
+        let left = s.queued_prompts_for(&chat).iter().map(|q| q.id);
+        assert_eq!(left.collect::<Vec<_>>(), [sending]);
+        assert!(s.restored_drafts.is_empty());
+    });
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }

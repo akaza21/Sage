@@ -1,0 +1,68 @@
+use gpui::Context;
+
+use crate::state::{MAX_ATTACHMENTS, PendingSendSnapshot, WorkbenchState};
+
+impl WorkbenchState {
+    pub fn edit_queued_prompt(&mut self, chat_id: &str, queue_id: u64, cx: &mut Context<Self>) {
+        let mut waiting = self.queued_prompts_for(chat_id).iter();
+        let Some(queued) = waiting
+            .find(|queued| queued.id == queue_id && !queued.steering)
+            .cloned()
+        else {
+            return;
+        };
+        if self.pending_image_count(chat_id) + queued.images.len() > MAX_ATTACHMENTS {
+            self.reject_draft_toast("Image limit reached (max 8 per message).", cx);
+            return;
+        }
+        let attachments = self.as_attachments(&queued.images);
+        self.remove_queued_prompt(chat_id, queue_id, cx);
+        if queued.plan_mode {
+            self.set_plan_mode(chat_id, true);
+        }
+        let message = PendingSendSnapshot {
+            raw_draft: queued.text,
+            attachments,
+            chips: Vec::new(),
+        };
+        self.put_in_message_box(chat_id, message);
+        self.request_composer_focus();
+        self.save_unsent_work_soon(cx);
+    }
+
+    pub(in crate::state) fn put_in_message_box(
+        &mut self,
+        chat_id: &str,
+        message: PendingSendSnapshot,
+    ) {
+        let chat = chat_id.to_owned();
+        if !message.attachments.is_empty() {
+            let attachments = self.composer_attachments.entry(chat.clone()).or_default();
+            attachments.extend(message.attachments);
+        }
+        if !message.chips.is_empty() {
+            let chips = self.composer_context_chips.entry(chat.clone()).or_default();
+            chips.extend(message.chips);
+        }
+        self.merge_restored_draft(chat, message.raw_draft);
+    }
+
+    pub(in crate::state) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {
+        if restore_text.trim().is_empty() {
+            return;
+        }
+        if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
+            if !existing.trim().is_empty() {
+                existing.push_str("\n\n");
+            }
+            existing.push_str(&restore_text);
+        } else {
+            if self.restored_drafts.len() >= 16
+                && let Some(evict) = self.restored_drafts.keys().next().cloned()
+            {
+                self.restored_drafts.remove(&evict);
+            }
+            self.restored_drafts.insert(chat_id, restore_text);
+        }
+    }
+}
