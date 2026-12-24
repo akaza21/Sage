@@ -85,18 +85,19 @@ impl CodeDocument {
         };
         self.copy.task = Some(cx.spawn(async move |this, cx| {
             let kept = cx.background_spawn(async move { keep() }).await;
+            let failure = kept.err().map(|err| err.public_message());
             let _ = this.update(cx, |document, cx| {
                 document.copy.task = None;
                 document.state.update(cx, |state, _| {
-                    state.note_untitled_kept(&document.tab_id, kept.is_ok());
+                    state.note_untitled_kept(&document.tab_id, failure.is_none());
                 });
-                let told = std::mem::replace(&mut document.copy.told_failure, kept.is_err());
-                if let Err(err) = kept
-                    && !told
+                let told = std::mem::replace(&mut document.copy.told_failure, failure.clone());
+                if let Some(reason) = failure.filter(|reason| told.as_ref() != Some(reason))
                 {
                     let name = file_basename(&document.resource.relative_path);
                     let words = format!(
-                        "Sage could not keep a copy of the unsaved text in {name}: {err}. Save it, or it is lost if Sage stops."
+                        "Sage could not keep a copy of the unsaved text in {name}: {}. Save it, or it is lost if Sage stops.",
+                        reason.trim_end_matches('.')
                     );
                     toast(&document.state, words, true, cx);
                 }

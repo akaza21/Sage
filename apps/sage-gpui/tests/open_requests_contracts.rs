@@ -19,6 +19,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::ModelOption;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::platform::label;
+use sage_gpui::requests::RequestCard;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
@@ -446,7 +447,21 @@ fn numbers_answer_again_after_a_visit_to_another_page(cx: &mut TestAppContext) {
 fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContext) {
     let steps = (1..40).map(|step| format!("step {step} &&\\n"));
     let long = PERMISSION.replace("npm test", &(steps.collect::<String>() + "rm -rf build"));
-    let mut now = open_now(cx, &[&long]);
+    let edit = PERMISSION.replace("execute", "edit");
+    let edit = edit.replace("npm test", "Edit src/__init__.py and **/*.rs");
+    let mut now = open_now(cx, &[&long, &edit]);
+    let lines = now.state.read_with(now.cx, |s, _| {
+        let cards = s.open_requests.waiting().map(|r| RequestCard::new(s, r));
+        cards
+            .map(|card| card.unwrap().line())
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    assert!(lines.contains(": step 1 && …"), "{lines}");
+    assert!(
+        lines.contains(": Edit src/__init__.py and **/*.rs"),
+        "{lines}"
+    );
     now.settle(350);
     assert!(now.shows("perm-summary-cut"));
 

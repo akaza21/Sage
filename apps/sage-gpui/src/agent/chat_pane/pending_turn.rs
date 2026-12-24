@@ -16,6 +16,7 @@ use super::items::FindHighlight;
 use super::shimmer::render_shimmer_text;
 use super::turn::render_reply_author;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
+use crate::agent::widgets::conversation_column;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
@@ -164,12 +165,10 @@ pub(super) fn render_session_notices_strip(
     notices: &[&SessionNotice],
     palette: &SagePalette,
 ) -> AnyElement {
-    let mut strip = v_flex()
+    let mut strip = conversation_column()
+        .flex()
+        .flex_col()
         .debug_selector(|| "session-notices-strip".into())
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(20.0))
         .pb(px(4.0))
         .gap(px(4.0));
     for notice in notices.iter().rev().take(3) {

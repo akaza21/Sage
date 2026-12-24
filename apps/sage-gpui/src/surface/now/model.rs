@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use sage_acp_service::SubthreadView;
 use sage_acp_store::OpenRequest;
-use sage_core::text::clip_utf8;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
 use sage_ui_model::{HarnessMark, RailSessionStatus, SubagentUiState};
@@ -13,11 +12,10 @@ use sage_ui_model::{HarnessMark, RailSessionStatus, SubagentUiState};
 use super::super::threads::filter::ThreadFilter;
 use crate::agent::{chat_brands, resolve_chat_brand};
 use crate::requests::RequestCard;
-use crate::shell::{clean_search_snippet_markdown, display_chat_title};
+use crate::shell::{display_chat_title, first_line};
 use crate::state::{MAX_THREADS_PER_CALL, ThreadSummary, WorkbenchState, is_unsent_key};
 use crate::ui::Status;
 
-const MAX_LINE_BYTES: usize = 240;
 const MAX_SUBAGENTS: usize = 6;
 pub(super) const SHORT_LIST: usize = 3;
 
@@ -69,11 +67,7 @@ impl InboxItem {
 
     pub(super) fn next_line(&self) -> String {
         match self {
-            Self::Request { card, .. } if card.takes_reply && !card.context.is_empty() => {
-                let asked = clip_utf8(card.context.trim_start(), MAX_LINE_BYTES);
-                let asked = asked.lines().next().unwrap_or_default();
-                format!("{}: {asked}", card.question)
-            }
+            Self::Request { card, .. } => card.line(),
             _ => self.headline(),
         }
     }
@@ -410,11 +404,4 @@ fn subagent_status(state: SubagentUiState) -> Status {
         SubagentUiState::Queued => Status::Waiting,
         _ => Status::Running,
     }
-}
-
-pub(in crate::surface) fn first_line(text: &str) -> String {
-    let start = clip_utf8(text.trim_start(), MAX_LINE_BYTES * 4);
-    let line = start.lines().find(|line| !line.trim().is_empty());
-    let clean = clean_search_snippet_markdown(line.unwrap_or_default());
-    clip_utf8(&clean, MAX_LINE_BYTES).to_owned()
 }

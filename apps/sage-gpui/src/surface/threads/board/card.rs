@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement as _,
     MouseButton, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, transparent_black,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -16,7 +16,7 @@ use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::DraggedCard;
 use crate::theme::harness_mark;
-use crate::ui::{Status, inline_pill, status_label, unread_dot};
+use crate::ui::{Status, inline_pill, project_mark, status_label, unread_dot};
 
 impl ThreadsPage {
     pub(super) fn render_card(
@@ -133,7 +133,7 @@ impl ThreadsPage {
                     .items_center()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text_body)
-                    .child(icon(AssetIcon::Folder).text_color(palette.text_secondary))
+                    .child(project_mark(&thread.project, px(16.0), &palette))
                     .child(div().min_w_0().truncate().child(thread.project.clone()))
             }),
             (Grouping::Project, Some(status)) => details.shows(status).then(|| {
@@ -152,9 +152,13 @@ impl ThreadsPage {
             .children(first)
             .when(dot, |place| place.child("·"))
             .when(details.computer, |place| {
-                place
-                    .child(icon(AssetIcon::Laptop))
-                    .child(div().min_w_0().truncate().child(look.host.clone()))
+                place.child(icon(AssetIcon::Laptop)).child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(relative(0.4))
+                        .truncate()
+                        .child(look.host.clone()),
+                )
             })
             .child(div().flex_1())
             .child(

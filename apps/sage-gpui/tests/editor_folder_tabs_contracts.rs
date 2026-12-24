@@ -1204,6 +1204,19 @@ fn text_outlasts_a_deleted_file_and_a_save_during_a_save(cx: &mut TestAppContext
     wait_until(&mut vcx, "the file with its text", |vcx| {
         on_disk().contains("abc") && !is_unsaved(vcx)
     });
+
+    fs::remove_file(api.path.join("one.txt")).unwrap();
+    fs::create_dir(api.path.join("one.txt")).unwrap();
+    type_text("d", &mut vcx);
+    state.update(&mut vcx, |s, _| s.toasts.clear());
+    press("s", &mut vcx);
+    let errors = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| s.toasts.iter().filter(|t| t.is_error).count())
+    };
+    wait_until(&mut vcx, "the failed save", |vcx| errors(vcx) > 0);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    assert_eq!(errors(&vcx), 1);
 }
 
 #[gpui::test]

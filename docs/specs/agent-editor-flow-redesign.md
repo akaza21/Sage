@@ -185,7 +185,7 @@ flowchart LR
 
 | Binding ID | Action | Scope | Chord (Win/Linux / macOS) | Rationale & Conflict Verification |
 |---|---|---|---|---|
-| `toggleWindowMode` `[NEW]` | `Switch Agent / Editor` | **`Global`** | `Ctrl+Shift+E` / `Cmd+Shift+E` (`"e", "rrf"`) | Zero conflicts across Windows WebView2, macOS WebKit, CodeMirror 6, xterm.js, and Sage (`Ctrl+E` rejected due to xterm/readline EOL & macOS pasteboard; `Ctrl+Alt+E` rejected due to EU `AltGr+E` `€`). |
+| `toggleWindowMode` `[NEW]` | `Switch Agent / Editor` | **`Global`**, except in Editor, where the keys show the Explorer and `Ctrl/Cmd+2` opens Agent | `Ctrl+Shift+E` / `Cmd+Shift+E` (`"e", "rrf"`) | Zero conflicts across Windows WebView2, macOS WebKit, CodeMirror 6, xterm.js, and Sage (`Ctrl+E` rejected due to xterm/readline EOL & macOS pasteboard; `Ctrl+Alt+E` rejected due to EU `AltGr+E` `€`). |
 | `commandPalette` | `Show all commands` | **`Global`** *(promoted from Editor)* | `Ctrl+Shift+P` / `Cmd+Shift+P` (`"p", "rrf"`) | Available everywhere in Agent & Editor. |
 | `quickOpen` | `Quick Open` | **`Global`** *(promoted from Editor)* | `Ctrl+P` / `Cmd+P` (`"p", "rff"`) | Always opens project-wide fuzzy file finder; picking a file in Agent captures return anchor and enters Editor. |
 | `agent.files` | `Chat files` | `Agent` | **`Ctrl+Shift+O` / `Cmd+Shift+O`** (`"o", "rrf"`) | Disambiguated from global `Ctrl+P`; `"o"` is completely unused across all bindings. |

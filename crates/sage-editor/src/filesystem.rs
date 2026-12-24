@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File},
     io::{Read, Write},
+    path::Path,
     thread::sleep,
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -28,13 +29,28 @@ pub(super) use self::platform::HeldParent;
 const EDITABLE_READ_PROBE_BYTES: u64 = MAX_EDITABLE_BYTES + 1;
 const LONGEST_READ: Duration = Duration::from_secs(1);
 const BETWEEN_TRIES: Duration = Duration::from_millis(20);
-/// `ERROR_SHARING_VIOLATION` and `ERROR_UNABLE_TO_REMOVE_REPLACED`: nothing was changed.
-const IN_USE_ON_WINDOWS: [i32; 2] = [32, 1175];
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 
-fn is_in_use(error: &std::io::Error) -> bool {
-    let code = error.raw_os_error();
-    cfg!(windows) && code.is_some_and(|code| IN_USE_ON_WINDOWS.contains(&code))
+fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
+    let started = Instant::now();
+    loop {
+        match attempt() {
+            Err(error) if error.is_file_in_use() && started.elapsed() < LONGEST_READ => {
+                sleep(BETWEEN_TRIES);
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Another program that shares nothing gets [`LONGEST_READ`] to close the file.
+fn open_when_free(
+    root: &Path,
+    root_identity: RootIdentity,
+    path: &str,
+    expected: Option<RootIdentity>,
+) -> AppResult<File> {
+    wait_while_in_use(|| open_workspace_text_file(root, root_identity, path, expected))
 }
 
 pub(super) struct DiskDocument {
@@ -52,7 +68,7 @@ impl DiskDocument {
 }
 
 pub(super) fn read_disk_document(workspace: &Workspace, path: &str) -> AppResult<DiskDocument> {
-    let file = open_workspace_text_file(workspace.root(), workspace.root_identity(), path, None)?;
+    let file = open_when_free(workspace.root(), workspace.root_identity(), path, None)?;
     disk_document_from(&file)
 }
 
@@ -196,27 +212,17 @@ impl HeldParent {
         (temp, name): (&str, &str),
         expected: &str,
     ) -> AppResult<Option<DiskDocument>> {
-        let started = Instant::now();
-        loop {
+        wait_while_in_use(|| {
             let (latest, identity, handle) = self.read_document_with_identity(name)?;
             // Windows cannot replace a file while this handle is open.
             drop(handle);
             if latest.version.fingerprint != expected {
                 return Ok(Some(latest));
             }
-            let replaced = self
-                .ensure_entry_is(name, identity)
-                .and_then(|()| self.ensure_named_by(workspace, parent))
-                .and_then(|()| self.replace(temp, name));
-            match replaced {
-                Err(AppError::Io(error))
-                    if is_in_use(&error) && started.elapsed() < LONGEST_READ =>
-                {
-                    sleep(BETWEEN_TRIES);
-                }
-                replaced => return replaced.map(|()| None),
-            }
-        }
+            self.ensure_entry_is(name, identity)?;
+            self.ensure_named_by(workspace, parent)?;
+            self.replace(temp, name).map(|()| None)
+        })
     }
 
     pub(super) fn ensure_entry_is(&self, name: &str, expected: RootIdentity) -> AppResult<()> {
@@ -279,7 +285,7 @@ pub(super) fn ensure_path_names(
     path: &str,
     expected: RootIdentity,
 ) -> AppResult<()> {
-    open_workspace_text_file(
+    open_when_free(
         workspace.root(),
         workspace.root_identity(),
         path,

@@ -336,6 +336,32 @@ fn path_admission_keeps_edits_inside_the_workspace() {
         fixture.save("held.txt").unwrap();
         reading.join().unwrap();
         assert_eq!(fs::read_to_string(&held_path).unwrap(), "edited\n");
+
+        let request = fixture.snapshot_request("held.txt", "again\n");
+        let hold_alone = || {
+            let mut options = fs::OpenOptions::new();
+            options.read(true).share_mode(0).open(&held_path).unwrap()
+        };
+        let held = hold_alone();
+        let refused = snapshot_buffer(&fixture.store, &fixture.workspace, request.clone());
+        assert!(refused.is_err_and(|error| {
+            error
+                .public_message()
+                .starts_with("Another program is using the file.")
+        }));
+        let let_go_soon = |held: fs::File| {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                drop(held);
+            })
+        };
+        let holding = let_go_soon(held);
+        snapshot_buffer(&fixture.store, &fixture.workspace, request).unwrap();
+        holding.join().unwrap();
+        let holding = let_go_soon(hold_alone());
+        fixture.save("held.txt").unwrap();
+        holding.join().unwrap();
+        assert_eq!(fs::read_to_string(&held_path).unwrap(), "again\n");
         fixture.assert_no_temps();
     }
     assert_eq!(fs::read_to_string(outside_path).unwrap(), "unchanged");
