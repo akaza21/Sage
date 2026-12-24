@@ -1041,6 +1041,14 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     wait_until(&mut vcx, "the change is staged", |vcx| {
+        assert!(vcx.debug_bounds("scm-question-ok").is_none());
+        state.read_with(vcx, |s, _| {
+            assert!(
+                !s.toasts.iter().any(|toast| toast.is_error),
+                "{:?}",
+                s.toasts
+            );
+        });
         vcx.debug_bounds("scm-group-staged").is_some()
     });
     click(&mut vcx, "scm-commit");

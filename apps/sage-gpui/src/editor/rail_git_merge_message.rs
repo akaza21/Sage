@@ -119,7 +119,7 @@ impl GitRailState {
             meta,
             move || {
                 let message = runtime.git_merge_message(&project_id, &read_root);
-                message.map_err(|err| err.public_message())
+                Ok(message.unwrap_or_default())
             },
             move |rail, message, cx| {
                 if !rail.git.message(&root_id, cx).is_empty() {
