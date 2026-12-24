@@ -4,8 +4,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::editor::{FindInFile, GoToLine, RunSideCommand, SaveFile};
 use crate::popover::{
-    PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds, bounds_tracker,
-    clamp_popover_rect, render_anchored_popover,
+    PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker, render_popover_at,
 };
 use crate::shell::{keys_of, side_commands, with_keys};
 use crate::state::{ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, SideCommand};
@@ -20,7 +19,6 @@ use super::{EditorCommand, EditorView};
 
 const MENU_ID: &str = "editor-side-menu";
 const MENU_WIDTH: f32 = 330.0;
-const MENU_HEIGHT: f32 = 330.0;
 
 type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
 
@@ -211,21 +209,6 @@ impl EditorView {
         if !self.side_menu_open {
             return None;
         }
-        let root = self.root_bounds.get().unwrap_or_default();
-        let viewport = window.viewport_size();
-        let position = clamp_popover_rect(PopoverPlacement {
-            anchor: anchor_from_button_bounds(&self.side_menu_button, root.origin),
-            width: MENU_WIDTH,
-            height: MENU_HEIGHT,
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(root.origin.x), f32::from(root.origin.y)),
-            min_left: 8.0,
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 2.0,
-            gap_below: 2.0,
-        });
         let code = self.active_code_view(cx);
         let can_save = code
             .as_ref()
@@ -325,14 +308,13 @@ impl EditorView {
             )
             .into_any_element();
         let this = cx.weak_entity();
-        Some(render_anchored_popover(
+        Some(render_popover_at(
             MENU_ID,
-            div()
-                .absolute()
-                .left(px(position.left))
-                .top(px(position.top)),
+            anchor_from_button_bounds(&self.side_menu_button, window.mouse_position()),
+            (MENU_WIDTH, 2.0),
             card,
             move |cx| this.update(cx, Self::close_side_menu).unwrap_or(false),
+            window,
             cx,
         ))
     }

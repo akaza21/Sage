@@ -32,7 +32,7 @@ use self::now::NowPage;
 pub(crate) use self::page_menu::PageMenu;
 use self::projects::{ProjectsPage, ShowThreads};
 use self::recents::RecentsPage;
-pub(crate) use self::thread_menu::{THREAD_MENU_SIZE, thread_menu};
+pub(crate) use self::thread_menu::{MENU_W, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
 use crate::settings::SettingsView;

@@ -31,8 +31,8 @@ pub(super) fn render_more_menu(
     window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Option<AnyElement> {
-    let host_bounds = &git.commit_boxes.get(&root.root_id)?.more_button_bounds;
-    let bounds = host_bounds.get()?;
+    let commit_box = git.commit_boxes.get(&root.root_id)?;
+    let bounds = commit_box.more_button_bounds.get()?;
     let is_free = !git.busy;
     let can_remote = is_free && !root.truncated && !has_conflicts(root);
     let can_push = can_remote && current_local_branch(root.branch.as_deref()).is_some();
@@ -158,7 +158,6 @@ pub(super) fn render_more_menu(
         width: MORE_MENU_WIDTH,
         groups: vec![remote_work, changes, stashes, commits],
         at: point(bounds.right() - px(MORE_MENU_WIDTH), bounds.bottom()).into(),
-        host_bounds,
     };
     let close = move |cx: &mut App| {
         rail.update(cx, |rail, cx| {

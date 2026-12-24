@@ -322,7 +322,6 @@ impl EditorOptions {
             width: 200.0,
             groups,
             at,
-            host_bounds: &self.bounds,
         };
         Some(menu.render(
             palette,

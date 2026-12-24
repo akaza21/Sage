@@ -1,21 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, KeystrokeEvent, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, KeystrokeEvent, SharedString, Subscription, Window, prelude::*, px,
 };
 
-use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverDismissRegistry, PopoverPlacement, clamp_popover_rect,
-    render_anchored_popover,
-};
+use crate::popover::{PopoverAnchor, PopoverDismissRegistry, render_popover_at};
 use crate::theme::SagePalette;
 
 use super::{MenuRow, context_menu_separator, context_menu_surface, first_click};
-
-const ROW_HEIGHT: f32 = 24.0;
-const SEPARATOR_HEIGHT: f32 = 11.0;
-const EDGE_HEIGHT: f32 = 10.0;
 
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -90,15 +82,14 @@ impl MenuKeys {
     }
 }
 
-pub struct ContextMenu<'a> {
+pub struct ContextMenu {
     pub id: &'static str,
     pub width: f32,
     pub groups: Vec<Vec<ContextMenuItem>>,
     pub at: PopoverAnchor,
-    pub host_bounds: &'a BoundsCell,
 }
 
-impl ContextMenu<'_> {
+impl ContextMenu {
     pub fn render(
         self,
         palette: SagePalette,
@@ -108,27 +99,6 @@ impl ContextMenu<'_> {
     ) -> AnyElement {
         let menu_id = self.id;
         let groups: Vec<_> = self.groups.into_iter().filter(|g| !g.is_empty()).collect();
-        let rows: usize = groups.iter().map(Vec::len).sum();
-        let separators = groups.len().saturating_sub(1);
-        let viewport = window.viewport_size();
-        let host = self.host_bounds.get().unwrap_or_default();
-        let height = rows as f32 * ROW_HEIGHT + separators as f32 * SEPARATOR_HEIGHT + EDGE_HEIGHT;
-        let position = clamp_popover_rect(PopoverPlacement {
-            anchor: self.at,
-            width: self.width,
-            height,
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(host.origin.x), f32::from(host.origin.y)),
-            min_left: 8.0 - f32::from(host.origin.x),
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 2.0,
-            gap_below: 2.0,
-        });
-        let top_edge = 8.0 - f32::from(host.origin.y);
-        let lowest_top = f32::from(viewport.height) - height - 8.0 - f32::from(host.origin.y);
-        let top = position.top.min(lowest_top).max(top_edge);
         let keys = window.use_keyed_state(menu_id, cx, |_, cx| MenuKeys::new(cx));
         let highlighted = keys.read(cx).highlighted;
         let mut commands: Vec<Command> = Vec::new();
@@ -163,14 +133,16 @@ impl ContextMenu<'_> {
                 }));
         }
         keys.update(cx, |keys, _| keys.commands = commands);
-        render_anchored_popover(
+        render_popover_at(
             menu_id,
-            div().absolute().left(px(position.left)).top(px(top)),
+            self.at,
+            (self.width, 2.0),
             card.into_any_element(),
             move |cx| {
                 on_close(cx);
                 true
             },
+            window,
             cx,
         )
     }

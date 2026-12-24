@@ -1,12 +1,10 @@
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    KeyDownEvent, Pixels, Stateful, StatefulInteractiveElement as _, Window,
 };
 use gpui_component::VirtualListScrollHandle;
 
-use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverPlacement, clamp_popover_rect, render_anchored_popover,
-};
+use crate::popover::{PopoverAnchor, render_popover_at};
 use crate::theme::SagePalette;
 use crate::ui::MenuRow;
 
@@ -37,38 +35,17 @@ pub(crate) struct PageMenu<'a, V> {
     pub(crate) id: String,
     pub(crate) anchor: PopoverAnchor,
     pub(crate) width: f32,
-    pub(crate) height: f32,
-    pub(crate) page: &'a BoundsCell,
     pub(crate) focus: &'a FocusHandle,
     pub(crate) close: fn(&mut V, &mut Context<V>) -> bool,
 }
 
 impl<V: 'static> PageMenu<'_, V> {
-    pub(crate) fn render(
-        self,
-        content: Div,
-        window: &Window,
-        cx: &mut Context<V>,
-    ) -> Option<AnyElement> {
-        let page = self.page.get()?;
-        let viewport = window.viewport_size();
-        let placed = clamp_popover_rect(PopoverPlacement {
-            anchor: self.anchor,
-            width: self.width,
-            height: self.height,
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(page.origin.x), f32::from(page.origin.y)),
-            min_left: 8.0,
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 4.0,
-            gap_below: 4.0,
-        });
+    pub(crate) fn render(self, content: Div, window: &Window, cx: &mut Context<V>) -> AnyElement {
         let (view, close, menu) = (cx.weak_entity(), self.close, self.focus.clone());
-        Some(render_anchored_popover(
+        render_popover_at(
             self.id,
-            div().absolute().left(px(placed.left)).top(px(placed.top)),
+            self.anchor,
+            (self.width, 4.0),
             content
                 .track_focus(self.focus)
                 .tab_group()
@@ -87,8 +64,9 @@ impl<V: 'static> PageMenu<'_, V> {
                 })
                 .into_any_element(),
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
+            window,
             cx,
-        ))
+        )
     }
 }
 

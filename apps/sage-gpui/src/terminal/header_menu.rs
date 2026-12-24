@@ -1,12 +1,9 @@
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 
-use crate::popover::{
-    PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect,
-    render_anchored_popover,
-};
+use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds, render_popover_at};
 use crate::settings::TERMINAL_SHELLS;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
@@ -15,7 +12,6 @@ use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, step_menu
 use super::TerminalDock;
 
 const SHELL_MENU_WIDTH: f32 = 200.0;
-const SHELL_MENU_ROW_HEIGHT: f32 = 26.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HeaderMenu {
@@ -130,34 +126,17 @@ pub(super) fn render_shell_menu(
                 }),
             ),
         );
-    let viewport = window.viewport_size();
-    let origin = dock.viewport_geom.get().origin;
-    let placed = clamp_popover_rect(PopoverPlacement {
-        anchor: anchor_from_button_bounds(&dock.shell_menu_button, origin),
-        width: SHELL_MENU_WIDTH,
-        height: SHELL_MENU_ROW_HEIGHT * (shells.len() + 2) as f32,
-        viewport_w: f32::from(viewport.width),
-        viewport_h: f32::from(viewport.height),
-        container_origin: (0.0, 0.0),
-        min_left: 8.0,
-        prefer_below: true,
-        center_horizontally: false,
-        gap_above: 2.0,
-        gap_below: 2.0,
-    });
-    let anchor = div()
-        .absolute()
-        .left(px(placed.left) - origin.x)
-        .top(px(placed.top) - origin.y);
     let this = cx.weak_entity();
-    Some(render_anchored_popover(
+    Some(render_popover_at(
         HeaderMenu::Shells.id(),
-        anchor,
+        anchor_from_button_bounds(&dock.shell_menu_button, window.mouse_position()),
+        (SHELL_MENU_WIDTH, 2.0),
         dock.with_menu_keys(card),
         move |cx| {
             this.update(cx, TerminalDock::close_header_menu)
                 .unwrap_or(false)
         },
+        window,
         cx,
     ))
 }

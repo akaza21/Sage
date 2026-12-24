@@ -243,8 +243,7 @@ fn render_commit_menu(
     window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Option<AnyElement> {
-    let host_bounds = &git.commit_boxes.get(&root.root_id)?.button_bounds;
-    let bounds = host_bounds.get()?;
+    let bounds = git.commit_boxes.get(&root.root_id)?.button_bounds.get()?;
     let commit = |id, label, then: Option<Transport>| {
         let (rail, root_id) = (cx.entity(), root.root_id.clone());
         ContextMenuItem::new(id, label, move |window, cx| {
@@ -285,7 +284,6 @@ fn render_commit_menu(
         width: COMMIT_MENU_WIDTH,
         groups,
         at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
-        host_bounds,
     };
     let rail = cx.entity();
     let close = move |cx: &mut App| {
