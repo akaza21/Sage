@@ -9,7 +9,7 @@ use sage_core::text::clip_utf8;
 
 use crate::theme::SagePalette;
 
-const MAX_LINE_BYTES: usize = 240;
+pub(crate) const MAX_LINE_BYTES: usize = 240;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSearchHitRow {

@@ -68,7 +68,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Editor's file tree scrolls while a file is held at its upper or lower edge, and the name of a dragged file or tab stands beside the pointer.
 - In a folder without Git, open files follow the disk when you come back to Sage. Unsaved text of another folder is counted right after a restart, and quitting asks about it. A save that adds the last line leaves the cursor where it is, and a failed sign-in to a Git server says what to do.
 - In the Editor: Open in Integrated Terminal, Add to Chat, and keys for Copy Path (`Shift+Alt+C`) and Reveal in Folder (`Shift+Alt+R`) in the right-click menu of a file, the symbol at the cursor in the path above the code, and a button in the status bar that syncs or publishes the branch and shows how far it is behind and ahead.
-- "Open in Editor" in a chat's header: opens the review of the files its latest answer changed, or the Editor when there are none.
+- "Open in Editor" in a chat's header: opens the review of the latest answer that changed files, or the Editor when there is none.
 
 ### Changed
 

@@ -39,8 +39,9 @@ impl NotchRoom {
         let width = match self.viewport {
             w if w >= FULL_VIEWPORT => 280.0,
             w if w >= COMPACT_VIEWPORT => 200.0,
-            _ if waiting > 0 => 62.0,
-            _ => 32.0,
+            _ => waiting
+                .checked_ilog10()
+                .map_or(32.0, |tens| 72.0 + 7.0 * tens as f32),
         };
         let clear_of_buttons = self.buttons_left - GAP_TO_BUTTONS - width / 2.0;
         Shape {
