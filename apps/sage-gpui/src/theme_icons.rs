@@ -67,6 +67,7 @@ gpui_kit_assets::icon_assets!(
         Laptop,
         Layers,
         LayoutGrid,
+        Keyboard,
         LayoutPanelLeft,
         Lightbulb,
         List,
@@ -203,29 +204,20 @@ pub fn load_embedded_harness_svg(path: &str) -> Option<Cow<'static, [u8]>> {
     if path == "ring/track.svg" {
         return Some(Cow::Owned(build_context_ring_track_svg()));
     }
-    if let Some(num) = path
-        .strip_prefix("ring/fill-")
-        .and_then(|p| p.strip_suffix(".svg"))
-    {
-        let pct = num.parse::<u8>().ok()?.min(100);
-        return Some(Cow::Owned(build_context_ring_fill_svg(pct)));
-    }
     if path == "split-ring/track.svg" {
         return Some(Cow::Owned(build_split_ring_track_svg()));
     }
-    if let Some(num) = path
-        .strip_prefix("split-ring/top-")
-        .and_then(|p| p.strip_suffix(".svg"))
-    {
-        let used = num.parse::<u8>().ok()?.min(100);
-        return Some(Cow::Owned(build_split_ring_top_svg(used)));
-    }
-    if let Some(num) = path
-        .strip_prefix("split-ring/bot-")
-        .and_then(|p| p.strip_suffix(".svg"))
-    {
-        let used = num.parse::<u8>().ok()?.min(100);
-        return Some(Cow::Owned(build_split_ring_bot_svg(used)));
+    type Drawing = fn(u8) -> Vec<u8>;
+    let filled_rings: [(&str, Drawing); 3] = [
+        ("ring/fill-", build_context_ring_fill_svg),
+        ("split-ring/top-", build_split_ring_top_svg),
+        ("split-ring/bot-", build_split_ring_bot_svg),
+    ];
+    for (prefix, build) in filled_rings {
+        let percent = path.strip_prefix(prefix);
+        if let Some(percent) = percent.and_then(|it| it.strip_suffix(".svg")) {
+            return Some(Cow::Owned(build(percent.parse::<u8>().ok()?.min(100))));
+        }
     }
     EMBEDDED_SVG_ASSETS
         .iter()

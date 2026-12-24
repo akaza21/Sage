@@ -196,9 +196,13 @@ const REPLACE: &str = "cmd-alt-f";
 #[cfg(target_os = "macos")]
 const SEARCH: &str = "cmd-shift-f";
 #[cfg(target_os = "macos")]
+const EXPLORER: &str = "cmd-shift-e";
+#[cfg(target_os = "macos")]
 const COMMIT: &str = "cmd-enter";
 #[cfg(not(target_os = "macos"))]
 const SEARCH: &str = "ctrl-shift-f";
+#[cfg(not(target_os = "macos"))]
+const EXPLORER: &str = "ctrl-shift-e";
 #[cfg(not(target_os = "macos"))]
 const COMMIT: &str = "ctrl-enter";
 #[cfg(target_os = "macos")]
@@ -2195,6 +2199,15 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
     let searched = vcx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(searched.as_deref(), Some("zero"));
+
+    let level_and_part =
+        |vcx: &VisualTestContext| state.read_with(vcx, |s, _| (s.window_mode, s.editor_rail_tab));
+    vcx.simulate_keystrokes(EXPLORER);
+    assert_eq!(level_and_part(&vcx), (Editor, EditorRailTab::Explorer));
+    state.update(&mut vcx, |s, cx| s.set_window_mode(Agent, cx));
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(EXPLORER);
+    assert_eq!(level_and_part(&vcx).0, Editor);
     let _ = fs::remove_dir_all(&base);
 }
 

@@ -2,8 +2,9 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
 
 use super::{
-    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS, OUTSIDE_FIELDS,
-    OUTSIDE_PAGE, OUTSIDE_TERMINAL, both, command, keys, mac, other,
+    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS,
+    OUTSIDE_EDITOR_LEVEL, OUTSIDE_FIELDS, OUTSIDE_PAGE, OUTSIDE_TERMINAL, both, command, keys, mac,
+    other,
 };
 use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
@@ -114,7 +115,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "File: Open Folder…",
         &OpenProjectFolder,
         EVERYWHERE,
-        &[],
+        &[keys("cmd-o", "ctrl-o", OUTSIDE_TERMINAL)],
     ),
     command(
         "go-back",
@@ -274,7 +275,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "View: Switch Between Agent and Editor",
         &ToggleWindowMode,
         NOT_IN_PALETTE,
-        &[keys("cmd-shift-e", "ctrl-shift-e", ANYWHERE)],
+        &[keys("cmd-shift-e", "ctrl-shift-e", OUTSIDE_EDITOR_LEVEL)],
     ),
     command(
         "view-open-the-menu-bar",

@@ -23,6 +23,7 @@ mod code_tab_sync;
 pub mod cursor_highlights;
 mod diff_blocks;
 pub(crate) mod diff_inline;
+mod diff_layout;
 pub mod diff_model;
 pub(crate) mod diff_render;
 mod diff_runs;

@@ -22,7 +22,6 @@ use crate::state::{EditorTab, WorkbenchState, short_oid};
 use super::code_options::{CodeOptions, shows_side_by_side};
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
-use super::diff_model::PreparedDiff;
 use super::diff_render::{DiffListChrome, render_diff_body};
 use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
 use super::diff_syntax::DiffSyntax;
@@ -35,7 +34,6 @@ use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
 use crate::ui::toast;
 
-const MAX_DIFF_LINES: usize = 2_000;
 pub(crate) const DIFF_EDITOR_KEY_CONTEXT: &str = "DiffEditor";
 
 actions!(sage_diff_editor, [NextChange, PreviousChange]);
@@ -56,7 +54,8 @@ pub(super) struct DiffTabView {
     pub(super) surface: DiffSurface,
     pub(super) busy: bool,
     pub(super) split_mode: bool,
-    side_by_side_setting: bool,
+    pub(super) shares_window: bool,
+    pub(super) side_by_side_setting: bool,
     last_git_rev: u64,
     last_save_rev: u64,
     code_theme: Arc<HighlightTheme>,
@@ -111,12 +110,7 @@ impl DiffTabView {
                     this.reload(cx);
                 }
             }
-            let side_by_side = shows_side_by_side(&state.read(cx).editor_settings);
-            if std::mem::replace(&mut this.side_by_side_setting, side_by_side) != side_by_side
-                && this.split_mode != side_by_side
-            {
-                this.toggle_side_by_side(cx);
-            }
+            this.follow_layout(cx);
             cx.notify();
         });
         let path_bar =
@@ -127,6 +121,7 @@ impl DiffTabView {
             }
         });
         let side_by_side_setting = shows_side_by_side(&state.read(cx).editor_settings);
+        let shares_window = state.read(cx).has_two_editor_sides();
         let mut this = Self {
             state,
             tab_id,
@@ -143,6 +138,7 @@ impl DiffTabView {
             surface,
             busy: false,
             split_mode: side_by_side_setting,
+            shares_window,
             side_by_side_setting,
             last_git_rev: git_rev,
             last_save_rev: save_rev,
@@ -163,33 +159,6 @@ impl DiffTabView {
             self.surface.reset_interaction();
             self.reload(cx);
         }
-    }
-
-    pub(super) fn toggle_side_by_side(&mut self, cx: &mut Context<Self>) {
-        self.split_mode = !self.split_mode;
-        self.surface.reset_interaction();
-        self.rebuild_prepared();
-        cx.notify();
-    }
-
-    pub(super) fn rebuild_prepared(&mut self) {
-        let diff = self.diff.as_ref().and_then(|diff| diff.as_ref().ok());
-        let diff = diff.filter(|diff| !diff.binary && !diff.hunks.is_empty());
-        let build = |open_folds: &BTreeSet<u32>| {
-            diff.map(|diff| {
-                PreparedDiff::build_folded(diff, self.split_mode, MAX_DIFF_LINES, open_folds)
-            })
-        };
-        let mut prepared = build(&self.surface.open_folds);
-        let comment = self.surface.comment.as_ref();
-        if let Some(fold) = comment
-            .zip(prepared.as_ref())
-            .and_then(|(c, p)| c.hidden_in(p))
-        {
-            self.surface.open_folds.insert(fold);
-            prepared = build(&self.surface.open_folds);
-        }
-        self.surface.set_prepared(prepared);
     }
 
     fn copy_selected_row(&self, cx: &mut Context<Self>) {

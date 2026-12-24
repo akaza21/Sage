@@ -114,7 +114,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_enabled: !view.busy && view.file_can_be_discarded,
         run: |this, window, cx| this.ask_to_discard_file(window, cx),
     });
-    let side_by_side = DiffCommand {
+    let side_by_side = (!view.shares_window).then(|| DiffCommand {
         tag: "diff-side-by-side",
         is_for_reading: true,
         icon: Icon::new(AssetIcon::Columns2),
@@ -126,7 +126,7 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         action: None,
         is_enabled: true,
         run: |this, _, cx| this.toggle_side_by_side(cx),
-    };
+    });
     let open_file = DiffCommand {
         tag: "diff-open-file",
         is_for_reading: false,
@@ -136,11 +136,16 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
         is_enabled: true,
         run: |this, _, cx| this.open_file(cx),
     };
-    [Some(previous), Some(next), stage, unstage, discard]
-        .into_iter()
-        .flatten()
-        .chain([side_by_side, open_file])
-        .collect()
+    let commands = [
+        Some(previous),
+        Some(next),
+        stage,
+        unstage,
+        discard,
+        side_by_side,
+        Some(open_file),
+    ];
+    commands.into_iter().flatten().collect()
 }
 
 /// The buttons of an open Diff tab in the tab strip. Those that don't fit wrap out of sight.
@@ -296,7 +301,6 @@ pub(crate) fn render_prepared_spans(
         .flex_1()
         .min_w_0()
         .px_2()
-        .whitespace_nowrap()
         .text_color(palette.text_body)
         .child(
             StyledText::new(text.clone())

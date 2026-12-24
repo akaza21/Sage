@@ -67,6 +67,7 @@ impl CodeTabView {
                         h_flex()
                             .h(px(ROW_PX))
                             .w_full()
+                            .whitespace_nowrap()
                             .when_some(unified_row_bg(row, palette), |line, bg| line.bg(bg))
                             .children(unified_line_cells(row, true, &peek.syntax, palette))
                     })
