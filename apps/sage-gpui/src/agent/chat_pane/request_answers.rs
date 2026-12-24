@@ -21,6 +21,7 @@ pub(super) struct Answering {
     pub(super) selected: usize,
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
+    pub(super) missing_answer_message: Option<u64>,
 }
 
 pub(super) struct Offer {
