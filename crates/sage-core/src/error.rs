@@ -1,3 +1,5 @@
+use std::io::ErrorKind;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitContainmentState {
     TerminatedUnreaped,
@@ -178,6 +180,18 @@ impl AppError {
                  check before you try again."
                     .into()
             }
+            Self::MixedLineEndings => {
+                "This file mixes Windows (CRLF) and Unix (LF) line endings, so Sage can't edit it."
+                    .into()
+            }
+            Self::Io(error) => match error.kind() {
+                ErrorKind::AlreadyExists => "This name is already taken in this folder.".into(),
+                ErrorKind::NotFound => "The file or folder is no longer there.".into(),
+                ErrorKind::PermissionDenied => {
+                    "The system does not allow it. The file may be read-only or in use.".into()
+                }
+                _ => self.to_string(),
+            },
             other => other.to_string(),
         }
     }

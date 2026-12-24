@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
@@ -16,7 +16,7 @@ use super::threads::Inputs;
 use super::threads::filter::ThreadFilter;
 use crate::agent::create_chat_in_project;
 use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
-use crate::ui::action_button;
+use crate::ui::{action_button, project_mark};
 
 const ROW_PX: f32 = 77.0;
 const MENU_SIZE: (f32, f32) = (232.0, 150.0);
@@ -171,19 +171,7 @@ impl ListPage for ProjectsPage {
         };
         let project_id = id.clone();
         self.row_with_menu(id, ROW_PX, window, cx)
-            .child(
-                h_flex()
-                    .size(px(36.0))
-                    .flex_shrink_0()
-                    .justify_center()
-                    .rounded(px(10.0))
-                    .bg(palette.fill_soft)
-                    .child(
-                        Icon::new(AssetIcon::Folder)
-                            .size(px(17.0))
-                            .text_color(palette.accent_text),
-                    ),
-            )
+            .child(project_mark(name, px(36.0), &palette))
             .child(row_text(name.clone(), detail, &palette))
             .child(count(inbox, "in inbox").text_color(palette.warning))
             .child(

@@ -62,7 +62,7 @@ async fn summary(
     ) {
         return Ok(unavailable(
             repository.clone(),
-            "This folder is not a Git repository top level.".into(),
+            "This folder is not a Git repository. If it holds repositories, open one of them as a folder.".into(),
         ));
     }
     let output = run_git(

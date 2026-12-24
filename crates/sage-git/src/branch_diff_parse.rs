@@ -264,3 +264,11 @@ pub(crate) fn valid_ref_arg(value: &str) -> bool {
         .chars()
         .any(|c| c.is_control() || c.is_ascii_whitespace() || "~^:?*[".contains(c))
 }
+
+/// What `head` changed since it left `base`, as one argument for `git diff`.
+pub(crate) fn since_base(base: &str, head: &str) -> AppResult<String> {
+    if !valid_ref_arg(base) || !valid_ref_arg(head) {
+        return Err(AppError::InvalidRequest("this is not a branch name".into()));
+    }
+    Ok(format!("{base}...{head}"))
+}

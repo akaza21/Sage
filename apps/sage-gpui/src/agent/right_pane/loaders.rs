@@ -64,9 +64,11 @@ impl AgentRightPane {
         self.diff_task = None;
     }
 
-    pub(super) fn sync_diff_prepared(&mut self, split: bool) {
+    pub(super) fn sync_diff_prepared(&mut self, expanded: bool) {
+        let split = self.effective_split(expanded);
+        let is_open = expanded || !self.open_file.folded;
         let diff = match &self.diff_cache {
-            Some((_, Ok(d))) if !d.binary && !d.hunks.is_empty() => Some(d),
+            Some((_, Ok(d))) if is_open && !d.binary && !d.hunks.is_empty() => Some(d),
             _ => None,
         };
         let prepared = self.diff_surface.prepared.as_ref();
@@ -142,6 +144,7 @@ impl AgentRightPane {
         };
         if follow_latest && changes.len() > self.last_change_count {
             self.selected_change_idx = changes.len() - 1;
+            self.reveal_change(None);
         }
         self.last_change_count = changes.len();
         self.selected_change_idx = self.selected_change_idx.min(changes.len() - 1);

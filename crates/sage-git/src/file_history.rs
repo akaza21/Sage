@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
 
-use crate::{ensure_success, history::admit_subject, workspace::run_git};
+use crate::{diff::path_before_rename, ensure_success, history::admit_subject, workspace::run_git};
 
 const MAX_FILE_COMMITS: usize = 200;
 const MAX_FILE_HISTORY_BYTES: usize = 512 * 1024;
@@ -64,6 +64,20 @@ pub async fn file_history(
     if !head.succeeded() {
         return Ok(Vec::new());
     }
+    let commits = commits_of(workspace, relative_path, count).await?;
+    if commits.is_empty()
+        && let Some(old_path) = path_before_rename(workspace, "HEAD", relative_path).await?
+    {
+        return commits_of(workspace, &old_path, count).await;
+    }
+    Ok(commits)
+}
+
+async fn commits_of(
+    workspace: &Workspace,
+    relative_path: &str,
+    count: usize,
+) -> AppResult<Vec<FileCommit>> {
     let output = run_git(
         workspace,
         &[

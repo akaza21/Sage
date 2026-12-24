@@ -263,9 +263,10 @@ impl EditorView {
                     });
                 }
                 let code = view.read(cx);
+                let is_open = code.document.read(cx).load_error.is_none();
                 let meta = ActiveTabMeta {
                     language: Some(language_name(code.language()).into()),
-                    line_ending: Some(code.line_ending_label(cx)),
+                    line_ending: is_open.then(|| code.line_ending_label(cx)),
                     encoding: code.document.read(cx).encoding.name(),
                     indent: Some((code.options.tab_size, code.options.insert_spaces)),
                     line_col: Some(code.cursor_line_col()),

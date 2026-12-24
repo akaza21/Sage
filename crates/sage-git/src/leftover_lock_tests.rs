@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use sage_core::error::AppResult;
@@ -111,4 +111,32 @@ fn the_lock_of_another_program_stays_and_is_named() {
     let staging = stage(&linked).unwrap_err().public_message();
     assert!(staging.contains("Another Git program"), "{staging}");
     assert!(staging.contains("linked/index.lock"), "{staging}");
+}
+
+#[test]
+fn a_read_waits_for_the_lock_of_a_working_git_but_not_for_an_old_one() {
+    let (_base, main, linked) = repository_with_a_slow_filter();
+    for root in [main, linked] {
+        trust_repository_config_for_test(&root);
+        let lock = fs::File::create(index_lock(&root)).unwrap();
+        let read = || {
+            let started = Instant::now();
+            let policy = GitProcessPolicy::read(Duration::from_secs(30));
+            let head = run_git_with_policy(&root, &["rev-parse", "HEAD"], 1024, policy);
+            assert!(test_wait::guarded("a read", head).unwrap().status.success());
+            started.elapsed()
+        };
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(read);
+            std::thread::sleep(Duration::from_millis(500));
+            fs::rename(index_lock(&root), root.join("moved")).unwrap();
+            let waited = waiting.join().unwrap();
+            assert!(waited >= Duration::from_millis(500), "{waited:?}");
+        });
+        fs::rename(root.join("moved"), index_lock(&root)).unwrap();
+        lock.set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let waited = read();
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+    }
 }

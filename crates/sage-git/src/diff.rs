@@ -9,8 +9,7 @@ use sage_core::win32_path::simplified;
 pub use crate::diff_parse::MAX_DIFF_LINES;
 use crate::{
     RepositoryBoundary,
-    branch_diff::since_base,
-    branch_diff_parse::MAX_NAME_STATUS_BYTES,
+    branch_diff_parse::{MAX_NAME_STATUS_BYTES, since_base},
     cli::run_git_user,
     diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success,
@@ -92,7 +91,7 @@ fn read_untracked_diff_prefix(
     Ok((content, false, truncated))
 }
 
-async fn path_before_rename(
+pub(crate) async fn path_before_rename(
     workspace: &Workspace,
     target: &str,
     path: &str,

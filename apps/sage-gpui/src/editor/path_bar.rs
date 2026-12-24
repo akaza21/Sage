@@ -123,7 +123,7 @@ impl PathBar {
                     runtime
                         .list_directory(&project_id, &root_id, &listed)
                         .map(|listing| listing.entries)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.public_message())
                 })
                 .await;
             let _ = this.update(cx, |bar, cx| {

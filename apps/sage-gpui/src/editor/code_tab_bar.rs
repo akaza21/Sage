@@ -11,6 +11,7 @@ use gpui_component::{Disableable as _, Sizable as _, h_flex};
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
+use super::code_document::SaveReason;
 use super::code_options::CodeOptions;
 use super::code_tab::CodeTabView;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
@@ -128,6 +129,28 @@ pub(super) fn render_conflict_banner(
         palette.warning.opacity(0.30),
         palette.warning.opacity(0.90),
         actions,
+        &palette,
+    )
+}
+
+pub(super) fn render_deleted_banner(
+    palette: SagePalette,
+    cx: &mut Context<CodeTabView>,
+) -> AnyElement {
+    let write = Button::new(("code-write-again", cx.entity_id()))
+        .debug_selector(|| "code-write-again".into())
+        .xsmall()
+        .ghost()
+        .label("Write File Again")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.document
+                .update(cx, |document, cx| document.save(SaveReason::Asked, cx));
+        }));
+    render_calm_banner_strip(
+        "This file was deleted outside Sage. Its text is still here.".to_owned(),
+        palette.warning.opacity(0.30),
+        palette.warning.opacity(0.90),
+        write.into_any_element(),
         &palette,
     )
 }

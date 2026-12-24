@@ -74,7 +74,7 @@ impl CodeTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_old_text(cx) {
+        if self.has_old_text(cx) || self.editor.read(cx).line_height().is_none() {
             self.pending_jump = Some(target);
             cx.notify();
             return;
@@ -92,6 +92,7 @@ impl CodeTabView {
         let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
         let pos = Position::new(line_idx as u32, col as u32);
         self.editor.update(cx, |ed, cx| {
+            show_line_in_the_middle(ed, line_idx, cx);
             ed.set_cursor_position(pos, window, cx);
         });
         if !self.find.read(cx).is_open() {
@@ -136,17 +137,9 @@ impl CodeTabView {
     ) {
         self.editor.update(cx, |editor, cx| {
             let line = editor.cursor_position().line as usize;
-            let (Some(shown), Some(height)) = (editor.visible_row_range(), editor.line_height())
-            else {
-                return;
-            };
-            if shown.contains(&line) || !editor.focus_handle(cx).is_focused(window) {
-                return;
+            if editor.focus_handle(cx).is_focused(window) {
+                show_line_in_the_middle(editor, line, cx);
             }
-            let row = editor.display_map().buffer_line_to_display_row(line) as f32;
-            let middle = editor.input_bounds().size.height / 2.0 - height * row;
-            let away = f64::from(f32::from(middle)) - editor.scroll_y_f64();
-            editor.scroll_by_y_f64(away, cx);
         });
     }
 
@@ -166,4 +159,17 @@ impl CodeTabView {
         self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
+}
+
+fn show_line_in_the_middle(editor: &mut EditorState, line: usize, cx: &mut Context<EditorState>) {
+    let (Some(shown), Some(height)) = (editor.visible_row_range(), editor.line_height()) else {
+        return;
+    };
+    if shown.contains(&line) {
+        return;
+    }
+    let row = editor.display_map().buffer_line_to_display_row(line) as f32;
+    let middle = editor.input_bounds().size.height / 2.0 - height * row;
+    let away = f64::from(f32::from(middle)) - editor.scroll_y_f64();
+    editor.scroll_by_y_f64(away, cx);
 }

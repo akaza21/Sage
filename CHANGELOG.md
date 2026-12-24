@@ -26,11 +26,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Source Control in the Editor has a new look: sections for repositories and changes, new files listed with the other changes, a commit message of several lines (`Ctrl/Cmd+Enter` commits), and one main button that commits, or publishes, pushes or pulls when nothing changed. Discarding a folder can also move its new files to the Trash. A file with unsaved text is not discarded, and a typed message stays with its repository.
 - Pull Request in the Editor's left bar and View menu: the title, state, checks and review of the open branch's pull request on GitHub, and who wrote it. Below are the files it changes; a click opens the change in a tab. Sage only reads it.
 - Source Control marks each changed file with the agent that edited it, and the Editor's status bar says which agent is working in the open project; a click opens its thread.
-- The branch in the Editor's status bar opens a branch picker: find and switch, create a branch from any other one, delete a merged one, or open the worktree that uses it.
+- The branch in the Editor's status bar opens a branch picker: find and switch, type a new name to create it, create a branch from any other one, delete a merged one, or open the worktree that uses it.
 - Branches and stashes under each repository in Source Control: switch the branch, stash all changes with a message, and apply, pop or drop a stash. Dropping one asks first.
-- Mark as Resolved for a conflict solved by hand in Source Control. Taking one side of a conflict also works after a stash and asks before it replaces text written by hand, which goes to the Trash.
+- Mark as Resolved for a conflict solved by hand in Source Control. Taking one side of a conflict also works after a stash and asks before it replaces text written by hand, which goes to the Trash or Recycle Bin.
 - Graph in the Editor's Source Control: the commits of all branches with their lines, branches, and tags, also in long histories. A click on a commit lists its files, and a click on a file shows what the commit changed in it. A right-click copies the commit's ID or title. Fetch, Pull, Push, and Refresh are in its heading.
-- The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first.
+- The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first. During a merge the commit box holds the message Git prepared.
 - Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it.
 - Settings in the Editor as one searchable list with a sign on changed options and a reset. New options: Auto Save, side by side diffs, a side bar on the left or right, a compact activity bar, relative line numbers, commit all changes when nothing is staged, and ask before a sync. A project can have its own values.
 - Choose the line ending, the indentation, the encoding and the language of the open file in the Editor's status bar or from the Command Palette.
@@ -47,9 +47,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The chat a file came from can stand beside the code: `Ctrl/Cmd+Alt+B`, a button in the title bar, or View. It is the full chat with its messages, requests, and composer, docked at the right, floating, or a small pill, and it also replaces the short summary shown during a review.
 - A line comment on a diff moves with its code when the file changes while it is written. If that code is gone, the comment says so and sends the lines it was about.
 - A file's changes in the Editor: unchanged lines fold into "N hidden lines", `Alt+F5` and `Shift+Alt+F5` step through the changes, and each change can be staged, unstaged, or undone on its own.
+- Side by side, "No newline at end of file" stands only on the side it is about, and the changed words beside it are marked. The Timeline of a file that was just renamed shows the commits under its old name.
 - The Diff tab shows code colors, a sign for each changed line side by side, and a button that discards the file's unstaged changes after a question. Its buttons moved to the right end of the tab strip, and the line below shows the file's path.
 - A click on the colored bar beside a changed line of an open file, or `Alt+F5` and `Shift+Alt+F5`, opens a small view of that change with its old and new lines. It can stage or undo the change and go to the next one.
-- An open file that is read again after it changed on disk keeps its cursor, its selection and its place instead of jumping to the top.
+- An open file that is read again after it changed on disk keeps its cursor, its selection and its place instead of jumping to the top, also when lines above it were added or removed.
+- An open file that was deleted outside Sage says so, keeps its text, and can be written again.
+- Go to Line and the jumps to a match or a commit's line show it in the middle of the code. After `Delete` in the Editor's search the keyboard stays in the list. A taken name, a missing file, or a file with mixed line endings is explained in plain words.
 - A review started from a chat has one Review tab that goes from file to file, instead of one Diff tab per file. Its bar stands under the tabs: this turn, this chat or all Git changes, previous and next file, where the chat stands, and Done, which closes the tab. The More menu has the same choices for narrow windows.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
 - Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.
@@ -59,10 +62,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Open-source governance and documentation: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.github/CODEOWNERS`, `CHANGELOG.md`, and `docs/architecture.md`.
 - A list of terminals in the Editor's bottom panel, and a menu to open a terminal with another shell. Rename and reorder them with the mouse, the keyboard, or the command list. ``Ctrl+Shift+` `` opens a new one.
 - In the Editor's Explorer: Copy and Paste a file (`Ctrl/Cmd+C`, `Ctrl/Cmd+V`), also into another folder of the project, and Select for Compare to see the differences between any two files.
+- The Editor's file tree scrolls while a file is held at its upper or lower edge, and the name of a dragged file or tab stands beside the pointer.
 - In the Editor: Open in Integrated Terminal, Add to Chat, and keys for Copy Path (`Shift+Alt+C`) and Reveal in Folder (`Shift+Alt+R`) in the right-click menu of a file, the symbol at the cursor in the path above the code, and a button in the status bar that syncs or publishes the branch and shows how far it is behind and ahead.
 
 ### Changed
 
+- Each project has its own letter and color in Projects and in the project menu, worked out from its name.
+- Changes in Agent is one list: a file opens its changes under its own row, and a second click folds it. In the wide view the list stays beside the changes, which now fill the full height. The shown file stays open when other files join the list, except while Following latest opens the newest one.
 - On Now, in the notch, and in Peek, a typed number only selects a lasting answer to a request, such as "Allow similar actions". `Enter` confirms it. Answers that count once still go out on the number alone.
 - The Editor is closer to its design: denser Explorer rows with guide lines, larger icons in the side bar, tabs, and panel, code on the same background as its card, and tab titles in the color of the file's Git status. The page without an open file lists the most used commands with their keys, `Ln, Col` in the status bar opens Go to Line, and Keyboard Shortcuts and Output are in the menus.
 - Settings > Keyboard Shortcuts lists every command with its keys and can be searched. Menus, tooltips and that page read the keys from the same list, so they always agree.
@@ -77,6 +83,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Several very large diagrams or SVG pictures in view at once no longer make a chat redraw without end.
+- Source Control: More Actions looks and works like the other menus, also with the arrow keys. A refused push says that the remote has newer commits, and Pull looks for them itself. `Escape` closes the question after a worktree could not be deleted, and the commit box stays in view in a low window.
+- With several folders open, the branch picker and the list of modified files in an empty Editor name the folder.
 - In the Editor, the keyboard stays in the file tree after a rename, and goes to the open file when a panel that filled the window closes. `Escape` answers the question before a discard with Cancel, and the `Up` and `Down` keys bring a cursor that was scrolled away back into view.
 - Open Recent lists a folder once, tells folders with the same name apart, and says when a folder is gone. A file that could not be opened is read again once it changes or is opened again.
 - A new chat or side thread starts with a model that has no thinking levels, also when the chat before it reported thinking as "off". Before, the message could not be sent.
@@ -89,6 +98,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Text you typed in the Editor and did not save is still there when Sage crashes or is stopped from outside. The file opens with it, marked as not saved.
 - The cursor stays in the open file when you come back to Editor from Surface or Agent, and `Ctrl/Cmd+S` saves the open file from anywhere in Editor.
 - Removing a project works right after an agent answered in it. Before, Sage asked to try again until the agent's program had ended.
+- Git commands of an agent or another program fail far less often because Sage uses the same repository at that moment ("unable to write symref for HEAD", "index.lock: File exists"). Sage lets them finish first, and Source Control still follows when they never pause.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
 - A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says that Git is still working, and Sage asks before it quits meanwhile.
 - Switching projects no longer moves a project's chats to the Archive when its data cannot be read.

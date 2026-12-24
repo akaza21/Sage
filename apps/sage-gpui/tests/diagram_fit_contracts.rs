@@ -578,6 +578,76 @@ fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestApp
     let _ = vcx.update(|_, cx| viewport_raster_for_stage(mmd_big_req_2, &wb, |_| {}, cx));
     vcx.run_until_parked();
     assert_eq!(diagram_cache_bytes(), inline_before);
-    vcx.update(|_, cx| release_all_viewport_rasters(cx));
+    vcx.update(|window, cx| {
+        release_all_viewport_rasters(cx);
+        window.remove_window();
+    });
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn a_picture_in_a_still_view_stays_while_another_view_draws_many(cx: &mut gpui::TestAppContext) {
+    use gpui::{Entity, ParentElement as _, StyleRefinement, Styled as _, div};
+    use sage_gpui::state::WorkbenchState;
+    struct Pictures(Entity<WorkbenchState>, &'static str, usize);
+    impl gpui::Render for Pictures {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let fill = self.2;
+            let svg = format!(
+                "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#1{fill}5\"/></svg>"
+            );
+            let palette = self.0.read(cx).palette();
+            div()
+                .size_full()
+                .child(render_svg_card(self.1, &svg, self.0.clone(), &palette))
+        }
+    }
+    struct Beside(Entity<Pictures>, Entity<Pictures>);
+    impl gpui::Render for Beside {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let still = self
+                .0
+                .clone()
+                .cached(StyleRefinement::default().size_full());
+            div().flex().size_full().child(still).child(self.1.clone())
+        }
+    }
+    let _guard = global_cache_lock();
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let root = std::env::temp_dir().join(format!("sage-still-{}", uuid::Uuid::new_v4()));
+    let runtime = sage_gpui::runtime::BackendRuntime::open_in(root.clone()).unwrap();
+    let wb = cx.new(|_| WorkbenchState::new(runtime));
+    let still = cx.new(|_| Pictures(wb.clone(), "still", 0));
+    let busy = cx.new(|_| Pictures(wb, "busy", 1));
+    let (shown, drawn) = (still.clone(), busy.clone());
+    let (_, vcx) = cx.add_window_view(|_, _| Beside(shown, drawn));
+    for fill in 1..8 {
+        busy.update(vcx, |busy, cx| {
+            busy.2 = fill;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.simulate_next_frame(cx));
+            vcx.run_until_parked();
+        }
+        assert!(vcx.debug_bounds("busy-diag-img").is_some(), "{fill}");
+        if fill == 1 {
+            still.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+    }
+    still.update(vcx, |_, cx| cx.notify());
+    vcx.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(vcx.debug_bounds("still-diag-img").is_some());
+    vcx.update(|window, _| window.remove_window());
     let _ = std::fs::remove_dir_all(&root);
 }

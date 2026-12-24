@@ -35,6 +35,8 @@ fn a_file_keeps_its_commits_after_a_rename() {
     fs::write(repo.join("other.ts"), "else\n").unwrap();
     commit("another file");
     fs::rename(repo.join("old [1].ts"), repo.join("new.ts")).unwrap();
+    git(repo, &["add", "-A"]);
+    assert_eq!(subjects("new.ts", 9), ["add the file"]);
     commit("rename it");
     fs::write(repo.join("new.ts"), "one\ntwo\nthree\nfive\n").unwrap();
     commit("change it");

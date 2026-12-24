@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Context, Div, DragMoveEvent, Modifiers, Render, SharedString, Stateful,
-    Subscription, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, DragMoveEvent, Modifiers, Pixels, Point, Render, SharedString,
+    Stateful, Subscription, Window, div, prelude::*, px, relative,
 };
 
 use sage_domain::resource::ResourceRef;
@@ -13,6 +13,7 @@ use super::EditorView;
 use super::tab_strip::STRIP_HEIGHT;
 
 const LANDING_FILL: f32 = 0.16;
+const BESIDE_POINTER_PX: f32 = 14.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum EditorDrag {
@@ -22,14 +23,21 @@ pub(super) enum EditorDrag {
 
 pub(super) struct DraggedTitle {
     title: SharedString,
+    grabbed_at: Point<Pixels>,
     palette: SagePalette,
     _cancel_on_escape: Subscription,
 }
 
 impl DraggedTitle {
-    pub(super) fn new(title: SharedString, palette: SagePalette, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        title: SharedString,
+        grabbed_at: Point<Pixels>,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             title,
+            grabbed_at,
             palette,
             _cancel_on_escape: cx.intercept_keystrokes(|event, window, cx| {
                 if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
@@ -42,7 +50,7 @@ impl DraggedTitle {
 
 impl Render for DraggedTitle {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let label = div()
             .max_w(px(240.0))
             .px(px(10.0))
             .py(px(6.0))
@@ -53,7 +61,11 @@ impl Render for DraggedTitle {
             .text_size(px(13.0))
             .text_color(self.palette.text_primary)
             .truncate()
-            .child(self.title.clone())
+            .child(self.title.clone());
+        div()
+            .pl(self.grabbed_at.x + px(BESIDE_POINTER_PX))
+            .pt(self.grabbed_at.y + px(BESIDE_POINTER_PX))
+            .child(label)
     }
 }
 
@@ -88,8 +100,8 @@ impl EditorView {
             tab_id: tab.id.clone(),
         };
         element
-            .on_drag(drag, move |_, _, _, cx| {
-                cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
+            .on_drag(drag, move |_, grabbed_at, _, cx| {
+                cx.new(|cx| DraggedTitle::new(title.clone(), grabbed_at, palette, cx))
             })
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<EditorDrag>, _, cx| {

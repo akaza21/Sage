@@ -17,7 +17,7 @@ use sage_workbench_store::EditorValue;
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-use super::git_rules::{Transport, current_local_branch, push_remote};
+use super::git_rules::{Transport, message_placeholder, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_graph::CommitGraph;
@@ -31,6 +31,7 @@ use crate::popover::BoundsCell;
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
     pub(super) button_bounds: BoundsCell,
+    pub(super) more_button_bounds: BoundsCell,
     branch: Option<String>,
     _events: Subscription,
 }
@@ -70,6 +71,7 @@ pub(super) struct GitRailState {
     pub(super) question_focus: FocusHandle,
     pub(super) focus_before_question: Option<FocusHandle>,
     refill_messages: Vec<String>,
+    pub(super) merge_messages: HashMap<String, String>,
     git_task: Option<Task<()>>,
     pub(super) takes_long: bool,
     long_work: Option<Task<()>>,
@@ -127,6 +129,7 @@ impl GitRailState {
             question_focus: cx.focus_handle(),
             focus_before_question: None,
             refill_messages: Vec::new(),
+            merge_messages: HashMap::new(),
             git_task: None,
             takes_long: false,
             long_work: None,
@@ -186,6 +189,7 @@ impl GitRailState {
                     _events: cx.subscribe_in(&message, window, on_event),
                     message,
                     button_bounds: BoundsCell::default(),
+                    more_button_bounds: BoundsCell::default(),
                     branch: branch.clone(),
                 }
             });
@@ -246,10 +250,13 @@ impl GitRailState {
                             cx.notify();
                         });
                     }
-                    Err(err) => rail.state.update(cx, |st, cx| {
-                        st.push_toast(format!("{}: {err}", meta.err_prefix), true);
-                        cx.notify();
-                    }),
+                    Err(err) => {
+                        rail.git.question_opens = rail.git.question.is_some();
+                        rail.state.update(cx, |st, cx| {
+                            st.push_toast(format!("{}: {err}", meta.err_prefix), true);
+                            cx.notify();
+                        });
+                    }
                 }
                 cx.notify();
             });
@@ -407,13 +414,5 @@ impl EditorRail {
             state.set_commit_message(root_id, message, cx);
         });
         self.git.refill_messages.push(root_id.to_owned());
-    }
-}
-
-fn message_placeholder(branch: Option<&str>) -> String {
-    let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
-    match current_local_branch(branch) {
-        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
-        None => format!("Message ({keys} to commit)"),
     }
 }

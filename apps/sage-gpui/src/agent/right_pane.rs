@@ -21,6 +21,7 @@ mod artifacts;
 mod browser_tab_hover;
 mod browser_tab_ui;
 mod browser_tabs;
+mod change_list;
 mod changes;
 mod diff_actions;
 mod diff_view;
@@ -36,6 +37,7 @@ mod tab_strip;
 mod unsent_comments;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{
     Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
@@ -80,6 +82,7 @@ pub struct AgentRightPane {
     open_popover: Option<RightPopover>,
     pub(super) split_diff_override: Option<bool>,
     pub(super) show_file_list: bool,
+    open_file: change_list::OpenFile,
     pub(super) selected_change_idx: usize,
     pub(super) last_change_count: usize,
     pub(super) diff_cache: Option<(CacheKey, Result<FileDiff, String>)>,
@@ -246,6 +249,7 @@ impl AgentRightPane {
             open_popover: None,
             split_diff_override: None,
             show_file_list: true,
+            open_file: Default::default(),
             selected_change_idx: 0,
             last_change_count: 0,
             diff_cache: None,
@@ -325,16 +329,13 @@ impl Render for AgentRightPane {
                 }
             }
         }
-        let mut changes = Vec::new();
+        let mut changes = Rc::default();
         match lens {
             RightPaneLens::Browser(id) if !self.browsers.contains_key(&id) => {
                 let _ = self.mount_browser_tab(id, true, window, cx);
             }
             RightPaneLens::Changes => {
-                changes::apply_pending_diff_focus(self, cx);
-                changes = changes::collect_changes(self.state.read(cx), self.scope);
-                self.sync_active_diff(&changes, window, cx);
-                self.sync_diff_prepared(self.effective_split(expanded));
+                changes = self.sync_changes(expanded, window, cx);
             }
             RightPaneLens::Files => self
                 .file_tree

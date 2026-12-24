@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use gpui::{Context, Entity, Subscription, Task, UniformListScrollHandle, Window, prelude::*};
+use gpui::{
+    Context, Entity, FocusHandle, Subscription, Task, UniformListScrollHandle, Window, prelude::*,
+};
 use gpui_component::input::{InputEvent, InputState};
 use sage_workspace::search::SearchControl;
 
@@ -31,6 +33,7 @@ pub(super) struct SearchState {
     pub(super) active_query: Option<SearchQueryOptions>,
     pub(super) results: SearchResults,
     pub(super) selected: Option<ResultScope>,
+    pub(super) selected_focus: FocusHandle,
     pub(super) hovered: Option<ResultScope>,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) replace: ReplaceState,
@@ -75,6 +78,7 @@ impl SearchState {
             active_query: None,
             results: SearchResults::default(),
             selected: None,
+            selected_focus: cx.focus_handle().tab_stop(true),
             hovered: None,
             scroll: UniformListScrollHandle::new(),
             replace,
@@ -186,7 +190,7 @@ impl SearchState {
                 .spawn(async move {
                     runtime
                         .search_workspace(&pid, &query, &options, &control)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.public_message())
                 })
                 .await;
             let _ = this.update(cx, |rail, cx| {

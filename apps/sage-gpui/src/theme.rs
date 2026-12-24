@@ -125,6 +125,11 @@ pub fn register_bundled_fonts(cx: &App) -> bool {
         .is_ok()
 }
 
+const PROJECT_MARKS_ON_DARK: [u32; 6] =
+    [0x91b6e9, 0x92c7ba, 0xc2ace8, 0xe0b48f, 0xe3a3b8, 0xc3c587];
+const PROJECT_MARKS_ON_LIGHT: [u32; 6] =
+    [0x28548f, 0x1f6152, 0x5f4496, 0x774819, 0x8a3553, 0x545717];
+
 /// Semantic palette for Sage Linear Charcoal, Obsidian Dark, and Light themes.
 #[derive(Debug, Clone, Copy)]
 pub struct SagePalette {
@@ -172,6 +177,7 @@ pub struct SagePalette {
     pub brand_codex: Hsla,
     pub brand_antigravity: Hsla,
     pub brand_pi: Hsla,
+    pub project_marks: [Hsla; 6],
     pub diff_add: Hsla,
     pub diff_delete: Hsla,
     pub diff_add_bg: Hsla,
@@ -238,6 +244,7 @@ impl SagePalette {
             brand_codex: rgb(0xececed).into(),
             brand_antigravity: rgb(0xa78bfa).into(),
             brand_pi: rgb(0xd4d4dc).into(),
+            project_marks: PROJECT_MARKS_ON_DARK.map(|hex| rgb(hex).into()),
             diff_add: rgb(0x68d983).into(),
             diff_delete: rgb(0xef6d67).into(),
             diff_add_bg: hsla(133.0 / 360.0, 0.40, 0.46, 0.14),
@@ -291,6 +298,7 @@ impl SagePalette {
             brand_codex: rgb(0xf4f4f6).into(),
             brand_antigravity: rgb(0xa78bfa).into(),
             brand_pi: rgb(0xd4d4dc).into(),
+            project_marks: PROJECT_MARKS_ON_DARK.map(|hex| rgb(hex).into()),
             diff_add: rgb(0x68d983).into(),
             diff_delete: rgb(0xef6d67).into(),
             diff_add_bg: hsla(103.0 / 360.0, 0.31, 0.54, 0.13),
@@ -344,6 +352,7 @@ impl SagePalette {
             brand_codex: rgb(0x18181b).into(),
             brand_antigravity: rgb(0x6441c4).into(),
             brand_pi: rgb(0x27272a).into(),
+            project_marks: PROJECT_MARKS_ON_LIGHT.map(|hex| rgb(hex).into()),
             diff_add: rgb(0x1e7e34).into(),
             diff_delete: rgb(0xc62828).into(),
             diff_add_bg: hsla(133.0 / 360.0, 0.49, 0.35, 0.12),

@@ -13,8 +13,8 @@ use sage_workspace::Workspace;
 
 use crate::sequence_continue::{Sequence, continue_sequence};
 pub(crate) use crate::sequence_continue::{
-    admin_marker_exists, cherry_pick_in_progress, merge_in_progress, rebase_in_progress,
-    revert_in_progress,
+    admin_marker_exists, admin_path, cherry_pick_in_progress, merge_in_progress,
+    rebase_in_progress, revert_in_progress,
 };
 
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;

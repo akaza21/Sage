@@ -157,6 +157,10 @@ impl ExplorerState {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
+                    let failed = match mode {
+                        ExplorerCrudMode::Rename(_) => format!("Could not rename to {basename}"),
+                        _ => format!("Could not create {basename}"),
+                    };
                     match mode {
                         ExplorerCrudMode::NewFile(parent) => runtime
                             .create_workspace_file(&pid, &parent, &basename)
@@ -168,7 +172,7 @@ impl ExplorerState {
                             .rename_workspace_file(&pid, &src, &basename)
                             .map(|res| (res, format!("Renamed to {basename}"))),
                     }
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| format!("{failed}: {}", e.public_message()))
                 })
                 .await;
             let _ = this.update(cx, |rail, cx| {
@@ -194,12 +198,7 @@ impl ExplorerState {
                         });
                         rail.explorer.selected_resource = Some(res);
                     }
-                    Err(err) => toast(
-                        &rail.state,
-                        format!("Explorer action failed: {err}"),
-                        true,
-                        cx,
-                    ),
+                    Err(err) => toast(&rail.state, err, true, cx),
                 }
                 cx.notify();
             });

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::{Action, Context, Focusable as _, Window};
-use gpui_component::input::{Redo, Undo};
+use gpui_component::input::{EditorState, Redo, Undo};
 
 use super::code_tab::CodeTabView;
 
@@ -26,13 +26,14 @@ impl CodeTabView {
             let (shown, text_now) = (editor.value(), text.clone());
             let (old, new) = changed_ranges(&shown, &text);
             let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
-            let scroll_top = editor.scroll_y_f64();
+            let (scroll_top, first) = (editor.scroll_y_f64(), first_line(editor, &shown));
             editor.set_value(text, window, cx);
             if read_again {
                 let place = |offset| same_line_and_column(offset, &shown, &old, &text_now, &new);
                 let selected = place(selected.start)..place(selected.end);
                 editor.set_selected_range_with_direction(selected, reversed, cx);
-                editor.set_scroll_y_f64(scroll_top, cx);
+                let first = first.map(|(start, row)| (place(start), row));
+                editor.set_scroll_y_f64(scroll_top - moved_by(editor, first, &text_now), cx);
             }
         });
         self.apply_gutter_decorations(cx);
@@ -54,7 +55,7 @@ impl CodeTabView {
             }
             let (old, new) = changed_ranges(&shown, &text);
             let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
-            let scroll_top = editor.scroll_y_f64();
+            let (scroll_top, first) = (editor.scroll_y_f64(), first_line(editor, &shown));
             editor.set_selected_range(old.clone(), cx);
             editor.replace(text[new.clone()].to_owned(), window, cx);
             if editor.value() != text {
@@ -63,7 +64,8 @@ impl CodeTabView {
             let place = |offset| same_line_and_column(offset, &shown, &old, &text, &new);
             let selected = place(selected.start)..place(selected.end);
             editor.set_selected_range_with_direction(selected, reversed, cx);
-            editor.set_scroll_y_f64(scroll_top, cx);
+            let first = first.map(|(start, row)| (place(start), row));
+            editor.set_scroll_y_f64(scroll_top - moved_by(editor, first, &text), cx);
         });
     }
 
@@ -109,6 +111,23 @@ impl CodeTabView {
             focus.dispatch_action(action.as_ref(), window, cx);
         });
     }
+}
+
+/// Where the first line in view starts, and its row. None at the top, where new lines may show.
+fn first_line(editor: &EditorState, text: &str) -> Option<(usize, usize)> {
+    let line = editor.visible_row_range()?.start;
+    let start = text.split_inclusive('\n').take(line).map(str::len).sum();
+    let row = editor.display_map().buffer_line_to_display_row(line);
+    (line > 0).then_some((start, row))
+}
+
+fn moved_by(editor: &EditorState, first: Option<(usize, usize)>, text: &str) -> f64 {
+    let (Some((start, old_row)), Some(height)) = (first, editor.line_height()) else {
+        return 0.0;
+    };
+    let line = text[..start].matches('\n').count();
+    let row = editor.display_map().buffer_line_to_display_row(line);
+    (row as f64 - old_row as f64) * f64::from(f32::from(height))
 }
 
 pub(super) fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> usize {

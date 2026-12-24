@@ -10,7 +10,9 @@ use gpui::SharedString;
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use similar::{ChangeTag, TextDiff};
 
-use super::diff_runs::{build_split_pairs, build_unified_pairs, folded_part, split_runs};
+use super::diff_runs::{
+    build_split_pairs, build_unified_pairs, folded_part, is_changed, split_runs,
+};
 
 const MAX_WORD_DIFF_BYTES: usize = 512;
 
@@ -266,6 +268,7 @@ impl RowBuilder {
         peer: Option<&DiffLine>,
     ) -> Vec<(bool, SharedString)> {
         self.diff.max_chars = self.diff.max_chars.max(line.text.chars().count());
+        let peer = peer.filter(|peer| is_changed(line) && is_changed(peer));
         compute_word_spans(&line.text, peer.map(|p| p.text.as_str()), kind.is_added())
     }
 
@@ -290,12 +293,10 @@ impl RowBuilder {
                 let Some(row_key) = self.take_line() else {
                     return;
                 };
-                let left_peer = right.filter(|r| r.kind == "added");
-                let right_peer = left.filter(|l| l.kind == "removed");
                 let row = PreparedDiffRow::Split {
                     row_key,
-                    left: left.map(|l| self.split_cell(l, l.old_line, left_peer)),
-                    right: right.map(|r| self.split_cell(r, r.new_line, right_peer)),
+                    left: left.map(|l| self.split_cell(l, l.old_line, right)),
+                    right: right.map(|r| self.split_cell(r, r.new_line, left)),
                 };
                 self.diff.rows.push(row);
             }
@@ -328,16 +329,16 @@ impl PreparedDiffRow {
                 kind: DiffLineKind::Removed,
                 old_line,
                 ..
-            } => Some((DiffSide::Old, old_line.unwrap_or(1))),
+            } => Some((DiffSide::Old, (*old_line)?)),
             Self::Unified {
                 old_line, new_line, ..
-            } => Some((DiffSide::New, new_line.or(*old_line).unwrap_or(1))),
+            } => Some((DiffSide::New, new_line.or(*old_line)?)),
             Self::Split { left, right, .. } => {
                 let (side, cell) = match right {
                     Some(right) => (DiffSide::New, right),
                     None => (DiffSide::Old, left.as_ref()?),
                 };
-                Some((side, cell.line_no.unwrap_or(1)))
+                Some((side, cell.line_no?))
             }
             Self::Banner { .. } | Self::HunkHeader { .. } | Self::Fold { .. } => None,
         }

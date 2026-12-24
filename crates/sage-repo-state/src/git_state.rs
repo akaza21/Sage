@@ -16,14 +16,16 @@ use std::{
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_git::change_stamp::change_stamp;
 use sage_workspace::Workspace;
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
 use crate::{BranchHint, Inner, RepoStateEvent, RepoStateService, branch_hint};
 
 /// Matches `sage-git`'s status cache (`MAX_CACHED_REPOS`).
 const MAX_PROJECTS: usize = 32;
-/// Watcher and edit bursts settle before one status run.
+/// Watcher and edit bursts settle before one status run: it starts this long after the last one.
 const BURST_DEBOUNCE: Duration = Duration::from_millis(250);
+/// A burst that never settles still gets a status run this long after it began.
+const LONGEST_BURST: Duration = Duration::from_secs(2);
 /// Requests that land together (a turn ending while a rail action re-reads) share one run.
 const COALESCE_WINDOW: Duration = Duration::from_millis(10);
 
@@ -52,17 +54,50 @@ pub enum RefreshReason {
 
 impl RefreshReason {
     fn debounce(self) -> Duration {
-        match self {
-            Self::FileWatch | Self::WorkspaceEdit => BURST_DEBOUNCE,
-            _ => COALESCE_WINDOW,
+        if self.comes_in_bursts() {
+            BURST_DEBOUNCE
+        } else {
+            COALESCE_WINDOW
+        }
+    }
+
+    fn comes_in_bursts(self) -> bool {
+        matches!(self, Self::FileWatch | Self::WorkspaceEdit)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Due {
+    at: Instant,
+    latest: Instant,
+}
+
+impl Due {
+    fn new(reason: RefreshReason) -> Self {
+        let now = Instant::now();
+        let at = now + reason.debounce();
+        let latest = if reason.comes_in_bursts() {
+            now + LONGEST_BURST
+        } else {
+            at
+        };
+        Self { at, latest }
+    }
+
+    fn ask_again(&mut self, reason: RefreshReason) {
+        let next = Self::new(reason);
+        if reason.comes_in_bursts() {
+            self.at = next.at.min(self.latest);
+        } else if next.at < self.at {
+            *self = next;
         }
     }
 }
 
 enum Phase {
     Idle,
-    Queued,
-    Running { rerun: bool },
+    Queued(Due),
+    Running { rerun: Option<Due> },
 }
 
 struct Entry {
@@ -226,32 +261,44 @@ fn request(
     let done = *entry.runs.borrow();
     let target = match &mut entry.phase {
         Phase::Idle => {
-            entry.phase = Phase::Queued;
-            inner.runtime.spawn(run(
-                Arc::clone(inner),
-                project_id.to_owned(),
-                reason.debounce(),
-            ));
+            entry.phase = Phase::Queued(Due::new(reason));
+            inner
+                .runtime
+                .spawn(run(Arc::clone(inner), project_id.to_owned()));
             done + 1
         }
-        Phase::Queued => done + 1,
+        Phase::Queued(due) => {
+            due.ask_again(reason);
+            done + 1
+        }
         Phase::Running { rerun } => {
-            *rerun = true;
+            match rerun {
+                Some(due) => due.ask_again(reason),
+                None => *rerun = Some(Due::new(reason)),
+            }
             done + 2
         }
     };
     (entry.runs.subscribe(), target)
 }
 
-async fn run(inner: Arc<Inner>, project_id: String, delay: Duration) {
-    if !delay.is_zero() {
-        tokio::time::sleep(delay).await;
+async fn wait_until_due(inner: &Inner, project_id: &str) {
+    let due = || match inner.git.lock().get(project_id)?.phase {
+        Phase::Queued(due) => Some(due.at),
+        _ => None,
+    };
+    while let Some(at) = due().filter(|at| *at > Instant::now()) {
+        tokio::time::sleep_until(at).await;
     }
+}
+
+async fn run(inner: Arc<Inner>, project_id: String) {
     let mut held = inner.git.held.subscribe();
     loop {
+        wait_until_due(&inner, &project_id).await;
         let _ = held.wait_for(|held| !held.contains_key(&project_id)).await;
         if let Some(entry) = inner.git.lock().get_mut(&project_id) {
-            entry.phase = Phase::Running { rerun: false };
+            entry.phase = Phase::Running { rerun: None };
         }
         let computed = compute(&inner, &project_id).await;
         let mut entries = inner.git.lock();
@@ -269,8 +316,11 @@ async fn run(inner: Arc<Inner>, project_id: String, delay: Duration) {
             generation
         });
         entry.runs.send_modify(|done| *done += 1);
-        let rerun = matches!(entry.phase, Phase::Running { rerun: true });
-        entry.phase = if rerun { Phase::Queued } else { Phase::Idle };
+        let rerun = match entry.phase {
+            Phase::Running { rerun } => rerun,
+            _ => None,
+        };
+        entry.phase = rerun.map_or(Phase::Idle, Phase::Queued);
         drop(entries);
         if let Some(generation) = generation {
             inner.emit(RepoStateEvent::GitChanged {
@@ -278,7 +328,7 @@ async fn run(inner: Arc<Inner>, project_id: String, delay: Duration) {
                 generation,
             });
         }
-        if !rerun {
+        if rerun.is_none() {
             return;
         }
     }

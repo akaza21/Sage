@@ -198,6 +198,14 @@ pub fn current_local_branch(branch: Option<&str>) -> Option<&str> {
     (!b.is_empty() && !b.ends_with(" (detached)")).then_some(b)
 }
 
+pub(super) fn message_placeholder(branch: Option<&str>) -> String {
+    let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
+    match current_local_branch(branch) {
+        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
+        None => format!("Message ({keys} to commit)"),
+    }
+}
+
 pub fn visible_remotes(remotes: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for raw in remotes {

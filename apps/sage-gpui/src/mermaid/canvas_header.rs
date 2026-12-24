@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    RenderImage, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
@@ -99,6 +99,7 @@ pub struct DiagramCanvasState {
     pub more_btn_bounds: BoundsCell,
     pub was_visible: Rc<Cell<bool>>,
     pub last_height_px: f32,
+    pub(super) picture_in_view: Option<Arc<RenderImage>>,
     pub(super) cached_source: Option<(u64, bool, Arc<Vec<HighlightedLine>>, usize)>,
 }
 
@@ -111,6 +112,7 @@ impl Default for DiagramCanvasState {
             more_btn_bounds: Rc::new(Cell::new(None)),
             was_visible: Rc::new(Cell::new(false)),
             last_height_px: 220.0,
+            picture_in_view: None,
             cached_source: None,
         }
     }

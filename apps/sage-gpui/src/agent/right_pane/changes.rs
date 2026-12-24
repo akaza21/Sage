@@ -1,8 +1,10 @@
 //! Changes lens toolbar, strictly chat-scoped change collection, and layout (`R01–R03`).
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -14,6 +16,7 @@ use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
 
+use super::change_list::render_change_list;
 use super::diff_view::render_diff_panel;
 use super::file_list::render_file_list;
 use super::header_model::ChangeScope;
@@ -51,12 +54,25 @@ pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<Fil
     }
 }
 
+impl AgentRightPane {
+    pub(super) fn sync_changes(
+        &mut self,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Rc<[FileChange]> {
+        apply_pending_diff_focus(self, cx);
+        let changes = collect_changes(self.state.read(cx), self.scope);
+        self.sync_active_diff(&changes, window, cx);
+        self.sync_diff_prepared(expanded);
+        self.sync_change_list(changes.len(), expanded);
+        changes.into()
+    }
+}
+
 /// Consumes `pending_right_pane_diff` (`S-141`), switching `scope` if needed so the requested
 /// file's diff opens directly in the Agent right-pane Changes tab without switching to Editor mode.
-pub(super) fn apply_pending_diff_focus(
-    pane: &mut AgentRightPane,
-    cx: &mut Context<AgentRightPane>,
-) {
+fn apply_pending_diff_focus(pane: &mut AgentRightPane, cx: &mut Context<AgentRightPane>) {
     let state = pane.state.read(cx);
     let active = state.active_chat_id.as_ref();
     if active.is_some_and(|chat_id| !state.chat_pages.contains_key(chat_id)) {
@@ -96,6 +112,7 @@ pub(super) fn apply_pending_diff_focus(
         }) {
             pane.scope = scope;
             pane.selected_change_idx = idx;
+            pane.reveal_change(None);
             pane.unsent.picked_file = true;
             pane.last_change_count = list.len();
             pane.clear_diff_cache();
@@ -119,7 +136,7 @@ pub(super) fn total_stats(changes: &[FileChange]) -> (u64, u64) {
 
 pub(super) fn render_changes_view(
     pane: &AgentRightPane,
-    changes: &[FileChange],
+    changes: &Rc<[FileChange]>,
     expanded: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
@@ -151,19 +168,20 @@ pub(super) fn render_changes_view(
                     .on_click(move |_, _, cx| ent.update(cx, |t, cx| t.refresh_changes(cx))),
             )
             .into_any_element()
-    } else {
-        let list = pane
+    } else if expanded {
+        let rail = pane
             .show_file_list
-            .then(|| render_file_list(pane, changes, expanded, p, cx));
-        let diff = render_diff_panel(pane, changes, expanded, p, cx);
-        let layout = if expanded { h_flex() } else { v_flex() };
-        layout
+            .then(|| render_file_list(pane, changes, p, cx));
+        h_flex()
+            .items_stretch()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .when_some(list, |c, el| c.child(el))
-            .child(diff)
+            .children(rail)
+            .child(render_diff_panel(pane, changes, p, cx))
             .into_any_element()
+    } else {
+        render_change_list(pane, changes.clone(), p, cx)
     };
     v_flex()
         .flex_1()
@@ -334,10 +352,7 @@ fn step_file_btn(
     btn.hover(|h| h.bg(p.row_hover)).on_click(move |_, _, cx| {
         if count > 0 {
             ent.update(cx, |t, cx| {
-                t.selected_change_idx = (t.selected_change_idx + delta) % count;
-                t.unsent.picked_file = true;
-                t.diff_surface.reset_interaction();
-                cx.notify();
+                t.open_change((t.selected_change_idx + delta) % count, None, cx);
             });
         }
     })

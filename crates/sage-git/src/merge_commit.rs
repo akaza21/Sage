@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::io::Read as _;
 
 use sage_core::error::{AppError, AppResult};
 
@@ -6,7 +6,19 @@ use sage_workspace::Workspace;
 
 use crate::oid::{MAX_GIT_OID_BYTES, bounded_oid};
 
-const MAX_GIT_ADMIN_PATH_BYTES: usize = 32 * 1024;
+const MAX_MERGE_MESSAGE_BYTES: u64 = 64 * 1024;
+
+/// The message Git wrote for the merge that is in progress.
+pub async fn prepared_message(workspace: &Workspace) -> AppResult<String> {
+    let path = crate::conflict::admin_path(workspace, "MERGE_MSG").await?;
+    let mut written = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_MERGE_MESSAGE_BYTES)
+        .read_to_end(&mut written)?;
+    let written = String::from_utf8_lossy(&written);
+    let lines = written.lines().filter(|line| !line.starts_with('#'));
+    Ok(lines.collect::<Vec<_>>().join("\n").trim().to_owned())
+}
 
 pub(crate) async fn admit_merge_parent_oid(workspace: &Workspace) -> AppResult<Option<String>> {
     if !crate::conflict::admin_marker_exists(workspace, "MERGE_HEAD").await? {
@@ -73,32 +85,7 @@ async fn remove_admin_regular_file(
     marker: &str,
     required: bool,
 ) -> AppResult<()> {
-    let output = crate::workspace::run_git(
-        workspace,
-        &["rev-parse", "--path-format=absolute", "--git-path", marker],
-        MAX_GIT_ADMIN_PATH_BYTES + 2,
-    )
-    .await?;
-    crate::ensure_success(&output)?;
-    if output.stdout_truncated {
-        return Err(AppError::ResourceLimit(
-            "Git administrative path exceeds its bounded contract".into(),
-        ));
-    }
-    let path = std::str::from_utf8(&output.stdout)
-        .map_err(|_| AppError::Git("Git administrative path is not UTF-8".into()))?
-        .trim_end_matches(['\r', '\n']);
-    if path.is_empty() || path.contains(['\r', '\n', '\0']) {
-        return Err(AppError::Git(
-            "Git returned an invalid administrative path".into(),
-        ));
-    }
-    let path = PathBuf::from(path);
-    if !path.is_absolute() {
-        return Err(AppError::Git(
-            "Git returned a non-absolute administrative path".into(),
-        ));
-    }
+    let path = crate::conflict::admin_path(workspace, marker).await?;
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() => std::fs::remove_file(path).map_err(Into::into),
         Ok(_) => Err(AppError::Git(format!(

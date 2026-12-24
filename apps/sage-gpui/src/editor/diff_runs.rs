@@ -57,58 +57,46 @@ pub(super) fn folded_part(
         .then_some((first_line, start..end))
 }
 
+fn lines_of_side<'a>(lines: &'a [DiffLine], kind: &str) -> &'a [DiffLine] {
+    let is_other =
+        |(idx, line): (usize, &DiffLine)| line.kind != kind && (idx == 0 || line.kind != "meta");
+    let end = lines.iter().enumerate().position(is_other);
+    &lines[..end.unwrap_or(lines.len())]
+}
+
 pub(super) fn build_split_pairs(lines: &[DiffLine]) -> Vec<(Option<&DiffLine>, Option<&DiffLine>)> {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(lines.len());
     let mut idx = 0;
-    while idx < lines.len() {
-        if lines[idx].kind == "removed" {
-            let rem_start = idx;
-            while idx < lines.len() && lines[idx].kind == "removed" {
-                idx += 1;
-            }
-            let add_start = idx;
-            while idx < lines.len() && lines[idx].kind == "added" {
-                idx += 1;
-            }
-            let (rems, adds) = (&lines[rem_start..add_start], &lines[add_start..idx]);
-            for offset in 0..rems.len().max(adds.len()) {
-                rows.push((rems.get(offset), adds.get(offset)));
-            }
-        } else if lines[idx].kind == "added" {
-            rows.push((None, Some(&lines[idx])));
-            idx += 1;
-        } else {
-            rows.push((Some(&lines[idx]), Some(&lines[idx])));
-            idx += 1;
+    while let Some(line) = lines.get(idx) {
+        let removed = lines_of_side(&lines[idx..], "removed");
+        let added = lines_of_side(&lines[idx + removed.len()..], "added");
+        let height = removed.len().max(added.len());
+        if height == 0 {
+            rows.push((Some(line), Some(line)));
         }
+        rows.extend((0..height).map(|offset| (removed.get(offset), added.get(offset))));
+        idx += (removed.len() + added.len()).max(1);
     }
     rows
 }
 
 pub(super) fn build_unified_pairs(lines: &[DiffLine]) -> Vec<(&DiffLine, Option<&DiffLine>)> {
-    let mut out = Vec::with_capacity(lines.len());
+    let mut rows = Vec::with_capacity(lines.len());
     let mut idx = 0;
-    while idx < lines.len() {
-        if lines[idx].kind == "removed" {
-            let rem_start = idx;
-            while idx < lines.len() && lines[idx].kind == "removed" {
-                idx += 1;
-            }
-            let add_start = idx;
-            while idx < lines.len() && lines[idx].kind == "added" {
-                idx += 1;
-            }
-            let (rems, adds) = (&lines[rem_start..add_start], &lines[add_start..idx]);
-            for (i, line) in rems.iter().enumerate() {
-                out.push((line, adds.get(i)));
-            }
-            for (i, line) in adds.iter().enumerate() {
-                out.push((line, rems.get(i)));
-            }
-        } else {
-            out.push((&lines[idx], None));
-            idx += 1;
+    while let Some(line) = lines.get(idx) {
+        let removed = lines_of_side(&lines[idx..], "removed");
+        let added = lines_of_side(&lines[idx + removed.len()..], "added");
+        if removed.is_empty() && added.is_empty() {
+            rows.push((line, None));
         }
+        for (side, other) in [(removed, added), (added, removed)] {
+            rows.extend(
+                side.iter()
+                    .enumerate()
+                    .map(|(i, line)| (line, other.get(i))),
+            );
+        }
+        idx += (removed.len() + added.len()).max(1);
     }
-    out
+    rows
 }

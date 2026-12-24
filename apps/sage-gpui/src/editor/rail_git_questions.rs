@@ -11,6 +11,7 @@ use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 
 use sage_git::stash::Stash;
+use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::runtime::ProjectWorktree;
 use crate::shell::DismissOverlay;
@@ -74,7 +75,7 @@ impl Question {
                         format!("“{file}” still has conflict marks. Mark it as resolved?")
                     }
                     _ => format!(
-                        "“{file}” is not as Git left it. Replace it with {version}? The file as it is now goes to the Trash."
+                        "“{file}” is not as Git left it. Replace it with {version}? The file as it is now goes to the {TRASH_NAME}."
                     ),
                 }
             }

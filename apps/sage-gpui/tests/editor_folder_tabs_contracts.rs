@@ -1320,6 +1320,29 @@ fn welcome_opens_at_the_start_only_when_asked_and_no_file_was_left_open(cx: &mut
 }
 
 #[gpui::test]
+fn a_long_explorer_draws_the_rows_in_view_and_follows_the_keyboard(cx: &mut TestAppContext) {
+    let (_base, _rt, _api, web, state, mut vcx) = two_folders(cx);
+    for number in 0..600 {
+        fs::write(web.path.join(format!("n{number:03}.txt")), "").unwrap();
+    }
+    switch(&state, &web, &mut vcx);
+    let (first, last) = ("explorer-entry-n000.txt", "explorer-entry-n498.txt");
+    wait_until(&mut vcx, first, |vcx| vcx.debug_bounds(first).is_some());
+    assert!(vcx.debug_bounds(last).is_none());
+    click(first, &mut vcx);
+    vcx.simulate_keystrokes("end");
+    settle(&mut vcx);
+    let panel = vcx.debug_bounds("explorer-list").unwrap();
+    for row in [last, "explorer-limit"] {
+        assert!(panel.contains(&vcx.debug_bounds(row).unwrap().center()));
+    }
+    assert!(vcx.debug_bounds(first).is_none());
+    vcx.simulate_keystrokes("home");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds(first).is_some());
+}
+
+#[gpui::test]
 fn a_repository_is_cloned_from_the_welcome_page_and_opened(cx: &mut TestAppContext) {
     let (base, _, api, _, state, mut vcx) = two_folders(cx);
     let mut init = std::process::Command::new("git");

@@ -10,6 +10,7 @@ mod icon_button;
 mod key_caps;
 mod menu;
 mod motion;
+mod project_mark;
 mod section_heading;
 mod status;
 mod toast;
@@ -28,6 +29,7 @@ pub use menu::{
     MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
 };
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};
+pub use project_mark::{project_letter_and_color, project_mark};
 pub use section_heading::section_heading;
 pub use status::{
     Status, status_label, status_mark, subagent_status_label, subagent_status_text, unread_dot,

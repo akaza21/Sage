@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -116,6 +117,8 @@ pub(crate) struct DiffSurface {
     pub(crate) open_folds: BTreeSet<u32>,
     pub(crate) current_change: Option<usize>,
     pub(crate) list_state: ListState,
+    pub(crate) diff_rows: Range<usize>,
+    pub(crate) rows_after: usize,
     pub(crate) selected_row: Option<usize>,
     pub(crate) comment: Option<LineComment>,
     pub(crate) comment_input: Entity<InputState>,
@@ -136,6 +139,8 @@ impl DiffSurface {
             open_folds: BTreeSet::new(),
             current_change: None,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
+            diff_rows: 0..0,
+            rows_after: 0,
             selected_row: None,
             comment: None,
             comment_input: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
@@ -155,14 +160,20 @@ impl DiffSurface {
 
     pub(crate) fn sync_list_len(&mut self) {
         let mut top = self.list_state.logical_scroll_top();
+        let is_below = self.rows_after > 0 && top.item_ix >= self.diff_rows.end;
         let mut len = self.prepared.as_ref().map_or(0, |p| p.rows.len());
         if let (Some(prepared), Some(comment)) = (&self.prepared, &mut self.comment) {
             len += 1;
-            if let Some(left) = comment.place(prepared) {
+            if let Some(left) = comment.place(prepared).filter(|_| !is_below) {
                 top.item_ix = (top.item_ix + comment.row).saturating_sub(left);
             }
         }
-        self.list_state.reset(len);
+        let end = self.diff_rows.start + len;
+        if is_below {
+            top.item_ix = top.item_ix - self.diff_rows.end + end;
+        }
+        self.diff_rows.end = end;
+        self.list_state.reset(self.diff_rows.end + self.rows_after);
         self.list_state.scroll_to(top);
     }
 

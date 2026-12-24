@@ -90,6 +90,7 @@ fn render_scope_popover(
                             .update(cx, |st, _| st.right_pane_diff_turn_id = None);
                         t.scope = scope;
                         t.selected_change_idx = 0;
+                        t.reveal_change(None);
                         t.clear_diff_cache();
                         t.diff_surface.reset_interaction();
                         t.open_popover = None;
@@ -176,6 +177,7 @@ fn render_view_opts_popover(
                 .on_click(move |_, _, cx| {
                     e_lst.update(cx, |t, cx| {
                         t.show_file_list = !t.show_file_list;
+                        t.reveal_change(None);
                         cx.notify();
                     });
                 })

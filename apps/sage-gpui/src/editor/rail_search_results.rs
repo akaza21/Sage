@@ -229,7 +229,28 @@ impl SearchResults {
         self.rebuild_rows();
     }
 
-    pub(super) fn dismiss(&mut self, scope: &ResultScope) {
+    fn scope_of(&self, row: SearchRow) -> ResultScope {
+        match row {
+            SearchRow::Folder(folder) => ResultScope::Folder(self.folders[folder].key.clone()),
+            SearchRow::File(file) => ResultScope::File(self.groups[file].key.clone()),
+            SearchRow::Match(file, found) => {
+                let group = &self.groups[file];
+                ResultScope::Match(group.key.clone(), position(&group.matches[found].hit))
+            }
+        }
+    }
+
+    fn scopes(&self) -> Vec<ResultScope> {
+        self.rows
+            .iter()
+            .map(|(_, row)| self.scope_of(*row))
+            .collect()
+    }
+
+    /// Takes `scope` out and returns the row that takes its place.
+    pub(super) fn dismiss(&mut self, scope: &ResultScope) -> Option<ResultScope> {
+        let before = self.scopes();
+        let at = before.iter().position(|row| row == scope).unwrap_or(0);
         for group in &mut self.groups {
             let key = &group.key;
             group
@@ -237,6 +258,10 @@ impl SearchResults {
                 .retain(|found| !scope.includes(key, position(&found.hit)));
         }
         self.rebuild_rows();
+        let left = self.scopes();
+        let (above, below) = before.split_at(at);
+        let mut nearest = below.iter().chain(above.iter().rev());
+        nearest.find(|row| left.contains(row)).cloned()
     }
 
     pub(super) fn preview(&mut self, replacer: Option<&Replacer>) {

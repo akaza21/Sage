@@ -131,7 +131,10 @@ impl EditorOptions {
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = &self.tab {
-            tab.search.update(cx, |search, cx| search.focus(window, cx));
+            tab.search.update(cx, |search, cx| {
+                search.focus(window, cx);
+                search.select_all(window, cx);
+            });
         }
     }
 
