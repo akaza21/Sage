@@ -543,7 +543,9 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     click("editor-tab-left-0", &mut vcx);
     assert_eq!(copied_text(&mut vcx), "two\n");
 
-    fs::remove_dir_all(&api.path).unwrap();
+    wait_until(&mut vcx, "the folder to be free", |_| {
+        fs::remove_dir_all(&api.path).is_ok()
+    });
     let tab = vcx.debug_bounds("editor-tab-left-0").unwrap();
     vcx.simulate_mouse_move(tab.center(), None, Modifiers::default());
     settle(&mut vcx);
