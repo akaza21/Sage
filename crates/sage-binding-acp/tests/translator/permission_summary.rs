@@ -293,8 +293,7 @@ fn embedded_absolute_paths_hide_the_whole_permission_command() {
         "file:///C:/secret",
         "note:/home/secret",
         "mysql -p'unbalanced",
-        "cat <<EOF\nhunter2\nEOF",
-        "cat <<'EOF'\nhunter2\nEOF",
+        "cat <<EOF\nhunter2",
         "@'hunter2'@",
     ] {
         assert_eq!(
@@ -302,6 +301,10 @@ fn embedded_absolute_paths_hide_the_whole_permission_command() {
             "command hidden: contains content Sage will not display; review before approving"
         );
     }
+    assert_eq!(
+        shell_summary("PowerShell", Value::from("cat <<'EOF'\nhunter2\nEOF")),
+        "cat <<'EOF'\n[redacted]\nEOF"
+    );
 }
 
 #[test]

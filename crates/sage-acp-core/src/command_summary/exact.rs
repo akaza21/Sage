@@ -4,7 +4,7 @@ use sage_acp_protocol::contract::SafeText;
 
 use super::{
     CommandSummaryError, LexicalPath, MAX_COMMAND_BYTES, admit_raw_path_token, format_flag_path,
-    is_hidden_format, redact_tokens, rewrite_admitted_path,
+    is_hidden_format, neutral_command, redact_tokens, rewrite_admitted_path, set_aside::SetAside,
 };
 use crate::redaction::text::{
     self, Mode,
@@ -13,7 +13,7 @@ use crate::redaction::text::{
     },
     home::HomePrefix,
     paths,
-    shell::shell_tokens,
+    shell::{ShellToken, card_tokens},
 };
 
 impl CommandSummaryError {
@@ -91,30 +91,29 @@ pub fn sanitize_permission_command_with_roots(
     command: &str,
     workspace_roots: &[&Path],
 ) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
-    if command.len() > MAX_COMMAND_BYTES {
-        return Err(CommandSummaryError::TooLong);
-    }
-    if command.contains('\0') {
-        return Err(CommandSummaryError::Undisplayable);
-    }
-    let neutral: String = command
-        .chars()
-        .filter_map(|ch| {
-            if is_hidden_format(ch) {
-                None
-            } else if ch.is_control() && !matches!(ch, '\n' | '\r') {
-                Some(' ')
-            } else {
-                Some(ch)
-            }
-        })
-        .collect();
+    let neutral = neutral_command(command)?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let unescaped = collapse_windows_path_backslashes(&neutral);
-    if has_forbidden_permission_path(unescaped.as_ref(), workspace_roots) {
+    let mut aside = SetAside::new(unescaped.as_ref());
+    let flagged = aside.plain_user_flags(unescaped.as_ref());
+    let staged = aside.here_texts(&flagged, workspace_roots)?;
+    if staged
+        .split_whitespace()
+        .any(|word| is_forbidden_path_word(word, workspace_roots))
+    {
         return Err(CommandSummaryError::Hidden);
     }
-    let (staged, restored_paths) =
-        stage_exact_workspace_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current());
+    let hidden = |_| CommandSummaryError::Hidden;
+    let staged = redact_tokens(&staged, card_tokens(&staged).map_err(hidden)?);
+    let tokens = card_tokens(&staged).map_err(hidden)?;
+    let staged = stage_exact_workspace_paths(
+        &staged,
+        tokens,
+        workspace_roots,
+        HomePrefix::current(),
+        &mut aside,
+    );
     let redacted = text::redact(
         "permissionCommand",
         staged.as_ref(),
@@ -127,87 +126,46 @@ pub fn sanitize_permission_command_with_roots(
         }
         _ => CommandSummaryError::Hidden,
     })?;
-    let mut single_line = redacted.replace(['\n', '\r'], " ");
-    for (marker, exact_path) in restored_paths {
-        single_line = single_line.replace(&marker, &exact_path);
-    }
-    // R1/R3 (P2-1): run token redaction AFTER restoring staged command paths (e.g. `/usr/bin/sshpass`)
-    // so password-flag detection sees the real executable name, and fail closed to `Hidden` on parse error.
-    let shown = redact_tokens(&single_line).map_err(|_| CommandSummaryError::Hidden)?;
-    if shown.len() > MAX_COMMAND_BYTES {
-        return Err(CommandSummaryError::TooLong);
-    }
-    SafeText::new("permissionCommand", shown).map_err(|_| CommandSummaryError::TooLong)
+    SafeText::new("permissionCommand", aside.restore(redacted))
+        .map_err(|_| CommandSummaryError::TooLong)
 }
 
-/// Fails closed (`Hidden`) only when a command explicitly references a UNC path,
-/// an absolute path with `..` traversal, or an outside absolute path containing a
-/// sensitive segment (`.env`, `.ssh`, `secret`, etc.). Benign commands with Windows
-/// `/c` flags, `2>/dev/null`, or PowerShell quotes stay visible with only secret spans masked.
-fn has_forbidden_permission_path(input: &str, workspace_roots: &[&Path]) -> bool {
-    if input.contains("<<")
-        || input.contains("@'")
-        || input.contains("@\"")
-        || has_unbalanced_quotes(input)
+/// Whether a word names a UNC path, an absolute path with `..` traversal, or an outside
+/// absolute path containing a sensitive segment (`.env`, `.ssh`, `secret`, etc.).
+pub(super) fn is_forbidden_path_word(raw: &str, workspace_roots: &[&Path]) -> bool {
+    let candidate = raw
+        .split_once('=')
+        .map_or(raw, |(_, v)| v)
+        .trim_matches(['"', '\'', '`', '(', ')', ';', ',', '|', '&']);
+    if candidate.is_empty() {
+        return false;
+    }
+    if candidate.starts_with(r"\\") && !candidate.starts_with(r"\\?\") {
+        return true;
+    }
+    let lower = candidate.to_ascii_lowercase();
+    if lower.starts_with("file:") {
+        return true;
+    }
+    if let Some((prefix, rest)) = candidate.split_once(':')
+        && prefix.len() > 1
+        && rest.starts_with('/')
+        && !matches!(prefix.to_ascii_lowercase().as_str(), "http" | "https")
     {
         return true;
     }
-    for raw in input.split_whitespace() {
-        let candidate = raw
-            .split_once('=')
-            .map_or(raw, |(_, v)| v)
-            .trim_matches(['"', '\'', '`', '(', ')', ';', ',', '|', '&']);
-        if candidate.is_empty() {
-            continue;
-        }
-        if candidate.starts_with(r"\\") && !candidate.starts_with(r"\\?\") {
-            return true;
-        }
-        let lower = candidate.to_ascii_lowercase();
-        if lower.starts_with("file:") {
-            return true;
-        }
-        if let Some((prefix, rest)) = candidate.split_once(':')
-            && prefix.len() > 1
-            && rest.starts_with('/')
-            && !matches!(prefix.to_ascii_lowercase().as_str(), "http" | "https")
-        {
-            return true;
-        }
-        let is_drive_abs = candidate.len() >= 3
-            && candidate.as_bytes()[0].is_ascii_alphabetic()
-            && candidate.as_bytes()[1] == b':'
-            && matches!(candidate.as_bytes()[2], b'\\' | b'/');
-        let is_posix_abs = candidate.starts_with('/') && candidate[1..].contains('/');
-        if !is_drive_abs && !is_posix_abs {
-            continue;
-        }
-        if candidate.split(['\\', '/']).any(|seg| seg == "..") {
-            return true;
-        }
-        if !is_admitted_workspace_path(candidate, workspace_roots)
-            && !is_safe_explicit_path(candidate)
-        {
-            return true;
-        }
+    let is_drive_abs = candidate.len() >= 3
+        && candidate.as_bytes()[0].is_ascii_alphabetic()
+        && candidate.as_bytes()[1] == b':'
+        && matches!(candidate.as_bytes()[2], b'\\' | b'/');
+    let is_posix_abs = candidate.starts_with('/') && candidate[1..].contains('/');
+    if !is_drive_abs && !is_posix_abs {
+        return false;
     }
-    false
-}
-
-fn has_unbalanced_quotes(input: &str) -> bool {
-    let mut active: Option<char> = None;
-    let mut prev_backslash = false;
-    for ch in input.chars() {
-        if let Some(q) = active {
-            if ch == q && !(q == '"' && prev_backslash) {
-                active = None;
-            }
-        } else if matches!(ch, '"' | '\'') && !prev_backslash {
-            active = Some(ch);
-        }
-        prev_backslash = ch == '\\' && !prev_backslash;
+    if candidate.split(['\\', '/']).any(|seg| seg == "..") {
+        return true;
     }
-    active.is_some()
+    !is_admitted_workspace_path(candidate, workspace_roots) && !is_safe_explicit_path(candidate)
 }
 
 /// Sanitizes a working directory for display in permission approval cards:
@@ -251,14 +209,19 @@ pub fn sanitize_permission_command_with_cwd(
     let Some(dir) = cwd.and_then(|dir| sanitize_permission_cwd(dir, workspace_roots)) else {
         return Ok(shown);
     };
-    let combined = format!("{} (cwd: {})", shown.as_str(), dir);
+    let combined = command_with_note(shown.as_str(), &format!("cwd: {dir}"));
     if combined.len() > MAX_COMMAND_BYTES {
         return Err(CommandSummaryError::TooLong);
     }
     SafeText::new("permissionCommand", combined).map_err(|_| CommandSummaryError::TooLong)
 }
 
-fn is_sensitive_path_segment(segment: &str) -> bool {
+pub fn command_with_note(command: &str, note: &str) -> String {
+    let gap = if command.contains('\n') { '\n' } else { ' ' };
+    format!("{command}{gap}({note})")
+}
+
+pub(super) fn is_sensitive_path_segment(segment: &str) -> bool {
     let lower = segment.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
@@ -337,39 +300,20 @@ fn is_admitted_workspace_path(candidate: &str, workspace_roots: &[&Path]) -> boo
 
 fn stage_exact_workspace_paths<'a>(
     input: &'a str,
+    tokens: Vec<ShellToken>,
     workspace_roots: &[&Path],
     home: Option<&HomePrefix>,
-) -> (Cow<'a, str>, Vec<(String, String)>) {
-    let Ok(tokens) = shell_tokens(input) else {
-        return (Cow::Borrowed(input), Vec::new());
-    };
+    aside: &mut SetAside<'_>,
+) -> Cow<'a, str> {
     let home_path = home.map(HomePrefix::as_str);
     let mut output = String::new();
     let mut cursor = 0;
     let mut changed = false;
-    let mut restored = Vec::new();
-    let mut next_marker = |exact: String| -> String {
-        let mut idx = restored.len();
-        let marker = loop {
-            let candidate = format!("sagewspath{idx}marker");
-            if !input.contains(&candidate) {
-                break candidate;
-            }
-            idx += 1;
-        };
-        restored.push((marker.clone(), exact));
-        marker
-    };
     for token in tokens {
         let raw = &input[token.start..token.end];
-        let replacement = stage_shell_token(
-            raw,
-            &token.cooked,
-            workspace_roots,
-            home_path,
-            &mut next_marker,
-        );
-        if let Some(rewritten) = replacement {
+        if let Some(rewritten) =
+            stage_shell_token(raw, &token.cooked, workspace_roots, home_path, aside)
+        {
             if !changed {
                 output.reserve(input.len());
                 changed = true;
@@ -380,10 +324,10 @@ fn stage_exact_workspace_paths<'a>(
         }
     }
     if !changed {
-        return (Cow::Borrowed(input), restored);
+        return Cow::Borrowed(input);
     }
     output.push_str(&input[cursor..]);
-    (Cow::Owned(output), restored)
+    Cow::Owned(output)
 }
 
 fn stage_shell_token(
@@ -391,7 +335,7 @@ fn stage_shell_token(
     cooked: &str,
     workspace_roots: &[&Path],
     home: Option<&str>,
-    next_marker: &mut impl FnMut(String) -> String,
+    aside: &mut SetAside<'_>,
 ) -> Option<String> {
     if let Some((prefix, raw_value)) = raw.split_once('=')
         && !prefix.is_empty()
@@ -402,7 +346,7 @@ fn stage_shell_token(
         let (val_quote, value) = admit_raw_path_token(raw_value, None)?;
         if paths::absolute_path(value, Mode::Permission).is_some() {
             if is_admitted_workspace_path(value, workspace_roots) {
-                let marker = next_marker(value.to_owned());
+                let marker = aside.put(value);
                 return Some(format_flag_path(prefix, &marker, val_quote));
             }
             if let Some(shell_name) = paths::system_shell_basename(value) {
@@ -412,7 +356,7 @@ fn stage_shell_token(
                 if let Some(rel) = rewrite_admitted_path(value, workspace_roots, home) {
                     return Some(format_flag_path(prefix, &rel, val_quote));
                 }
-                let marker = next_marker(value.to_owned());
+                let marker = aside.put(value);
                 return Some(format_flag_path(prefix, &marker, val_quote));
             }
         }
@@ -421,12 +365,12 @@ fn stage_shell_token(
     let (quote, candidate) = admit_raw_path_token(raw, Some(cooked))?;
     paths::absolute_path(candidate, Mode::Permission)?;
     let shown = if is_admitted_workspace_path(candidate, workspace_roots) {
-        next_marker(candidate.to_owned())
+        aside.put(candidate)
     } else if let Some(shell_name) = paths::system_shell_basename(candidate) {
         shell_name.to_owned()
     } else if is_safe_explicit_path(candidate) {
         rewrite_admitted_path(candidate, workspace_roots, home)
-            .unwrap_or_else(|| next_marker(candidate.to_owned()))
+            .unwrap_or_else(|| aside.put(candidate))
     } else {
         return None;
     };

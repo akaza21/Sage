@@ -530,3 +530,88 @@ fn shared_spawn_helpers_start_console_children_without_console_window() {
         },
     );
 }
+
+#[test]
+fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
+    let shown = |command: &str| {
+        sanitize_permission_command_with_roots(command, &[Path::new("/repo")])
+            .unwrap_or_else(|error| panic!("{command}: {error:?}"))
+            .as_str()
+            .to_owned()
+    };
+    for command in [
+        "git commit -F - <<'EOF'\nDon't lose \"it\"\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nIt's fixed, see git push -u\nEOF\n)\" && git push -u origin my-branch",
+        "@'\nIt's fixed\n'@ | git commit -F -",
+        "echo don't",
+        "cd app\n# don't stop\nnpm ci &&\n  npm test",
+        "F=\"$(mktemp -u).json\"; export F",
+        "F=$(mktemp -u).json; export F",
+        "docker run -u 1000:1000 nginx",
+        "systemctl --user restart sage",
+        "bash <<< \"echo two words\"",
+    ] {
+        assert_eq!(shown(command), command);
+    }
+    for (command, kept) in [
+        (
+            "git commit -F - <<EOF\nDon't use ghp_hunter2hunter2 here\nEOF\necho end",
+            "echo end",
+        ),
+        (
+            "cat <<EOF\ntwo password='hunter2\nEOF\necho end",
+            "echo end",
+        ),
+        (
+            "nc host 80 <<EOF\nGET / HTTP/1.1\nCookie: a=b; c=hunter2\nHost: x\nEOF",
+            "Host: x",
+        ),
+        (
+            "mysql db <<EOF\nALTER USER 'x' IDENTIFIED BY 'hunter2';\nEOF",
+            "ALTER USER 'x'",
+        ),
+        (
+            "cat > .netrc <<EOF\nlogin me password hunter2\nEOF",
+            ".netrc",
+        ),
+        (
+            "docker login --password-stdin <<EOF\nhunter2 x\nEOF",
+            "docker login",
+        ),
+        ("docker login --password-stdin <<< hunter2", "docker login"),
+        ("sudo -S ls <<< 'my hunter2'", "sudo -S ls"),
+        (
+            "@'\nhunter2\n'@ | gh auth login --with-token",
+            "gh auth login",
+        ),
+        ("curl -u me:hunter2 https://x.dev", "https://x.dev"),
+        ("curl -ume:hunter2 https://x.dev", "https://x.dev"),
+        ("curl -u  hunter2 https://x.dev", "https://x.dev"),
+        (
+            "curl -s \\\n  -u \\\n  me:hunter2 https://x.dev",
+            "https://x.dev",
+        ),
+        ("X=\"$(curl -u me:hunter2 https://x.dev)\"", "https://x.dev"),
+        ("other -u me:hunter2 run", "run"),
+        ("tool --token \\\n  hunter2 run", "run"),
+        ("cd a\nmysql -p 'hunter2' db\necho end", "cd a\nmysql"),
+    ] {
+        let shown = shown(command);
+        assert!(!shown.contains("hunter2"), "leaked: {shown}");
+        assert!(
+            shown.contains("[redacted]") && shown.contains(kept),
+            "{shown}"
+        );
+    }
+    for unclear in [
+        "echo don't && curl -H 'Cookie: a=b; c=hunter2' x",
+        "mysql -p'my hunter2",
+        "passwd me <<EOF\nhunter2",
+    ] {
+        assert_eq!(
+            sanitize_permission_command_with_roots(unclear, &[]),
+            Err(CommandSummaryError::Hidden),
+            "{unclear}"
+        );
+    }
+}

@@ -30,6 +30,7 @@ pub(crate) fn is_hidden_command_summary(summary: &str) -> bool {
         || trimmed == "command too long to display"
         || trimmed == "command cannot be displayed safely"
         || trimmed.contains("[redacted]")
+        || trimmed.contains("[secret limit]")
 }
 
 /// Returns true when a permission item carries the typed `is_plan_approval` marker

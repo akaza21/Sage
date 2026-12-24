@@ -3,7 +3,8 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, sanitize_permission_command_with_roots, sanitize_permission_cwd,
+    CommandSummaryError, command_with_note, sanitize_permission_command_with_roots,
+    sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
 
@@ -21,7 +22,7 @@ pub(super) fn summary(
     let shown = match method {
         "item/commandExecution/requestApproval" => command(params, workspace_roots).map(|shown| {
             if adapter.runs_without_sandbox() {
-                format!("{shown} (runs without a sandbox)")
+                command_with_note(&shown, "runs without a sandbox")
             } else {
                 shown
             }
@@ -68,7 +69,7 @@ fn command(
             } else {
                 sanitize_permission_cwd(cwd, workspace_roots).ok_or(undisplayable)?
             };
-            format!("{} (cwd: {folder})", shown.as_str())
+            command_with_note(shown.as_str(), &format!("cwd: {folder}"))
         }
         None => shown.as_str().to_owned(),
     };
@@ -82,7 +83,10 @@ fn command(
             .then_some(text)
     };
     let (protocol, host) = plain("protocol").zip(plain("host")).ok_or(undisplayable)?;
-    Ok(format!("{shown} (network: {protocol} {host})"))
+    Ok(command_with_note(
+        &shown,
+        &format!("network: {protocol} {host}"),
+    ))
 }
 
 fn posix_script(command: &str) -> Option<&str> {
