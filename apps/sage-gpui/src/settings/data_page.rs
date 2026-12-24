@@ -5,7 +5,8 @@ use std::path::Path;
 
 use gpui::{Context, Div, ParentElement, Styled, prelude::FluentBuilder, px};
 use gpui_component::{ActiveTheme as _, IconName, h_flex};
-use sage_workbench_store::{DataCleanupStore, StaleChatStore, stale_scope};
+use sage_core::error::AppResult;
+use sage_workbench_store::{CleanupScope, DataCleanupStore, StaleChatStore, stale_scope};
 
 use super::SettingsView;
 use super::data_ops::render_archived_chats_card;
@@ -190,91 +191,65 @@ fn render_stale_cleanup_card(
     )
 }
 
+fn older_than(days: i64) -> AppResult<CleanupScope> {
+    let now = sage_core::time::now_millis();
+    stale_scope(now.saturating_sub(days.saturating_mul(DAY_MS)), now)
+}
+
 impl SettingsView {
-    pub(super) fn preview_stale_chats(&mut self, cx: &mut Context<Self>) {
-        if self.stale_busy {
+    fn preview_stale_chats(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.stale_busy, true) {
             return;
         }
-        let runtime = self.state.read(cx).runtime.clone();
         let days = self.stale_cutoff_days;
-        self.stale_busy = true;
-        cx.notify();
-        self.stale_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let now = sage_core::time::now_millis();
-                    let cutoff = now.saturating_sub(days.saturating_mul(DAY_MS));
-                    let scope = stale_scope(cutoff, now).map_err(|e| e.to_string())?;
-                    runtime
-                        .database()
-                        .stale_chat_count(scope)
-                        .map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.stale_task = self.in_background(
+            cx,
+            move |runtime| runtime.database().stale_chat_count(older_than(days)?),
+            |this, count, cx| {
                 this.stale_busy = false;
-                this.stale_task = None;
-                match res {
+                match count {
                     Ok(count) => this.stale_preview_count = Some(count),
                     Err(err) => {
                         let msg = format!("Stale chat check failed: {err}");
-                        toast(&this.state, msg, true, cx)
+                        toast(&this.state, msg, true, cx);
                     }
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
-    pub(super) fn execute_stale_cleanup(&mut self, cx: &mut Context<Self>) {
-        if self.stale_busy {
+    fn execute_stale_cleanup(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.stale_busy, true) {
             return;
         }
-        let runtime = self.state.read(cx).runtime.clone();
         let days = self.stale_cutoff_days;
-        self.stale_busy = true;
-        cx.notify();
-        self.stale_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let now = sage_core::time::now_millis();
-                    let cutoff = now.saturating_sub(days.saturating_mul(DAY_MS));
-                    let scope = stale_scope(cutoff, now).map_err(|e| e.to_string())?;
-                    let projects = runtime
-                        .database()
-                        .stale_projects(scope)
-                        .map_err(|e| e.to_string())?;
-                    let mut deleted = Vec::new();
-                    for project in projects {
-                        if let Ok(outcome) = runtime.database().clean_up(&project, scope) {
-                            deleted.extend(outcome.deleted);
-                        }
+        self.stale_task = self.in_background(
+            cx,
+            move |runtime| {
+                let scope = older_than(days)?;
+                let mut deleted = Vec::new();
+                for project in runtime.database().stale_projects(scope)? {
+                    if let Ok(outcome) = runtime.database().clean_up(&project, scope) {
+                        deleted.extend(outcome.deleted);
                     }
-                    Ok::<Vec<String>, String>(deleted)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+                }
+                AppResult::Ok(deleted)
+            },
+            |this, deleted, cx| {
                 this.stale_busy = false;
-                this.stale_task = None;
                 this.stale_preview_count = None;
-                match res {
+                match deleted {
                     Ok(deleted) => {
-                        this.state.update(cx, |s, cx| {
-                            s.forget_deleted_chats(&deleted, cx);
-                        });
-                        let deleted = deleted.len();
-                        let msg = format!(
-                            "Deleted {deleted} old chat{}.",
-                            if deleted == 1 { "" } else { "s" }
-                        );
+                        this.state
+                            .update(cx, |s, cx| s.forget_deleted_chats(&deleted, cx));
+                        let count = deleted.len();
+                        let plural = if count == 1 { "" } else { "s" };
+                        let msg = format!("Deleted {count} old chat{plural}.");
                         toast(&this.state, msg, false, cx);
                     }
                     Err(err) => toast(&this.state, format!("Cleanup failed: {err}"), true, cx),
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 }

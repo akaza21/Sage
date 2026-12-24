@@ -1,7 +1,7 @@
 //! Persisted UI appearance mutations (curated themes, font size, density, chat layout,
 //! reduced motion) and per-harness enable/disable toggles for `SettingsView`.
 
-use gpui::{App, Context, Window};
+use gpui::{App, AppContext as _, Context, Task, Window};
 use sage_core::error::AppResult;
 use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
 use sage_workbench_store::{NewChatDefaults, SettingsStore, UiAppearance, UiTheme};
@@ -9,6 +9,7 @@ use sage_workbench_store::{NewChatDefaults, SettingsStore, UiAppearance, UiTheme
 use super::SettingsView;
 use super::actions::harness_signature;
 use super::curated_themes::CuratedTheme;
+use crate::runtime::BackendRuntime;
 use crate::theme::{DarkThemePreset, apply_sage_theme_preset, sync_appearance_tokens};
 use crate::ui::{apply_reduced_motion, toast};
 
@@ -86,6 +87,23 @@ impl SettingsView {
 
     pub(super) fn settings<'a>(&self, cx: &'a App) -> &'a SettingsStore {
         self.state.read(cx).runtime.settings()
+    }
+
+    pub(super) fn in_background<T: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(BackendRuntime) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) -> Option<Task<()>> {
+        let runtime = self.state.read(cx).runtime.clone();
+        cx.notify();
+        Some(cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { work(runtime) }).await;
+            let _ = this.update(cx, |this, cx| {
+                done(this, result, cx);
+                cx.notify();
+            });
+        }))
     }
 
     pub(super) fn keep_saved<T>(
@@ -209,8 +227,7 @@ impl SettingsView {
         self.harness_signature = sig;
         self.harness_models_loaded = false;
         self.harness_models_loading = true;
-        cx.notify();
-        self.spawn_default_model_probe(runtime, harness_id, preserved_effort, seq, cx);
+        self.spawn_default_model_probe(harness_id, preserved_effort, seq, cx);
     }
 
     pub(super) fn save_new_chat_defaults(

@@ -298,30 +298,19 @@ impl SettingsView {
         err_prefix: &'static str,
         cx: &mut Context<Self>,
     ) {
-        if self.archived_busy {
+        if std::mem::replace(&mut self.archived_busy, true) {
             return;
         }
-        let runtime = self.state.read(cx).runtime.clone();
-        self.archived_busy = true;
         self.confirm_delete_archived = None;
-        cx.notify();
-        self.archived_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { work(runtime) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.archived_busy = false;
-                this.archived_task = None;
-                let deleted = res.as_deref().unwrap_or_default();
-                this.state
-                    .update(cx, |s, cx| s.forget_deleted_chats(deleted, cx));
-                match &res {
-                    Ok(deleted) => toast(&this.state, done_message(deleted.len()), false, cx),
-                    Err(err) => toast(&this.state, format!("{err_prefix}: {err}"), true, cx),
-                }
-                cx.notify();
-            });
-        }));
+        self.archived_task = self.in_background(cx, work, move |this, res, cx| {
+            this.archived_busy = false;
+            let deleted = res.as_deref().unwrap_or_default();
+            this.state
+                .update(cx, |s, cx| s.forget_deleted_chats(deleted, cx));
+            match &res {
+                Ok(deleted) => toast(&this.state, done_message(deleted.len()), false, cx),
+                Err(err) => toast(&this.state, format!("{err_prefix}: {err}"), true, cx),
+            }
+        });
     }
 }

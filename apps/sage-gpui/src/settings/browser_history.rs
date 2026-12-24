@@ -206,43 +206,35 @@ impl SettingsView {
             .read(cx)
             .value()
             .to_string();
-        let history = self.state.read(cx).runtime.browsing_history();
         let svg = cx.svg_renderer();
         self.browser_data.history_loading = true;
         self.browser_data
             .history_delay
             .start(cx, |view| &mut view.browser_data.history_delay);
-        cx.notify();
-        self.browser_data.history_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    crate::browser::hydrate_favicons_from_history(&history, &svg);
-                    history
-                        .page(query, None, HISTORY_PAGE_LIMIT)
-                        .map(|p| p.visits)
-                        .map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.browser_data.history_task = self.in_background(
+            cx,
+            move |runtime| {
+                let history = runtime.browsing_history();
+                crate::browser::hydrate_favicons_from_history(&history, &svg);
+                history.page(query, None, HISTORY_PAGE_LIMIT)
+            },
+            |this, page, cx| {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.history_loading = false;
                 this.browser_data.history_delay.reset();
                 this.browser_data.history_loaded = true;
-                this.browser_data.history_task = None;
-                match res {
-                    Ok(rows) => {
-                        this.browser_data.history_groups = group_same_day_visits(&rows);
-                        this.browser_data.history_rows = rows;
+                match page {
+                    Ok(page) => {
+                        this.browser_data.history_groups = group_same_day_visits(&page.visits);
+                        this.browser_data.history_rows = page.visits;
                     }
                     Err(err) => {
                         let msg = format!("Failed to load history: {err}");
-                        toast(&this.state, msg, true, cx)
+                        toast(&this.state, msg, true, cx);
                     }
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     pub(super) fn remove_browser_history_entries(
@@ -250,27 +242,25 @@ impl SettingsView {
         visit_ids: Vec<i64>,
         cx: &mut Context<Self>,
     ) {
-        let history = self.state.read(cx).runtime.browsing_history();
         let drop_set: HashSet<i64> = visit_ids.iter().copied().collect();
         self.browser_data
             .history_rows
             .retain(|v| !drop_set.contains(&v.id));
         self.browser_data.history_groups = group_same_day_visits(&self.browser_data.history_rows);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { history.remove(visit_ids).map_err(|e| e.to_string()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(err) = res {
+        let removal = self.in_background(
+            cx,
+            move |runtime| runtime.browsing_history().remove(visit_ids),
+            |this, removed, cx| {
+                if let Err(err) = removed {
                     let msg = format!("Failed to delete history item: {err}");
                     toast(&this.state, msg, true, cx);
                     this.refresh_browser_history(cx);
                 }
-            });
-        })
-        .detach();
+            },
+        );
+        if let Some(removal) = removal {
+            removal.detach();
+        }
     }
 
     pub(super) fn open_history_url_in_browser(&mut self, url: String, cx: &mut Context<Self>) {
@@ -291,25 +281,19 @@ impl SettingsView {
             clear_cache: self.browser_data.clear_cache,
         };
         let clear_downloads = self.browser_data.clear_downloads;
-        let rt = self.state.read(cx).runtime.clone();
         self.browser_data.clear_busy = true;
         let toast_id = self.state.update(cx, |s, cx| {
             s.push_progress_toast("Clearing browsing data…", cx)
         });
-        cx.notify();
-        self.browser_data.clear_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let history = rt.browsing_history();
-                    let profile = rt.browser_profile_dir();
-                    clear_browsing_data(&req, &history, &profile)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.browser_data.clear_task = self.in_background(
+            cx,
+            move |runtime| {
+                let profile = runtime.browser_profile_dir();
+                clear_browsing_data(&req, &runtime.browsing_history(), &profile)
+            },
+            move |this, res, cx| {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.clear_busy = false;
-                this.browser_data.clear_task = None;
                 let (msg, is_err) = match res {
                     Ok(report) => {
                         this.browser_data.clear_modal_open = false;
@@ -344,8 +328,7 @@ impl SettingsView {
                 this.state.update(cx, |s, cx| {
                     s.finish_progress_toast(toast_id, msg, is_err, cx)
                 });
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 }

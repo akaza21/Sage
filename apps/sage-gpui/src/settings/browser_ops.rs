@@ -7,14 +7,14 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
-    PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppRecord, PinnedAppScope,
-    PinnedAppStore,
+    PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppError, PinnedAppPatch, PinnedAppRecord,
+    PinnedAppScope, PinnedAppStore,
 };
 
 use super::SettingsView;
 use super::rows::{choice_pills, muted_text};
 use super::ui::{card_row, inline_pill, segmented_bar, switch_control};
-use crate::runtime::BackendEvent;
+use crate::runtime::{BackendEvent, BackendRuntime};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -230,46 +230,53 @@ impl SettingsView {
         patch: PinnedAppPatch,
         cx: &mut Context<Self>,
     ) {
-        let (runtime, project_id) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
-            )
-        };
-        self.pinned_apps_loading = true;
-        cx.notify();
+        self.change_pinned_apps(
+            move |runtime, project_id| {
+                let path = runtime.profile_dir().join(PINNED_APPS_FILE_NAME);
+                let store = PinnedAppStore::open(&path)?;
+                store.update(&app_id, patch)?;
+                runtime.emit(BackendEvent::PinnedAppsChanged);
+                let (_, apps) = store.list_for_project(project_id)?;
+                Ok::<_, PinnedAppError>(apps)
+            },
+            ("Updated pinned web app.", "Failed to update pinned app"),
+            cx,
+        );
+    }
 
-        self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let path = runtime.profile_dir().join(PINNED_APPS_FILE_NAME);
-                    let store = PinnedAppStore::open(&path).map_err(|e| e.to_string())?;
-                    store.update(&app_id, patch).map_err(|e| e.to_string())?;
-                    runtime.emit(BackendEvent::PinnedAppsChanged);
-                    store
-                        .list_for_project(project_id.as_deref())
-                        .map(|(_, apps)| apps)
-                        .map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+    pub(super) fn delete_pinned_app(&mut self, app_id: String, cx: &mut Context<Self>) {
+        self.confirm_delete_pinned = None;
+        self.change_pinned_apps(
+            move |runtime, project_id| runtime.delete_pinned_app(&app_id, project_id),
+            ("Removed pinned web app.", "Failed to delete pinned app"),
+            cx,
+        );
+    }
+
+    fn change_pinned_apps<E: std::fmt::Display + Send + 'static>(
+        &mut self,
+        change: impl FnOnce(&BackendRuntime, Option<&str>) -> Result<Vec<PinnedAppRecord>, E>
+        + Send
+        + 'static,
+        (done, failed): (&'static str, &'static str),
+        cx: &mut Context<Self>,
+    ) {
+        let project_id = self.active_project_id(cx);
+        self.pinned_apps_loading = true;
+        self.pinned_apps_task = self.in_background(
+            cx,
+            move |runtime| change(&runtime, project_id.as_deref()),
+            move |this, apps, cx| {
                 this.pinned_apps_loaded = true;
                 this.pinned_apps_loading = false;
-                this.pinned_apps_task = None;
-                match result {
+                match apps {
                     Ok(apps) => {
                         this.pinned_apps = apps;
-                        toast(&this.state, "Updated pinned web app.", false, cx);
+                        toast(&this.state, done, false, cx);
                     }
-                    Err(err) => {
-                        let msg = format!("Failed to update pinned app: {err}");
-                        toast(&this.state, msg, true, cx);
-                    }
+                    Err(err) => toast(&this.state, format!("{failed}: {err}"), true, cx),
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 }
