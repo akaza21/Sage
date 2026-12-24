@@ -359,6 +359,54 @@ fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(vcx.debug_bounds("surface-pop-usage-Claude").is_none());
+
+    state.update(vcx, |s, _| s.agent_overview_percent = 20.0);
+    vcx.simulate_resize(size(gpui::px(1280.0), gpui::px(480.0)));
+    settle(vcx);
+    let panel = vcx.debug_bounds("overview-panel").unwrap();
+    let usage = vcx.debug_bounds("overview-usage").unwrap();
+    assert!(usage.bottom() <= panel.bottom());
+    assert!(usage.top() - panel.top() >= gpui::px(90.0));
+}
+
+#[gpui::test]
+fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppContext) {
+    let Bench {
+        rt,
+        state,
+        project_id,
+        chat,
+        vcx,
+    } = open_workbench(cx, 1280.0);
+    rt.rename_chat(&project_id, &chat, "Exports").unwrap();
+    let side = rt.create_side_thread(&project_id, &chat).unwrap();
+    let helper = rt.create_chat(&project_id).unwrap();
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,
+               root_chat_id,depth,lifecycle,created_at,updated_at)
+             VALUES(?1,?2,?3,?3,1,'running',1,1)",
+            [&helper, &project_id, &side],
+        )
+        .unwrap();
+    state.update(vcx, |s, cx| {
+        s.show_overview(cx);
+        let event = BackendEvent::ProjectionChanged {
+            project_id: project_id.clone(),
+            chat_id: chat.clone(),
+        };
+        s.handle_backend_event(event, cx);
+    });
+    for _ in 0..3 {
+        settle(vcx);
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+    }
+    settle(vcx);
+    let known = state.read_with(vcx, |s, _| s.delegated_subthreads_for(&side).len());
+    assert_eq!(known, 1);
 }
 
 fn model(id: &str, default: bool) -> ModelOption {

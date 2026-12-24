@@ -33,6 +33,7 @@ pub(crate) struct ProviderQuotaView {
     pub available: bool,
     pub five_hr_used: Option<u8>,
     pub weekly_used: Option<u8>,
+    pub weekly_window: &'static str,
     pub remaining_credits: Option<f64>,
     pub stale_age: Option<String>,
     pub rows: Vec<QuotaRowView>,
@@ -105,6 +106,7 @@ pub(super) fn build_provider_quota_view(
             available,
             five_hr_used: None,
             weekly_used: None,
+            weekly_window: "7d",
             remaining_credits: None,
             stale_age: None,
             rows: Vec::new(),
@@ -113,14 +115,20 @@ pub(super) fn build_provider_quota_view(
     };
 
     let (mut five_hr_used, mut weekly_used): (Option<u8>, Option<u8>) = (None, None);
+    let mut weekly_window = "7d";
     let mut rows = Vec::new();
     for w in &quota.windows {
         let used = w.used_percent.round().clamp(0.0, 100.0) as u8;
         let rem = 100u8.saturating_sub(used);
         if w.window_minutes <= 360 {
             five_hr_used = Some(five_hr_used.map_or(used, |cur| cur.max(used)));
-        } else {
-            weekly_used = Some(weekly_used.map_or(used, |cur| cur.max(used)));
+        } else if weekly_used.is_none_or(|cur| used > cur) {
+            weekly_used = Some(used);
+            weekly_window = if w.window_minutes <= 1_440 {
+                "1d"
+            } else {
+                "7d"
+            };
         }
         rows.push(QuotaRowView {
             label: format_window_label(brand, w),
@@ -149,6 +157,7 @@ pub(super) fn build_provider_quota_view(
         available,
         five_hr_used,
         weekly_used,
+        weekly_window,
         remaining_credits: quota.remaining_credits,
         stale_age,
         rows,

@@ -6,6 +6,7 @@ use sage_domain::chat::{
     AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
 };
 
+use crate::shell::OVERVIEW_MIN_H;
 use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind};
 
 use super::{AGENT_CENTER_MIN_PX, AgentView};
@@ -87,6 +88,7 @@ impl AgentView {
                 let height = f32::from(event.bounds.size.height) - 8.0 - SPLITTER_WIDTH_PX;
                 let percent = ((from_bottom - 8.0 - SPLITTER_WIDTH_PX * 0.5) * 100.0
                     / height.max(1.0))
+                .max(OVERVIEW_MIN_H * 100.0 / height.max(1.0))
                 .clamp(
                     f32::from(AGENT_OVERVIEW_BOUNDS.0),
                     f32::from(AGENT_OVERVIEW_BOUNDS.2),

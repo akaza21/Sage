@@ -2,10 +2,12 @@
 //! `Settings -> Chats`): goal, tasks, quick surfaces, subagents, background tasks, artifacts,
 //! referenced threads and source control scroll above the usage that is left.
 
+use std::time::Duration;
+
 use gpui::{
     Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, h_flex, v_flex};
@@ -22,12 +24,14 @@ use super::overview_sections::{render_bg_tasks_section, render_subagents_section
 use super::overview_tasks::{render_surfaces, render_tasks_stepper};
 use crate::agent::{focusable_row, render_context_ring};
 use crate::popover::PopoverDismissRegistry;
-use crate::state::WorkbenchState;
+use crate::state::{MAX_CACHED_DELEGATION_PARENTS, WorkbenchState};
 use crate::surface::{render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id};
 use crate::theme::{DarkThemePreset, SagePalette};
 use crate::ui::Labeled as _;
 
 pub(crate) const OVERVIEW_HEADING_H: f32 = 34.0;
+pub(crate) const OVERVIEW_MIN_H: f32 = 192.0;
+const USAGE_AGE_CHECK: Duration = Duration::from_secs(60);
 
 #[derive(PartialEq)]
 struct Shown {
@@ -54,7 +58,9 @@ pub(crate) struct OverviewPanel {
     state: Entity<WorkbenchState>,
     shown: Shown,
     open_usage: Option<HarnessBrand>,
+    thread_chats: Vec<String>,
     focus: FocusHandle,
+    _usage_age: Task<()>,
     _subscription: Subscription,
 }
 
@@ -63,26 +69,54 @@ impl OverviewPanel {
         Self {
             shown: Shown::new(state.read(cx)),
             open_usage: None,
+            thread_chats: Vec::new(),
             focus: cx.focus_handle(),
-            _subscription: cx.observe(&state, |this, state, cx| {
-                let state = state.read(cx);
-                if state.window_mode != WorkbenchWindowMode::Agent {
-                    return;
+            _usage_age: cx.spawn(async move |this, cx| {
+                while this.update(cx, Self::refresh).is_ok() {
+                    cx.background_executor().timer(USAGE_AGE_CHECK).await;
                 }
-                let shown = Shown::new(state);
-                if shown == this.shown {
-                    return;
-                }
-                this.shown = shown;
-                if this.shown.model.is_none()
-                    && let Some(brand) = this.open_usage.take()
-                {
-                    PopoverDismissRegistry::unregister(&usage_card_id(brand), cx);
-                }
-                cx.notify();
+            }),
+            _subscription: cx.observe(&state, |this, _, cx| {
+                this.load_thread_subagents(cx);
+                this.refresh(cx);
             }),
             state,
         }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.window_mode != WorkbenchWindowMode::Agent {
+            return;
+        }
+        let shown = Shown::new(state);
+        if shown == self.shown {
+            return;
+        }
+        self.shown = shown;
+        if self.shown.model.is_none()
+            && let Some(brand) = self.open_usage.take()
+        {
+            PopoverDismissRegistry::unregister(&usage_card_id(brand), cx);
+        }
+        cx.notify();
+    }
+
+    fn load_thread_subagents(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let thread = (state.active_chat_id.as_deref())
+            .filter(|_| state.overview_visible())
+            .and_then(|chat_id| state.thread_of_chat(chat_id));
+        let Some(thread) = thread.filter(|thread| thread.chat_ids != self.thread_chats) else {
+            return;
+        };
+        let project_id = thread.thread.project_id.clone();
+        self.thread_chats.clone_from(&thread.chat_ids);
+        self.state.update(cx, |state, cx| {
+            for chat_id in (self.thread_chats.iter()).take(MAX_CACHED_DELEGATION_PARENTS / 2) {
+                state.ensure_delegated_subthreads_loaded(&project_id, chat_id, cx);
+            }
+        });
     }
 
     pub(crate) fn give_up_focus(&self, window: &mut Window, cx: &mut Context<Self>) {

@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::v_flex;
 
 use super::AgentView;
-use crate::shell::OVERVIEW_HEADING_H;
 use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterKind, render_horizontal_splitter};
+use crate::shell::{OVERVIEW_HEADING_H, OVERVIEW_MIN_H};
 use crate::theme::SagePalette;
 use crate::ui::cached_unless_screen_reader;
 
@@ -68,7 +68,9 @@ impl AgentView {
             .child(edge)
             .child(div().child(overview).map(|half| {
                 if open {
-                    half.min_h_0().flex_basis(px(0.0)).flex_grow(percent)
+                    half.min_h(px(OVERVIEW_MIN_H))
+                        .flex_basis(px(0.0))
+                        .flex_grow(percent)
                 } else {
                     half.h(px(OVERVIEW_HEADING_H)).flex_shrink_0()
                 }

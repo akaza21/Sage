@@ -105,8 +105,19 @@ fn probe_quota(brand: HarnessBrand, state: &WorkbenchState) {
     }
 }
 
+fn left_color(left: u8, usual: Hsla, palette: SagePalette) -> Hsla {
+    if left <= LOW_QUOTA_PCT {
+        palette.warning
+    } else {
+        usual
+    }
+}
+
 fn numbers_beside_ring(view: &ProviderQuotaView, palette: SagePalette) -> Div {
-    let windows = [("5h", view.five_hr_used), ("7d", view.weekly_used)];
+    let windows = [
+        ("5h", view.five_hr_used),
+        (view.weekly_window, view.weekly_used),
+    ];
     let mut lines = windows
         .into_iter()
         .filter_map(|(window, used)| Some((window, 100u8.saturating_sub(used?))))
@@ -116,12 +127,9 @@ fn numbers_beside_ring(view: &ProviderQuotaView, palette: SagePalette) -> Div {
         .text_size(px(10.5))
         .line_height(px(14.0))
         .text_color(palette.text_muted)
+        .when(view.stale_age.is_some(), |lines| lines.opacity(0.62))
         .children(lines.map(|(window, left)| {
-            let color = if left <= LOW_QUOTA_PCT {
-                palette.warning
-            } else {
-                palette.text_primary
-            };
+            let color = left_color(left, palette.text_primary, palette);
             h_flex()
                 .gap(px(3.0))
                 .child(window)
@@ -155,20 +163,16 @@ pub(crate) fn render_quota_ring(
         rgb(0x27272a).into()
     };
     let top_layer = view.five_hr_used.filter(|&u| u < 100).map(|u| {
-        let color = if 100u8.saturating_sub(u) <= LOW_QUOTA_PCT {
-            palette.warning
-        } else {
-            ok_stroke
-        };
-        (split_ring_top_svg_path(u), color)
+        (
+            split_ring_top_svg_path(u),
+            left_color(100 - u, ok_stroke, palette),
+        )
     });
     let bot_layer = view.weekly_used.filter(|&u| u < 100).map(|u| {
-        let color = if 100u8.saturating_sub(u) <= LOW_QUOTA_PCT {
-            palette.warning
-        } else {
-            ok_stroke
-        };
-        (split_ring_bot_svg_path(u), color)
+        (
+            split_ring_bot_svg_path(u),
+            left_color(100 - u, ok_stroke, palette),
+        )
     });
 
     div()
@@ -205,22 +209,17 @@ pub(crate) fn render_quota_ring(
                         .size(px(26.0))
                         .text_color(track_color),
                 )
-                .when_some(top_layer, |d, (path, color)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .child(svg().path(path).size(px(26.0)).text_color(color)),
-                    )
-                })
-                .when_some(bot_layer, |d, (path, color)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .child(svg().path(path).size(px(26.0)).text_color(color)),
-                    )
-                })
+                .children(
+                    [top_layer, bot_layer]
+                        .into_iter()
+                        .flatten()
+                        .map(|(path, color)| {
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .child(svg().path(path).size(px(26.0)).text_color(color))
+                        }),
+                )
                 .child(
                     div()
                         .absolute()

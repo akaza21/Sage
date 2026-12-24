@@ -41,10 +41,8 @@ pub(crate) fn chat_context_usage(state: &WorkbenchState, chat_key: &str) -> Cont
             let models = state.cached_models_for_harness(id);
             ModelOption::launched(models, selection.model_id.as_deref())?.context_window
         });
-    let (attachments, chips) = (
-        state.attachments_for(chat_key),
-        state.context_chips_for(chat_key),
-    );
+    let attachments = state.attachments_for(chat_key);
+    let chips = state.context_chips_for(chat_key);
     // `turns` is newest-first; take the most recent turn with usage data.
     let usage = state.chat_pages.get(chat_key).and_then(|c| {
         c.page
