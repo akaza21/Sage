@@ -46,7 +46,8 @@ async fn a_clone_is_whole_or_leaves_nothing_and_never_touches_an_existing_folder
         init_fixture_git_repo(repository);
     }
     fs::write(source.join("readme.txt"), "first\n").unwrap();
-    git(source, &["add", "readme.txt"]);
+    fs::write(source.join(".gitattributes"), "* -text\n").unwrap();
+    git(source, &["add", "."]);
     git(source, &["commit", "-q", "-m", "first"]);
     let url = |path: &std::path::Path| {
         let path = path.to_string_lossy().replace('\\', "/");

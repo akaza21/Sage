@@ -15,8 +15,8 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::model_drill::{DRILL_CARD_MAX_H, DRILL_CARD_W, DrillProps, render_drill_body};
 use super::model_flyouts::{
-    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar,
-    render_model_row, render_more_models_card, render_older_models_card,
+    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, composer_bar_harnesses,
+    render_harness_bar, render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
     render_effort_bar, render_effort_card, render_effort_rows, render_manage_bar,
@@ -28,12 +28,17 @@ use crate::theme::SagePalette;
 
 const MOST_USED_CAP: usize = 3;
 const MORE_MODELS_CAP: usize = 4;
+const HEADING_PX: f32 = 38.0;
+const MODEL_ROW_PX: f32 = 31.0;
+const EFFORT_PX: f32 = 43.0;
 
 pub(super) struct ModelMenuProps<'a> {
     pub harnesses: &'a [HarnessDefinition],
     pub disabled_harnesses: &'a [String],
     pub selected_harness_id: Option<&'a str>,
     pub models: &'a [ModelOption],
+    pub most_rows: usize,
+    pub is_chosen_harness: bool,
     pub models_loading: bool,
     pub selected_model_id: Option<&'a str>,
     pub selected_effort: Option<&'a str>,
@@ -43,6 +48,14 @@ pub(super) struct ModelMenuProps<'a> {
     pub narrow: bool,
     pub chat_key: &'a str,
     pub slot_tag: &'a str,
+}
+
+pub(super) fn most_model_rows(state: &WorkbenchState, open_harness_id: Option<&str>) -> usize {
+    composer_bar_harnesses(&state.harnesses, &state.disabled_harnesses, open_harness_id)
+        .iter()
+        .map(|h| state.cached_models_for_harness(&h.id).len())
+        .max()
+        .map_or(1, |models| models.clamp(1, MOST_USED_CAP + 1))
 }
 
 pub(super) fn render_model_popover(
@@ -73,7 +86,8 @@ pub(super) fn render_model_popover(
         .unwrap_or("Harness");
     let effective_model_id = ModelOption::launched(props.models, props.selected_model_id)
         .map(|m| m.id.as_str())
-        .or(props.selected_model_id);
+        .or(props.selected_model_id)
+        .filter(|_| props.is_chosen_harness);
     let close_flyout_on_hover = !props.narrow && props.flyout_from_hover;
 
     let mut ranked: Vec<&ModelOption> = if is_not_installed {
@@ -108,11 +122,15 @@ pub(super) fn render_model_popover(
     let older_open =
         !is_not_installed && props.flyout == ModelFlyout::Older && !older_models.is_empty();
 
-    let mut models_sec = v_flex().p(px(6.0)).gap(px(1.0));
+    let effort_px = if is_not_installed { EFFORT_PX } else { 0.0 };
+    let mut models_sec = v_flex().p(px(6.0)).gap(px(1.0)).min_h(px(HEADING_PX
+        + props.most_rows as f32 * MODEL_ROW_PX
+        + effort_px));
     if !is_not_installed {
         models_sec = models_sec.child(
             div()
                 .px(px(8.0))
+                .h(px(26.0))
                 .py(px(4.0))
                 .text_size(px(11.0))
                 .text_color(palette.text_dim)

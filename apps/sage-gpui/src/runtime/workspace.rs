@@ -12,14 +12,14 @@ use std::path::Path;
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, EditorDocument,
+    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
     EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
 };
 use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
     EditorPersistence, SaveFormatOptions, open_document, rebase_buffer, save_document,
-    snapshot_buffer,
+    snapshot_buffer, version_on_disk,
 };
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
@@ -247,6 +247,15 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
         open_document(&store, &workspace, resource)
+    }
+
+    pub fn editor_file_on_disk(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<DocumentVersion> {
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        version_on_disk(&workspace, resource)
     }
 
     pub fn save_editor_document(

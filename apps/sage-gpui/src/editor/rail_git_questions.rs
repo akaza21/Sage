@@ -42,7 +42,7 @@ pub(super) enum Question {
     Stash,
     DropStash(Stash),
     CreateWorktree,
-    DeleteWorktree(ProjectWorktree),
+    DeleteWorktree(ProjectWorktree, Option<String>),
     DeleteEmptyFolder(PathBuf),
     Sync { remote: String },
 }
@@ -56,7 +56,7 @@ impl Question {
                 | Self::Stash
                 | Self::DropStash(_)
                 | Self::CreateWorktree
-                | Self::DeleteWorktree(_)
+                | Self::DeleteWorktree(..)
                 | Self::DeleteEmptyFolder(_)
         )
     }
@@ -112,11 +112,15 @@ impl Question {
             Self::CreateWorktree => {
                 "Create a worktree: a second folder with its own branch.".into()
             }
-            Self::DeleteWorktree(shown) if shown.worktree.missing => format!(
+            Self::DeleteWorktree(shown, _) if shown.worktree.missing => format!(
                 "The folder of “{}” is gone. Remove it from the list? If it is on a drive that is not connected, connect the drive first.",
                 shown.name()
             ),
-            Self::DeleteWorktree(shown) => format!(
+            Self::DeleteWorktree(shown, Some(unsaved)) => format!(
+                "Delete the folder of “{}”? {unsaved} Sage keeps the folder until that is solved.",
+                shown.name()
+            ),
+            Self::DeleteWorktree(shown, None) => format!(
                 "Delete the folder of “{}”? Files that Git ignores in it, such as builds or .env, are deleted too. The branch stays.",
                 shown.name()
             ),
@@ -152,7 +156,7 @@ impl Question {
             Self::Stash => git.save_stash(state, root_id, cx),
             Self::DropStash(stash) => git.drop_stash(state, root_id, stash.oid, cx),
             Self::CreateWorktree => git.create_worktree(state, root_id, cx),
-            Self::DeleteWorktree(shown) => rail.delete_worktree(root_id, shown, true, cx),
+            Self::DeleteWorktree(shown, _) => rail.delete_worktree(root_id, shown, true, cx),
             Self::DeleteEmptyFolder(folder) => rail.delete_empty_folder(root_id, folder, cx),
             Self::Sync { remote } => {
                 git.run_transport(state, root_id, remote, Transport::Sync, cx);
@@ -175,7 +179,7 @@ impl Question {
             Self::Stash => "Stash".into(),
             Self::DropStash(_) => "Drop".into(),
             Self::CreateWorktree => "Create Worktree".into(),
-            Self::DeleteWorktree(_) => "Delete Worktree".into(),
+            Self::DeleteWorktree(..) => "Delete Worktree".into(),
             Self::DeleteEmptyFolder(_) => "Delete Folder".into(),
             Self::Sync { .. } => "Sync".into(),
         }

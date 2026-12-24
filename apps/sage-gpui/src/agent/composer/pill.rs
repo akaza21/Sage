@@ -6,7 +6,7 @@
 
 use gpui::{
     Entity, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -109,14 +109,9 @@ pub(super) fn render_composer_pill(
 
     let card_border = if dictating {
         palette.hairline_strong
-    } else if active_turn {
-        palette.accent
     } else if props.focused || props.active_popover.is_some() {
-        if palette.is_dark {
-            hsla(0.0, 0.0, 1.0, 0.16)
-        } else {
-            palette.accent
-        }
+        let strength = if palette.is_dark { 0.16 } else { 0.28 };
+        palette.text_primary.opacity(strength)
     } else {
         palette.hairline_strong
     };

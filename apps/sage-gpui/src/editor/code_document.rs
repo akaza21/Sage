@@ -229,9 +229,11 @@ impl CodeDocument {
 
     pub(super) fn note_change(&mut self, cx: &mut Context<Self>) {
         self.confirm_revert = false;
-        let dirty = self.conflict_message.is_some()
-            || self.text != self.saved_content
-            || self.has_other_line_ending();
+        let dirty = self.text != self.saved_content || self.has_other_line_ending();
+        if !dirty && self.conflict_message.take().is_some() {
+            self.conflict_disk = None;
+            self.disk_stale = true;
+        }
         if dirty || self.dirty {
             self.edit_seq = self.edit_seq.wrapping_add(1);
             self.disk_sync_task = None;
@@ -266,7 +268,9 @@ impl CodeDocument {
         self.keep_copy_soon(cx);
         if self.conflict_message.take().is_some() {
             self.conflict_disk = None;
-            self.save(SaveReason::Asked, cx);
+            if !std::mem::take(&mut self.is_deleted) {
+                self.save(SaveReason::Asked, cx);
+            }
         }
     }
 

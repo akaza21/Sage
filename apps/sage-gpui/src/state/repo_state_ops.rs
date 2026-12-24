@@ -131,15 +131,19 @@ impl WorkbenchState {
         true
     }
 
-    /// Window focus revalidates the active project spawn-free and resumes the
+    /// Window focus lets open files of folders without Git, which are not watched, follow the
+    /// disk, revalidates the active project spawn-free and resumes the
     /// pull-request tick; blur pauses the tick.
-    pub fn repo_window_focus(&self, focused: bool) {
+    pub fn repo_window_focus(&mut self, focused: bool) {
         let repo_state = self.runtime.repo_state();
         if focused {
             let project = self
                 .active_repo_project()
                 .filter(|_| self.refreshes_git_itself());
             repo_state.window_focused(project.as_deref());
+            let mut roots = self.repositories.roots.iter();
+            let has_unwatched_folder = roots.any(|root| root.state != "repository");
+            self.git_revision += u64::from(has_unwatched_folder);
         } else {
             repo_state.set_window_focused(false);
         }

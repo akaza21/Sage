@@ -1,6 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 use sage_domain::{
-    editor::{BufferSnapshotAck, BufferSnapshotRequest, EditorDocument},
+    editor::{BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument},
     resource::ResourceRef,
 };
 use sage_workspace::Workspace;
@@ -37,6 +37,15 @@ pub fn open_document(
     }
 
     Ok(buffered_document(resource, Some(disk), buffer))
+}
+
+pub fn version_on_disk(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<DocumentVersion> {
+    let resource = normalized_resource(workspace, resource)?;
+    let disk = read_disk_document_if_present(workspace, &resource.relative_path)?;
+    Ok(disk_version(disk.as_ref()))
 }
 
 pub fn snapshot_buffer(

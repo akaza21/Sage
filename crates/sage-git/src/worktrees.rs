@@ -245,7 +245,7 @@ async fn retry(mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     }
 }
 
-async fn refuse_unsaved_work(path: &Path) -> AppResult<()> {
+pub async fn refuse_unsaved_work(path: &Path) -> AppResult<()> {
     let workspace = Workspace::open("", "", path)?;
     let status = status_without_index_refresh(&workspace).await?;
     if status.state != "repository" {

@@ -98,7 +98,10 @@ impl EditorView {
             .and_then(|t| t.kind.project_resource())
             .map(|(pid, res)| (pid.to_owned(), res.clone()));
         let Some((project_id, resource)) = diff_target else {
-            self.pending_jump = Some(SearchJumpTarget { line, found: None });
+            self.pending_jump = Some(SearchJumpTarget {
+                line,
+                ..Default::default()
+            });
             cx.notify();
             return;
         };

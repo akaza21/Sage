@@ -603,6 +603,26 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     }
     assert_eq!(read_active_editor_text(&mut vcx), dirty_text);
     assert!(tab_is_dirty(&state, &mut vcx, "notes.txt"));
+    let on_disk = repo.join("notes.txt");
+    let steps = [
+        (None, true),
+        (Some("disk modified line\n"), false),
+        (Some("committed line\n"), true),
+    ];
+    for (text, shows_bar) in steps {
+        match text {
+            Some(text) => fs::write(&on_disk, text).unwrap(),
+            None => fs::remove_file(&on_disk).unwrap(),
+        }
+        state.update(&mut vcx, |s, cx| {
+            s.git_revision = s.git_revision.wrapping_add(1);
+            cx.notify();
+        });
+        wait_until(&mut vcx, "the bar follows the file", |vcx| {
+            vcx.debug_bounds("code-overwrite-disk").is_some() == shows_bar
+        });
+    }
+    assert_eq!(read_active_editor_text(&mut vcx), dirty_text);
 
     state.update(&mut vcx, |s, _| s.toasts.clear());
     focus_code_editor(&mut vcx);
@@ -1280,7 +1300,11 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
     let dismiss: &str = format!("dismiss-{second}").leak();
     let side_bar_end = 48.0 + state.read_with(&vcx, |s, _| s.editor_tool_rail_width);
     assert!(vcx.debug_bounds(dismiss).unwrap().right() < gpui::px(side_bar_end));
-    click(&mut vcx, dismiss);
+    wait_until(&mut vcx, "the file at the match", |vcx| {
+        vcx.debug_bounds("code-tab-cursor-1-5").is_some()
+    });
+    vcx.simulate_keystrokes("delete");
+    settle(&mut vcx);
     assert!(vcx.debug_bounds(first).is_some());
     assert!(vcx.debug_bounds(second).is_none());
     assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
