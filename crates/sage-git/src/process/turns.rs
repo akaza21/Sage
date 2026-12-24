@@ -2,9 +2,14 @@
 //! a mutation waits for the reads that Sage runs in the same folder, and new reads wait for it.
 //! A turn ends after [`LONGEST_WAIT`] even if its Git still runs, so a slow one holds the others up
 //! once, not at each of their commands.
+//!
+//! Another program's Git can't wait for Sage, so new reads wait for it: while it holds a lock file, and
+//! [`BETWEEN_LOCKS`] longer, because `git switch` lets go of the index before it locks `HEAD`. A lock
+//! older than [`LONGEST_WAIT`] is left over, or belongs to a slow command, and is not waited for.
 
 use std::{
     collections::HashMap,
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
@@ -12,12 +17,14 @@ use std::{
 
 use tokio::{
     sync::{RwLock, oneshot},
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 use super::GitProcessPolicy;
+use crate::change_stamp::git_dirs;
 
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
+const BETWEEN_LOCKS: Duration = Duration::from_millis(50);
 
 static FOLDERS: LazyLock<Mutex<HashMap<PathBuf, Arc<RwLock<()>>>>> = LazyLock::new(Mutex::default);
 
@@ -41,7 +48,29 @@ pub(super) async fn turn(root: &Path, args: &[&str], policy: &GitProcessPolicy) 
         Some(hold(guard))
     } else {
         let guard = timeout(LONGEST_WAIT, folder.read_owned()).await.ok()?;
+        let _ = timeout(LONGEST_WAIT, other_git_ended(root)).await;
         Some(hold(guard))
+    }
+}
+
+async fn other_git_ended(root: &Path) {
+    let Some((git_dir, _)) = git_dirs(root) else {
+        return;
+    };
+    let is_locked = || {
+        ["index.lock", "HEAD.lock"].iter().any(|lock| {
+            fs::symlink_metadata(git_dir.join(lock))
+                .and_then(|lock| lock.modified())
+                .is_ok_and(|since| since.elapsed().is_ok_and(|age| age < LONGEST_WAIT))
+        })
+    };
+    let mut was_locked = is_locked();
+    while was_locked {
+        sleep(BETWEEN_LOCKS).await;
+        was_locked = is_locked() || {
+            sleep(BETWEEN_LOCKS).await;
+            is_locked()
+        };
     }
 }
 

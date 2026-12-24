@@ -21,6 +21,9 @@ const MAX_CACHED_REPOS: usize = 32;
 const SLOW_STATUS_THRESHOLD: Duration = Duration::from_millis(150);
 const STAMP_MOVE_REFRESH_THRESHOLD: Duration = Duration::from_millis(50);
 const INDEX_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+/// The refresh locks the index, which makes another program's Git command fail, so it waits until
+/// the repository has not changed for this long.
+const INDEX_REFRESH_QUIET: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 pub(crate) struct CachedRefMetadata {
@@ -317,6 +320,14 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
     }
     let root_owned = root.to_path_buf();
     tokio::spawn(async move {
+        tokio::time::sleep(INDEX_REFRESH_QUIET).await;
+        if change_stamp(&root_owned) != current_stamp {
+            let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+            let state = &mut guard.touch(&root_owned).index_refresh;
+            state.in_flight = false;
+            state.last_refresh_at = None;
+            return;
+        }
         let _ = crate::run_git(&root_owned, &["update-index", "-q", "--refresh"], 4096).await;
         let refreshed_stamp = change_stamp(&root_owned);
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
