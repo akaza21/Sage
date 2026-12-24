@@ -17,7 +17,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Archive, Undo, Restore, and Delete take the whole thread with its side threads and forks. The Archive shows one row per thread.
 - Threads page: sort by date created and show only threads with a pull request. Peek shows the branch, the agent, the age, and the linked pull requests.
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
-- Saved views on the Threads page: name the current filters and layout, and bring them back later.
+- Saved views on the Threads page: name the current filters and layout, bring them back later, and rename them. Saving under a name that is already used asks before it replaces the old view.
 - Turn Notifications work: when they are on, Sage says when an agent finishes a turn in a chat that is not on screen, with a button that opens it. When Sage is not the window in front, Windows shows it too. They are off unless you turn them on.
 - Outline beside long chats in Agent: one mark for each loaded request once there are five. The tooltip shows the request, a click goes there, and Settings can turn it off.
 - Hover Overview works again: resting on a chat in Agent's sidebar shows its title, status, agent and latest result.

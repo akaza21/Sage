@@ -1,6 +1,6 @@
 mod dialog;
 
-use gpui::{AppContext as _, Context, Entity, Subscription, Task, Window};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
 use sage_core::error::AppResult;
 use sage_workbench_store::{SavedThreadView, SettingsStore};
@@ -12,6 +12,8 @@ use super::menus::OpenMenu;
 enum Change {
     Load,
     Save(SavedThreadView),
+    Replace(SavedThreadView),
+    Rename { name: String, to: String },
     Delete(String),
 }
 
@@ -19,19 +21,43 @@ impl Change {
     const fn verb(&self) -> &'static str {
         match self {
             Self::Load => "load your saved views",
-            Self::Save(_) => "save this view",
+            Self::Save(_) | Self::Replace(_) => "save this view",
+            Self::Rename { .. } => "rename this view",
             Self::Delete(_) => "delete this view",
         }
     }
 
-    fn apply(&self, settings: &SettingsStore) -> AppResult<Vec<SavedThreadView>> {
-        match self {
+    fn apply(self, settings: &SettingsStore) -> AppResult<Changed> {
+        match &self {
             Self::Load => {}
-            Self::Save(view) => settings.save_thread_view(view)?,
+            Self::Save(view) => {
+                let views = settings.saved_thread_views()?;
+                if views.iter().any(|saved| saved.name == view.name) {
+                    let taken = Some(view.clone());
+                    return Ok(Changed { views, taken });
+                }
+                settings.save_thread_view(view)?;
+            }
+            Self::Replace(view) => settings.save_thread_view(view)?,
+            Self::Rename { name, to } => settings.rename_saved_thread_view(name, to)?,
             Self::Delete(name) => settings.delete_saved_thread_view(name)?,
         }
-        settings.saved_thread_views()
+        Ok(Changed {
+            views: settings.saved_thread_views()?,
+            taken: None,
+        })
     }
+}
+
+struct Changed {
+    views: Vec<SavedThreadView>,
+    taken: Option<SavedThreadView>,
+}
+
+struct Rename {
+    view: String,
+    name: Entity<InputState>,
+    _saved: Subscription,
 }
 
 pub(super) struct SavedViews {
@@ -39,6 +65,9 @@ pub(super) struct SavedViews {
     loaded: bool,
     error: Option<String>,
     name: Entity<InputState>,
+    rename: Option<Rename>,
+    replace: Option<SavedThreadView>,
+    keep_focus: FocusHandle,
     change: Option<Task<()>>,
 }
 
@@ -49,6 +78,9 @@ impl SavedViews {
             loaded: false,
             error: None,
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Name this view")),
+            rename: None,
+            replace: None,
+            keep_focus: cx.focus_handle(),
             change: None,
         }
     }
@@ -77,6 +109,7 @@ impl SavedViews {
 impl ThreadsPage {
     pub(super) fn toggle_saved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(OpenMenu::SavedViews, window, cx);
+        (self.saved_views.rename, self.saved_views.replace) = (None, None);
         if self.menu.is_some() {
             self.saved_views
                 .name
@@ -96,34 +129,75 @@ impl ThreadsPage {
             if let Some(earlier) = earlier {
                 earlier.await;
             }
-            let (change, saved) = cx
-                .background_spawn(async move {
-                    let saved = change.apply(runtime.settings());
-                    (change, saved)
-                })
+            let (verb, renames) = (change.verb(), matches!(change, Change::Rename { .. }));
+            let saves = matches!(change, Change::Save(_) | Change::Replace(_));
+            let changed = cx
+                .background_spawn(async move { change.apply(runtime.settings()) })
                 .await;
             let _ = page.update_in(cx, |page, window, cx| {
                 let known = &mut page.saved_views;
-                match saved {
-                    Ok(views) => {
-                        if matches!(change, Change::Save(_)) {
+                match changed {
+                    Ok(Changed { views, taken }) => {
+                        (known.views, known.loaded, known.error) = (views, true, None);
+                        if saves && taken.is_none() {
                             known
                                 .name
                                 .update(cx, |name, cx| name.set_value("", window, cx));
                         }
-                        (known.views, known.loaded, known.error) = (views, true, None);
+                        if taken.is_some() {
+                            known.replace = taken;
+                            window.focus(&known.keep_focus, cx);
+                        }
+                        if renames {
+                            page.stop_asking(window, cx);
+                        }
                     }
                     Err(error) => {
-                        known.error = Some(format!(
-                            "Couldn't {}. {}",
-                            change.verb(),
-                            error.public_message()
-                        ));
+                        known.error = Some(format!("Couldn't {verb}. {}", error.public_message()));
                     }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    fn rename_saved_view(&mut self, view: String, window: &mut Window, cx: &mut Context<Self>) {
+        let whole = 0..view.len();
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(view.clone()));
+        name.update(cx, |name, cx| {
+            name.focus(window, cx);
+            name.set_selected_range(whole, cx);
+        });
+        let renamed = view.clone();
+        let _saved = cx.subscribe_in(&name, window, move |page, name, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                let (name, to) = (renamed.clone(), name.read(cx).value().to_string());
+                page.change_saved_views(Change::Rename { name, to }, window, cx);
+            }
+        });
+        let known = &mut self.saved_views;
+        known.rename = Some(Rename { view, name, _saved });
+        (known.replace, known.error) = (None, None);
+        cx.notify();
+    }
+
+    fn replace_saved_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.saved_views.replace.clone() {
+            self.stop_asking(window, cx);
+            self.change_saved_views(Change::Replace(view), window, cx);
+        }
+    }
+
+    fn stop_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let known = &mut self.saved_views;
+        let (rename, replace) = (known.rename.take(), known.replace.take());
+        let asked = rename.is_some() || replace.is_some();
+        if asked && self.menu.is_some() {
+            known.error = None;
+            known.name.update(cx, |name, cx| name.focus(window, cx));
+            cx.notify();
+        }
+        asked
     }
 
     fn current_view(&self, name: String, cx: &Context<Self>) -> SavedThreadView {

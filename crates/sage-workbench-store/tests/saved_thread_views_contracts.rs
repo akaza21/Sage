@@ -30,7 +30,10 @@ fn saved_views_survive_a_restart_replace_by_name_and_stay_bounded() {
     }
     assert!(store.save_thread_view(&view("One more", "All")).is_err());
     store.save_thread_view(&view("Mine", "All")).unwrap();
-    store.delete_saved_thread_view("Mine").unwrap();
+    assert!(store.rename_saved_thread_view("Mine", "View 1").is_err());
+    store.rename_saved_thread_view("Mine", " Yours ").unwrap();
+    assert_eq!(store.saved_thread_views().unwrap()[0], view("Yours", "All"));
+    store.delete_saved_thread_view("Yours").unwrap();
     store.save_thread_view(&view("One more", "All")).unwrap();
     assert_eq!(store.saved_thread_views().unwrap().len(), 50);
     drop(store);

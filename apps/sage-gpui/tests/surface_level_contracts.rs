@@ -1214,6 +1214,26 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
             has_pull_request: false,
         }]
     );
+    let views = |bench: &Bench<'_>| {
+        let views = bench.rt.settings().saved_thread_views().unwrap();
+        views.into_iter().map(|v| v.name).collect::<Vec<_>>()
+    };
+    bench.press("p / [ 1 space s enter");
+    assert!(bench.shows("saved-views-replace-ok"), "a used name asks");
+    bench.press("escape");
+    assert!(!bench.shows("saved-views-replace-ok") && bench.shows("saved-views-name"));
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.press("b enter");
+    bench.click("saved-view-rename-b");
+    bench.press("p / [ 1 space s enter");
+    assert!(bench.shows("saved-view-new-name"), "a used name is refused");
+    assert_eq!(views(&bench), ["p/[1 s", "b"]);
+    bench.press("escape");
+    bench.click("saved-view-rename-b");
+    bench.press("c enter");
+    assert!(!bench.shows("saved-view-new-name"));
+    assert_eq!(views(&bench), ["p/[1 s", "c"]);
+
     bench.press("escape");
     assert!(bench.vcx.debug_bounds("saved-views-name").is_none());
     bench.click("threads-as-list");
@@ -1226,6 +1246,15 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.click("saved-view-p/[1 s");
     assert!(!bench.shows("thread-card-apple-1"));
     assert!(bench.shows("thread-card-pear-1"));
+
+    bench.click("threads-as-list");
+    bench.click("threads-saved-views");
+    bench.press("p / [ 1 space s enter");
+    bench.click("saved-views-replace-ok");
+    let saved = bench.rt.settings().saved_thread_views().unwrap();
+    assert_eq!((saved.len(), saved[0].layout.as_str()), (2, "List"));
+    bench.click("saved-view-delete-c");
+    bench.press("escape");
 
     bench.click("threads-saved-views");
     bench.click("saved-view-delete-p/[1 s");
