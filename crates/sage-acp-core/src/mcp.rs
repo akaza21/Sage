@@ -352,6 +352,20 @@ impl McpAdmission {
         self.stdio_environment()
     }
 
+    pub fn browser_stdio(
+        command: String,
+        environment: [(String, String); 4],
+    ) -> Result<Self, McpDescriptorError> {
+        Self::from_trusted_descriptors(vec![McpServerDescriptor::BrowserStdio(BrowserStdio {
+            command,
+            args: vec![crate::host_tools::HELPER_ARGUMENT.into()],
+            env: environment
+                .into_iter()
+                .map(|(name, value)| McpEnv { name, value })
+                .collect(),
+        })])
+    }
+
     pub(crate) fn from_trusted_descriptors(
         servers: Vec<McpServerDescriptor>,
     ) -> Result<Self, McpDescriptorError> {

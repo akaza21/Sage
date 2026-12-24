@@ -21,7 +21,10 @@ mod directory;
 mod history;
 mod ledger;
 mod terminal_capture;
-pub use background::cancel_background_capture;
+pub use background::{
+    cancel_background_capture, is_background_capture_active, publish_captured_baseline,
+    spawn_background_capture,
+};
 use sage_acp_store::{TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation};
 pub const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
 pub const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
@@ -30,7 +33,11 @@ pub use capture::capture;
 pub use capture::{
     BaselineCapture, capture_after, capture_uncached_baseline, try_capture_cached_baseline,
 };
-pub use ledger::{forget_unprepared, load, publish_baseline_failure};
+pub(crate) use ledger::publish_baseline;
+pub use ledger::{
+    forget_unprepared, load, publish_baseline_failure, remember, remember_pending,
+    turn_workspace_changes,
+};
 pub use terminal_capture::prepare_terminal;
 pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 
@@ -176,4 +183,15 @@ pub fn diff_marks(before: &WorkspaceMark, after: &WorkspaceMark) -> TurnWorkspac
         truncated,
         changes,
     }
+}
+
+pub fn filter_touched_paths(
+    mut result: TurnWorkspaceChanges,
+    touched: &std::collections::HashSet<String>,
+) -> TurnWorkspaceChanges {
+    result.changes.retain(|change| {
+        let normalized = change.relative_path.replace('\\', "/");
+        touched.contains(&normalized)
+    });
+    result
 }

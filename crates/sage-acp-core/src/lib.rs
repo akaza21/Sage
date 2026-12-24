@@ -85,7 +85,8 @@ pub use artifacts::{
     canonical_artifact_tool_name, is_artifact_tool,
 };
 pub use background_output::{
-    FileIdentity, OutputChunk, OutputSource, file_identity, forget_session, remember, source,
+    FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
+    read_file, read_text, remember, source,
 };
 pub use background_terminals::{
     BackgroundTerminal, MAX_BACKGROUND_TERMINALS, TERMINAL_COMMAND_BYTES, TerminalAction,

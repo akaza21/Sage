@@ -13,6 +13,7 @@ mod notifier;
 mod process_driver;
 mod projection_publisher;
 mod prompt_diagnostics;
+pub mod repository_mutation_guard;
 mod runtime_host;
 mod session_coordinator;
 pub mod shared_host;

@@ -55,6 +55,13 @@ struct State {
 pub struct McpChannel(Mutex<State>);
 
 impl McpChannel {
+    pub fn set_sink(&self, sink: McpNoticeSink) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sink = Some(sink);
+    }
+
     pub fn attach(&self, owner: &RuntimeOwner) {
         let mut guard = self
             .0

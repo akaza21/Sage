@@ -170,6 +170,29 @@ pub fn forget_project(project_id: &str) {
     }
 }
 
+pub fn evict_if_idle(max_age: Duration) {
+    let mut slot = lock(&INDEX);
+    if slot.refreshing {
+        return;
+    }
+    let stale = slot.last_used.is_none_or(|used| used.elapsed() >= max_age);
+    if !stale {
+        return;
+    }
+    let dropped = slot.index.take();
+    if dropped.is_some() {
+        slot.last_used = None;
+    }
+    drop(slot);
+    if let Some(index) = dropped {
+        free_on_walker(index);
+    }
+}
+
+pub fn evict_now() {
+    evict_if_idle(Duration::ZERO);
+}
+
 pub fn focus_project(project_id: &str) {
     let mut slot = lock(&INDEX);
     slot.epoch += 1;

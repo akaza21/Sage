@@ -30,6 +30,7 @@ pub trait AcpHost: Send + Sync + 'static {
     fn close_browser_tab_for_shutdown(&self, label: &str) -> Result<(), AcpHostError>;
     fn quarantine_browser_tab(&self, label: &str);
     fn clear_browser_highlight(&self, label: &str);
+    fn emit_browser_agent_control(&self, tab: &str);
 }
 
 pub struct McpListenerGuard {

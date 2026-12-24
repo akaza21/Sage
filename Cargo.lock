@@ -6209,6 +6209,7 @@ dependencies = [
  "sage-db",
  "sage-git",
  "sage-process",
+ "sage-project",
  "sage-test-fixtures",
  "sage-test-support",
  "sage-workspace",

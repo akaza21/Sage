@@ -52,8 +52,6 @@ pub(crate) use live_lanes::ChatRuntimeRelease;
 pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
 mod permission;
 mod session;
-mod session_close;
-mod view_model;
 pub use chat_fork::ChatForkError;
 pub use native_read::NativeReadError;
 pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
