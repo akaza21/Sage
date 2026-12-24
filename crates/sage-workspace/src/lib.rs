@@ -24,6 +24,8 @@ use sage_domain::{
 
 #[cfg(windows)]
 pub mod atomic_write_windows;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod checked_write;
 pub mod directory_skip;
 pub mod file_create;
 pub mod file_rename;
@@ -39,7 +41,9 @@ mod root_open;
 pub mod search;
 mod text_read;
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
-pub use text_read::{decode_text_bytes, open_workspace_text_file, select_text_lines};
+pub use text_read::{
+    content_fingerprint, decode_text_bytes, open_workspace_text_file, select_text_lines,
+};
 
 #[cfg(windows)]
 pub use identity::root_identity_file;

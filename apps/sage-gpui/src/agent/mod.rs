@@ -33,7 +33,7 @@ pub(crate) use self::chat_actions::{
     toggle_pin_chat,
 };
 pub(crate) use self::chat_brand::{binding_brand, chat_brands, resolve_chat_brand};
-use self::chat_pane::ChatPane;
+pub(crate) use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
     ApprovalOptionSpec, CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX,
     CODE_BLOCK_HORIZONTAL_PADDING_PX, CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState,
@@ -69,16 +69,18 @@ pub mod artifact_surface {
     };
 }
 use self::thread_sidebar::ThreadSidebar;
-pub(crate) use self::thread_sidebar::{thread_agent, thread_mark};
+pub(crate) use self::thread_sidebar::{agent_name, thread_agent, thread_mark};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
+pub(crate) const EDITOR_CHAT_WIDTH: f32 = 340.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChatSlot {
     Primary,
     Secondary,
     NewThread,
+    Editor,
     /// Read-only host for the active right-pane Subagent tab (never owns a chat or composer).
     RightSubagent,
 }
@@ -89,13 +91,22 @@ impl ChatSlot {
             Self::Primary => "primary",
             Self::Secondary => "secondary",
             Self::NewThread => "new-thread",
+            Self::Editor => "editor",
             Self::RightSubagent => "subagent",
+        }
+    }
+
+    pub(super) fn is_on_screen(self, state: &WorkbenchState) -> bool {
+        match self {
+            Self::Editor => state.shows_editor_chat(),
+            _ => state.window_mode == WorkbenchWindowMode::Agent,
         }
     }
 }
 
 pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Option<String> {
     match (&state.split_chats, slot) {
+        (_, ChatSlot::Editor) => state.editor_chat().map(|(chat_id, _)| chat_id.to_owned()),
         (Some(split), ChatSlot::Primary) => Some(split.primary_chat_id.clone()),
         (Some(split), ChatSlot::Secondary) => Some(split.secondary_chat_id.clone()),
         (None, ChatSlot::Primary) => state.active_chat_id.clone(),

@@ -1,18 +1,73 @@
 //! Terminal tab operations: selection, close, reaping, clear, scroll, and command dispatch.
 
+use std::path::Path;
+
 use alacritty_terminal::grid::Scroll;
-use gpui::{Context, Window};
+use gpui::{Action, ClickEvent, Context, Window};
 use sage_acp_protocol::contract::SageProjectId;
+use sage_core::win32_path::simplified;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
 
 use super::TerminalDock;
+use super::header_menu::HeaderMenu;
 use super::registry::TerminalCapacityError;
 use crate::ui::toast;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = sage_terminal, no_json)]
+pub enum TerminalCommand {
+    New,
+    Clear,
+    Kill,
+    Rename,
+    MoveUp,
+    MoveDown,
+}
+
 impl TerminalDock {
+    pub(crate) fn run_terminal_command(
+        &mut self,
+        command: &TerminalCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if state.window_mode != WorkbenchWindowMode::Editor {
+            return;
+        }
+        match (command, self.active_tab_id()) {
+            (TerminalCommand::New, _) => {
+                self.spawn_session(None, true, cx);
+                self.state
+                    .update(cx, |state, cx| state.show_editor_panel(cx));
+            }
+            _ if !state.terminal_open => {}
+            (TerminalCommand::Clear, _) => self.clear_active(cx),
+            (TerminalCommand::Kill, Some(tab_id)) => self.close_tab(tab_id, cx),
+            (TerminalCommand::Rename, Some(tab_id)) => {
+                self.output_feed = None;
+                self.start_rename_tab(tab_id, window, cx);
+            }
+            (TerminalCommand::MoveUp, Some(tab_id)) => self.move_tab(tab_id, false, cx),
+            (TerminalCommand::MoveDown, Some(tab_id)) => self.move_tab(tab_id, true, cx),
+            (_, None) => {}
+        }
+    }
+
+    pub(super) fn kill_clicked_tab(
+        &mut self,
+        tab_id: usize,
+        click: &ClickEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if click.click_count() < 2 {
+            self.close_tab(tab_id, cx);
+        }
+    }
+
     pub(crate) fn auto_start_session_for_active_project(
         &mut self,
         focus_after: bool,
@@ -43,7 +98,7 @@ impl TerminalDock {
                         && cap == TerminalCapacityError::GlobalLimit
                         && !self.registry.other_project_tabs(&active_key).is_empty()
                     {
-                        self.other_projects_menu_open = true;
+                        self.header_menu = Some(HeaderMenu::OtherProjects);
                     }
                     self.status = Some(super::TerminalStatus::Error(cap.message().to_owned()));
                 }
@@ -90,7 +145,7 @@ impl TerminalDock {
     ) {
         let project_key = self.active_project_key();
         if self.registry.select_tab(&project_key, tab_id) {
-            self.other_projects_menu_open = false;
+            self.header_menu = None;
             self.context_menu_pos = None;
             self.pending_paste = None;
             window.focus(&self.focus_handle, cx);
@@ -107,7 +162,7 @@ impl TerminalDock {
         }
         let active_key = self.active_project_key();
         if self.registry.other_project_tabs(&active_key).is_empty() {
-            self.other_projects_menu_open = false;
+            self.header_menu = None;
         }
         self.context_menu_pos = None;
         self.pending_paste = None;
@@ -139,7 +194,7 @@ impl TerminalDock {
                 tab.pty.close();
             }
         }
-        self.other_projects_menu_open = false;
+        self.header_menu = None;
         self.status = None;
         cx.notify();
     }
@@ -166,7 +221,23 @@ impl TerminalDock {
         }
     }
 
-    pub(super) fn clear_active(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn is_in_folder(&self, folder: &Path, project_ids: &[String]) -> bool {
+        let folder = simplified(folder);
+        let mut tabs = self.sessions.values();
+        project_ids
+            .iter()
+            .any(|id| self.registry.project_count(id) > 0)
+            || tabs.any(|tab| {
+                let shell_folder = tab.cwd.as_deref().filter(|_| !tab.ended);
+                shell_folder.is_some_and(|shell| simplified(shell).starts_with(&folder))
+            })
+    }
+
+    pub(crate) fn active_tab_id(&self) -> Option<usize> {
+        self.registry.active_tab_id(&self.active_project_key())
+    }
+
+    pub(crate) fn clear_active(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.selection = None;
             tab.parser.advance(&mut tab.term, b"\x1b[2J\x1b[3J\x1b[H");

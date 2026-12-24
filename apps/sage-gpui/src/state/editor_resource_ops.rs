@@ -2,12 +2,30 @@
 
 use gpui::Context;
 use sage_domain::resource::ResourceRef;
-use sage_ui_model::{EditorReviewFile, EditorReviewIntent, reduce_editor_review};
+use sage_ui_model::{
+    EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
+};
 
-use super::{ChatTurnFilter, EditorTabKind, RightPaneLens, WorkbenchState};
+use sage_workbench_store::EditorPlace;
+
+use super::{ChatTurnFilter, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState};
 
 impl EditorTabKind {
-    /// `(project_id, resource)` of a File or Diff tab; `None` for Settings.
+    pub(crate) const fn exists_once(&self) -> bool {
+        matches!(self, Self::Settings | Self::Review { .. })
+    }
+
+    const fn is_of_commit(&self) -> bool {
+        matches!(
+            self,
+            Self::Diff {
+                commit: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings.
     pub fn project_resource(&self) -> Option<(&str, &ResourceRef)> {
         match self {
             Self::File {
@@ -19,6 +37,10 @@ impl EditorTabKind {
                 project_id,
                 resource,
                 ..
+            }
+            | Self::Review {
+                project_id,
+                resource,
             } => Some((project_id, resource)),
             Self::Settings => None,
         }
@@ -32,7 +54,21 @@ pub(crate) fn editor_tab_id(kind: &str, project_id: &str, res: &ResourceRef) -> 
     (id, name.to_owned())
 }
 
+pub(crate) fn commit_tab_id(oid: &str, project_id: &str, res: &ResourceRef) -> String {
+    editor_tab_id(&format!("commit-{oid}"), project_id, res).0
+}
+
+pub(crate) fn short_oid(oid: &str) -> &str {
+    oid.get(..7).unwrap_or(oid)
+}
+
 impl WorkbenchState {
+    pub fn active_editor_file(&self) -> Option<(&str, &ResourceRef)> {
+        let active = self.active_editor_tab_id.as_ref()?;
+        let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;
+        tab.kind.project_resource()
+    }
+
     pub fn has_multiple_roots(&self) -> bool {
         self.active_project
             .as_ref()
@@ -95,35 +131,70 @@ impl WorkbenchState {
             name.to_owned()
         };
         if is_diff {
-            format!("{base} (Diff)")
+            format!("{base} (Working Tree)")
         } else {
             base
         }
     }
 
-    /// Selects an Editor tab and syncs any active review session to that Diff tab's `ResourceRef`.
-    pub fn select_editor_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
-        let diff_resource = self
-            .editor_tabs
-            .iter()
-            .find(|t| t.id == tab_id)
-            .and_then(|t| match &t.kind {
-                EditorTabKind::Diff { resource, .. } => Some(resource.clone()),
-                EditorTabKind::File { .. } | EditorTabKind::Settings => None,
-            });
-        self.active_editor_tab_id = Some(tab_id);
-        if let Some(resource) = diff_resource
-            && self.editor_review.session.is_some()
-        {
-            self.dispatch_review_intent(
-                EditorReviewIntent::SetActiveResource {
-                    active_resource: Some(resource),
-                },
-                cx,
-            );
-        } else {
-            cx.notify();
+    pub(crate) fn open_changes_tab(
+        &mut self,
+        project_id: String,
+        resource: ResourceRef,
+        commit: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.ensure_project_active(&project_id, cx) {
+            return false;
         }
+        let tab = self.changes_tab(project_id, resource, commit);
+        let id = tab.id.clone();
+        if !self.editor_tabs.iter().any(|t| t.id == id) {
+            if !self.ensure_editor_tab_slot() {
+                cx.notify();
+                return false;
+            }
+            self.editor_tabs.push(tab);
+        }
+        self.activate_resource_tab(id, cx);
+        true
+    }
+
+    pub(super) fn changes_tab(
+        &self,
+        project_id: String,
+        resource: ResourceRef,
+        commit: Option<String>,
+    ) -> EditorTab {
+        let (id, title) = match commit.as_deref() {
+            None => (
+                editor_tab_id("diff", &project_id, &resource).0,
+                self.disambiguated_tab_title(&resource, true),
+            ),
+            Some(oid) => {
+                let file = self.disambiguated_tab_title(&resource, false);
+                (
+                    commit_tab_id(oid, &project_id, &resource),
+                    format!("{file} ({})", short_oid(oid)),
+                )
+            }
+        };
+        EditorTab {
+            id,
+            title,
+            kind: EditorTabKind::Diff {
+                project_id,
+                resource,
+                commit,
+            },
+            place: EditorPlace::default(),
+        }
+    }
+
+    pub fn select_editor_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
+        self.active_editor_tab_id = Some(tab_id);
+        self.save_editor_tabs_soon(cx);
+        cx.notify();
     }
 
     /// Active pinned older turn id for the right-pane `ThisTurn` lens (`R12`, `R13`).
@@ -236,19 +307,25 @@ impl WorkbenchState {
         );
     }
 
-    /// Whether the File tab for `resource` holds unsaved edits (rename and trash refuse then).
-    pub fn has_dirty_editor_tab(&self, project_id: &str, resource: &ResourceRef) -> bool {
-        self.editor_tabs.iter().any(|t| {
-            matches!(t.kind, EditorTabKind::File { dirty: true, .. })
-                && t.kind.project_resource() == Some((project_id, resource))
-        })
-    }
-
     /// Closes the File and Diff tabs of a resource that was renamed or moved to the Trash.
     pub fn close_resource_tabs(&mut self, pid: &str, gone: &ResourceRef, cx: &mut Context<Self>) {
-        let tabs = self.editor_tabs.iter();
-        let gone_tabs = tabs.filter(|t| t.kind.project_resource() == Some((pid, gone)));
+        let tabs = self.every_editor_tab();
+        let gone_tabs = tabs.filter(|t| {
+            t.id != EditorTab::REVIEW_ID
+                && !t.is_unsaved()
+                && !t.kind.is_of_commit()
+                && t.kind.project_resource() == Some((pid, gone))
+        });
         let ids: Vec<String> = gone_tabs.map(|t| t.id.clone()).collect();
         ids.iter().for_each(|id| self.close_editor_tab(id, cx));
+    }
+
+    pub(super) fn end_review_out_of_sight(&mut self) {
+        let has_tab = self
+            .every_editor_tab()
+            .any(|tab| tab.id == EditorTab::REVIEW_ID);
+        self.editor_review
+            .session
+            .take_if(|review| !has_tab && review.popover_mode == EditorChatPopoverMode::Closed);
     }
 }

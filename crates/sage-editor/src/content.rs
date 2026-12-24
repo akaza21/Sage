@@ -1,16 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::MAX_EDITABLE_BYTES;
-use sha2::{Digest, Sha256};
-
-pub(crate) fn fingerprint(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        write!(&mut output, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    output
-}
+pub(crate) use sage_workspace::content_fingerprint as fingerprint;
 
 pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
     if matches!(line_ending, "lf" | "crlf" | "none") {
@@ -90,20 +80,22 @@ pub struct SaveFormatOptions {
     pub insert_final_newline: bool,
 }
 
-pub(crate) fn format_content_for_save(content: &str, options: SaveFormatOptions) -> String {
-    let mut result = if options.trim_trailing_whitespace {
-        content
-            .split('\n')
-            .map(|line| line.trim_end_matches([' ', '\t']))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        content.to_owned()
-    };
-    if options.insert_final_newline && !result.is_empty() && !result.ends_with('\n') {
-        result.push('\n');
+impl SaveFormatOptions {
+    pub fn format(self, content: &str) -> String {
+        let mut result = if self.trim_trailing_whitespace {
+            content
+                .split('\n')
+                .map(|line| line.trim_end_matches([' ', '\t']))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            content.to_owned()
+        };
+        if self.insert_final_newline && !result.is_empty() && !result.ends_with('\n') {
+            result.push('\n');
+        }
+        result
     }
-    result
 }
 
 pub(crate) fn prepare_snapshot(

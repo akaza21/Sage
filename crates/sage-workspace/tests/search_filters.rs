@@ -13,7 +13,9 @@ use sage_test_support::temp_dir::TestTempDir as TempDir;
 use sage_workspace::{
     Workspace,
     search::{
-        SearchControl, WorkspaceSearchOptions, search_globs, search_workspaces,
+        SearchControl, WorkspaceSearchOptions,
+        replace::{ReplaceSpec, Replacer},
+        search_globs, search_workspaces,
         types::MAX_SEARCH_RESULTS,
     },
 };
@@ -178,8 +180,9 @@ fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
             include_ignored: !use_exclude_settings,
             ..Default::default()
         };
-        let (paths, truncated) = search(&dir, "needle", &options, &SearchControl::default())
+        let (mut paths, truncated) = search(&dir, "needle", &options, &SearchControl::default())
             .unwrap_or_else(|e| panic!("include={include:?} exclude={exclude:?}: {e}"));
+        paths.dedup();
         assert_eq!(
             paths, *expected,
             "include={include:?} exclude={exclude:?} excludes={use_exclude_settings}"
@@ -214,4 +217,41 @@ fn results_cap_with_live_count_and_cancelled_search_returns_nothing() {
         search(&dir, "needle", &options, &cancelled),
         Err(AppError::TaskInterrupted(_))
     ));
+}
+
+#[test]
+fn a_shortened_line_never_previews_a_replacement_that_would_not_be_written() {
+    let dir = TempDir::new("sage-search-preview");
+    let long = format!("foo=12;{}end\n", "y".repeat(400));
+    fs::write(dir.path().join("a.txt"), format!("foo=12;yend\n{long}")).unwrap();
+    let workspace = Workspace::open("project-filters", "root-1", dir.path()).unwrap();
+    let query = r"foo=(\d+);y+end$";
+    let options = WorkspaceSearchOptions {
+        use_regex: true,
+        ..Default::default()
+    };
+    let control = SearchControl::default();
+    let (hits, _) = search_workspaces(
+        "project-filters",
+        vec![workspace],
+        query,
+        &options,
+        &control,
+    )
+    .unwrap();
+    let replacer = Replacer::new(&ReplaceSpec {
+        query: query.into(),
+        replacement: "[$1]".into(),
+        case_sensitive: true,
+        whole_word: false,
+        use_regex: true,
+        preserve_case: false,
+    })
+    .unwrap();
+    let previews = hits.iter().map(|hit| {
+        replacer
+            .replacement_at(&hit.preview, &hit.preview_match)
+            .ok()
+    });
+    assert_eq!(previews.collect::<Vec<_>>(), [Some("[12]".into()), None]);
 }

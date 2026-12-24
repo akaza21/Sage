@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use gpui::{App, Context, Window};
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
 use super::approval::{deny_and_send_alternative, latest_pending_permission};
@@ -13,7 +12,8 @@ use super::header::FindMatch;
 use super::items::FindHighlight;
 use super::pending_turn::chat_has_live_work;
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
-use crate::agent::resolve_slot_chat_id;
+use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, resolve_slot_chat_id};
+use crate::state::WorkbenchState;
 
 pub(super) fn resolve_pane_harness_brand(
     s: &crate::state::WorkbenchState,
@@ -73,9 +73,9 @@ impl ChatPane {
                         let keep = this
                             .update(cx, |pane, cx| {
                                 let s = pane.state.read(cx);
-                                let in_agent = s.window_mode == WorkbenchWindowMode::Agent;
+                                let on_screen = pane.slot.is_on_screen(s);
                                 let cid = resolve_slot_chat_id(s, pane.slot);
-                                let still_live = in_agent
+                                let still_live = on_screen
                                     && cid
                                         .as_deref()
                                         .and_then(|id| s.chat_pages.get(id))
@@ -381,4 +381,22 @@ impl ChatPane {
             self.find_temp_expanded_turn = None;
         }
     }
+}
+
+pub(super) fn slot_width(state: &WorkbenchState, slot: ChatSlot, viewport_w: f32) -> (bool, f32) {
+    if slot == ChatSlot::Editor {
+        return (false, EDITOR_CHAT_WIDTH);
+    }
+    let (sidebar_w, plan) = state.resolve_agent_layout_with_overrides(viewport_w, None, None);
+    let right_w = match plan.right_mode {
+        crate::state::AgentRightPaneMode::Inline { width } => width,
+        _ => 0.0,
+    };
+    let center_w = (viewport_w - sidebar_w - right_w).max(0.0);
+    let pane_w = if plan.show_split {
+        center_w * 0.5
+    } else {
+        center_w
+    };
+    (plan.show_split, pane_w)
 }

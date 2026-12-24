@@ -7,18 +7,22 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, v_flex};
+use gpui_component::input::{Copy, Paste, SelectAll};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
 
+use crate::editor::FindInFile;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::ansi::extract_grid_snapshot;
 use super::find::render_find_bar;
 use super::grid_paint::render_cell_grid_canvas;
 use super::header::{render_header, render_terminal_status_body};
+use super::header_menu::render_shell_menu;
 use super::menu::{render_context_menu, render_other_projects_popover, render_paste_guard_bar};
+use super::output::render_output;
 use super::session::TerminalTab;
 use super::{TerminalDock, ViewportGeometry};
 
@@ -74,23 +78,32 @@ pub(super) fn render_dock(
         .as_deref()
         .map(|text| render_paste_guard_bar(text, palette, cx));
 
-    let mut root = v_flex()
-        .relative()
-        .size_full()
-        .bg(palette.card)
-        .overflow_hidden();
+    let mut root = v_flex().relative().size_full().overflow_hidden();
 
     if !embedded {
-        root = root
-            .border_t_1()
-            .border_color(palette.hairline)
-            .child(render_header(dock, palette, cx));
+        root = root.child(render_header(dock, palette, cx));
     }
 
+    if !embedded && dock.output_on_top() {
+        return root.child(render_output(dock, palette));
+    }
+
+    let tab_list = if embedded {
+        None
+    } else {
+        dock.render_tab_list(palette, cx)
+    };
     root.when_some(paste_bar, |el, bar| el.child(bar))
-        .child(render_viewport(
-            dock, palette, embedded, focused, metrics, cx,
-        ))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .child(render_viewport(
+                    dock, palette, embedded, focused, metrics, window, cx,
+                ))
+                .children(tab_list),
+        )
         .when_some(other_popover, |dock_el, pop| dock_el.child(pop))
 }
 
@@ -119,6 +132,7 @@ fn render_viewport(
     embedded: bool,
     focused: bool,
     metrics: ViewportMetrics,
+    window: &Window,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
     let ViewportMetrics {
@@ -206,14 +220,18 @@ fn render_viewport(
     v_flex()
         .id("terminal-viewport")
         .flex_1()
-        .min_h_0()
-        .w_full()
+        .min_w_0()
+        .h_full()
         .relative()
         .overflow_hidden()
         .bg(palette.card)
         .cursor_text()
         .track_focus(&dock.focus_handle)
         .key_context("Terminal")
+        .on_action(cx.listener(|dock, _: &Copy, _, cx| dock.copy_selection(cx)))
+        .on_action(cx.listener(|dock, _: &Paste, _, cx| dock.paste_clipboard(cx)))
+        .on_action(cx.listener(|dock, _: &SelectAll, _, cx| dock.select_all_active(cx)))
+        .on_action(cx.listener(|dock, _: &FindInFile, _, cx| dock.open_find(cx)))
         .on_mouse_down(MouseButton::Left, cx.listener(TerminalDock::on_mouse_down))
         .on_mouse_down(MouseButton::Right, cx.listener(TerminalDock::on_mouse_down))
         .on_mouse_down(
@@ -241,7 +259,8 @@ fn render_viewport(
         .child(render_resize_observer(dock, cell_width, line_height, cx))
         .child(body)
         .when_some(find_bar, |vp, bar| vp.child(bar))
-        .when_some(ctx_menu, |vp, menu| vp.child(menu))
+        .children(ctx_menu)
+        .children(render_shell_menu(dock, palette, window, cx))
 }
 
 fn render_resize_observer(

@@ -7,16 +7,19 @@ pub mod events;
 pub mod find;
 mod grid_paint;
 mod header;
+mod header_menu;
 mod input;
 mod keys_input;
 pub mod links;
 mod menu;
+mod output;
 mod pty;
 pub mod registry;
 mod render;
 pub mod selection;
 mod session;
 mod sleep;
+mod tab_list;
 mod tab_ops;
 pub mod vt_keys;
 
@@ -26,22 +29,27 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size,
-    Subscription, Task, Window, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, Pixels, Point,
+    Render, Size, Subscription, Task, Window, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::popover::BoundsCell;
 use crate::state::{RightPaneLens, WorkbenchState};
 
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::events::{TerminalEventListener, TerminalUiEvent};
 use self::find::TerminalFindMatch;
+use self::header_menu::HeaderMenu;
+use self::keys_input::runs_panel_command;
+pub use self::output::OutputCommand;
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
     TerminalCapacityError, TerminalTabRegistry,
 };
 use self::session::TerminalTab;
+pub use self::tab_ops::TerminalCommand;
 use self::vt_keys::should_intercept_before_workbench;
 
 const DEFAULT_COLS: u16 = 120;
@@ -110,11 +118,15 @@ pub struct TerminalDock {
     pub(super) pending_focus: bool,
     pub(super) terminal_focused: bool,
     pub(super) last_osc52_write: Option<Instant>,
-    pub(super) other_projects_menu_open: bool,
+    header_menu: Option<HeaderMenu>,
+    menu_focus: FocusHandle,
+    pub(super) shell_menu_button: BoundsCell,
     pub(super) auto_started_projects: HashSet<String>,
     pub(super) ime_marked_text: Option<String>,
     /// Editor-spawned tabs with no user input yet; retired when leaving Editor mode.
     pub(super) sleepable_tabs: HashSet<usize>,
+    output: Entity<TextareaState>,
+    output_feed: Option<Task<()>>,
     last_mode: WorkbenchWindowMode,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
@@ -148,6 +160,7 @@ impl TerminalDock {
         let interceptor_focus = focus_handle.clone();
         let key_sub = cx.intercept_keystrokes(move |event, window, cx| {
             if !interceptor_focus.is_focused(window)
+                || runs_panel_command(&event.keystroke, cx)
                 || !should_intercept_before_workbench(&event.keystroke)
             {
                 return;
@@ -202,7 +215,7 @@ impl TerminalDock {
             if project_switched {
                 this.pending_focus = false;
                 this.status = None;
-                this.other_projects_menu_open = false;
+                this.header_menu = None;
                 this.context_menu_pos = None;
                 this.pending_paste = None;
             }
@@ -236,7 +249,7 @@ impl TerminalDock {
             this.last_mode = mode;
             let can_auto_start = active_pid.is_some() || !is_agent;
             if visible && (!this.was_visible || project_switched) {
-                let focus_after = !project_switched;
+                let focus_after = !project_switched && !this.output_on_top();
                 if can_auto_start {
                     this.auto_start_session_for_active_project(focus_after, cx);
                 }
@@ -244,10 +257,13 @@ impl TerminalDock {
                     this.pending_focus = true;
                 }
             }
+            if !visible || is_agent {
+                this.output_feed = None;
+            }
             if !visible && this.was_visible {
                 this.pending_focus = false;
                 this.context_menu_pos = None;
-                this.other_projects_menu_open = false;
+                this.header_menu = None;
                 this.pending_paste = None;
                 this.find_matches.clear();
             }
@@ -313,10 +329,14 @@ impl TerminalDock {
             pending_focus: false,
             terminal_focused: false,
             last_osc52_write: None,
-            other_projects_menu_open: false,
+            header_menu: None,
+            menu_focus: cx.focus_handle(),
+            shell_menu_button: BoundsCell::default(),
             auto_started_projects: HashSet::new(),
             ime_marked_text: None,
             sleepable_tabs: HashSet::new(),
+            output: Self::new_output(window, cx),
+            output_feed: None,
             last_mode: initial_mode,
             was_visible,
             _subscriptions: vec![
@@ -329,12 +349,12 @@ impl TerminalDock {
         self.focus_handle.clone()
     }
 
-    pub(crate) fn has_focus(&self, window: &Window) -> bool {
-        self.focus_handle.is_focused(window)
+    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.is_focused(window) || self.output.focus_handle(cx).is_focused(window)
     }
 
-    pub(crate) fn is_focus_handle(&self, handle: &FocusHandle) -> bool {
-        self.focus_handle == *handle
+    pub(crate) fn is_focus_handle(&self, handle: &FocusHandle, cx: &App) -> bool {
+        self.focus_handle == *handle || self.output.focus_handle(cx) == *handle
     }
 
     fn active_project_key(&self) -> String {
@@ -342,8 +362,7 @@ impl TerminalDock {
     }
 
     fn active_shell_is_starting(&self) -> bool {
-        self.registry
-            .active_tab_id(&self.active_project_key())
+        self.active_tab_id()
             .is_some_and(|id| self.registry.is_pending(id))
     }
 
@@ -354,14 +373,17 @@ impl TerminalDock {
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
-        let project_key = self.active_project_key();
-        let id = self.registry.active_tab_id(&project_key)?;
+        let id = self.active_tab_id()?;
         self.sessions.get_mut(&id)
     }
 }
 
 impl Render for TerminalDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_focus {
+            self.output_feed = None;
+        }
+        self.return_focus_from_closed_menu(window, cx);
         if self.pending_find_focus {
             self.pending_find_focus = false;
             self.pending_focus = false;

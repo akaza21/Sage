@@ -14,12 +14,16 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
+pub(crate) mod editor_chat;
+mod editor_folders;
+mod editor_options;
 mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;
 mod layout;
 mod marked_done;
+mod messages;
 mod models_cache;
 mod nav_history;
 mod navigation;
@@ -55,13 +59,14 @@ use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
-    AgentPanelPreferences, DevicePreferences, EditorSettings, EditorValue, PullRequestRecord,
-    SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
+    AgentPanelPreferences, DevicePreferences, EditorSettings, PullRequestRecord, SidebarEnrichment,
+    TranscriptDisplayPrefs, UiTheme,
 };
 
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
+pub(crate) use self::editor_resource_ops::{commit_tab_id, editor_tab_id, short_oid};
 pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
@@ -76,10 +81,14 @@ pub use composer::{
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
+pub use editor_folders::{
+    EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
+};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
+pub use messages::MessageList;
 pub use navigation::prompt_open_project_folder;
 pub use new_thread::*;
 pub use open_requests::*;
@@ -120,7 +129,6 @@ pub struct WorkbenchState {
     pub hovered_rail_pinned_app: Option<HoveredRailPinnedApp>,
     pub composer_drafts: HashMap<String, String>,
     pub composer_plan_modes: HashMap<String, bool>,
-    repeated_turn_access: HashMap<String, SessionAccessMode>,
     pub projects: Vec<ProjectListItem>,
     pub bootstrap_loaded: bool,
     pub bootstrap_error: Option<String>,
@@ -145,8 +153,10 @@ pub struct WorkbenchState {
     pub repositories: ProjectRepositoryStatus,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
+    editor_folders: editor_folders::EditorFolders,
     pub editor_rail_tab: EditorRailTab,
     pub editor_review: EditorReviewState,
+    editor_chat_place: editor_chat::EditorChatPlace,
     pub sidebar_collapsed: bool,
     pub agent_sidebar_width: f32,
     pub agent_right_pane_width: Option<f32>,
@@ -167,7 +177,7 @@ pub struct WorkbenchState {
     pub(super) right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
-    pub editor_pending_line: Option<(ResourceRef, usize)>,
+    pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
     pub(crate) overview_artifacts: OverviewArtifactsState,
@@ -195,14 +205,16 @@ pub struct WorkbenchState {
     pub editor_settings: EditorSettings,
     pub browser_prefs: sage_workbench_store::BrowserPreferences,
     pub editor_settings_revision: u64,
-    pub show_editor_status_bar: bool,
+    pub(crate) editor_setting_layers: editor_options::EditorSettingLayers,
     pub active_file_line_col: (usize, usize),
     pub nav_history: Vec<NavHistoryEntry>,
     pub nav_cursor: usize,
     pub(super) nav_replaying: bool,
     pub terminal_open: bool,
+    pub editor_panel_fills_center: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
+    pub confirm_quit_active_turns: usize,
     pub keep_in_tray: bool,
     pub requested_settings_section: Option<SettingsSection>,
     pub requested_browser_target: Option<BrowserSettingsTarget>,
@@ -216,6 +228,7 @@ pub struct WorkbenchState {
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
     pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
+    pub message_list: MessageList,
     async_refresh: async_refresh::AsyncRefreshState,
     pub(crate) harness_signed_in_at: HashMap<String, i64>,
     pub(crate) composer_focus_seq: u64,
@@ -226,15 +239,12 @@ pub struct WorkbenchState {
     new_thread: NewThreadDraft,
     pinned_requests: HashMap<String, pinned_request::PinnedRequest>,
     /// Active progress toast IDs completed by `HarnessesUpdated` / `QuotaUpdated` (`C10`, `D4`).
-    pub(crate) harness_refresh_toast_id: Option<u64>,
-    pub(crate) quota_refresh_toast_id: Option<u64>,
     pub(crate) root_focus_handle: Option<gpui::FocusHandle>,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
     pub(super) next_queue_id: u64,
     next_toast_id: u64,
-    access_notice: Option<u64>,
-    access_step_downs: HashMap<String, selection_access::AccessStepDown>,
+    access_memory: selection_access::AccessMemory,
 }
 
 impl WorkbenchState {
@@ -251,10 +261,6 @@ impl WorkbenchState {
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = settings.editor_settings().unwrap_or_default();
-        let show_editor_status_bar = !matches!(
-            editor_settings.get("editor.statusBar"),
-            Some(EditorValue::Bool(false))
-        );
         let (.., sidebar_show_branches) = settings
             .sidebar_inbox_prefs()
             .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
@@ -293,7 +299,6 @@ impl WorkbenchState {
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
             composer_plan_modes,
-            repeated_turn_access: HashMap::new(),
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,
@@ -318,8 +323,10 @@ impl WorkbenchState {
             repositories: repo_state_ops::empty_repo_status(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
+            editor_folders: Default::default(),
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
+            editor_chat_place: editor_chat::EditorChatPlace::HIDDEN,
             sidebar_collapsed: false,
             agent_sidebar_width: layout.agent_sidebar_width,
             agent_right_pane_width: layout.agent_right_pane_width,
@@ -360,17 +367,19 @@ impl WorkbenchState {
             rail_revision: 0,
             git_revision: 0,
             editor_save_revision: 0,
+            editor_setting_layers: Default::default(),
             editor_settings,
             browser_prefs,
             editor_settings_revision: 0,
-            show_editor_status_bar,
             active_file_line_col: (1, 1),
             nav_history: Vec::new(),
             nav_cursor: 0,
             nav_replaying: false,
             terminal_open: false,
+            editor_panel_fills_center: false,
             pending_terminal_command: None,
             overlay: None,
+            confirm_quit_active_turns: 0,
             keep_in_tray,
             requested_settings_section: None,
             requested_browser_target: None,
@@ -383,6 +392,7 @@ impl WorkbenchState {
             voice_stop_timeout_task: None,
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
+            message_list: MessageList::default(),
             async_refresh: async_refresh::AsyncRefreshState::default(),
             harness_signed_in_at: HashMap::new(),
             composer_focus_seq: 0,
@@ -391,15 +401,12 @@ impl WorkbenchState {
             open_requests: OpenRequests::default(),
             new_thread: NewThreadDraft::default(),
             pinned_requests: HashMap::new(),
-            harness_refresh_toast_id: None,
-            quota_refresh_toast_id: None,
             root_focus_handle: None,
             next_chip_id: 1,
             next_attach_id: 1,
             next_queue_id: 1,
             next_toast_id: 1,
-            access_notice: None,
-            access_step_downs: HashMap::new(),
+            access_memory: Default::default(),
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();

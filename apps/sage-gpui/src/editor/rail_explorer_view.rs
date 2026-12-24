@@ -1,81 +1,101 @@
 //! Explorer rail view rendering: header actions, multi-root sections, and file tree.
 
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+
+use sage_domain::resource::ResourceRef;
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
+use crate::shell::DismissOverlay;
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::dir_tree::TreeRow;
-use super::rail::{EditorRail, active_tab_resource};
-use super::rail_explorer::ExplorerState;
-use super::rail_rows::{notice_text, render_no_folder_empty_state, render_tree_row};
-use crate::ui::ghost_icon_button;
+use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
+use super::rail_explorer::{
+    CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile, RenameFile,
+};
+use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
+use crate::file_actions::{FileMenu, MenuTarget};
+use crate::ui::panel_icon_button;
+
+pub(super) struct TreeSection {
+    pub title: Option<String>,
+    pub rows: Vec<TreeRow>,
+}
 
 impl ExplorerState {
+    pub(super) fn sections(&self, state: &WorkbenchState) -> (Vec<TreeSection>, bool) {
+        let project = state.active_project.as_ref();
+        let project = project.filter(|_| !state.is_active_project_private());
+        let roots = project.map_or(&[][..], |project| &project.roots);
+        let mut hit_cap = false;
+        let sections = roots.iter().map(|root| {
+            let mut rows = Vec::new();
+            self.tree.collect_rows(&root.id, &mut rows, &mut hit_cap);
+            TreeSection {
+                title: (roots.len() > 1).then(|| root.name.clone()),
+                rows,
+            }
+        });
+        (sections.collect(), hit_cap)
+    }
+
     pub(super) fn render(
         &self,
         rail: &EditorRail,
+        has_focus: bool,
         palette: SagePalette,
         cx: &mut Context<EditorRail>,
     ) -> AnyElement {
         let st = rail.state.read(cx);
         let active_res = active_tab_resource(st);
         let has_user_project = st.active_project.is_some() && !st.is_active_project_private();
-        let roots = if has_user_project {
-            st.active_project
-                .as_ref()
-                .map(|p| p.roots.clone())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let multi_root = roots.len() > 1;
-        let mut hit_cap = false;
-        let mut sections: Vec<(String, Vec<TreeRow>)> = Vec::new();
-        for root in &roots {
-            let mut rows = Vec::new();
-            self.tree.collect_rows(&root.id, &mut rows, &mut hit_cap);
-            sections.push((root.name.clone(), rows));
-        }
-        let total_rows: usize = sections.iter().map(|(_, r)| r.len()).sum();
+        let (sections, hit_cap) = self.sections(st);
+        let total_rows: usize = sections.iter().map(|section| section.rows.len()).sum();
 
-        let header = h_flex()
-            .h(px(44.0))
-            .px_3()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(palette.hairline)
+        let folder_name = st
+            .active_project
+            .as_ref()
+            .filter(|_| has_user_project)
+            .map_or_else(|| "No Folder Opened".to_owned(), |p| p.name.clone());
+        let files_header = h_flex()
+            .pr_1()
             .child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_muted)
-                    .child("EXPLORER"),
+                pane_header("rail-pane-files", folder_name, self.files_open, palette)
+                    .flex_1()
+                    .min_w_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.explorer.files_open = !this.explorer.files_open;
+                        cx.notify();
+                    })),
             )
             .child(
                 h_flex()
                     .gap_0p5()
                     .when(has_user_project, |bar| {
                         bar.child(
-                            ghost_icon_button("exp-new-file", IconName::Plus, "New File").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.explorer.start_new_file(&this.state, cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            ghost_icon_button("exp-new-folder", IconName::Folder, "New Folder")
+                            panel_icon_button("exp-new-file", AssetIcon::FilePlus, "New File")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.explorer.start_new_folder(&this.state, cx);
+                                    this.explorer.start_new_file(&this.state, cx);
                                 })),
                         )
                         .child(
-                            ghost_icon_button(
+                            panel_icon_button(
+                                "exp-new-folder",
+                                AssetIcon::FolderPlus,
+                                "New Folder",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.explorer.start_new_folder(&this.state, cx);
+                            })),
+                        )
+                        .child(
+                            panel_icon_button(
                                 "exp-collapse-all",
-                                IconName::ChevronUp,
+                                AssetIcon::ChevronsDownUp,
                                 "Collapse All Folders",
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -84,7 +104,7 @@ impl ExplorerState {
                         )
                     })
                     .child(
-                        ghost_icon_button(
+                        panel_icon_button(
                             "rail-explorer-refresh",
                             IconName::RefreshCw,
                             "Refresh files",
@@ -113,51 +133,151 @@ impl ExplorerState {
         } else if total_rows == 0 {
             notice_text("This folder is empty.".into(), palette.text_muted)
         } else {
-            let mut list = v_flex().flex_1().min_h_0().py_1().gap(px(1.0));
+            let mut list = v_flex()
+                .id("rail-explorer-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .py_1();
             let mut idx = 0usize;
-            for (root_name, rows) in sections {
-                if multi_root {
-                    list = list.child(
-                        div()
-                            .px_2p5()
-                            .pt_1p5()
-                            .pb_0p5()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text_muted)
-                            .truncate()
-                            .child(root_name),
-                    );
-                }
-                for row in rows {
-                    list = list.child(render_tree_row(
-                        idx,
-                        row,
-                        active_res.as_ref(),
-                        self.selected_resource.as_ref(),
-                        palette,
-                        cx,
-                    ));
+            for section in sections {
+                list = list.children(section.title.map(|title| {
+                    div()
+                        .flex_shrink_0()
+                        .px_2p5()
+                        .pt_1p5()
+                        .pb_0p5()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_muted)
+                        .truncate()
+                        .child(title)
+                }));
+                for row in section.rows {
+                    let is_active = active_res.as_ref() == Some(&row.entry.resource);
+                    list = list
+                        .child(self.render_tree_row(idx, row, is_active, has_focus, palette, cx));
                     idx += 1;
                 }
             }
-            list.when(hit_cap, |this| {
+            let list = list.when(hit_cap, |this| {
                 this.child(notice_text(
                     format!("Showing first {MAX_EXPLORER_ENTRIES} entries (cap reached)."),
                     palette.text_muted,
                 ))
-            })
-            .overflow_y_scrollbar()
-            .id("rail-explorer-scroll")
-            .into_any_element()
+            });
+            div()
+                .relative()
+                .size_full()
+                .child(list)
+                .vertical_scrollbar(&self.scroll)
+                .into_any_element()
         };
 
+        let files_open = self.files_open;
+        let project = rail.state.read(cx).active_project.as_ref();
+        let first_root = project
+            .filter(|_| has_user_project)
+            .and_then(|project| project.roots.first())
+            .map(|root| ResourceRef {
+                root_id: root.id.clone(),
+                relative_path: String::new(),
+            });
+        let lands_on_top = first_root
+            .as_ref()
+            .is_some_and(|root| cx.has_active_drag() && self.is_landing_on(root));
         v_flex()
+            .track_focus(&self.focus)
+            .key_context("FileTree")
+            .on_action(cx.listener(|this, _: &OpenToTheSide, _, cx| {
+                this.explorer.open_selected_beside(&this.state, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
+                let was_cut = this.explorer.cut_file.take().is_some();
+                if this.explorer.crud_mode.is_some() {
+                    this.explorer.cancel_crud(cx);
+                    window.focus(&this.explorer.focus, cx);
+                } else if was_cut {
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CutFile, _, cx| {
+                this.explorer.cut_selected(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PasteFile, _, cx| {
+                this.explorer.paste(&this.state, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RenameFile, _, cx| {
+                if let Some(entry) = this.explorer.selected_entry(&this.state, cx)
+                    && entry.kind != "directory"
+                {
+                    this.explorer.start_rename(entry.resource, entry.name, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| {
+                if let Some(entry) = this.explorer.selected_entry(&this.state, cx) {
+                    let is_folder = entry.kind == "directory";
+                    this.explorer
+                        .request_trash(&this.state, entry.resource, is_folder, cx);
+                }
+            }))
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                if this.explorer.focus.is_focused(window)
+                    && this.explorer.press_key(&this.state, event, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .flex_1()
             .min_h_0()
-            .child(header)
-            .when_some(crud_banner, |d, b| d.child(b))
-            .child(body)
+            .child(side_bar_title("Explorer"))
+            .child(
+                v_flex()
+                    .min_h_0()
+                    .when(files_open, |pane| pane.flex_grow(3.0).flex_basis(px(0.0)))
+                    .when_some(first_root, |pane, resource| {
+                        pane.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                this.explorer.selected_resource = None;
+                                cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+                                    target: MenuTarget::TreeEntry {
+                                        resource: resource.clone(),
+                                        is_dir: true,
+                                    },
+                                    position: event.position,
+                                }));
+                                cx.notify();
+                            }),
+                        )
+                    })
+                    .child(files_header)
+                    .when_some(crud_banner, |pane, banner| pane.child(banner))
+                    .when(files_open, |pane| {
+                        pane.child(
+                            v_flex()
+                                .id("rail-explorer-files")
+                                .flex_1()
+                                .min_h_0()
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .when(lands_on_top, |files| files.border_color(palette.accent))
+                                .on_drag_move(cx.listener(|this, event, _, cx| {
+                                    this.explorer.drag_over_files(event, cx);
+                                }))
+                                .on_drop(cx.listener(|this, drag, _, cx| {
+                                    this.explorer.drop_on_files(&this.state, drag, cx);
+                                }))
+                                .child(body),
+                        )
+                    }),
+            )
+            .when(has_user_project, |view| {
+                view.child(rail.outline.clone())
+                    .child(rail.timeline.clone())
+            })
             .into_any_element()
     }
 }

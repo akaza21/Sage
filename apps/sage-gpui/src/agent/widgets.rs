@@ -149,7 +149,9 @@ pub(crate) fn render_calm_error_card(
         .into_any_element()
 }
 
-/// Calm single-line editor/workbench banner strip (`surface_elevated` + soft semantic hairline).
+const BANNER_TEXT_WIDTH: f32 = 280.0;
+
+/// Calm editor/workbench banner strip (`surface_elevated` + soft semantic hairline).
 pub(crate) fn render_calm_banner_strip(
     message: String,
     border_color: Hsla,
@@ -158,16 +160,19 @@ pub(crate) fn render_calm_banner_strip(
     palette: &SagePalette,
 ) -> AnyElement {
     h_flex()
+        .flex_shrink_0()
+        .flex_wrap()
         .px_3()
         .py_1p5()
-        .justify_between()
+        .justify_end()
         .gap_2()
         .bg(palette.surface_elevated)
         .border_b_1()
         .border_color(border_color)
         .child(
             h_flex()
-                .flex_1()
+                .flex_grow(1.0)
+                .flex_basis(px(BANNER_TEXT_WIDTH))
                 .min_w_0()
                 .items_center()
                 .gap(px(7.0))

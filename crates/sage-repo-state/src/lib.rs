@@ -27,7 +27,7 @@ pub use branch_hint::{BranchHint, branch_hint, remote_url};
 pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };
-pub use git_state::{ProjectRepoSnapshot, RefreshReason};
+pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
 
 /// One verified project root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +42,14 @@ pub type RootsResolver = Arc<dyn Fn(&str) -> AppResult<Vec<RootSpec>> + Send + S
 /// What changed, for the UI to re-read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoStateEvent {
-    GitChanged { project_id: String, generation: u64 },
+    GitChanged {
+        project_id: String,
+        generation: u64,
+    },
+    /// Files changed while the watch leaves Git alone.
+    FilesChanged {
+        project_id: String,
+    },
     PullRequestsChanged,
 }
 

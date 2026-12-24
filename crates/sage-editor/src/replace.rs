@@ -95,6 +95,9 @@ pub fn replace_on_disk(
     let (parent_path, file_name) = split_contract_path(&path);
     let parent = HeldParent::open(workspace, parent_path)?;
     let permissions = parent.open_file(file_name)?.metadata()?.permissions();
+    if permissions.readonly() {
+        return Err(AppError::InvalidRequest("it is read-only".into()));
+    }
     let temp_path = temporary_contract_path(&path)?;
     let (_, temp_name) = split_contract_path(&temp_path);
     // Recorded before the temporary file exists, as a save records it, so a

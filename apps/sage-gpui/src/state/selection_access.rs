@@ -1,5 +1,7 @@
 //! Per-chat `SessionAccessMode` persistence and SQLite restore (`CC3`).
 
+use std::collections::HashMap;
+
 use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_service::access_rank;
@@ -22,6 +24,13 @@ fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccess
         .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
         .map(|m| m.label.clone())
         .unwrap_or_else(|| mode.label().to_owned())
+}
+
+#[derive(Default)]
+pub(super) struct AccessMemory {
+    pub(super) notice: Option<u64>,
+    pub(super) step_downs: HashMap<String, AccessStepDown>,
+    repeated_turns: HashMap<String, SessionAccessMode>,
 }
 
 pub(super) struct AccessStepDown {
@@ -112,7 +121,8 @@ impl WorkbenchState {
         agent: &str,
     ) -> (SessionAccessMode, Option<String>) {
         let chosen = self
-            .access_step_downs
+            .access_memory
+            .step_downs
             .remove(chat_key)
             .filter(|step| current.access_mode == Some(step.used))
             .map_or_else(
@@ -123,29 +133,35 @@ impl WorkbenchState {
         let next = resolve_harness_switch_access_mode(chosen, agent);
         if let Some(notice) = next.notice.clone() {
             let kept = &self.chat_selections;
-            self.access_step_downs
+            self.access_memory
+                .step_downs
                 .retain(|key, _| kept.contains_key(key));
             let step = AccessStepDown {
                 chosen,
                 used: next.resolved_mode,
                 notice,
             };
-            self.access_step_downs.insert(chat_key.to_owned(), step);
+            self.access_memory
+                .step_downs
+                .insert(chat_key.to_owned(), step);
         }
         (next.resolved_mode, next.notice)
     }
 
     pub(super) fn carry_access_step_down(&mut self, from: &str, to: &str) {
-        if let Some(step) = self.access_step_downs.remove(from) {
-            self.access_step_downs.insert(to.to_owned(), step);
+        if let Some(step) = self.access_memory.step_downs.remove(from) {
+            self.access_memory.step_downs.insert(to.to_owned(), step);
         }
     }
 
     pub fn is_access_stepped_down(&self, chat_key: &str, plan_mode: bool, notice: &str) -> bool {
-        self.access_step_downs.get(chat_key).is_some_and(|step| {
-            step.notice == notice
-                && self.effective_access_mode_for(chat_key, plan_mode) == step.used
-        })
+        self.access_memory
+            .step_downs
+            .get(chat_key)
+            .is_some_and(|step| {
+                step.notice == notice
+                    && self.effective_access_mode_for(chat_key, plan_mode) == step.used
+            })
     }
 
     pub(super) fn persisted_access_mode_for(
@@ -231,7 +247,7 @@ impl WorkbenchState {
         mode: Option<SessionAccessMode>,
         cx: &mut Context<Self>,
     ) {
-        self.access_step_downs.remove(chat_key);
+        self.access_memory.step_downs.remove(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         let harness_id = sel.harness_id.clone();
         sel.access_mode = mode;
@@ -285,10 +301,12 @@ impl WorkbenchState {
         send: impl FnOnce(&mut Self),
     ) {
         if let Some(ran_as) = ran_as {
-            self.repeated_turn_access.insert(chat_id.to_owned(), ran_as);
+            self.access_memory
+                .repeated_turns
+                .insert(chat_id.to_owned(), ran_as);
         }
         send(self);
-        self.repeated_turn_access.remove(chat_id);
+        self.access_memory.repeated_turns.remove(chat_id);
     }
 
     pub(super) fn no_wider_than_repeated_turn(
@@ -296,7 +314,7 @@ impl WorkbenchState {
         chat_key: &str,
         current: SessionAccessMode,
     ) -> SessionAccessMode {
-        let Some(ran_as) = self.repeated_turn_access.get(chat_key) else {
+        let Some(ran_as) = self.access_memory.repeated_turns.get(chat_key) else {
             return current;
         };
         let harness = self.harness_for_chat(chat_key);

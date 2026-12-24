@@ -9,7 +9,7 @@ use sage_domain::{
 
 /// The base of a buffer whose File does not exist on disk. Real fingerprints
 /// are hex digests, so this never matches one.
-pub(crate) const ABSENT_FINGERPRINT: &str = "absent";
+pub const ABSENT_FINGERPRINT: &str = "absent";
 
 pub(super) fn absent_version() -> DocumentVersion {
     DocumentVersion {

@@ -1,339 +1,150 @@
-//! Command Palette catalog and action execution for the GPUI shell.
+use std::any::Any;
 
-use gpui::{App, Context, Entity, Window};
-use gpui_component::IconName;
-use sage_domain::chat::WorkbenchWindowMode;
+use gpui::{Action, Context, FocusHandle, Window};
+use sage_domain::chat::WorkbenchWindowMode::Editor;
 
-use crate::state::{ActiveOverlay, WorkbenchState};
+use super::WorkbenchView;
+use super::command_list::{Command, all_commands, is_text_action};
+use super::keybindings::*;
+use crate::editor::{RunSideCommand, SwitchBranch};
+use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
-use super::overlays::OverlayHost;
-use super::titlebar;
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SURFACE: &str = "Cmd+1";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SURFACE: &str = "Ctrl+1";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_AGENT_MODE: &str = "Cmd+2";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_AGENT_MODE: &str = "Ctrl+2";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_EDITOR_MODE: &str = "Cmd+3";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_EDITOR_MODE: &str = "Ctrl+3";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_NEW_CHAT: &str = "Cmd+N";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_NEW_CHAT: &str = "Ctrl+N";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SEARCH_CHATS: &str = "Cmd+K";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SEARCH_CHATS: &str = "Ctrl+K";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_QUICK_OPEN: &str = "Cmd+P";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_QUICK_OPEN: &str = "Ctrl+P";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SIDEBAR: &str = "Cmd+B";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SIDEBAR: &str = "Ctrl+B";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_OVERVIEW: &str = "Cmd+Alt+O";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_OVERVIEW: &str = "Ctrl+Alt+O";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_TERMINAL: &str = "Cmd+J";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_TERMINAL: &str = "Ctrl+J";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_FIND_CHAT: &str = "Cmd+F";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_FIND_CHAT: &str = "Ctrl+F";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_THEME: &str = "Cmd+Shift+L";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_THEME: &str = "Ctrl+Shift+L";
-
-#[cfg(target_os = "macos")]
-const SHORTCUT_SETTINGS: &str = "Cmd+,";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT_SETTINGS: &str = "Ctrl+,";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandId {
-    NewChat,
-    SearchChats,
-    QuickOpen,
-    SwitchToSurface,
-    SwitchToAgent,
-    SwitchToEditor,
-    ToggleSidebar,
-    ToggleRightPane,
-    ToggleOverview,
-    ToggleTerminal,
-    FindInChat,
-    OpenProjectFolder,
-    ToggleTheme,
-    OpenSettings,
-    RediscoverHarnesses,
+pub(super) struct CommandPlaces {
+    pub(super) field_in_use: Option<FocusHandle>,
+    pub(super) open_file: Option<FocusHandle>,
+    pub(super) window: FocusHandle,
 }
 
-pub struct CommandSpec {
-    pub id: CommandId,
-    pub label: &'static str,
-    pub shortcut: &'static str,
-    pub icon: IconName,
-}
+impl CommandPlaces {
+    pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
+        let others = self.open_file.iter().chain([&self.window]);
+        let others = others.take(if is_text_action(action) { 0 } else { 2 });
+        let mut places = self.field_in_use.iter().chain(others);
+        places.find(|place| window.is_action_available_in(action, place))
+    }
 
-pub const COMMANDS: &[CommandSpec] = &[
-    CommandSpec {
-        id: CommandId::NewChat,
-        label: "New Chat",
-        shortcut: SHORTCUT_NEW_CHAT,
-        icon: IconName::Plus,
-    },
-    CommandSpec {
-        id: CommandId::SearchChats,
-        label: "Search Chats",
-        shortcut: SHORTCUT_SEARCH_CHATS,
-        icon: IconName::Search,
-    },
-    CommandSpec {
-        id: CommandId::QuickOpen,
-        label: "Quick Open File",
-        shortcut: SHORTCUT_QUICK_OPEN,
-        icon: IconName::FileText,
-    },
-    CommandSpec {
-        id: CommandId::SwitchToEditor,
-        label: "Switch to Editor Mode",
-        shortcut: SHORTCUT_EDITOR_MODE,
-        icon: IconName::FileText,
-    },
-    CommandSpec {
-        id: CommandId::SwitchToAgent,
-        label: "Switch to Agent Mode",
-        shortcut: SHORTCUT_AGENT_MODE,
-        icon: IconName::Bot,
-    },
-    CommandSpec {
-        id: CommandId::SwitchToSurface,
-        label: "Switch to Surface",
-        shortcut: SHORTCUT_SURFACE,
-        icon: IconName::LayoutDashboard,
-    },
-    CommandSpec {
-        id: CommandId::ToggleSidebar,
-        label: "Toggle Sidebar",
-        shortcut: SHORTCUT_SIDEBAR,
-        icon: IconName::PanelLeft,
-    },
-    CommandSpec {
-        id: CommandId::ToggleRightPane,
-        label: "Toggle Right Pane",
-        shortcut: "",
-        icon: IconName::PanelRight,
-    },
-    CommandSpec {
-        id: CommandId::ToggleOverview,
-        label: "Toggle Chat Overview",
-        shortcut: SHORTCUT_OVERVIEW,
-        icon: IconName::Inbox,
-    },
-    CommandSpec {
-        id: CommandId::ToggleTerminal,
-        label: "Toggle Terminal",
-        shortcut: SHORTCUT_TERMINAL,
-        icon: IconName::SquareTerminal,
-    },
-    CommandSpec {
-        id: CommandId::FindInChat,
-        label: "Find in Chat",
-        shortcut: SHORTCUT_FIND_CHAT,
-        icon: IconName::Search,
-    },
-    CommandSpec {
-        id: CommandId::OpenProjectFolder,
-        label: "Open Project Folder",
-        shortcut: "",
-        icon: IconName::FolderOpen,
-    },
-    CommandSpec {
-        id: CommandId::ToggleTheme,
-        label: "Toggle Theme Dark/Light",
-        shortcut: SHORTCUT_THEME,
-        icon: IconName::Palette,
-    },
-    CommandSpec {
-        id: CommandId::OpenSettings,
-        label: "Open Settings",
-        shortcut: SHORTCUT_SETTINGS,
-        icon: IconName::Settings,
-    },
-    CommandSpec {
-        id: CommandId::RediscoverHarnesses,
-        label: "Rediscover Harnesses",
-        shortcut: "",
-        icon: IconName::RefreshCw,
-    },
-];
-
-pub fn filter_commands(query: &str) -> Vec<&'static CommandSpec> {
-    filter_commands_for_mode(query, None)
-}
-
-pub fn filter_commands_for_mode(
-    query: &str,
-    mode: Option<WorkbenchWindowMode>,
-) -> Vec<&'static CommandSpec> {
-    let needle = query.trim().to_lowercase();
-    COMMANDS
-        .iter()
-        .filter(|spec| {
-            let mode_ok = !matches!(
-                (mode, spec.id),
-                (
-                    Some(WorkbenchWindowMode::Editor),
-                    CommandId::SwitchToEditor
-                        | CommandId::NewChat
-                        | CommandId::SearchChats
-                        | CommandId::ToggleRightPane
-                        | CommandId::ToggleOverview
-                        | CommandId::FindInChat
-                ) | (Some(WorkbenchWindowMode::Agent), CommandId::SwitchToAgent)
-                    | (
-                        Some(WorkbenchWindowMode::Surface),
-                        CommandId::SwitchToSurface
-                            | CommandId::ToggleRightPane
-                            | CommandId::ToggleOverview
-                            | CommandId::FindInChat
-                    )
-            );
-            mode_ok
-                && (needle.is_empty()
-                    || spec.label.to_lowercase().contains(&needle)
-                    || spec.shortcut.to_lowercase().contains(&needle))
-        })
-        .collect()
-}
-
-pub(super) fn execute_command(
-    cmd: CommandId,
-    state: &Entity<WorkbenchState>,
-    window: &mut Window,
-    cx: &mut Context<OverlayHost>,
-) {
-    match cmd {
-        CommandId::NewChat => create_new_chat(state, cx),
-        CommandId::SearchChats => {
-            state.update(cx, |s, cx| {
-                s.overlay = Some(ActiveOverlay::ChatSearch);
-                cx.notify();
-            });
-        }
-        CommandId::QuickOpen => {
-            state.update(cx, |s, cx| {
-                s.overlay = Some(ActiveOverlay::QuickOpen);
-                cx.notify();
-            });
-        }
-        CommandId::SwitchToSurface => {
-            state.update(cx, |s, cx| {
-                s.set_window_mode(WorkbenchWindowMode::Surface, cx)
-            });
-        }
-        CommandId::SwitchToAgent => {
-            state.update(cx, |s, cx| {
-                s.set_window_mode(WorkbenchWindowMode::Agent, cx)
-            });
-        }
-        CommandId::SwitchToEditor => {
-            state.update(cx, |s, cx| {
-                s.set_window_mode(WorkbenchWindowMode::Editor, cx)
-            });
-        }
-        CommandId::ToggleSidebar => {
-            state.update(cx, |s, cx| s.toggle_sidebar(cx));
-        }
-        CommandId::ToggleRightPane => {
-            state.update(cx, |s, cx| {
-                if s.window_mode == WorkbenchWindowMode::Agent {
-                    let next = !s.right_pane_open;
-                    s.set_right_pane(next, false, cx);
-                }
-            });
-        }
-        CommandId::ToggleOverview => {
-            state.update(cx, |s, cx| s.toggle_overview(cx));
-        }
-        CommandId::ToggleTerminal => {
-            state.update(cx, |s, cx| s.toggle_terminal(cx));
-        }
-        CommandId::FindInChat => {
-            state.update(cx, |s, cx| {
-                if s.window_mode == WorkbenchWindowMode::Agent {
-                    s.chat_find_open = !s.chat_find_open;
-                    cx.notify();
-                }
-            });
-        }
-        CommandId::OpenProjectFolder => pick_project_folder(state, cx),
-        CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
-        CommandId::OpenSettings => {
-            state.update(cx, |s, cx| s.open_settings(cx));
-        }
-        CommandId::RediscoverHarnesses => {
-            state.update(cx, |s, cx| {
-                s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
-            });
-        }
+    pub(super) fn shortcut_of(&self, action: &dyn Action, window: &Window) -> String {
+        self.place_of(action, window)
+            .and_then(|place| window.highest_precedence_binding_for_action_in(action, place))
+            .and_then(|binding| binding_text(&binding))
+            .unwrap_or_default()
     }
 }
 
-fn create_new_chat(state: &Entity<WorkbenchState>, cx: &mut App) {
-    state.update(cx, |s, cx| {
-        s.create_projectless_new_chat(cx);
-    });
+pub(super) fn commands_for(state: &WorkbenchState) -> impl Iterator<Item = &'static Command> {
+    let has_right_side = state.window_mode != Editor || state.editor_chat().is_some();
+    all_commands().filter(move |command| {
+        command.levels.contains(&state.window_mode)
+            && (has_right_side || !ToggleRightPane.partial_eq(command.action))
+            && (state.shows_composer() || !ToggleDictation.partial_eq(command.action))
+            && side_of(command).is_none_or(|side| state.can_run_side_command(side))
+    })
 }
 
-fn pick_project_folder(state: &Entity<WorkbenchState>, cx: &mut Context<OverlayHost>) {
-    let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some("Open Project Folder".into()),
-    });
-    let state = state.clone();
-    cx.spawn(async move |_, cx| {
-        let Ok(Ok(Some(paths))) = receiver.await else {
-            return;
-        };
-        let Some(folder) = paths.into_iter().next() else {
-            return;
-        };
-        cx.update(|cx| {
-            state.update(cx, |s, cx| match s.runtime.create_project(&folder) {
-                Ok(_) => {
-                    s.reload_bootstrap();
-                    s.push_toast(format!("Opened {}", folder.display()), false);
-                    cx.notify();
-                }
-                Err(err) => {
-                    s.push_toast(format!("Open project failed: {err}"), true);
-                    cx.notify();
-                }
-            });
+fn side_of(command: &Command) -> Option<SideCommand> {
+    let action: &dyn Any = command.action;
+    Some(action.downcast_ref::<RunSideCommand>()?.0)
+}
+
+pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str)> {
+    all_commands().filter_map(|command| Some((side_of(command)?, command.label)))
+}
+
+impl WorkbenchView {
+    pub(super) fn on_switch_branch(
+        &mut self,
+        _: &SwitchBranch,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state
+            .update(cx, |state, cx| state.pick_branch_in_front(cx));
+    }
+
+    pub(super) fn on_rediscover_harnesses(
+        &mut self,
+        _: &RediscoverHarnesses,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| {
+            state.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
         });
-    })
-    .detach();
+    }
+
+    pub(super) fn on_search_in_files(
+        &mut self,
+        _: &SearchInFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).window_mode == Editor {
+            self.editor_view
+                .update(cx, |editor, cx| editor.search_in_files(window, cx));
+        }
+    }
+
+    pub(super) fn on_show_messages(
+        &mut self,
+        _: &ShowMessages,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state
+            .update(cx, |state, cx| state.show_messages(true, cx));
+    }
+
+    pub(super) fn on_toggle_dictation(
+        &mut self,
+        _: &ToggleDictation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).is_recording() {
+            self.state
+                .update(cx, |state, cx| state.stop_dictation_keeping_words(cx));
+        } else if let Some(composer) = self
+            .shown_composer(cx)
+            .or_else(|| self.surface_view.read(cx).composer_focus(cx))
+        {
+            composer.dispatch_action(&ToggleDictation, window, cx);
+        }
+    }
+
+    pub(super) fn on_open_inbox(
+        &mut self,
+        _: &OpenInbox,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.notch
+            .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
+    }
+
+    pub(super) fn on_open_project_folder(
+        &mut self,
+        _: &OpenProjectFolder,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        prompt_open_project_folder(self.state.clone(), cx);
+    }
+
+    pub(super) fn on_search_all_text(
+        &mut self,
+        _: &SearchAllText,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(ActiveOverlay::QuickSearch, cx);
+    }
+
+    pub(super) fn on_show_quick_access(
+        &mut self,
+        _: &ShowQuickAccess,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(ActiveOverlay::QuickAccess, cx);
+    }
 }

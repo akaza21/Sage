@@ -198,6 +198,10 @@ fn root_git_refs(relative: &str) -> bool {
     else {
         return false;
     };
+    repository_state(inside)
+}
+
+pub(super) fn repository_state(inside: &str) -> bool {
     [
         "FETCH_HEAD",
         "packed-refs",

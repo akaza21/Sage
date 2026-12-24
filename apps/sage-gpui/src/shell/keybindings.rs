@@ -1,17 +1,13 @@
-//! Top-level workbench actions and `"Workbench"`-scoped keybindings.
+//! The key bindings of every command, and how a command's keys are written.
 
-use gpui::{App, KeyBinding, actions};
+use gpui::{Action, App, KeyBinding, KeybindingKeystroke, Keystroke, SharedString, actions};
+use gpui_component::kbd::Kbd;
 
-use crate::browser::keys::{
-    BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar,
-    BrowserNewTab, BrowserToggleCommentMode, BrowserToggleConsole,
-};
+use super::shortcuts::{bind_commands_again, command_bindings_for};
+use crate::editor::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar};
+use crate::platform::TargetPlatform;
 
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
-const WORKBENCH_NON_INPUT_CONTEXT: &str =
-    "Workbench && !Input && !Terminal && !CodeEditor && !BrowserPage";
-const WORKBENCH_NON_TERMINAL_CONTEXT: &str = "Workbench && !BrowserPage && !Terminal";
-const WORKBENCH_NON_BROWSER_PAGE_CONTEXT: &str = "Workbench && !BrowserPage";
 
 actions!(
     sage_workbench,
@@ -29,7 +25,9 @@ actions!(
         OpenCommandPalette,
         OpenChatSearch,
         OpenInbox,
+        OpenMenuBar,
         MarkAllDone,
+        ToggleDictation,
         ToggleOverview,
         ToggleTerminal,
         OpenSettings,
@@ -38,93 +36,60 @@ actions!(
         NavigateForward,
         CloseEditorTab,
         QuitApp,
+        OpenProjectFolder,
+        RediscoverHarnesses,
+        ShowMessages,
+        SearchAllText,
+        SearchInFiles,
+        ShowQuickAccess,
     ]
 );
 
-use crate::platform::{TargetPlatform, choose};
-
-/// Picks the macOS (`cmd-`) or Windows/Linux (`ctrl-`) static keystroke literal
-/// (`gpui::KeyBinding::new` parses without an OS argument, so `"secondary-"` is rejected).
-pub(crate) const fn platform_chord(mac: &'static str, other: &'static str) -> &'static str {
-    choose(TargetPlatform::CURRENT, mac, other)
-}
-
-/// Builds all top-level workbench and browser `KeyBinding`s for `platform`.
-pub fn workbench_bindings_for(platform: TargetPlatform) -> Vec<KeyBinding> {
-    let (ctx, np, br) = (
-        Some(WORKBENCH_KEY_CONTEXT),
-        Some(WORKBENCH_NON_BROWSER_PAGE_CONTEXT),
-        Some(BROWSER_TAB_KEY_CONTEXT),
-    );
-    let c = |mac, other| choose(platform, mac, other);
-    let mut bindings = vec![
-        KeyBinding::new("escape", DismissOverlay, ctx),
-        KeyBinding::new("[", ToggleSidebar, Some(WORKBENCH_NON_INPUT_CONTEXT)),
-        KeyBinding::new("]", ToggleRightPane, Some(WORKBENCH_NON_INPUT_CONTEXT)),
-        KeyBinding::new(c("cmd-b", "ctrl-b"), ToggleSidebar, np),
-        KeyBinding::new(c("cmd-shift-e", "ctrl-shift-e"), ToggleWindowMode, ctx),
-        KeyBinding::new(c("cmd-1", "ctrl-1"), SwitchToSurface, np),
-        KeyBinding::new(c("cmd-2", "ctrl-2"), SwitchToAgentMode, np),
-        KeyBinding::new(c("cmd-3", "ctrl-3"), SwitchToEditorMode, np),
-        KeyBinding::new(c("cmd-n", "ctrl-n"), NewChat, np),
-        KeyBinding::new(c("cmd-f", "ctrl-f"), FindInChat, np),
-        KeyBinding::new(c("cmd-p", "ctrl-p"), OpenQuickOpen, np),
-        KeyBinding::new(c("cmd-shift-p", "ctrl-shift-p"), OpenCommandPalette, ctx),
-        KeyBinding::new(c("cmd-k", "ctrl-k"), OpenChatSearch, np),
-        KeyBinding::new(
-            c("cmd-i", "ctrl-i"),
-            OpenInbox,
-            Some(WORKBENCH_NON_TERMINAL_CONTEXT),
-        ),
-        KeyBinding::new(
-            c("cmd-shift-d", "ctrl-shift-d"),
-            MarkAllDone,
-            Some(WORKBENCH_NON_INPUT_CONTEXT),
-        ),
-        KeyBinding::new(c("cmd-alt-o", "ctrl-alt-o"), ToggleOverview, ctx),
-        KeyBinding::new(c("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
-        KeyBinding::new(c("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
-        KeyBinding::new(c("cmd-,", "ctrl-,"), OpenSettings, ctx),
-        KeyBinding::new(c("cmd-shift-l", "ctrl-shift-l"), ToggleTheme, ctx),
-        KeyBinding::new(c("cmd-[", "alt-left"), NavigateBack, ctx),
-        KeyBinding::new(c("cmd-]", "alt-right"), NavigateForward, ctx),
-        KeyBinding::new(c("cmd-t", "ctrl-t"), BrowserNewTab, br),
-        KeyBinding::new(c("cmd-w", "ctrl-w"), BrowserCloseTab, br),
-        KeyBinding::new(c("cmd-l", "ctrl-l"), BrowserFocusAddressBar, br),
-        KeyBinding::new(c("cmd-f", "ctrl-f"), BrowserFindInPage, br),
-        KeyBinding::new("f6", BrowserFocusAddressBar, br),
-        KeyBinding::new(
-            c("cmd-shift-.", "ctrl-shift-."),
-            BrowserToggleCommentMode,
-            br,
-        ),
-        KeyBinding::new(c("cmd-shift-j", "ctrl-shift-j"), BrowserToggleConsole, br),
-        KeyBinding::new("f12", BrowserToggleConsole, br),
-        // W56-P2-5: scope Ctrl+W away from Terminal so Ctrl+W keeps sending \x17 to PTYs.
-        KeyBinding::new(
-            c("cmd-w", "ctrl-w"),
-            CloseEditorTab,
-            Some("Workbench && !Terminal"),
-        ),
-        KeyBinding::new(c("cmd-q", "ctrl-q"), QuitApp, ctx),
-    ];
-    if platform.is_macos() {
-        // Override gpui-base's macOS `Input` bindings (Outdent/Indent/Search) at `Input` depth
-        // so Cmd+[/] navigate from focused non-editor inputs and Cmd+F opens Find in Chat from
-        // the composer without shadowing CodeEditor (or BrowserPage for Cmd+F).
-        let nav_in_input = Some("Workbench > (Input && !CodeEditor)");
-        let find_in_input = Some("Workbench > (Input && !BrowserPage && !CodeEditor)");
-        bindings.push(KeyBinding::new("cmd-[", NavigateBack, nav_in_input));
-        bindings.push(KeyBinding::new("cmd-]", NavigateForward, nav_in_input));
-        bindings.push(KeyBinding::new("cmd-f", FindInChat, find_in_input));
-    } else {
-        bindings.push(KeyBinding::new("ctrl-f4", BrowserCloseTab, br));
-        bindings.push(KeyBinding::new("alt-d", BrowserFocusAddressBar, br));
-    }
-    bindings
-}
-
-/// Registers all top-level workbench shortcuts scoped to the `"Workbench"` key context.
+/// Registers Escape and the shortcuts of all commands.
 pub fn register_keybindings(cx: &mut App) {
-    cx.bind_keys(workbench_bindings_for(TargetPlatform::CURRENT));
+    cx.bind_keys([
+        KeyBinding::new("escape", DismissOverlay, Some(WORKBENCH_KEY_CONTEXT)),
+        KeyBinding::new("escape", CloseFindBar, Some(CODE_EDITOR_KEY_CONTEXT)),
+    ]);
+    let commands = command_bindings_for(TargetPlatform::CURRENT, cx);
+    cx.bind_keys(commands);
+    cx.on_keyboard_layout_change(bind_commands_again).detach();
+}
+
+pub(crate) fn all_keys_of(action: &dyn Action, cx: &App) -> Vec<String> {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let mut all: Vec<String> = Vec::new();
+    for keys in keymap.bindings_for_action(action).filter_map(binding_text) {
+        if !all.contains(&keys) {
+            all.push(keys);
+        }
+    }
+    all
+}
+
+pub(crate) fn keys_of(action: &dyn Action, cx: &App) -> String {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let shown = keymap.bindings_for_action(action).next_back();
+    shown.and_then(binding_text).unwrap_or_default()
+}
+
+pub(crate) fn with_keys(label: &str, action: &dyn Action, cx: &App) -> SharedString {
+    match keys_of(action, cx) {
+        keys if keys.is_empty() => label.to_owned().into(),
+        keys => format!("{label} ({keys})").into(),
+    }
+}
+
+pub(super) fn binding_text(binding: &KeyBinding) -> Option<String> {
+    binding.keystrokes().first().map(keys_text)
+}
+
+pub(crate) fn keys_text(keys: &KeybindingKeystroke) -> String {
+    Kbd::format(&Keystroke {
+        modifiers: *keys.modifiers(),
+        key: keys.key().into(),
+        key_char: None,
+    })
 }

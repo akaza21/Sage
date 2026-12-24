@@ -14,6 +14,7 @@ use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
 use super::pinned_request::render_pin_button;
+use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, status_label};
@@ -136,7 +137,7 @@ pub(super) fn render_header(
                         ghost_icon_button(
                             find_id,
                             IconName::Search,
-                            crate::platform::label("Find in chat (Cmd+F)", "Find in chat (Ctrl+F)"),
+                            with_keys("Find in chat", &FindInChat, cx),
                         )
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
@@ -388,7 +389,9 @@ pub(super) fn slot_owns_chat_controls(
     slot: ChatSlot,
     cid: Option<&str>,
 ) -> bool {
-    if s.split_chats.is_some() {
+    if slot == ChatSlot::Editor {
+        true
+    } else if s.split_chats.is_some() {
         cid.is_some() && s.active_chat_id.as_deref() == cid
     } else {
         slot == ChatSlot::Primary

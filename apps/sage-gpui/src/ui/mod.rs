@@ -3,22 +3,27 @@
 //! menus, dialogs, headings, springs, and the single toast / copy-and-toast helper every surface
 //! uses.
 
+mod context_menu;
 mod controls;
 mod dialog;
 mod icon_button;
+mod key_caps;
 mod menu;
 mod motion;
 mod section_heading;
 mod status;
 mod toast;
 
+pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
-    SegmentSize, action_button, confirm_buttons, divider, inline_pill, outlined_button,
-    section_header, segment_pill, segmented_bar, status_badge, switch_control, switch_track,
-    text_button,
+    SegmentSize, action_button, check_mark, confirm_buttons, divider, first_click, inline_pill,
+    outlined_button, section_header, segment_pill, segmented_bar, status_badge, switch_control,
+    switch_track, text_button,
 };
-pub use dialog::{ButtonTone, Dialog, DialogButton, modal_card};
-pub use icon_button::{Labeled, ghost_icon_button, icon_button, quiet_button};
+pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
+pub use icon_button::{Labeled, ghost_icon_button, icon_button, panel_icon_button, quiet_button};
+pub use key_caps::key_caps;
+pub(crate) use menu::step_menu_focus;
 pub use menu::{
     MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
 };
