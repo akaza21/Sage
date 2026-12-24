@@ -343,7 +343,27 @@ fn a_desktop_start_searches_the_missing_folders_after_its_own() {
         ),
         Some(completed.clone())
     );
-    assert_eq!(search_path_with(&completed, [added, own]), None);
+    assert_eq!(search_path_with(&completed, [added.clone(), own]), None);
+    let full = "a".repeat(32_760);
+    assert_eq!(search_path_with(full.as_ref(), [added]), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_program_that_is_updated_or_removed_is_noticed_behind_its_launcher() {
+    let root = temp_dir("programs");
+    let (launcher, script) = (root.join("codex.cmd"), root.join("codex.js"));
+    fs::write(&launcher, "@node  \"%~dp0\\codex.js\" %*").unwrap();
+    fs::write(&script, "old").unwrap();
+    let overrides = HashMap::from([("codex".to_owned(), launcher)]);
+    let programs = || sage_acp_core::installed_programs(&overrides);
+    let old = programs();
+    assert_eq!(programs(), old);
+    fs::write(&script, "newer").unwrap();
+    let updated = programs();
+    assert_ne!(updated, old);
+    fs::remove_file(&script).unwrap();
+    assert_ne!(programs(), updated);
     let _ = fs::remove_dir_all(&root);
 }
 

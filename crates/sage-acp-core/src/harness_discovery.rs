@@ -29,7 +29,7 @@ pub use claude::cached_sha256_file;
 pub use display_versions::enrich_installed_harness_versions;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
-    enrich_installed_harness_versions_each_with_sources,
+    enrich_installed_harness_versions_each_with_sources, installed_programs,
 };
 pub use npm_package::shim_target;
 use parsing::parse_harness_display_version;

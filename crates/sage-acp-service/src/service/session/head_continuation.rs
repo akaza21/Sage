@@ -29,10 +29,11 @@ impl AcpService {
                 Some(linked) => linked,
                 None => return Ok(command),
             }
-        } else if continues_on_later_release(
+        } else if continues_on_installed_copy(
             &session,
             admitted.binding_id(),
             identity.harness_version,
+            identity.binding_digest_hex,
         ) && resumes_sessions(admitted)?
         {
             sage_acp_store::link_resumed_session(
@@ -101,17 +102,21 @@ fn resumes_sessions(
         .map_err(CodexSessionError::Binding)
 }
 
-pub(super) fn continues_on_later_release(
+/// A later release, or another copy of the same one, resumes a chat by the agent's own id.
+fn continues_on_installed_copy(
     session: &DurableSession,
     binding_id: &str,
     harness_version: &str,
+    binding_digest: &str,
 ) -> bool {
     session.binding_id == binding_id
         && binding_id != CLAUDE_SDK_BINDING_ID
-        && session
-            .harness_version
-            .as_deref()
-            .is_some_and(|stored| precedes(stored, harness_version))
+        && session.harness_version.as_deref().is_some_and(|stored| {
+            precedes(stored, harness_version)
+                || (stored == harness_version
+                    && !stored.is_empty()
+                    && session.binding_digest != binding_digest)
+        })
         && session.state == "ready"
         && session.residency == "cold"
         && session.external_session_id.is_some()
@@ -136,4 +141,31 @@ fn precedes(earlier: &str, later: &str) -> bool {
         (Some(earlier), Some(later))
             if !earlier.is_prerelease() && !later.is_prerelease() && earlier < later
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_continues_on_another_copy_of_its_release_or_a_later_one() {
+        let continues = |stored: &str, installed: &str, digest: &str| {
+            let session = DurableSession {
+                binding_id: "codex".into(),
+                binding_digest: "saved".into(),
+                harness_version: Some(stored.into()),
+                model_id: None,
+                external_session_id: Some("thread".into()),
+                resumed_thread: None,
+                state: "ready".into(),
+                residency: "cold".into(),
+            };
+            continues_on_installed_copy(&session, "codex", installed, digest)
+        };
+        assert!(continues("0.180.0", "0.181.0", "saved"));
+        assert!(continues("0.180.0", "0.180.0", "other"));
+        assert!(!continues("0.180.0", "0.180.0", "saved"));
+        assert!(!continues("0.180.0", "0.179.0", "other"));
+        assert!(!continues("", "", "other"));
+    }
 }

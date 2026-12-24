@@ -53,6 +53,7 @@ pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -184,6 +185,7 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
+    pub installed_programs: Mutex<Option<HashSet<sage_acp_core::BinaryFileIdentity>>>,
     pub harness_refresh_in_flight: std::sync::atomic::AtomicBool,
     pub startup_reconcile_done: std::sync::atomic::AtomicBool,
     pub startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,
@@ -298,6 +300,7 @@ impl BackendRuntime {
             acp,
             harnesses,
             harness_version_cache,
+            installed_programs: Default::default(),
             harness_refresh_in_flight: std::sync::atomic::AtomicBool::new(false),
             startup_reconcile_done: std::sync::atomic::AtomicBool::new(false),
             startup_reconcile_ready: reconcile_ready_rx,

@@ -95,7 +95,7 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut statement = connection
             .prepare(
-                "SELECT number, name, executable, args_json
+                "SELECT number, name, executable, args_json, env_json
              FROM custom_acp_agent_entries ORDER BY number LIMIT 4",
             )
             .db()?;
@@ -106,12 +106,13 @@ impl SettingsStore {
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             })
             .db()?;
         let mut agents = Vec::with_capacity(MAX_CUSTOM_ACP_AGENTS);
         for row in rows {
-            let (number, name, executable, args) = row.db()?;
+            let (number, name, executable, args, env) = row.db()?;
             let draft = CustomAcpAgentDraft {
                 id: None,
                 name,
@@ -126,12 +127,13 @@ impl SettingsStore {
                 name,
                 executable,
                 args,
+                saved_env_names: serde_json::from_str(&env).unwrap_or_default(),
             });
         }
         Ok(agents)
     }
 
-    pub fn save_custom_acp_agent(&self, draft: &CustomAcpAgentDraft) -> AppResult<CustomAcpAgent> {
+    pub fn save_custom_acp_agent(&self, draft: &CustomAcpAgentDraft) -> AppResult<()> {
         let (name, executable, args) = validate_custom_acp_agent(draft)?;
         let args_json =
             serde_json::to_string(&args).map_err(|_| invalid("arguments are invalid"))?;
@@ -140,7 +142,7 @@ impl SettingsStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let transaction = connection.transaction().db()?;
-        let number = match draft.id.as_deref() {
+        match draft.id.as_deref() {
             Some(id) => {
                 let number = custom_acp_number(id).ok_or_else(|| invalid("id is unknown"))?;
                 let updated = transaction
@@ -153,7 +155,6 @@ impl SettingsStore {
                 if updated == 0 {
                     return Err(invalid("id is unknown"));
                 }
-                number
             }
             None => {
                 let number = next_number(&transaction)?;
@@ -162,16 +163,10 @@ impl SettingsStore {
                      VALUES (?1, ?2, ?3, ?4, '[]')",
                     params![number, name, executable, args_json],
                 ).db()?;
-                number
             }
-        };
+        }
         transaction.commit().db()?;
-        Ok(CustomAcpAgent {
-            id: custom_acp_id(number),
-            name,
-            executable,
-            args,
-        })
+        Ok(())
     }
 
     pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<()> {

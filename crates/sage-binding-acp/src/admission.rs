@@ -25,6 +25,7 @@ pub struct StandardAcpCandidate {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StandardAcpLaunchExtension {
     pub args: Vec<String>,
+    pub saved_env_names: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -100,10 +101,12 @@ pub(crate) fn admit_extended(
         .chain_update(candidate.reported_version.as_bytes())
         .chain_update(candidate.runtime.sha256.as_bytes());
     if extension != StandardAcpLaunchExtension::default() {
-        for value in &extension.args {
-            digest.update(b"a");
-            digest.update((value.len() as u64).to_le_bytes());
-            digest.update(value.as_bytes());
+        for (tag, values) in [(b'a', &extension.args), (b'e', &extension.saved_env_names)] {
+            for value in values {
+                digest.update([tag]);
+                digest.update((value.len() as u64).to_le_bytes());
+                digest.update(value.as_bytes());
+            }
         }
     }
     let binding_digest: [u8; 32] = digest.finalize().into();

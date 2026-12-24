@@ -104,8 +104,8 @@ pub(super) fn config_directory(environment: &[(OsString, OsString)]) -> Option<P
             .find(|(name, _)| name == key)
             .map(|(_, value)| PathBuf::from(value))
     };
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     value("CLAUDE_CONFIG_DIR")
-        .or_else(|| value("HOME").map(|home| home.join(".claude")))
-        .or_else(|| value("USERPROFILE").map(|home| home.join(".claude")))
+        .or_else(|| value(home).map(|home| home.join(".claude")))
         .filter(|config| config.is_absolute())
 }

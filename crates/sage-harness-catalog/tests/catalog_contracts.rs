@@ -153,6 +153,7 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
         name: "Team agent".into(),
         executable: p.to_string_lossy().into_owned(),
         args: vec![],
+        saved_env_names: vec!["TEAM_TOKEN".into()],
     };
     let (reg, cat) = new_catalog();
     discover(&cat, vec![]);
@@ -173,6 +174,12 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
     reg.apply_custom_acp_agents(&[make("custom-acp-5", &exe)]);
     assert_eq!(cat.install_state_of("custom-acp-1"), None);
     assert_eq!(cat.install_state_of("custom-acp-5"), Some(State::Available));
+    let binding = reg.custom_acp("custom-acp-5").unwrap().admitted().unwrap();
+    assert_eq!(
+        binding.binding_digest_hex(),
+        "a5c4646bade8f3a124910e10c216a8ea534c71ba1d2105d084bdc1cca47e1a7f",
+        "chats saved under this agent before the update still continue"
+    );
     let mut restored = Restore::definitions(&cat);
     for b in [
         sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
@@ -297,6 +304,18 @@ fn update_sources_and_published_release_epoch_and_retry_semantics() {
     assert_eq!(found[0].harness_id, "codex");
     assert_eq!(found[0].package(), "@openai/codex");
     assert_eq!(found[0].command(), "npm install -g @openai/codex@latest");
+    let package = dir.join("npm/node_modules/@anthropic-ai/claude-code");
+    let native = package.join("bin/claude.exe");
+    write_file(&native, b"");
+    write_file(&package.join("package.json"), b"{}");
+    let claude =
+        |executable: &Path| update_sources(&[item("claude-code", executable.into(), None)]);
+    assert!(claude(&native).is_empty(), "pnpm keeps no launcher there");
+    write_file(&dir.join("npm/claude.cmd"), b"");
+    assert_eq!(
+        claude(&native)[0].command(),
+        "npm install -g @anthropic-ai/claude-code@latest"
+    );
     assert!(
         update_sources(&[
             item("codex", unowned, None),
@@ -496,50 +515,5 @@ fn h3_unified_minimum_version_floors_and_below_floor_catalog_surface() {
             .update_command
             .as_deref()
             .is_some_and(|c| c.contains("@openai/codex"))
-    );
-}
-
-/// `H4`: the window-focus drift check reads only `path + size + mtime`, so it stays quiet and
-/// under 2 ms (no version subprocess) while nothing changed, reports a changed binary once, and
-/// re-arms; the rediscovery it triggers re-seeds the identities it compares against.
-#[test]
-fn harness_binary_drift_check_is_metadata_only_and_reports_each_change_once() {
-    use std::time::{Duration, Instant};
-    let dir = TestTempDir::new("sage-cat-drift");
-    let (agy, pi) = (dir.join("bin/agy.exe"), dir.join("bin/pi.cmd"));
-    write_file(&agy, b"agy 1.5.30");
-    write_file(&pi, b"pi");
-    let (_, cat) = new_catalog();
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "nothing before discovery"
-    );
-    let installed = |agy_version| {
-        vec![
-            item("antigravity", agy.clone(), Some(agy_version)),
-            item("pi", pi.clone(), Some("1.5.0")),
-        ]
-    };
-    discover(&cat, installed("1.5.30"));
-    let started = Instant::now();
-    for _ in 0..50 {
-        assert!(cat.changed_harness_binaries().is_empty());
-    }
-    let per_check = started.elapsed() / 50;
-    assert!(
-        per_check < Duration::from_millis(2),
-        "{per_check:?} per check"
-    );
-    write_file(&agy, b"agy 1.5.31, a self-updated and larger binary");
-    assert_eq!(cat.changed_harness_binaries(), ["antigravity"]);
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "each change reports once"
-    );
-    write_file(&pi, b"pi reinstalled by npm");
-    discover(&cat, installed("1.5.31"));
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "rediscovery re-seeds"
     );
 }

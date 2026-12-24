@@ -159,13 +159,6 @@ pub fn known_models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOptio
     }
 }
 
-pub fn listing_failed(binding: &AdmittedClaudeSdkBinding) -> bool {
-    matches!(
-        lock(&PROBED).as_ref(),
-        Some((key, Probed::Failed(_, true))) if *key == binding.binding_digest()
-    )
-}
-
 pub fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'static str> {
     with_known_settings(binding, configured_mode)
 }

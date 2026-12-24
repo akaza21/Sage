@@ -2,7 +2,7 @@
 //! discovery results, the rediscovery lock, Claude CLI auth paths, and the
 //! published-release check.
 
-use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use crate::{DiscoveryState, HarnessCatalog, PublishedRelease, PublishedReleases};
 use sage_acp_core::{DiscoverySource, InstalledHarness};
@@ -121,10 +121,6 @@ impl HarnessCatalog {
 
     pub fn claude_cli_path(&self) -> Option<PathBuf> {
         sage_acp_core::claude_sdk_executable(&self.discovered("claude-code")?.executable)
-    }
-
-    pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        self.registry.claude_auth_environment()
     }
 
     #[cfg(all(windows, feature = "fixture"))]

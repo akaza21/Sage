@@ -47,9 +47,11 @@ impl UpdateSource {
     }
 }
 
-pub fn update_sources(installed: &[InstalledHarness]) -> Vec<UpdateSource> {
+pub fn update_sources<'a>(
+    installed: impl IntoIterator<Item = &'a InstalledHarness>,
+) -> Vec<UpdateSource> {
     installed
-        .iter()
+        .into_iter()
         .filter_map(|harness| {
             let package = npm_package(harness.id)?;
             Some(UpdateSource {

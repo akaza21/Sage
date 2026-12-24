@@ -114,11 +114,6 @@ impl AntigravityBindingRegistration {
         }
     }
 
-    pub fn launch_models_unlisted(&self) -> bool {
-        self.admitted()
-            .is_some_and(|binding| antigravity_probe::listing_failed(&binding))
-    }
-
     pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
         let binding = self.admitted()?;
         super::antigravity_usage::known_usage(&binding)
