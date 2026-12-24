@@ -4981,6 +4981,12 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
                     messages.any(|m| m.message.starts_with("Please answer"))
                 })
             };
+            let open = |vcx: &mut gpui::VisualTestContext, chat| {
+                state.update(vcx, |s, cx| {
+                    s.active_chat_id = chat;
+                    cx.notify();
+                });
+            };
             let click = |vcx: &mut gpui::VisualTestContext, selector| {
                 let at = vcx.debug_bounds(selector).expect(selector).center();
                 vcx.simulate_click(at, gpui::Modifiers::default());
@@ -4989,10 +4995,10 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             if mode == "asks_question" {
                 click(vcx, "q-submit-primary");
                 assert!(asks_for_answer(vcx), "an empty answer is not sent");
-                state.update(vcx, |s, _| s.active_chat_id = None);
+                open(vcx, None);
                 settle(vcx);
                 assert!(!asks_for_answer(vcx), "the message stays with its chat");
-                state.update(vcx, |s, _| s.active_chat_id = Some(chat.clone()));
+                open(vcx, Some(chat.clone()));
                 settle(vcx);
                 vcx.executor().advance_clock(Duration::from_secs(1));
             }
