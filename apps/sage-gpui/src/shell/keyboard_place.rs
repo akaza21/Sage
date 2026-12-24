@@ -2,7 +2,7 @@ use gpui::{Context, FocusHandle, Window};
 use sage_domain::chat::WorkbenchWindowMode::Editor;
 
 use super::WorkbenchView;
-use crate::editor::SaveFile;
+use crate::editor::{SIDE_BAR_KEY_CONTEXT, SaveFile};
 use crate::state::ActiveOverlay;
 
 pub(super) struct EditorPlace {
@@ -32,6 +32,16 @@ impl WorkbenchView {
             window.blur(cx);
             self.restore_focus_after_popover(window, cx);
         }
+    }
+
+    pub(super) fn leave_side_bar(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let mut places = window.context_stack().into_iter();
+        let is_there = places.any(|place| place.contains(SIDE_BAR_KEY_CONTEXT));
+        if is_there {
+            self.editor_view
+                .update(cx, |editor, cx| editor.return_to_text(cx));
+        }
+        is_there
     }
 
     pub(super) fn on_save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {

@@ -16,6 +16,7 @@ use crate::shell::splitter::{
 use crate::state::EditorRailTab;
 use crate::state::editor_chat::EditorPart;
 use crate::theme::SagePalette;
+use crate::ui::cached_unless_screen_reader;
 
 use super::rail_activity::activity_bar_width;
 use super::status_bar::render_status_bar;
@@ -300,7 +301,11 @@ impl Render for EditorView {
                     .px(px(CARD_GAP_PX))
                     .when(side_bar_is_right, |row| row.flex_row_reverse())
                     .when(!show_status, |row| row.pb(px(CARD_GAP_PX)))
-                    .child(self.rail.clone().cached(side_bar))
+                    .child(cached_unless_screen_reader(
+                        self.rail.clone(),
+                        side_bar,
+                        window,
+                    ))
                     .child(self.render_side_bar_edge(palette))
                     .when(!chat_covers_code, |row| row.child(center))
                     .when(chat_mode == EditorChatPopoverMode::Docked, |row| {

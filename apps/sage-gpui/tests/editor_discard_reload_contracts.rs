@@ -198,11 +198,15 @@ const SEARCH: &str = "cmd-shift-f";
 #[cfg(target_os = "macos")]
 const EXPLORER: &str = "cmd-shift-e";
 #[cfg(target_os = "macos")]
+const CHANGES: &str = "cmd-shift-g";
+#[cfg(target_os = "macos")]
 const COMMIT: &str = "cmd-enter";
 #[cfg(not(target_os = "macos"))]
 const SEARCH: &str = "ctrl-shift-f";
 #[cfg(not(target_os = "macos"))]
 const EXPLORER: &str = "ctrl-shift-e";
+#[cfg(not(target_os = "macos"))]
+const CHANGES: &str = "ctrl-shift-g";
 #[cfg(not(target_os = "macos"))]
 const COMMIT: &str = "ctrl-enter";
 #[cfg(target_os = "macos")]
@@ -2197,7 +2201,7 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "cursors", &[("notes.txt", text)]);
     let file = ResourceRef {
-        root_id,
+        root_id: root_id.clone(),
         relative_path: "notes.txt".into(),
     };
     state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
@@ -2257,6 +2261,65 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
         |vcx: &VisualTestContext| state.read_with(vcx, |s, _| (s.window_mode, s.editor_rail_tab));
     vcx.simulate_keystrokes(EXPLORER);
     assert_eq!(level_and_part(&vcx), (Editor, EditorRailTab::Explorer));
+
+    let changed = format!("zero\n{text}");
+    fs::write(repo.join("notes.txt"), &changed).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let press = |vcx: &mut VisualTestContext, keys: [&str; 2]| {
+        for keys in keys {
+            vcx.simulate_keystrokes(keys);
+            vcx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+            });
+            settle(vcx);
+        }
+        state.read_with(vcx, |s, _| s.active_editor_tab_id.clone())
+    };
+    let text_tab = press(&mut vcx, ["end", "home"]);
+    let changes_tab = press(&mut vcx, [CHANGES, "end enter"]);
+    assert_ne!(changes_tab, text_tab, "Enter opens the changes");
+    let tab = press(&mut vcx, [EXPLORER, "end enter"]);
+    assert_eq!(tab, text_tab, "Enter opens the file");
+    press(&mut vcx, [EXPLORER, "escape"]);
+    press(&mut vcx, [CHORDS.0, CHORDS.1]);
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied,
+        Some(changed.clone()),
+        "Escape goes back to the text"
+    );
+
+    vcx.update(|window, _| window.activate_window());
+    press(&mut vcx, [CHANGES, "end"]);
+    fs::rename(repo.join(".git"), base.join("git")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    settle(&mut vcx);
+    vcx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    press(&mut vcx, [CHORDS.0, CHORDS.1]);
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied,
+        Some(changed),
+        "without Git the text has the keyboard"
+    );
+    fs::rename(base.join("git"), repo.join(".git")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+
+    click_discard_row(&mut vcx, &root_id, "notes.txt");
+    wait_until(&mut vcx, "the file is discarded", |_| {
+        fs::read_to_string(repo.join("notes.txt")).unwrap() == text
+    });
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    settle(&mut vcx);
+    vcx.simulate_input("message");
+    press(&mut vcx, [CHORDS.0, CHORDS.1]);
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some("message"),
+        "the keyboard stays there"
+    );
+
     state.update(&mut vcx, |s, cx| s.set_window_mode(Agent, cx));
     settle(&mut vcx);
     vcx.simulate_keystrokes(EXPLORER);

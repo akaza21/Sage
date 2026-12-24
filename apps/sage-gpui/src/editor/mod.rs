@@ -59,6 +59,7 @@ mod rail_git_graph_lanes;
 mod rail_git_graph_rows;
 mod rail_git_graph_view;
 mod rail_git_groups;
+mod rail_git_keys;
 mod rail_git_menus;
 mod rail_git_merge_message;
 mod rail_git_ops;
@@ -127,6 +128,7 @@ pub use self::file_options::{PickFileOption, format_line_ending_label};
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 pub use self::menu_commands::EditorCommand;
+pub(crate) use self::rail::SIDE_BAR_KEY_CONTEXT;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_activity::move_side_bar_label;
 pub(crate) use self::rail_explorer::{

@@ -58,6 +58,8 @@ pub(super) struct EditorRail {
     _subs: Vec<Subscription>,
 }
 
+pub(crate) const SIDE_BAR_KEY_CONTEXT: &str = "EditorSideBar";
+
 impl EventEmitter<EditorRailEvent> for EditorRail {}
 
 impl EditorRail {
@@ -306,13 +308,18 @@ impl Render for EditorRail {
                 let width = self.view_width(window, cx);
                 self.search.render(width, project, palette, window, cx)
             }
-            EditorRailTab::Git => self.git.render(self, palette, window, cx),
+            EditorRailTab::Git => {
+                let view = self.git.render(self, palette, window, cx);
+                self.git.settle_list(window, cx);
+                view
+            }
             EditorRailTab::PullRequest => {
                 render_pull_request_view(self.state.read(cx), &self.pull_request_files, palette)
             }
         });
         let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()
+            .key_context(SIDE_BAR_KEY_CONTEXT)
             .size_full()
             .when(is_right, |rail| rail.flex_row_reverse())
             .overflow_hidden()

@@ -22,6 +22,7 @@ use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_discard::is_list_cut;
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_groups::say_when_work_takes_long;
+use super::rail_git_keys::ChangeList;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
@@ -70,6 +71,7 @@ pub(super) struct GitRailState {
     pub(super) question_opens: bool,
     pub(super) question_focus: FocusHandle,
     pub(super) focus_before_question: Option<FocusHandle>,
+    pub(super) list: ChangeList,
     refill_messages: Vec<String>,
     pub(super) merge_message_reads: HashMap<String, Task<()>>,
     git_task: Option<Task<()>>,
@@ -128,6 +130,7 @@ impl GitRailState {
             question_opens: false,
             question_focus: cx.focus_handle(),
             focus_before_question: None,
+            list: ChangeList::new(cx),
             refill_messages: Vec::new(),
             merge_message_reads: HashMap::new(),
             git_task: None,

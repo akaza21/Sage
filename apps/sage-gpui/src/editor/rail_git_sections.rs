@@ -1,7 +1,8 @@
 //! One group of changes: its heading with the count and the actions for all of its files.
 
 use gpui::{
-    Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px, transparent_black,
+    ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
+    transparent_black,
 };
 use gpui_component::button::Button;
 use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
@@ -137,8 +138,11 @@ fn group_actions(
         panel_icon_button(id(label), icon, label)
             .debug_selector(move || name.clone())
             .disabled(rows.git.busy)
-            .on_click(first_click(cx.listener(move |rail, _, _, cx| {
+            .on_click(first_click(cx.listener(move |rail, event, _, cx| {
                 cx.stop_propagation();
+                if ClickEvent::is_keyboard(event) {
+                    rail.git.focus_changes(cx);
+                }
                 let (root_id, resources) = (root_id.clone(), resources.clone());
                 let git = &mut rail.git;
                 if is_filtered {
