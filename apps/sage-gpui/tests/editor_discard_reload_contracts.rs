@@ -23,6 +23,7 @@ use gpui::{
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::EditorCommand;
 use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -528,6 +529,25 @@ fn a_click_beside_the_files_of_source_control_never_types_in_the_open_file(
 }
 
 #[gpui::test]
+fn the_discard_question_of_the_last_row_can_be_clicked(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "last-row", &[("a.txt", "one\n")]);
+    for index in 100..160 {
+        fs::write(repo.join(format!("{index}.txt")), "new\n").unwrap();
+    }
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    vcx.dispatch_action(EditorCommand::ShowSourceControl);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("end");
+    settle(&mut vcx);
+    click_discard_row(&mut vcx, &root_id, "159.txt");
+    wait_until(&mut vcx, "the file is gone", |_| {
+        !repo.join("159.txt").exists()
+    });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
@@ -555,6 +575,15 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     wait_until(&mut vcx, "the conflict", |vcx| {
         vcx.debug_bounds(row).is_some()
     });
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes(COMMIT);
+    settle(&mut vcx);
+    state.read_with(&vcx, |s, _| {
+        let said = &s.toasts.last().unwrap().message;
+        assert!(said.contains("still have conflicts"), "{said}");
+    });
+    vcx.simulate_keystrokes("backspace");
     let over = vcx.debug_bounds(row).unwrap().center();
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     settle(&mut vcx);
@@ -2652,10 +2681,12 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
     });
     assert!(vcx.debug_bounds("scm-question-ok").is_none());
 
-    click(vcx, ROW);
+    let ready = state.read_with(vcx, |s, _| s.toasts.last().unwrap().id);
+    click(vcx, format!("toast-action-{ready}").leak());
     let opened = state.read_with(vcx, |s, _| s.active_project.clone().unwrap());
     assert_ne!(opened.id, pid);
     refresh_git_state(&rt, &opened.id, &state, vcx);
+    click(vcx, "scm-part-Worktrees");
     wait_until(vcx, "the way back", |vcx| {
         vcx.debug_bounds("scm-worktree-Main folder").is_some()
     });

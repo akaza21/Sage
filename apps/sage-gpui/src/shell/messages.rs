@@ -56,30 +56,39 @@ pub(super) fn message_card(
         (IconName::Info, palette.accent)
     };
     let buttons = message.action.map(|action| {
-        let (run, close): (_, Option<_>) = match action {
+        let (run, other) = match &action {
             MessageAction::Cancel(_) => ("Cancel", None),
-            MessageAction::OpenFolder(_) => ("Open", Some("Not Now")),
+            MessageAction::OpenFolder(_) => ("Open", Some(("Not Now", None))),
+            MessageAction::OpenWorktree(folder) => {
+                let start = MessageAction::StartThreadIn(folder.clone());
+                ("Open Worktree", Some(("New Thread There", Some(start))))
+            }
+            MessageAction::StartThreadIn(_) => ("New Thread There", None),
             MessageAction::OpenChat { .. } => ("Open", None),
         };
-        let (running, closing) = (state.clone(), state.clone());
+        let is_main = other.is_some();
+        let (running, other_state) = (state.clone(), state.clone());
         h_flex()
             .justify_end()
             .mt(px(6.0))
             .gap(px(6.0))
-            .children(close.map(|label| {
+            .children(other.map(|(label, other)| {
                 Button::new((part, id * 2))
-                    .debug_selector(move || format!("{part}-not-now-{id}"))
+                    .debug_selector(move || format!("{part}-other-{id}"))
                     .small()
                     .label(label)
                     .on_click(move |_, _, cx| {
-                        closing.update(cx, |state, cx| state.forget_message(id, cx));
+                        other_state.update(cx, |state, cx| match &other {
+                            Some(action) => state.run_message_action(id, action, cx),
+                            None => state.forget_message(id, cx),
+                        });
                     })
             }))
             .child(
                 Button::new((part, id * 2 + 1))
                     .debug_selector(move || format!("{part}-action-{id}"))
                     .small()
-                    .when(close.is_some(), Button::primary)
+                    .when(is_main, Button::primary)
                     .label(run)
                     .on_click(move |_, _, cx| {
                         running.update(cx, |state, cx| state.run_message_action(id, &action, cx));

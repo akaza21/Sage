@@ -7,6 +7,9 @@ use sage_workspace::Workspace;
 pub(crate) const MAX_GIT_COMMIT_MESSAGE_BYTES: usize = 8 * 1024;
 const MAX_GIT_CONNECTIVITY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_GIT_REF_BYTES: usize = 4 * 1024;
+pub const CONFLICTS_LEFT: &str =
+    "Some files still have conflicts. Resolve them first, then commit.";
+
 struct PreparedCommit {
     head_ref: String,
     parent_oid: Option<String>,
@@ -59,20 +62,18 @@ pub async fn commit_staged_with_policy(
         ));
     }
     let pre_ref_policy = process_policy.pre_ref_mutation(budget::MUTATION);
-    let head_ref = symbolic_head_ref(workspace).await?;
     let [is_merging, others @ ..] = crate::in_progress::markers_present(workspace).await?;
     if others.contains(&true) {
         return Err(AppError::InvalidRequest(
             "A rebase, cherry-pick or revert is not finished. Continue or abort it first.".into(),
         ));
     }
+    let head_ref = symbolic_head_ref(workspace).await?;
     let unmerged =
         crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
     crate::ensure_success(&unmerged)?;
     if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
-        return Err(AppError::InvalidRequest(
-            "Some files still have conflicts. Resolve them first, then commit.".into(),
-        ));
+        return Err(AppError::InvalidRequest(CONFLICTS_LEFT.into()));
     }
     let merge_parent = if is_merging {
         Some(crate::merge_commit::merge_parent_oid(workspace).await?)
