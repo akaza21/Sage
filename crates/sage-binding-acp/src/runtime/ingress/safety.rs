@@ -13,6 +13,7 @@ use sage_acp_protocol::{
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, map_translation};
 use super::created_file::attach_completed_created_file;
+use super::own_files::is_plan_file;
 use super::{MapperBridge, unsupported};
 
 impl StandardAcpRuntime {
@@ -134,6 +135,7 @@ impl StandardAcpRuntime {
             .map(|turn| turn.request_id);
         self.observe_artifact_tool_update(&value);
         attach_completed_created_file(&mut value, &self.permissions, turn_request_id);
+        let own_file = self.own_file_of_update(&value);
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
         let events = active
             .translator
@@ -200,7 +202,10 @@ impl StandardAcpRuntime {
                     && self.elicitations.values().any(|intent| {
                         intent.admits_tool_completion(external_key.as_str(), turn_request_id)
                     });
-            let has_written_approval = has_written_permission || has_written_elicitation;
+            let writes_own_file =
+                own_file.is_some() && matches!(category, ToolCategory::Edit | ToolCategory::Create);
+            let has_written_approval =
+                has_written_permission || has_written_elicitation || writes_own_file;
             let unapproved_bound_request = self.permissions.values().any(|record| {
                 record.tool_id == external_key.as_str()
                     && Some(record.turn_request_id) == turn_request_id
@@ -326,6 +331,12 @@ impl StandardAcpRuntime {
                 ],
                 vec![cancel],
             );
+        }
+        if let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut())
+            && turn.access_mode == sage_acp_protocol::access_mode::SessionAccessMode::Plan
+            && let Some(plan) = own_file.filter(|file| is_plan_file(file))
+        {
+            turn.plan_file = Some(plan);
         }
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(events);

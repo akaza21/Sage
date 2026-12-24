@@ -80,6 +80,7 @@ pub(super) struct StandardAcpRuntime {
     artifact_capability: Option<Arc<dyn sage_acp_core::ArtifactCapability>>,
     has_artifacts_mcp: bool,
     full_access: bool,
+    own_files_root: Option<PathBuf>,
     artifact_stream: sage_acp_core::ArtifactStreamTracker,
     held: sage_acp_core::HeldOutput,
 }
@@ -99,6 +100,7 @@ struct TurnIntent {
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     prompt_written: bool,
     cancel_deferred: bool,
+    plan_file: Option<PathBuf>,
 }
 
 struct DeferredPrompt {
@@ -233,6 +235,7 @@ impl StandardAcpRuntime {
             artifact_capability,
             has_artifacts_mcp,
             full_access: false,
+            own_files_root: None,
             artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
             held: sage_acp_core::HeldOutput::default(),
         }
@@ -240,6 +243,13 @@ impl StandardAcpRuntime {
 
     pub(super) fn with_full_access(mut self, full_access: bool) -> Self {
         self.full_access = full_access && self.profile.full_access_arg.is_some();
+        self
+    }
+
+    pub(super) fn with_agent_home(mut self, home: Option<PathBuf>) -> Self {
+        self.own_files_root = home
+            .zip(self.profile.own_files_dir)
+            .map(|(home, folder)| home.join(folder));
         self
     }
 

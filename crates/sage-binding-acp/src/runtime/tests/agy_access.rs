@@ -62,7 +62,8 @@ fn agy_runtime(label: &str, full_access: bool, with_artifacts_mcp: bool) -> AgyA
             Vec::new(),
             mcp,
         )
-        .with_full_access(full_access),
+        .with_full_access(full_access)
+        .with_agent_home(dir.path().canonicalize().unwrap()),
     )
     .construct(
         RuntimeEpoch::new(1).unwrap(),
@@ -461,6 +462,87 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
         assert_eq!(late.events(), [AdapterEvent::IgnoredLate], "{tag}");
         let next = begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}-next"));
         assert_ne!(next, prompt_id, "{tag}: the next message starts a turn");
+    }
+}
+
+#[test]
+fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() {
+    use sage_acp_protocol::intent::NormalizedPayload;
+
+    let write = |fix: &mut AgyAccessFixture, location: &str, written: &str| {
+        fix.runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":{
+                    "sessionUpdate":"tool_call","toolCallId":"call-plan","name":"write_file","kind":"edit",
+                    "status":"completed","title":"File implementation_plan.md",
+                    "locations":[{"path":location}],"rawInput":{"Path":written,"Content":"x"}
+                }}})),
+                &Mapper,
+            )
+            .unwrap()
+    };
+    let stopped = |events: &[AdapterEvent]| {
+        events.iter().any(|event| {
+            matches!(event, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == "planSafetyViolation")
+        })
+    };
+    let brain = |fix: &AgyAccessFixture, session: &str| {
+        let home = fix.root.parent().unwrap();
+        let folder = home.join(".gemini/antigravity-cli/brain").join(session);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+
+    let mut fix = agy_runtime("own-plan", false, false);
+    open_agy_session(&mut fix);
+    let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
+    let plan = brain(&fix, SESSION).join("implementation_plan.md");
+    std::fs::write(&plan, "# Fix both tests\n").unwrap();
+    let plan = text(plan);
+    assert!(!stopped(write(&mut fix, &plan, &plan).events()));
+    let ended = fix
+        .runtime
+        .ingest(
+            &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(ended.events().iter().any(|event| matches!(
+        event,
+        AdapterEvent::Item { payload: NormalizedPayload::Plan { summary }, .. }
+            if summary.as_str().trim() == "# Fix both tests"
+    )));
+
+    for case in ["other-session", "parent", "project", "mixed", "link"] {
+        let mut fix = agy_runtime(case, false, false);
+        open_agy_session(&mut fix);
+        begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, case);
+        let own = brain(&fix, SESSION);
+        let other = brain(&fix, "another-session");
+        let own_plan = text(own.join("implementation_plan.md"));
+        let project = text(fix.root.join("implementation_plan.md"));
+        let (location, written) = match case {
+            "other-session" => {
+                let path = text(other.join("implementation_plan.md"));
+                (path.clone(), path)
+            }
+            "parent" => {
+                let path = text(own.join("..").join("another-session").join("plan.md"));
+                (path.clone(), path)
+            }
+            "project" => (project.clone(), project),
+            "mixed" => (own_plan, project),
+            _ => {
+                std::fs::write(&project, "code").unwrap();
+                std::fs::hard_link(&project, &own_plan).unwrap();
+                (own_plan.clone(), own_plan)
+            }
+        };
+        assert!(
+            stopped(write(&mut fix, &location, &written).events()),
+            "{case}"
+        );
     }
 }
 

@@ -64,6 +64,7 @@ impl StandardAcpRuntime {
             access_mode,
             prompt_written: false,
             cancel_deferred: false,
+            plan_file: None,
         });
         let session_id = active.external_id.clone();
         match self.reserve(
