@@ -91,7 +91,7 @@ fn read_untracked_diff_prefix(
     Ok((content, false, truncated))
 }
 
-async fn path_before_rename(
+pub(crate) async fn path_before_rename(
     workspace: &Workspace,
     target: &str,
     path: &str,
