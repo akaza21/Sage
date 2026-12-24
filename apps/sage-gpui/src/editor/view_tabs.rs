@@ -301,7 +301,10 @@ impl EditorView {
                         compared: Some(compared),
                         ..
                     } => Some(compared.scope()),
-                    _ => scope.and_then(|(_, scope)| scope),
+                    _ => scope.map(|(_, scope)| scope).unwrap_or_else(|| {
+                        let copied = self.diff_tabs.get(&(key.0.other(), key.1.clone()));
+                        copied.and_then(|view| view.read(cx).scope.clone())
+                    }),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
                     let (id, project_id) = (tab.id.clone(), project_id.clone());

@@ -582,12 +582,18 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
 
     refresh_repo(&fx, vcx);
     click(vcx, "diff-side-by-side");
+    click(vcx, "diff-sc-uns");
     for (command, can_switch) in [(SideCommand::SplitRight, false), (SideCommand::Join, true)] {
         fx.state
             .update(vcx, |s, cx| s.run_side_command(command, cx));
         draw_settle(vcx);
         let button = vcx.debug_bounds("diff-side-by-side");
         assert_eq!(button.is_some(), can_switch);
+        assert!(vcx.debug_bounds("diff-discard").is_some());
+        assert!(
+            vcx.debug_bounds("diff-unstage").is_none(),
+            "the copy stays on Unstaged"
+        );
     }
     click(vcx, "diff-next-change");
     click(vcx, "diff-discard");
