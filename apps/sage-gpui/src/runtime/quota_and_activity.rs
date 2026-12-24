@@ -103,6 +103,10 @@ impl BackendRuntime {
                 SessionControlError::Refused(Some(reason)) => reason.as_str().to_owned(),
                 SessionControlError::Refused(None) => "This agent doesn't answer that.".into(),
                 SessionControlError::Unavailable => "The agent is busy. Try again shortly.".into(),
+                SessionControlError::Late => {
+                    "No answer yet. An MCP server may still be starting. Refresh in a moment."
+                        .into()
+                }
                 _ => "The agent did not answer. Try again.".into(),
             })
     }
