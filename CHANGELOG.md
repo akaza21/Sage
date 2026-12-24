@@ -71,11 +71,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Editor's file tree scrolls while a file is held at its upper or lower edge, and the name of a dragged file or tab stands beside the pointer.
 - In a folder without Git, open files follow the disk when you come back to Sage. Unsaved text of another folder is counted right after a restart, and quitting asks about it. A save that adds the last line leaves the cursor where it is, and a failed sign-in to a Git server says what to do.
 - In the Editor: Open in Integrated Terminal, Add to Chat, and keys for Copy Path (`Shift+Alt+C`) and Reveal in Folder (`Shift+Alt+R`) in the right-click menu of a file, the symbol at the cursor in the path above the code, and a button in the status bar that syncs or publishes the branch and shows how far it is behind and ahead.
+- Edit a waiting message: the pencil puts it back into the message box with its images and Plan mode.
 - "Open in Editor" in a chat's header: opens the review of the latest answer that changed files, or the Editor when there is none.
 
 ### Changed
 
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
+- Waiting messages stand in rows above the message box, not at the end of the chat.
 - Messages, requests and the message box of a chat have the same width and line up.
 - A card on the Threads board shows the mark of its project, and a long project name no longer hides the computer's name.
 - Source Control starts fewer Git programs for a commit, a fetch, pull or push, a new branch, and Continue or Abort. Committing a merge starts about half as many.

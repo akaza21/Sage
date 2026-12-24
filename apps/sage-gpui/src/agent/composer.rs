@@ -30,6 +30,7 @@ mod render_view;
 mod state_ops;
 mod target;
 mod voice_bar;
+mod waiting_messages;
 
 use std::rc::Rc;
 
