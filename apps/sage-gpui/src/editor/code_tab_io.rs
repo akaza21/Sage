@@ -3,9 +3,10 @@
 
 use gpui::Context;
 use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
+    BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
 };
 use sage_domain::resource::ResourceRef;
+use sage_editor::ABSENT_FINGERPRINT;
 
 use crate::state::EditorTabKind;
 
@@ -57,7 +58,7 @@ impl CodeDocument {
                     Ok((doc, baseline, has_crlf)) => {
                         (view.conflict_disk, view.conflict_message) = (None, None);
                         if doc.conflict.is_some() {
-                            view.show_conflict(&doc);
+                            view.show_conflict(doc.disk);
                         }
                         view.saved_content = baseline;
                         view.doc_base = Some(doc.base);
@@ -140,7 +141,7 @@ impl CodeDocument {
         &mut self,
         reason: SaveReason,
         rebase_overwrite: bool,
-        version: sage_domain::editor::DocumentVersion,
+        version: DocumentVersion,
         cx: &mut Context<Self>,
     ) {
         let (pid, runtime) = self.project_and_runtime(cx);
@@ -152,6 +153,7 @@ impl CodeDocument {
         let resource = self.resource.clone();
         let saved_to = resource.clone();
         self.saving = true;
+        self.disk_sync_task = None;
         self.save_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -234,7 +236,7 @@ impl CodeDocument {
     ) {
         match outcome {
             Ok(saved) if saved.outcome == "conflict" => {
-                let is_still_gone = self.show_conflict(&saved.document);
+                let is_still_gone = self.show_conflict(saved.document.disk);
                 let was_told = std::mem::take(&mut self.is_deleted);
                 if was_told && is_still_gone && reason != SaveReason::Auto {
                     return self.overwrite_on_conflict(cx);
@@ -300,15 +302,14 @@ impl CodeDocument {
         }
     }
 
-    fn show_conflict(&mut self, document: &EditorDocument) -> bool {
-        let conflict = document.conflict.as_ref();
-        let is_deleted = conflict.is_some_and(|conflict| conflict.kind == "deleted");
+    pub(super) fn show_conflict(&mut self, on_disk: DocumentVersion) -> bool {
+        let is_deleted = on_disk.fingerprint == ABSENT_FINGERPRINT;
         let message = if is_deleted {
             "This file was deleted outside Sage. Your text is still here. Choose Keep mine to write the file again."
         } else {
             "File changed on disk since opened. Overwrite disk with your edits or Reload."
         };
-        self.conflict_disk = Some(document.disk.clone());
+        self.conflict_disk = Some(on_disk);
         self.conflict_message = Some(message.to_owned());
         is_deleted
     }
@@ -331,7 +332,7 @@ impl CodeDocument {
                 view.load_task = None;
                 match result {
                     Ok(doc) if doc.conflict.is_some() => {
-                        view.show_conflict(&doc);
+                        view.show_conflict(doc.disk);
                         toast(
                             &view.state,
                             "This file was deleted outside Sage. Your text is still here.",

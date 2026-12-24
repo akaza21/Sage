@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, HighlightStyle, Hsla, KeyDownEvent, SharedString,
-    Stateful, StrikethroughStyle, StyledText, div, prelude::*, px, transparent_black,
+    AnyElement, ClickEvent, Context, Div, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
+    SharedString, Stateful, StrikethroughStyle, StyledText, div, prelude::*, px, transparent_black,
 };
 use gpui_component::button::Button;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
@@ -180,18 +180,24 @@ impl SearchState {
                 .active_query
                 .clone()
                 .map(|query| (query, hit.column_number)),
+            ..Default::default()
         };
         self.row_shell(&scope, palette, cx)
             .labeled(format!("Line {}: {}", hit.line_number, hit.preview.trim()))
             .text_color(palette.text_secondary)
-            .on_click(cx.listener(move |rail, _, _, cx| {
+            .on_click(cx.listener(move |rail, event: &ClickEvent, window, cx| {
                 rail.search.selected = Some(selected.clone());
+                window.focus(&rail.search.selected_focus, cx);
+                let goes_into_file = event.is_keyboard() || event.click_count() > 1;
                 let opened = rail.state.update(cx, |state, cx| {
                     state.open_file_tab(resource.clone(), cx);
                     active_tab_resource(state).as_ref() == Some(&resource)
                 });
                 if opened {
-                    cx.emit(EditorRailEvent::JumpToMatch(target.clone()));
+                    cx.emit(EditorRailEvent::JumpToMatch(SearchJumpTarget {
+                        leaves_keyboard: !goes_into_file,
+                        ..target.clone()
+                    }));
                 }
                 cx.notify();
             }))

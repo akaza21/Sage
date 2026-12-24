@@ -16,7 +16,6 @@ impl CodeDocument {
                 cx.background_executor().timer(AUTO_SAVE_DELAY).await;
                 let _ = this.update(cx, |document, cx| {
                     if document.can_auto_save(cx) && document.can_save() {
-                        document.disk_sync_task = None;
                         document.save(SaveReason::Auto, cx);
                     }
                 });

@@ -11,7 +11,9 @@ mod resource;
 mod save;
 
 pub use content::SaveFormatOptions;
-pub use document::{discard_document, open_document, revert_document, snapshot_buffer};
+pub use document::{
+    discard_document, open_document, revert_document, snapshot_buffer, version_on_disk,
+};
 pub use persistence::EditorPersistence;
 pub use projection::ABSENT_FINGERPRINT;
 pub use rebase::rebase_buffer;

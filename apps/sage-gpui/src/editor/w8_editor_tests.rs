@@ -96,6 +96,7 @@ fn search_grouping_filename_first_and_jump_highlight_contract() {
         &SearchJumpTarget {
             line: 2,
             found: Some((opts, 11)),
+            ..Default::default()
         },
     );
     assert_eq!((line_idx, col), (1, 10));

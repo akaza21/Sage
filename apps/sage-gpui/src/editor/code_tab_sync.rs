@@ -46,14 +46,15 @@ impl CodeDocument {
         if !self.disk_stale || !active {
             return;
         }
-        if !self.is_clean_for_disk_reload() {
-            if git_changed {
-                self.refresh_git_gutter(cx);
-            }
-            return;
+        let is_clean = self.is_clean_for_disk_reload();
+        if !is_clean && git_changed {
+            self.refresh_git_gutter(cx);
         }
         if !git_changed && self.disk_sync_task.is_some() {
             return;
+        }
+        if !is_clean {
+            return self.compare_unsaved_text_with_disk(cx);
         }
         let fp = self.doc_base.as_ref().map(|b| b.fingerprint.clone());
         let stamp = (self.edit_seq, self.doc_revision, fp);
@@ -75,6 +76,37 @@ impl CodeDocument {
                 v.disk_sync_task = None;
                 v.apply_disk_sync_outcome(stamp, doc, diff, cx);
                 v.is_deleted = is_deleted;
+            });
+        }));
+    }
+
+    fn compare_unsaved_text_with_disk(&mut self, cx: &mut Context<Self>) {
+        let (project_id, runtime) = self.project_and_runtime(cx);
+        let file = self.resource.clone();
+        self.disk_sync_task = Some(cx.spawn(async move |this, cx| {
+            let on_disk = cx
+                .background_executor()
+                .spawn(async move { runtime.editor_file_on_disk(&project_id, &file) })
+                .await;
+            let _ = this.update(cx, |document, cx| {
+                document.disk_sync_task = None;
+                if document.saving || document.load_task.is_some() {
+                    return;
+                }
+                document.disk_stale = false;
+                let (Ok(on_disk), Some(base)) = (on_disk, &document.doc_base) else {
+                    return;
+                };
+                if base.fingerprint != on_disk.fingerprint {
+                    document.is_deleted = document.show_conflict(on_disk);
+                } else {
+                    document.is_deleted = false;
+                    document.conflict_disk = None;
+                    if document.conflict_message.take().is_some() {
+                        document.note_change(cx);
+                    }
+                }
+                cx.notify();
             });
         }));
     }

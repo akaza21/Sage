@@ -292,18 +292,21 @@ impl EditorRail {
                 if asked {
                     let removed =
                         runtime.git_remove_worktree(&project_id, &root, &worktree, &users);
-                    removed.map(Some)
+                    removed.map(Ok)
                 } else {
                     let free = runtime.refuse_worktree_in_use(&worktree, &users);
-                    free.map(|()| None)
+                    free.map(|()| Err(runtime.unsaved_work_in_worktree(&worktree)))
                 }
                 .map_err(|err| err.public_message())
             },
             move |rail, removed, cx| {
                 rail.git.question = None;
                 match removed {
-                    None => rail.git.ask(root_id, Question::DeleteWorktree(shown), cx),
-                    Some(removed) => {
+                    Err(unsaved) => {
+                        let question = Question::DeleteWorktree(shown, unsaved);
+                        rail.git.ask(root_id, question, cx);
+                    }
+                    Ok(removed) => {
                         rail.tell_removed_worktree(root_id, shown.worktree.path, removed, cx);
                     }
                 }
