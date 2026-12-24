@@ -152,7 +152,11 @@ impl ExplorerState {
         }
         self.crud_busy = true;
         let expected_pid = pid.clone();
-        let is_folder = matches!(mode, ExplorerCrudMode::NewFolder(_));
+        let is_folder = match &mode {
+            ExplorerCrudMode::NewFile(_) => false,
+            ExplorerCrudMode::NewFolder(_) => true,
+            ExplorerCrudMode::Rename(src) => self.tree.is_dir(src),
+        };
         self.crud_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -169,7 +173,7 @@ impl ExplorerState {
                             .create_workspace_folder(&pid, &parent, &basename)
                             .map(|res| (res, format!("Created folder {basename}"))),
                         ExplorerCrudMode::Rename(src) => runtime
-                            .rename_workspace_file(&pid, &src, &basename)
+                            .rename_workspace_entry(&pid, &src, &basename)
                             .map(|res| (res, format!("Renamed to {basename}"))),
                     }
                     .map_err(|e| format!("{failed}: {}", e.public_message()))
@@ -179,7 +183,7 @@ impl ExplorerState {
                 rail.explorer.crud_busy = false;
                 rail.explorer.crud_task = None;
                 if let (Some(src), Ok((res, _))) = (&renamed_from, &outcome) {
-                    rail.file_moved(&expected_pid, src, res, cx);
+                    rail.entry_moved(&expected_pid, src, res, cx);
                 }
                 if rail.explorer.tree.project_id() != Some(expected_pid.as_str()) {
                     return;
@@ -187,12 +191,18 @@ impl ExplorerState {
                 match outcome {
                     Ok((res, msg)) => {
                         rail.explorer.crud_mode = None;
+                        if let Some(src) = renamed_from.as_ref().filter(|_| is_folder) {
+                            rail.explorer.tree.keep_expanded_after_move(src, &res);
+                        }
                         rail.explorer.reveal(&rail.state, &res, cx);
                         rail.state.update(cx, |st, cx| {
                             st.push_toast(msg, false);
+                            if is_folder {
+                                return;
+                            }
                             if renamed_from.is_some() {
                                 st.open_file_tab(res.clone(), cx);
-                            } else if !is_folder {
+                            } else {
                                 st.open_file_to_type_in(res.clone(), cx);
                             }
                         });

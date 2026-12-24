@@ -15,6 +15,14 @@ pub trait EditorBufferStore {
 
     fn unsaved_editor_files(&self, project_id: &str) -> AppResult<Vec<ResourceRef>>;
 
+    /// The text of every file in the folder `from` goes along to `to`.
+    fn move_unsaved_editor_text(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to: &ResourceRef,
+    ) -> AppResult<()>;
+
     fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()>;
 
     fn persist_editor_buffer(
@@ -145,6 +153,30 @@ impl EditorBufferStore for Database {
             })
             .db()?;
         files.collect::<Result<_, _>>().db()
+    }
+
+    fn move_unsaved_editor_text(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to: &ResourceRef,
+    ) -> AppResult<()> {
+        self.write_connection()?
+            .execute(
+                "UPDATE OR IGNORE editor_buffers
+                 SET relative_path = ?4 || substr(relative_path, length(?3) + 1),
+                     pending_temp_path = ?4 || substr(pending_temp_path, length(?3) + 1)
+                 WHERE project_id = ?1 AND root_id = ?2
+                   AND substr(relative_path, 1, length(?3) + 1) = ?3 || '/'",
+                params![
+                    project_id,
+                    from.root_id,
+                    from.relative_path,
+                    to.relative_path
+                ],
+            )
+            .db()?;
+        Ok(())
     }
 
     fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()> {

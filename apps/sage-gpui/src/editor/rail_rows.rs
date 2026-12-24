@@ -313,18 +313,16 @@ impl ExplorerState {
                         .child(badge)
                 })
             })
-            .when(is_selected && !is_dir, |this| {
+            .when(is_selected, |this| {
                 this.child(
-                    panel_icon_button(id("rename"), IconName::Settings2, "Rename file").on_click(
+                    panel_icon_button(id("rename"), IconName::Settings2, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
                         }),
                     ),
                 )
-            })
-            .when(is_selected, |this| {
-                this.child(
+                .child(
                     panel_icon_button(
                         id("trash"),
                         AssetIcon::Trash,

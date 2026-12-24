@@ -253,9 +253,7 @@ impl ExplorerState {
                 this.explorer.paste(&this.state, cx);
             }))
             .on_action(cx.listener(|this, _: &RenameFile, _, cx| {
-                if let Some(entry) = this.explorer.selected_entry(&this.state, cx)
-                    && entry.kind != "directory"
-                {
+                if let Some(entry) = this.explorer.selected_entry(&this.state, cx) {
                     this.explorer.start_rename(entry.resource, entry.name, cx);
                 }
             }))
