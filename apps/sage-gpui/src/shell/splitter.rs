@@ -5,9 +5,10 @@
 //! and click-to-collapse support.
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Empty, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    div, hsla, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClickEvent, Context, Div, Empty, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Render, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, hsla, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::theme::SagePalette;
@@ -17,6 +18,7 @@ pub(crate) const SPLITTER_WIDTH_PX: f32 = 8.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SplitterKind {
     AgentSidebar,
+    AgentOverview,
     AgentRightPane,
     AgentSplitChats,
     EditorToolRail,
@@ -140,19 +142,23 @@ pub(crate) fn render_vertical_splitter_with_click(
 pub(crate) fn render_horizontal_splitter(
     id: &'static str,
     kind: SplitterKind,
+    active: bool,
     palette: SagePalette,
-) -> impl IntoElement {
-    let (clear, peak) = faded_hairline_colors(palette, false);
+) -> Stateful<Div> {
+    let (clear, peak) = faded_hairline_colors(palette, active);
     let half = move |angle| {
         let fade = linear_gradient(
             angle,
             linear_color_stop(clear, 0.0),
             linear_color_stop(peak, 1.0),
         );
-        div()
-            .h(px(1.5))
-            .flex_1()
-            .group_hover(id, move |line| line.bg(fade))
+        div().h(px(1.5)).flex_1().map(|line| {
+            if active {
+                line.bg(fade)
+            } else {
+                line.group_hover(id, move |line| line.bg(fade))
+            }
+        })
     };
     div()
         .id(id)

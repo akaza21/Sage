@@ -22,8 +22,8 @@ pub(super) type CloseCard = Rc<dyn Fn(&mut App)>;
 
 /// Summary extracted for one provider ring (`5-hour` and `weekly` used percentages,
 /// `None` when no quota data is available so the ring draws track-only instead of fake 100%).
-#[derive(Debug, Clone)]
-pub(super) struct ProviderQuotaView {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProviderQuotaView {
     pub brand: HarnessBrand,
     pub display_name: &'static str,
     pub binding_id: &'static str,

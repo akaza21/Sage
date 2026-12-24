@@ -1,17 +1,16 @@
 //! Black-box GPUI contracts for Overview, Branch switcher, and Appearance polish:
 //! 1. `PR05-PRE-1`: Clicking toast cards or their `X` buttons never dismisses open modals.
 //! 2. `PR06d-R1-O7` + `O3-7` + Owner directives: Overview `Artifacts` excludes `Changed Files`,
-//!    shows the true total count (`7`) past the 5-row cap, keeps a single clean titlebar Overview
-//!    icon with zero duplicate chat-header icon, renders Source Control icon + PR rows, omits the
-//!    orange `changed` text in the branch switcher, and keeps all 5 theme cards equal width with
+//!    shows the true total count (`7`) past the 5-row cap, renders Source Control
+//!    icon + PR rows, omits the orange `changed` text in the branch switcher, and keeps all 5 theme cards equal width with
 //!    a `>= 120 px` floor across Settings modal (`1280`/`946`/`800`/`640 px`) and the Editor
 //!    Settings tab beside a wide tool rail and docked review drawer.
 
 use std::path::PathBuf;
 
 use gpui::{
-    AppContext as _, Background, Bounds, Context, IntoElement, Modifiers, Pixels, Render,
-    TestAppContext, VisualTestContext, Window, px, size,
+    AppContext as _, Context, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext,
+    Window, px, size,
 };
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId, SageRootId,
@@ -26,7 +25,7 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{ActiveOverlay, ArchivedUndo, LoadedChat, SettingsSection, WorkbenchState};
 use sage_ui_model::ChatViewModelCache;
-use sage_workbench_store::{PullRequestRecord, PullRequestState, SurfacePreferences, UiTheme};
+use sage_workbench_store::{PullRequestRecord, PullRequestState, SurfacePreferences};
 
 struct Host(gpui::Entity<WorkbenchView>);
 
@@ -47,32 +46,6 @@ fn click_sel(vcx: &mut VisualTestContext, sel: &'static str) {
     let b = vcx.debug_bounds(sel).expect(sel);
     vcx.simulate_click(b.center(), Modifiers::default());
     settle(vcx);
-}
-
-fn has_accent_quad_near(
-    vcx: &mut VisualTestContext,
-    target: Bounds<Pixels>,
-    accent: gpui::Hsla,
-) -> bool {
-    let expected = Background::from(accent);
-    vcx.update(|w, _| {
-        let scale = w.scale_factor();
-        let pad = 4.5 * scale;
-        let x0 = f32::from(target.origin.x) * scale - pad;
-        let y0 = f32::from(target.origin.y) * scale - pad;
-        let x1 = f32::from(target.origin.x + target.size.width) * scale + pad;
-        let y1 = f32::from(target.origin.y + target.size.height) * scale + pad;
-        w.painted_quads().into_iter().any(|q| {
-            if q.background != expected {
-                return false;
-            }
-            let qx0 = q.bounds.origin.x.0;
-            let qy0 = q.bounds.origin.y.0;
-            let qx1 = qx0 + q.bounds.size.width.0;
-            let qy1 = qy0 + q.bounds.size.height.0;
-            qx0 < x1 && qx1 > x0 && qy0 < y1 && qy1 > y0
-        })
-    })
 }
 
 struct Bench<'a> {
@@ -222,7 +195,7 @@ fn pr05_pre_1_toast_interaction_and_dismiss_never_close_modal_overlay(cx: &mut T
 }
 
 #[gpui::test]
-fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppContext) {
+fn pr06d_r1_o7_artifacts_purity(cx: &mut TestAppContext) {
     let bench = open_bench(cx, 1280.0);
     let chat_a = bench.chat_a.clone();
     let mut page = bench.rt.load_chat_page(&bench.project_id, &chat_a).unwrap();
@@ -301,6 +274,7 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
         s.chat_pages
             .insert(chat_a.clone(), LoadedChat { page, cache, view });
         s.right_pane_open = false;
+        s.sidebar_collapsed = false;
         cx.notify();
     });
     settle(bench.vcx);
@@ -456,47 +430,6 @@ fn pr06d_r1_o7_artifacts_purity_and_clean_overview_toggles(cx: &mut TestAppConte
     );
     bench.vcx.simulate_keystrokes("escape");
     settle(bench.vcx);
-
-    // Directive 1: Single clean titlebar Overview icon (no chat-header duplicate) in Dark & Light.
-    for theme in [UiTheme::Dark, UiTheme::Light] {
-        bench.vcx.simulate_resize(size(px(1280.0), px(760.0)));
-        bench.state.update(bench.vcx, |s, cx| {
-            s.theme = theme;
-            s.sidebar_collapsed = true;
-            s.right_pane_open = false;
-            cx.notify();
-        });
-        settle(bench.vcx);
-        let accent = bench.state.read_with(bench.vcx, |s, _| s.palette().accent);
-        assert!(bench.vcx.update(|w, _| {
-            w.painted_quads()
-                .into_iter()
-                .any(|q| q.background == Background::from(accent))
-        }));
-        let tb_ov = bench
-            .vcx
-            .debug_bounds("titlebar-overview")
-            .expect("titlebar-overview");
-        assert!(!has_accent_quad_near(bench.vcx, tb_ov, accent));
-        assert!(bench.vcx.debug_bounds("hdr-overview-primary").is_none());
-        click_sel(bench.vcx, "titlebar-overview");
-        assert!(!bench.state.read_with(bench.vcx, |s, _| s.overview_open));
-        click_sel(bench.vcx, "titlebar-overview");
-        assert!(bench.state.read_with(bench.vcx, |s, _| s.overview_open));
-
-        bench.vcx.simulate_resize(size(px(946.0), px(760.0)));
-        bench.state.update(bench.vcx, |s, cx| {
-            s.sidebar_collapsed = false;
-            cx.notify();
-        });
-        settle(bench.vcx);
-        assert!(bench.vcx.debug_bounds("hdr-overview-primary").is_none());
-        assert!(bench.vcx.debug_bounds("overview-panel").is_none());
-        click_sel(bench.vcx, "titlebar-overview");
-        assert!(bench.vcx.debug_bounds("overview-panel").is_some());
-        click_sel(bench.vcx, "titlebar-overview");
-        assert!(bench.vcx.debug_bounds("overview-panel").is_none());
-    }
 
     // Directive 6 (`R10` + `R11`): Theme grid measures its actual laid-out width across both
     // the closed Surface sidebar (`1280`/`946`/`800` keep 3 + 2 equal cards >= 120 px; `640` wraps

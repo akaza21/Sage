@@ -75,7 +75,7 @@ pub use self::keybindings::{
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
 use self::overlays::OverlayHost;
-pub(crate) use self::overview::{OVERVIEW_PANEL_W, OverviewSurface, render_overview_panel};
+pub(crate) use self::overview::{OVERVIEW_HEADING_H, OverviewPanel};
 pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub(crate) use self::shortcuts::{ChosenKeys, choose_keys, pressed_keys, reset_keys};

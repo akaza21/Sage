@@ -2,7 +2,9 @@
 //! and commit once to `WorkbenchState` + SQLite on drop.
 
 use gpui::{Context, DragMoveEvent};
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT};
+use sage_domain::chat::{
+    AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
+};
 
 use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind};
 
@@ -19,6 +21,15 @@ impl AgentView {
                     self.state.update(cx, |s, cx| {
                         s.set_agent_sidebar_width(width, cx);
                         s.persist_layout();
+                    });
+                }
+            }
+            SplitterKind::AgentOverview => {
+                if let Some(percent) = self.drag_overview_percent.take() {
+                    self.state.update(cx, |s, cx| {
+                        s.agent_overview_percent = percent;
+                        s.persist_layout();
+                        cx.notify();
                     });
                 }
             }
@@ -68,6 +79,20 @@ impl AgentView {
                     .is_none_or(|prev| (prev - panel_w).abs() >= 0.5)
                 {
                     self.drag_sidebar_width = Some(panel_w);
+                    cx.notify();
+                }
+            }
+            SplitterKind::AgentOverview => {
+                let from_bottom = f32::from(event.bounds.bottom() - event.event.position.y);
+                let height = f32::from(event.bounds.size.height) - 8.0 - SPLITTER_WIDTH_PX;
+                let percent = ((from_bottom - 8.0 - SPLITTER_WIDTH_PX * 0.5) * 100.0
+                    / height.max(1.0))
+                .clamp(
+                    f32::from(AGENT_OVERVIEW_BOUNDS.0),
+                    f32::from(AGENT_OVERVIEW_BOUNDS.2),
+                );
+                if self.drag_overview_percent != Some(percent) {
+                    self.drag_overview_percent = Some(percent);
                     cx.notify();
                 }
             }

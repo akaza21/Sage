@@ -104,7 +104,7 @@ pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
-use self::pending_turn::{handle_pane_focus_click, layout_with_overview};
+use self::pending_turn::handle_pane_focus_click;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, RenderLifecycleSync, render_loaded_chat_body, render_return_thread_banner,
@@ -176,7 +176,6 @@ pub(crate) struct ChatPane {
     pub(super) pending_shimmer_task: Option<Task<()>>,
     pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
-    pub(super) overview_docked_right: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
     pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     subagent_ctx: subagent_row::SubagentRenderCtx,
@@ -278,7 +277,6 @@ impl ChatPane {
             pending_shimmer_task: None,
             chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
-            overview_docked_right: false,
             rewind_menu_turn_id: None,
             pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
@@ -296,14 +294,14 @@ impl Render for ChatPane {
             return render_right_pane_subagent(self, &pane, window, cx);
         }
         let (slot_tag, find_query) = (self.slot.tag(), self.find_debounced_query.clone());
-        let vp = window.viewport_size().map(f32::from);
-        let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
+        let viewport_w = f32::from(window.viewport_size().width);
+        let (chat_id, revision, is_split, pane_w, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let (split, pw) = pane_ops::slot_width(s, self.slot, vp.width);
-            let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
-            let find_open = s.chat_find_open && owns;
-            (cid, s.projection_revision, split, pw, find_open, owns)
+            let (split, pw) = pane_ops::slot_width(s, self.slot, viewport_w);
+            let find_open =
+                s.chat_find_open && slot_owns_chat_controls(s, self.slot, cid.as_deref());
+            (cid, s.projection_revision, split, pw, find_open)
         };
         sync_render_lifecycle(
             self,
@@ -330,7 +328,6 @@ impl Render for ChatPane {
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
         let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
-        let overview = pending_turn::resolve_overview_dock(self, owns_overview, pane_w, cx);
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -398,14 +395,18 @@ impl Render for ChatPane {
                     &pane,
                 ))
             })
-            .child(layout_with_overview(
-                self,
-                &pane,
-                body,
-                (overview, vp.height),
-                palette,
-                cx,
-            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .child(
+                        self.resize_anchor
+                            .render_width_probe(pane, self.scroll_handle.clone()),
+                    )
+                    .child(body),
+            )
             .into_any_element()
     }
 }

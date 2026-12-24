@@ -1,6 +1,6 @@
 //! PR-04b Agent panel contracts (owner decision 2026-12-18):
 //! 1. Overview opens on launch from persisted `overview_default_open`, is non-modal (never an
-//!    `overlay`), survives clicks/scroll outside its bounds, and closes only via `X` or toggle.
+//!    `overlay`), survives clicks/scroll outside its bounds, and closes only via its heading, the divider or the toggle.
 //! 2. `SubagentOpenTarget` (default `RightPane`) persists; subagents open as closable right-pane
 //!    tabs beside an untouched center chat, or in the center stack when set to `Center`.
 
@@ -77,6 +77,8 @@ fn open_workbench(
 #[gpui::test]
 fn overview_is_persistent_non_modal_and_default_round_trips(cx: &mut TestAppContext) {
     let (rt, state, _chat, vcx) = open_workbench(cx);
+    state.update(vcx, |s, cx| s.toggle_sidebar(cx));
+    settle(vcx);
     assert!(state.read_with(vcx, |s, _| s.overview_open && s.overlay.is_none()));
     let panel = vcx
         .debug_bounds("overview-panel")
@@ -101,8 +103,7 @@ fn overview_is_persistent_non_modal_and_default_round_trips(cx: &mut TestAppCont
     assert!(state.read_with(vcx, |s, _| s.overview_open && s.overlay.is_none()));
     assert!(vcx.debug_bounds("overview-panel").is_some());
 
-    // Only the header X, the titlebar toggle, or Ctrl+Alt+O close/reopen it.
-    click(vcx, "overview-close-btn");
+    click(vcx, "overview-heading");
     assert!(!state.read_with(vcx, |s, _| s.overview_open));
     assert!(vcx.debug_bounds("overview-panel").is_none());
     vcx.simulate_keystrokes("ctrl-alt-o");
@@ -121,21 +122,6 @@ fn overview_is_persistent_non_modal_and_default_round_trips(cx: &mut TestAppCont
         assert!(!s.overview_open);
         assert_eq!(s.agent_panel_prefs, saved);
     });
-}
-
-#[gpui::test]
-fn overview_gives_its_space_to_the_right_pane(cx: &mut TestAppContext) {
-    let (_rt, state, _chat, vcx) = open_workbench(cx);
-    let shown = |vcx: &mut VisualTestContext| vcx.debug_bounds("overview-panel").is_some();
-    assert!(shown(vcx));
-    state.update(vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Changes, cx)
-    });
-    settle(vcx);
-    assert!(!shown(vcx));
-    state.update(vcx, |s, cx| s.set_right_pane(false, false, cx));
-    settle(vcx);
-    assert!(shown(vcx));
 }
 
 #[gpui::test]

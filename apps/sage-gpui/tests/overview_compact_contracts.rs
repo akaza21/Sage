@@ -1,8 +1,8 @@
-//! PR-06d compact Overview + narrow model picker contracts:
-//! 1. A wide chat docks a <= 270 px Overview; when the right pane or a narrow window leaves the
-//!    chat too thin it auto-hides the docked card without adding a duplicate chat-header icon,
-//!    and the single titlebar Overview toggle opens/closes the <= 270 px floating popover.
-//!    Artifact rows focus that artifact in the right pane (B3); hysteresis re-docks at >= 732 px.
+//! Overview and narrow model picker contracts:
+//! 1. Overview shares the Agent sidebar with the chats at every width and beside the right pane;
+//!    a drag on the line between them moves it and is kept, a click folds Overview, and
+//!    `Ctrl+Alt+O` brings back a hidden sidebar. Its rings show only the providers in use.
+//!    Artifact rows focus that artifact in the right pane (B3).
 //! 2. A finished plan's `Proceed` lives only inside Overview `Tasks` (no plan bar above composer).
 //! 3. A narrow composer model picker drills More / Older / Effort in place in one bounded card.
 //! 4. Overview Source Control dedupes branches, caps dirty counts at `300+`, says why no repo
@@ -40,10 +40,6 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
         .unwrap_or_else(|| panic!("{selector}"));
     vcx.simulate_click(b.center(), Modifiers::default());
     settle(vcx);
-}
-
-fn width(vcx: &mut VisualTestContext, selector: &'static str) -> f32 {
-    f32::from(vcx.debug_bounds(selector).expect(selector).size.width)
 }
 
 struct Bench<'a> {
@@ -92,7 +88,7 @@ fn open_workbench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
 }
 
 #[gpui::test]
-fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestAppContext) {
+fn overview_stays_at_every_width_and_its_artifact_rows_focus(cx: &mut TestAppContext) {
     let Bench {
         rt,
         state,
@@ -100,11 +96,11 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
         chat,
         vcx,
     } = open_workbench(cx, 1280.0);
-    // Wide: docked inline, compact, single titlebar Overview icon (no duplicate chat-header icon).
-    assert!(width(vcx, "overview-panel") <= 270.0);
-    assert!(vcx.debug_bounds("titlebar-overview").is_some());
-    assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
-
+    state.update(vcx, |s, cx| {
+        s.sidebar_collapsed = false;
+        cx.notify();
+    });
+    settle(vcx);
     // Artifacts landing update the badge live: an older HTML page and a newer Markdown spec.
     for (id, kind, content, now_ms) in [
         (
@@ -142,58 +138,15 @@ fn overview_docks_wide_collapses_narrow_and_artifact_rows_focus(cx: &mut TestApp
         "newest artifact shown first"
     );
 
-    // The artifact auto-opens the right pane, leaving the chat too thin: docked Overview
-    // auto-hides without rendering a duplicate chat-header Overview icon, and overview_visible()
-    // flips cleanly across docked -> collapsed -> docked transitions (R9).
     assert!(state.read_with(vcx, |s, _| s.right_pane_open));
-    assert!(
-        vcx.debug_bounds("overview-panel").is_none(),
-        "no inline Overview"
-    );
-    assert!(!state.read_with(vcx, |s, _| s.overview_visible()));
-    assert!(vcx.debug_bounds("titlebar-overview").is_some());
-    assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
-    state.update(vcx, |s, cx| {
-        s.right_pane_open = false;
-        cx.notify();
-    });
-    settle(vcx);
-    assert!(state.read_with(vcx, |s, _| s.overview_visible()));
-    assert!(
-        width(vcx, "overview-panel") <= 270.0,
-        "re-docks when room returns"
-    );
-
-    // Narrow windows auto-hide docked Overview too; the single titlebar Overview button opens
-    // the compact popover and closes it cleanly via titlebar toggle, Escape, or X without
-    // changing the persisted docked preference.
+    assert!(vcx.debug_bounds("overview-panel").is_some());
     vcx.simulate_resize(size(gpui::px(640.0), gpui::px(760.0)));
     settle(vcx);
-    assert!(vcx.debug_bounds("overview-panel").is_none());
-    assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
-    for close in ["titlebar", "escape", "x"] {
-        click(vcx, "titlebar-overview");
-        assert!(width(vcx, "overview-panel") <= 270.0, "popover is compact");
-        if close == "titlebar" {
-            click(vcx, "titlebar-overview");
-        } else if close == "escape" {
-            vcx.simulate_keystrokes("escape");
-            settle(vcx);
-        } else {
-            click(vcx, "overview-close-btn");
-        }
-        assert!(
-            vcx.debug_bounds("overview-panel").is_none(),
-            "{close} closes"
-        );
-        assert!(
-            state.read_with(vcx, |s, _| s.overview_open),
-            "dock pref kept"
-        );
-    }
+    assert!(vcx.debug_bounds("overview-panel").is_some());
+    vcx.simulate_resize(size(gpui::px(1280.0), gpui::px(760.0)));
+    settle(vcx);
 
     // B3: an Artifact row switches the right pane to that artifact, not just the lens.
-    click(vcx, "titlebar-overview");
     let page_row = state.read_with(vcx, |s, _| {
         let catalog = s.active_chat_artifact_catalog();
         catalog.iter().position(|a| a.id == "art-page").unwrap()
@@ -285,12 +238,13 @@ fn project_turn(
 }
 
 #[gpui::test]
-fn plan_proceed_lives_in_overview_and_hysteresis_keeps_single_toggle(cx: &mut TestAppContext) {
+fn plan_proceed_lives_only_in_overview(cx: &mut TestAppContext) {
     use sage_acp_protocol::contract::{BoundedVec, SafeText};
     use sage_acp_protocol::lifecycle::TurnState;
     use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 
     let mut bench = open_workbench(cx, 1280.0);
+    bench.state.update(bench.vcx, |s, cx| s.show_overview(cx));
     // A new turn that is only thinking renders no plan Proceed action.
     project_turn(&mut bench, TurnState::Running, Vec::new());
     assert!(bench.vcx.debug_bounds("ov-plan-proceed").is_none());
@@ -313,7 +267,7 @@ fn plan_proceed_lives_in_overview_and_hysteresis_keeps_single_toggle(cx: &mut Te
     };
     project_turn(&mut bench, TurnState::Completed, vec![plan]);
     let vcx = &mut *bench.vcx;
-    let panel = vcx.debug_bounds("overview-panel").expect("docked Overview");
+    let panel = vcx.debug_bounds("overview-panel").expect("Overview");
     let proceed = vcx
         .debug_bounds("ov-plan-proceed")
         .expect("Proceed in Overview");
@@ -321,26 +275,90 @@ fn plan_proceed_lives_in_overview_and_hysteresis_keeps_single_toggle(cx: &mut Te
         panel.contains(&proceed.center()),
         "Proceed sits inside Overview Tasks"
     );
+}
 
-    // Hysteresis sits on the re-dock side: docked Overview auto-hides under 708 px and re-docks
-    // only at >= 732 px, with zero duplicate chat-header icon and synced overview_visible() (R9).
-    let chrome = 1280.0 - width(vcx, "chat-pane-primary");
-    for (pane_w, docked) in [(700.0, false), (720.0, false), (740.0, true)] {
-        vcx.simulate_resize(size(gpui::px(chrome + pane_w), gpui::px(760.0)));
+#[gpui::test]
+fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppContext) {
+    let Bench { rt, state, vcx, .. } = open_workbench(cx, 1280.0);
+    vcx.simulate_keystrokes("ctrl-alt-o");
+    settle(vcx);
+    assert!(!state.read_with(vcx, |s, _| s.sidebar_collapsed));
+    let height = |vcx: &mut VisualTestContext| {
+        f32::from(vcx.debug_bounds("overview-panel").unwrap().size.height)
+    };
+    let half = height(vcx);
+
+    let start = vcx
+        .debug_bounds("splitter-agent-overview")
+        .unwrap()
+        .center();
+    let end = start + gpui::point(gpui::px(0.0), gpui::px(-100.0));
+    vcx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::default());
+    for at in [start + gpui::point(gpui::px(0.0), gpui::px(-10.0)), end] {
+        vcx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
         settle(vcx);
-        assert_eq!(
-            vcx.debug_bounds("overview-panel").is_some(),
-            docked,
-            "{pane_w} px pane"
-        );
-        assert_eq!(
-            bench.state.read_with(vcx, |s, _| s.overview_visible()),
-            docked,
-            "overview_visible() synced at {pane_w} px"
-        );
-        assert!(vcx.debug_bounds("titlebar-overview").is_some());
-        assert!(vcx.debug_bounds("hdr-overview-primary").is_none());
     }
+    vcx.simulate_mouse_up(end, gpui::MouseButton::Left, Modifiers::default());
+    settle(vcx);
+    let dragged = height(vcx);
+    assert!((dragged - half - 100.0).abs() <= 2.0, "{half} -> {dragged}");
+    state.read_with(vcx, |s, _| s.flush_layout_persistence());
+    let saved = rt.settings().workbench_layout().unwrap().unwrap();
+    let shown = state.read_with(vcx, |s, _| s.agent_overview_percent);
+    assert_eq!(saved.agent_overview_percent, Some(f64::from(shown.round())));
+
+    click(vcx, "splitter-agent-overview");
+    assert!(vcx.debug_bounds("overview-panel").is_none());
+    click(vcx, "overview-heading");
+    assert!((height(vcx) - dragged).abs() <= 1.0);
+}
+
+#[gpui::test]
+fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
+    use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
+    use sage_domain::harness::HarnessBrand;
+
+    let Bench { state, vcx, .. } = open_workbench(cx, 1280.0);
+    let branded = |id: &str, brand| HarnessDefinition {
+        brand: Some(brand),
+        ..harness(id)
+    };
+    state.update(vcx, |s, cx| {
+        s.sidebar_collapsed = false;
+        s.harnesses = vec![
+            branded("claude", HarnessBrand::Claude),
+            branded("codex", HarnessBrand::Codex),
+        ];
+        s.selected_harness_id = Some("claude".into());
+        s.provider_usage = Some(ProviderUsageSummaryDto {
+            quotas: vec![HarnessQuotaDto {
+                harness_id: "claude".into(),
+                plan: None,
+                limit_reached: false,
+                remaining_credits: None,
+                updated_at_ms: 0,
+                windows: vec![QuotaWindowDto {
+                    label: None,
+                    window_minutes: 300,
+                    used_percent: 38.0,
+                    resets_at_ms: None,
+                    updated_at_ms: 0,
+                }],
+            }],
+            providers: Vec::new(),
+            updated_at_ms: 0,
+        });
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("overview-usage-Codex").is_none());
+    click(vcx, "overview-usage-Claude");
+    let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
+    let panel = vcx.debug_bounds("overview-panel").unwrap();
+    assert!(card.left() >= panel.right() && card.bottom() <= panel.bottom());
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds("surface-pop-usage-Claude").is_none());
 }
 
 fn model(id: &str, default: bool) -> ModelOption {

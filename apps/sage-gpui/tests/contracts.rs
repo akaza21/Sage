@@ -1454,7 +1454,6 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
         assert!(register_bundled_fonts(cx), "bundled font must register");
     });
     for path in [
-        "chrome/chat-resources.svg",
         "chrome/history.svg",
         "chrome/panel-right-close.svg",
         "chrome/panel-right-open-filled.svg",

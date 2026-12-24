@@ -11,7 +11,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
-use crate::shell::{NewChat, OpenChatSearch, ToggleOverview, ToggleTerminal, with_keys};
+use crate::shell::{NewChat, OpenChatSearch, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use crate::ui::Labeled as _;
@@ -182,14 +182,12 @@ fn render_right(
         mode == WorkbenchWindowMode::Editor && viewport >= LAYOUT_BUTTONS_VIEWPORT;
     let has_threads = snap.has_threads();
     let is_agent = mode == WorkbenchWindowMode::Agent;
-    let ov_open = snap.overview_visible();
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
     let terminal_open = snap.terminal_open;
     let shows_new_thread =
         mode == WorkbenchWindowMode::Surface && snap.surface_page != SurfacePage::Now;
-    let (ov_st, pane_st, term_st, new_st) =
-        (state.clone(), state.clone(), state.clone(), state.clone());
+    let (pane_st, term_st, new_st) = (state.clone(), state.clone(), state.clone());
 
     let right_svg = right_side_icon(right_open);
     let controls = h_flex()
@@ -205,29 +203,6 @@ fn render_right(
         })
         .when(is_agent, |this| {
             this.child(
-                div().debug_selector(|| "titlebar-overview".into()).child(
-                    svg_chrome_btn(
-                        "titlebar-overview",
-                        "chrome/chat-resources.svg",
-                        16.0,
-                        ov_open,
-                        with_keys("Overview", &ToggleOverview, cx),
-                        palette,
-                    )
-                    .on_click(move |_, window, cx| {
-                        let was_open = ov_st.read(cx).overview_dock.popover_open;
-                        let open_if_collapsed =
-                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                                "overview-popover",
-                                was_open,
-                                window,
-                                cx,
-                            );
-                        ov_st.update(cx, |s, cx| s.toggle_overview_with(open_if_collapsed, cx));
-                    }),
-                ),
-            )
-            .child(
                 div()
                     .relative()
                     .child(

@@ -2,7 +2,7 @@
 //! reduced motion) and per-harness enable/disable toggles for `SettingsView`.
 
 use gpui::{Context, Window};
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
+use sage_domain::chat::{AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
 use sage_workbench_store::{ConversationWidth, NewChatDefaults, UiAppearance, UiDensity};
 
 use super::SettingsView;
@@ -196,6 +196,7 @@ impl SettingsView {
             s.agent_sidebar_width = f32::from(AGENT_SIDEBAR_BOUNDS.1);
             s.editor_tool_rail_width = f32::from(EDITOR_TOOL_RAIL_BOUNDS.1);
             s.agent_right_pane_width = None;
+            s.agent_overview_percent = f32::from(AGENT_OVERVIEW_BOUNDS.1);
             s.set_right_pane(false, false, cx);
             s.persist_layout();
             cx.notify();

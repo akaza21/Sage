@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::context_popover::compute_context_usage;
+use super::context_popover::chat_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
 use super::model_menu::most_model_rows;
@@ -159,10 +159,7 @@ impl Render for ComposerView {
             .as_deref()
             .and_then(|cid| s.chat_pull_requests.get(cid))
             .map_or(&[][..], Vec::as_slice);
-        let model_window =
-            sage_domain::harness::ModelOption::launched(models, sel_model.as_deref())
-                .and_then(|m| m.context_window);
-        let usage = compute_context_usage(loaded, &attachments, &chips, model_window);
+        let usage = chat_context_usage(s, &chat_key);
         let has_images = attachments.iter().any(|a| a.image_bytes.is_some());
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
         let (vm, send_ok) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);

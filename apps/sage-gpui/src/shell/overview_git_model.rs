@@ -25,7 +25,7 @@ pub struct OverviewRepoLine {
     pub dirty_label: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverviewGitModel {
     /// Distinct branch names in root order (at most [`MAX_BRANCH_CHIPS`]).
     pub branches: Vec<String>,

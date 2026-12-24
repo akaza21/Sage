@@ -102,8 +102,7 @@ impl WorkbenchState {
 
     /// Current-branch pull requests are queried only while Overview or the Editor can show them.
     pub(crate) fn sync_branch_pull_requests(&self) {
-        let shown =
-            self.overview_open || self.overview_dock.popover_open || self.shows_pull_request_view();
+        let shown = self.overview_open || self.shows_pull_request_view();
         let project = self.active_repo_project().filter(|_| shown);
         self.runtime
             .repo_state()

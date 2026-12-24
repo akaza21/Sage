@@ -4,8 +4,8 @@ mod persist;
 
 use gpui::Context;
 use sage_domain::chat::{
-    AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT,
-    MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
+    AGENT_OVERVIEW_BOUNDS, AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS,
+    MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
 };
 
 use super::{ActiveOverlay, WorkbenchState};
@@ -141,6 +141,7 @@ pub(super) struct InitialLayout {
     pub right_pane_open: bool,
     pub right_pane_expanded: bool,
     pub agent_right_pane_width: Option<f32>,
+    pub agent_overview_percent: f32,
 }
 
 impl Drop for WorkbenchState {
@@ -153,7 +154,7 @@ impl WorkbenchState {
     pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
         persist::flush_for(&runtime.browser_profile_dir());
         if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
-            let (rail, sidebar, pane, maximized) = layout.normalized_widths();
+            let (rail, sidebar, pane, overview, maximized) = layout.normalized_widths();
             InitialLayout {
                 window_mode: layout.window_mode,
                 agent_sidebar_width: f32::from(sidebar.unwrap_or(AGENT_SIDEBAR_BOUNDS.1)),
@@ -161,6 +162,7 @@ impl WorkbenchState {
                 right_pane_open: layout.agent_pane_open,
                 right_pane_expanded: maximized,
                 agent_right_pane_width: pane.map(f32::from),
+                agent_overview_percent: f32::from(overview.unwrap_or(AGENT_OVERVIEW_BOUNDS.1)),
             }
         } else {
             InitialLayout {
@@ -170,6 +172,7 @@ impl WorkbenchState {
                 right_pane_open: false,
                 right_pane_expanded: false,
                 agent_right_pane_width: None,
+                agent_overview_percent: f32::from(AGENT_OVERVIEW_BOUNDS.1),
             }
         }
     }
@@ -293,7 +296,6 @@ impl WorkbenchState {
         if opening && self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
         }
-        self.set_overview_popover_open(self.overview_dock.popover_open && !opening, cx);
         self.persist_layout();
         cx.notify();
     }
@@ -307,7 +309,6 @@ impl WorkbenchState {
             self.right_pane_tabs.push(lens);
         }
         self.right_pane_lens = lens;
-        self.set_overview_popover_open(false, cx);
         let active_browser_id = match lens {
             super::RightPaneLens::Browser(id) => Some(id),
             _ => None,
@@ -404,6 +405,7 @@ impl WorkbenchState {
             agent_pane_open: self.right_pane_open,
             agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
             agent_pane_width: self.agent_right_pane_width.map(f64::from),
+            agent_overview_percent: Some(f64::from(self.agent_overview_percent)),
         };
         persist::enqueue_layout(self.runtime.clone(), layout);
     }

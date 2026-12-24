@@ -1766,7 +1766,7 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            gpui::div().w(px(900.0)).h(px(520.0)).child(self.0.clone())
+            gpui::div().w(px(592.0)).h(px(520.0)).child(self.0.clone())
         }
     }
     let st_win = state.clone();
@@ -2528,7 +2528,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     // BB7: read-only background terminals (e.g. `tail -f`, `Get-Content -Wait`) are NOT filtered
     // by UI heuristics; the Codex binding excludes active foreground processIds instead.
     state.update(vcx, |s, cx| {
-        s.set_overview_open(true, cx);
+        s.show_overview(cx);
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     state.update(vcx, |s, cx| {
@@ -2546,7 +2546,8 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         "BB7: read-only background terminal (tail -f) must remain visible in Overview"
     );
     state.update(vcx, |s, cx| {
-        s.set_overview_open(false, cx);
+        s.sidebar_collapsed = true;
+        cx.notify();
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(

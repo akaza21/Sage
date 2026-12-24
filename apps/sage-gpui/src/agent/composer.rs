@@ -10,7 +10,7 @@ mod branch_ops;
 mod carried_summary;
 mod citation_chips;
 mod citation_popover;
-mod context_popover;
+pub(super) mod context_popover;
 pub(crate) mod dispatch;
 mod footer;
 mod inline_popovers;
