@@ -60,8 +60,7 @@ impl StandardAcpRuntimeFactory {
         additional_roots: Vec<ProjectRootAuthority>,
         mcp: McpAdmission,
     ) -> Self {
-        let agent_home =
-            binding_environment(&binding).and_then(|environment| profile_directory(&environment));
+        let agent_home = profile_directory(&binding_environment(&binding));
         Self {
             source,
             binding,
