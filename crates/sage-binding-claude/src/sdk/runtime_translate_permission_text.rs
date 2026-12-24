@@ -10,6 +10,7 @@ use super::super::{
     bridge::{PermissionAsk, PermissionChoice, notices_clip},
     tools::ToolSpec,
 };
+use super::diffs::pending_file_change;
 use sage_acp_core::{
     AdapterRuntimeError, CommandSummaryError, ResourceMapper, sanitize_permission_command_with_cwd,
 };
@@ -37,6 +38,7 @@ pub(super) fn build_summary(
     category: ToolCategory,
     spec: &ToolSpec,
     command_input: Option<&SafeText<65536>>,
+    resources: &dyn ResourceMapper,
 ) -> Result<SafeText<65536>, AdapterRuntimeError> {
     if let Some(cmd) = command_input
         && category == ToolCategory::Execute
@@ -46,7 +48,9 @@ pub(super) fn build_summary(
     let shown = match category {
         ToolCategory::SwitchMode => with_plan_text(label, spec.plan_text.as_deref()),
         ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete => {
-            pending_file_action(label).unwrap_or_else(|| label.to_owned())
+            pending_file_change(spec, resources)
+                .or_else(|| pending_file_action(label))
+                .unwrap_or_else(|| label.to_owned())
         }
         ToolCategory::Mcp => {
             let values = command_input.map(|values| format!("\n{}", values.as_str()));
@@ -110,7 +114,13 @@ fn is_redundant_description(
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("redacted") {
         return true;
     }
-    if trimmed == label || trimmed == summary || trimmed == summary.trim_end_matches('?') {
+    let asked = summary.lines().next().unwrap_or_default();
+    if [label, summary, asked, asked.trim_end_matches('?')].contains(&trimmed) {
+        return true;
+    }
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = trimmed.trim_end_matches(['…', '.']);
+    if (spec.command.as_deref()).is_some_and(|command| words(command).starts_with(&words(cut))) {
         return true;
     }
     if existing_parts.iter().any(|part| part.contains(trimmed)) {

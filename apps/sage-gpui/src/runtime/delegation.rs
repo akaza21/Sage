@@ -125,6 +125,7 @@ impl ChildRunner for GpuiChildRunner {
             queue_id: 0,
             prompt_text: req.prompt,
             images: Vec::new(),
+            plans_under: None,
         };
         rt.steer_turn_with_id(&steer_req, Some(&req.client_message_id))
             .map_err(|_| RunnerError::SteerUnsupported)?;

@@ -2,7 +2,7 @@ use super::super::super::state::ExternalKind;
 use super::super::items::normalize_file_changes;
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode, ResourceMapper,
-    files_to_approve, normalize_item, normalize_materialized_command,
+    asked_in_message, files_to_approve, normalize_item, normalize_materialized_command,
     support::{expect_thread_and_turn, identity, text},
 };
 use super::{child_thread, provisional};
@@ -191,10 +191,16 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
             adapter.track_running_mcp_tool(turn, external, &payload);
         }
     }
+    let mut events = match item.get("questions") {
+        Some(questions) if child_thread_id.is_none() => {
+            asked_in_message(adapter, turn, external, questions)?
+        }
+        _ => Vec::new(),
+    };
     let id = adapter
         .scoped_in_turn(ExternalKind::Item, turn, external)
         .map_err(identity)?;
-    let event = match child_thread_id {
+    events.push(match child_thread_id {
         Some(child_thread_id) => IncomingEvent::ChildThreadItem {
             id,
             lifecycle,
@@ -208,6 +214,6 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
             payload,
             update_mode: ItemUpdateMode::Replace,
         },
-    };
-    Ok(IngressDisposition::Events(vec![event]))
+    });
+    Ok(IngressDisposition::Events(events))
 }

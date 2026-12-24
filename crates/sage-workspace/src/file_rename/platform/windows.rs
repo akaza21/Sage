@@ -7,7 +7,6 @@ use std::{
     },
     path::{Component, Path},
     ptr,
-    sync::Arc,
 };
 
 use sage_core::error::{AppError, AppResult};
@@ -19,10 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::root_identity_file;
 
-use super::{
-    FileRenameAuthority, ParentAuthority, RenameIdentityProof, RenameObservation, observe_listing,
-    verify_visible_authority,
-};
+use super::ParentAuthority;
 
 fn open_directory(path: &Path) -> AppResult<File> {
     let directory = OpenOptions::new()
@@ -60,16 +56,17 @@ pub(crate) fn open_parent(authority: ParentAuthority<'_>) -> AppResult<Vec<File>
     Ok(directories)
 }
 
-fn open_source(path: &Path) -> AppResult<File> {
+fn open_source(path: &Path, allows_folder: bool) -> AppResult<File> {
     let source = OpenOptions::new()
         .access_mode(DELETE | FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let metadata = source.metadata()?;
-    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    let is_allowed = metadata.is_file() || allows_folder && metadata.is_dir();
+    if !is_allowed || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(AppError::InvalidRequest(
-            "file rename source must be one regular non-reparse file".into(),
+            "only a regular file or folder can be renamed, and only a file can be moved".into(),
         ));
     }
     Ok(source)
@@ -132,121 +129,16 @@ fn parent_path(root: &Path, parent_relative: &str) -> std::path::PathBuf {
     }
 }
 
-fn source_is_current(
-    authority: &FileRenameAuthority,
-    root: &Path,
-    parent_relative: &str,
-    source_name: &str,
-) -> AppResult<()> {
-    verify_visible_authority(authority, root, parent_relative)?;
-    let source = open_source(&parent_path(root, parent_relative).join(source_name))?;
-    if root_identity_file(&source)? != authority.proof.source {
-        return Err(AppError::InvalidRequest(
-            "file rename source identity changed before mutation".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn target_is_retained_source(
-    authority: &FileRenameAuthority,
-    root: &Path,
-    parent_relative: &str,
-    target_name: &str,
-) -> bool {
-    verify_visible_authority(authority, root, parent_relative).is_ok()
-        && open_source(&parent_path(root, parent_relative).join(target_name))
-            .and_then(|target| root_identity_file(&target))
-            .is_ok_and(|target| target == authority.proof.source)
-}
-
-pub(in crate::file_rename) fn rename_file_noreplace<C, P, S, L>(
-    authority: ParentAuthority<'_>,
-    source_name: &str,
-    target_name: &str,
-    committed: C,
-    preflight: P,
-    sync_parent: S,
-    list_after: L,
-) -> AppResult<RenameObservation>
-where
-    C: FnOnce(Arc<FileRenameAuthority>),
-    P: FnOnce() -> AppResult<()>,
-    S: FnOnce(&File) -> std::io::Result<()>,
-    L: FnOnce() -> AppResult<sage_domain::project::DirectoryListing>,
-{
-    let root = authority.root;
-    let expected_root = authority.expected_root;
-    let parent_relative = authority.relative_path;
-    let directories = open_parent(authority)?;
-    let path = parent_path(root, parent_relative);
-    let source = open_source(&path.join(source_name))?;
-    let proof = RenameIdentityProof {
-        root: expected_root,
-        parent: root_identity_file(
-            directories
-                .last()
-                .expect("file rename root/parent authority exists"),
-        )?,
-        source: root_identity_file(&source)?,
-    };
-    let authority = Arc::new(FileRenameAuthority {
-        proof,
-        directories,
-        source,
-    });
-    source_is_current(&authority, root, parent_relative, source_name)?;
-    preflight()?;
-    source_is_current(&authority, root, parent_relative, source_name)?;
-    verify_visible_authority(&authority, root, parent_relative)?;
-    // Windows requires an absolute target here. All path components are held
-    // without FILE_SHARE_DELETE and re-proven immediately before the call.
-    rename_held(&authority.source, &path.join(target_name))?;
-    committed(Arc::clone(&authority));
-    let warning = sync_parent(authority.parent())
-        .err()
-        .map(|_| "File was renamed, but its durability could not be confirmed.".to_owned());
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    let target_identity_confirmed =
-        target_is_retained_source(&authority, root, parent_relative, target_name);
-    Ok(RenameObservation {
-        warning,
-        listing,
-        target_identity_confirmed,
-    })
-}
-
-pub(in crate::file_rename) fn move_file_noreplace(
+pub(in crate::file_rename) fn rename_noreplace(
     from: ParentAuthority<'_>,
     to: ParentAuthority<'_>,
-    name: &str,
+    (old, new): (&str, &str),
+    allows_folder: bool,
 ) -> AppResult<()> {
-    let source_path = parent_path(from.root, from.relative_path).join(name);
-    let target_path = parent_path(to.root, to.relative_path).join(name);
+    let source_path = parent_path(from.root, from.relative_path).join(old);
+    let target_path = parent_path(to.root, to.relative_path).join(new);
     let _held_folders = (open_parent(from)?, open_parent(to)?);
-    rename_held(&open_source(&source_path)?, &target_path)
-}
-
-pub(in crate::file_rename) fn observe_recovery<L>(
-    authority: Arc<FileRenameAuthority>,
-    root: &Path,
-    parent_relative: &str,
-    _source_name: &str,
-    target_name: &str,
-    list_after: L,
-) -> AppResult<RenameObservation>
-where
-    L: FnOnce() -> AppResult<sage_domain::project::DirectoryListing>,
-{
-    verify_visible_authority(&authority, root, parent_relative)?;
-    let target_identity_confirmed =
-        target_is_retained_source(&authority, root, parent_relative, target_name);
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    Ok(RenameObservation {
-        warning: None,
-        listing,
-        target_identity_confirmed,
-    })
+    rename_held(&open_source(&source_path, allows_folder)?, &target_path)
 }
 
 #[cfg(test)]
@@ -286,7 +178,7 @@ mod buffer_tests {
             let before = root.join("before.txt");
             let after = root.join(format!("after{suffix}.txt"));
             std::fs::write(&before, b"retained").unwrap();
-            let source = open_source(&before).unwrap();
+            let source = open_source(&before, false).unwrap();
             rename_held(&source, &after).unwrap();
             assert!(!before.exists());
             assert_eq!(std::fs::read(&after).unwrap(), b"retained");

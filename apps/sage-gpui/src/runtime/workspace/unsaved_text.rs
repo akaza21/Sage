@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{BufferSnapshotRequest, EditorDocument};
 use sage_domain::resource::ResourceRef;
-use sage_editor::{discard_document, keep_untitled, revert_document, snapshot_buffer};
+use sage_editor::{
+    discard_document, keep_untitled, recover_pending_saves, revert_document, snapshot_buffer,
+};
 use sage_workbench_store::EditorBufferStore as _;
 
 use super::DbEditorStore;
@@ -78,6 +80,25 @@ impl BackendRuntime {
         let cutoff = sage_core::time::now_millis() - KEPT_DAYS * DAY_MS;
         if let Err(err) = self.database().drop_unsaved_editor_text_before(cutoff) {
             tracing::warn!(%err, "failed to forget old unsaved text");
+        }
+    }
+
+    pub fn finish_interrupted_saves(&self) {
+        let roots = self.database().roots_with_interrupted_saves();
+        let roots = roots.unwrap_or_else(|err| {
+            tracing::warn!(%err, "failed to look for interrupted saves");
+            Vec::new()
+        });
+        for (project_id, root_id) in roots {
+            let _turn = self.one_save_or_move();
+            let finished = self
+                .workspace_for_root(&project_id, &root_id)
+                .and_then(|workspace| {
+                    recover_pending_saves(&DbEditorStore(&self.inner.database), &workspace)
+                });
+            if let Err(err) = finished {
+                tracing::warn!(%err, "failed to clean up after an interrupted save");
+            }
         }
     }
 

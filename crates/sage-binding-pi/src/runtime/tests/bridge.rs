@@ -791,7 +791,7 @@ fn each_mode_asks_only_for_what_it_says() {
     let run = || {
         (
             "bash",
-            json!({"command":"cat <<END > b.txt\none\n\ntwo\nEND"}),
+            json!({"command":"cat <<END > b.txt\none\u{200b}\n\ntwo\nEND"}),
         )
     };
     let extension = || ("powershell", json!({"command":"New-Item a.txt"}));

@@ -87,6 +87,9 @@ impl Notch {
             return;
         }
         self.seen = seen;
+        if self.layer.mode == Mode::Rest && self.seen.on_first_page {
+            self.hovered = false;
+        }
         self.refresh(cx);
         let fresh = self.find_unannounced(cx);
         let gone = self.layer.request.as_ref().is_some_and(|(request, _)| {

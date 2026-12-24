@@ -91,6 +91,7 @@ pub struct StandardAcpProfile {
     pub full_access_arg: Option<&'static str>,
     pub always_allow_warning_key: Option<&'static str>,
     pub mode_governed_access: bool,
+    pub own_files_dir: Option<&'static str>,
     pub accept_session_info_title: bool,
     pub capability_ceiling: StandardAcpCapabilityCeiling,
 }
@@ -130,6 +131,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: None,
         always_allow_warning_key: None,
         mode_governed_access: false,
+        own_files_dir: None,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling {
             collaboration_event_projection: true,
@@ -164,6 +166,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: Some("--dangerously-skip-permissions"),
         always_allow_warning_key: Some("agy.security.warning"),
         mode_governed_access: true,
+        own_files_dir: Some(".gemini/antigravity-cli/brain"),
         accept_session_info_title: false,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },

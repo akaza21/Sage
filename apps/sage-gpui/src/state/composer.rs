@@ -96,7 +96,12 @@ pub fn resolve_harness_switch_access_mode(
     prev_mode: SessionAccessMode,
     target: Option<&HarnessDefinition>,
 ) -> HarnessAccessSwitchOutcome {
-    let admitted = target.map_or(&[][..], |harness| &harness.access_modes);
+    let admitted: Vec<_> = target
+        .into_iter()
+        .flat_map(|harness| harness.access_modes.iter())
+        .filter(|mode| mode.description != sage_acp_core::CODEX_REFUSES_EDITS)
+        .cloned()
+        .collect();
     let chosen_per_harness = prev_mode == SessionAccessMode::Auto
         && target.is_some_and(|harness| harness.binding_id.as_deref() == Some("codex-app-server"));
     let wanted = if chosen_per_harness {
@@ -104,7 +109,7 @@ pub fn resolve_harness_switch_access_mode(
     } else {
         prev_mode
     };
-    let resolved_mode = resolve_harness_access_mode(admitted, Some(wanted), false);
+    let resolved_mode = resolve_harness_access_mode(&admitted, Some(wanted), false);
     let changed = resolved_mode != prev_mode;
     let notice = changed.then(|| {
         let next_label = admitted

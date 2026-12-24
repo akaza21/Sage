@@ -121,8 +121,8 @@ impl HarnessAdapter for PiRuntime {
     fn cancel_permission(
         &mut self,
         request_id: &sage_acp_protocol::contract::SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.cancel_pending_question(request_id.as_str())
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        self.cancel_pending_question(request_id.as_str()).map(Some)
     }
     fn defer_cancel(&mut self) -> bool {
         if !self.questions.idle_turn() {

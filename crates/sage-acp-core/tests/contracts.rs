@@ -11,7 +11,7 @@ use std::path::Path;
 use sage_acp_core::{
     AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
     admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
-    hold_back_codex_asking, redact_token, reply_text, resolve_turn_among,
+    hold_back_codex_asking, push_pending_change, redact_token, reply_text, resolve_turn_among,
     rewrite_workspace_command_paths, sanitize_command_summary_with_roots, sanitize_diagnostic_text,
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
     sanitized_content_output, usable_saved_mode,
@@ -529,6 +529,178 @@ fn shared_spawn_helpers_start_console_children_without_console_window() {
             out.stdout
         },
     );
+}
+
+#[test]
+fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
+    let shown = |command: &str| {
+        sanitize_permission_command_with_roots(command, &[Path::new("/repo")])
+            .unwrap_or_else(|error| panic!("{command}: {error:?}"))
+            .as_str()
+            .to_owned()
+    };
+    for command in [
+        "git commit -F - <<'EOF'\nDon't lose \"it\"\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nIt's fixed, see git push -u\nEOF\n)\" && git push -u origin my-branch",
+        "@'\nIt's fixed\n'@ | git commit -F -",
+        "echo don't",
+        "cd app\n# don't stop\nnpm ci &&\n  npm test",
+        "F=\"$(mktemp -u).json\"; export F",
+        "F=$(mktemp -u).json; export F",
+        "docker run -u 1000:1000 nginx",
+        "python3 -u run.py",
+        "git commit -F - <<EOF\nShow who asks\n\nAll tests pass, the key case too.\nEOF",
+        "systemctl --user restart sage",
+        "bash <<< \"echo two words\"",
+    ] {
+        assert_eq!(shown(command), command);
+    }
+    for (command, kept) in [
+        (
+            "git commit -F - <<EOF\nDon't use ghp_hunter2hunter2 here\nEOF\necho end",
+            "echo end",
+        ),
+        (
+            "cat <<EOF\ntwo password='hunter2\nEOF\necho end",
+            "echo end",
+        ),
+        (
+            "nc host 80 <<EOF\nGET / HTTP/1.1\nCookie: a=b; c=hunter2\nHost: x\nEOF",
+            "nc host 80",
+        ),
+        (
+            "mysql db <<EOF\nALTER USER 'x' IDENTIFIED BY 'hunter2';\nEOF",
+            "mysql db",
+        ),
+        (
+            "cat > .netrc <<EOF\nlogin me password hunter2\nEOF",
+            ".netrc",
+        ),
+        (
+            "docker login --password-stdin <<EOF\nhunter2 x\nEOF",
+            "docker login",
+        ),
+        ("docker login --password-stdin <<< hunter2", "docker login"),
+        ("sudo -S ls <<< 'my hunter2'", "sudo -S ls"),
+        (
+            "@'\nhunter2\n'@ | gh auth login --with-token",
+            "gh auth login",
+        ),
+        (
+            "cat <<EOF |\nme hunter2\nEOF\ndocker login --password-stdin",
+            "docker login",
+        ),
+        (
+            "(cat <<EOF\nme hunter2\nEOF\n) | docker login --password-stdin",
+            "docker login",
+        ),
+        ("cat <<< \"me hunter2\" | chpasswd", "chpasswd"),
+        ("sudo --stdin ls <<< 'my hunter2'", "ls"),
+        (
+            "cat >> ~/.pgpass <<EOF\nh:5432:d:me:hunter2 x\nEOF",
+            ".pgpass",
+        ),
+        ("@\"\nX hunter2\n\"@ | Set-Content .env", "Set-Content"),
+        (
+            "curl -K - https://x.dev <<EOF\nuser = \"me:hunter2\"\nEOF",
+            "https://x.dev",
+        ),
+        (
+            "cat > a <<EOF\nmachine x login me password hunter2\nEOF",
+            "cat > a",
+        ),
+        ("cat > a <<EOF\nmy api key: hunter2\nEOF", "cat > a"),
+        ("nc x 6379 <<EOF\nAUTH hunter2\nGET a\nEOF", "nc x"),
+        ("nc x 21 <<EOF\nUSER me\nPASS hunter2\nEOF", "nc x"),
+        (
+            "kubectl apply -f - <<EOF\nkind: Secret\ndata:\n  a: hunter2\nEOF",
+            "kubectl",
+        ),
+        ("psql <<EOF\nALTER ROLE x PASSWORD E'hunter2';\nEOF", "psql"),
+        ("http -u hunter2 https://x.dev", "https://x.dev"),
+        ("git x;http -u hunter2 y", "git x;http"),
+        (
+            "docker exec web curl -u \\\n me:hunter2 x",
+            "docker exec web",
+        ),
+        ("curl -u me:hunter2 https://x.dev", "https://x.dev"),
+        ("curl -ume:hunter2 https://x.dev", "https://x.dev"),
+        ("curl -u  hunter2 https://x.dev", "https://x.dev"),
+        (
+            "curl -s \\\n  -u \\\n  me:hunter2 https://x.dev",
+            "https://x.dev",
+        ),
+        ("X=\"$(curl -u me:hunter2 https://x.dev)\"", "https://x.dev"),
+        ("other -u me:hunter2 run", "run"),
+        ("tool --token \\\n  hunter2 run", "run"),
+        ("cd a\nmysql -p 'hunter2' db\necho end", "cd a\nmysql"),
+    ] {
+        let shown = shown(command);
+        assert!(!shown.contains("hunter2"), "leaked: {shown}");
+        assert!(
+            shown.contains("[redacted]") && shown.contains(kept),
+            "{shown}"
+        );
+    }
+    for unclear in [
+        "echo don't && curl -H 'Cookie: a=b; c=hunter2' x",
+        "mysql -p'my hunter2",
+        "passwd me <<EOF\nhunter2",
+    ] {
+        assert_eq!(
+            sanitize_permission_command_with_roots(unclear, &[]),
+            Err(CommandSummaryError::Hidden),
+            "{unclear}"
+        );
+    }
+}
+
+#[test]
+fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
+    let shown = |old: &str, new: &str| {
+        let mut text = "Edit a.rs?".to_owned();
+        push_pending_change(&mut text, "a.rs", old, new);
+        text
+    };
+    let lines = |count: usize| {
+        (0..count)
+            .map(|n| format!("line {n}\n"))
+            .collect::<String>()
+    };
+    let before = lines(40);
+    let after = before
+        .replace("line 5\n", "five\n")
+        .replace("line 30\n", "");
+    assert_eq!(
+        shown(&before, &after),
+        "Edit a.rs?\n line 2\n line 3\n line 4\n-line 5\n+five\n line 6\n line 7\n line 8\n …\n line 27\n line 28\n line 29\n-line 30\n line 31\n line 32\n line 33"
+    );
+    let key = |body: &str| {
+        format!("-----BEGIN PRIVATE KEY-----\n{body}\nhunter2\n-----END PRIVATE KEY-----\n")
+    };
+    for (old, new) in [
+        ("a\n".to_owned(), "a\nTOKEN=hunter2hunter2\n".to_owned()),
+        (key("one"), key("two")),
+        (
+            "password='hunter2a'\n".to_owned(),
+            "password='hunter2b'\n".to_owned(),
+        ),
+    ] {
+        let text = shown(&old, &new);
+        assert!(
+            !text.contains("hunter2") && text.lines().count() > 1,
+            "{text}"
+        );
+    }
+    let mut login = String::new();
+    push_pending_change(&mut login, "/home/me/.pgpass", "", "db:5432:x:me:hunter2\n");
+    assert!(login.contains("[redacted]") && !login.contains("hunter2"));
+    let long = shown("", &lines(20_000));
+    assert!(long.len() < 17_000 && long.ends_with("more lines are not shown here"));
+    let mut many = "\"".repeat(24_000);
+    push_pending_change(&mut many, "a.rs", "", "b\n");
+    push_pending_change(&mut many, "a.rs", "", &"\"\n".repeat(300));
+    assert!(many.ends_with("this change is too long to show here"));
 }
 
 #[test]

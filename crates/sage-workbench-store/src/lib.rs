@@ -106,9 +106,6 @@ pub use file_operations::trash::{
     TrashIntentRecord, admit_trash_request, clear_trash_intent, load_trash_intent, load_trash_root,
     persist_trash_intent, settle_trash_commit, settle_trash_recovery,
 };
-pub use file_operations::{
-    FileRenameKind, execute_file_rename_blocking, recover_file_rename_effect_unknown,
-};
 pub use image_artifacts::{
     ingest_image, read_image_thumbnail, reconcile_image_artifacts, remove_pending_image,
     retire_sent_images, verify_image_reference, verify_image_references,

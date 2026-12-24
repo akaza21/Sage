@@ -85,6 +85,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let last_run = runtime.clone();
+    sage_core::rt::spawn_blocking(move || {
+        sage_acp_core::load_folders_beside_home();
+        last_run.finish_interrupted_saves();
+    });
     if let Some(open_path) = std::env::var_os("SAGE_OPEN_PROJECT") {
         let _ = runtime.create_project(std::path::Path::new(&open_path));
     }
