@@ -295,6 +295,7 @@ impl WorkbenchState {
         } else {
             self.browser_tabs.push(meta);
         }
+        let is_popup = popup.is_some();
         if let Some(handle) = popup {
             if self.async_refresh.pending_browser_popups.len() >= MAX_BROWSER_TABS_PER_PROJECT
                 && let Some(&first) = self.async_refresh.pending_browser_popups.keys().next()
@@ -322,7 +323,9 @@ impl WorkbenchState {
             } else if !activate && !self.right_pane_tabs.contains(&RightPaneLens::Browser(id)) {
                 self.right_pane_tabs.push(RightPaneLens::Browser(id));
             }
-            if activate {
+            if activate && is_popup {
+                self.prepare_right_pane_lens(RightPaneLens::Browser(id), cx);
+            } else if activate {
                 self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
             } else {
                 cx.notify();

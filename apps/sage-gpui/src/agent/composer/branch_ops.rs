@@ -91,7 +91,8 @@ impl ComposerView {
                         cx.notify();
                     }
                     Err(err) => {
-                        s.push_toast(format!("Checkout failed: {err}"), true);
+                        let reason = sage_git::public_error::checkout(&err);
+                        s.push_toast(format!("Checkout failed: {reason}"), true);
                         cx.notify();
                     }
                 });
@@ -126,7 +127,7 @@ impl ComposerView {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { rt.git_create_branch(&pid, &root_id, &name) })
+                .spawn(async move { rt.git_create_branch(&pid, &root_id, &name, None) })
                 .await;
             let _ = this.update(cx, |c, cx| {
                 c.branch_list = None;
@@ -136,7 +137,8 @@ impl ComposerView {
                         cx.notify();
                     }
                     Err(err) => {
-                        s.push_toast(format!("Create branch failed: {err}"), true);
+                        let reason = sage_git::public_error::create_branch(&err);
+                        s.push_toast(format!("Create branch failed: {reason}"), true);
                         cx.notify();
                     }
                 });

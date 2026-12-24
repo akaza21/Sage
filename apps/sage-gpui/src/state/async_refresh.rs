@@ -49,6 +49,9 @@ pub(super) struct AsyncRefreshState {
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub pruned_removed_project_tabs: bool,
     pub unsent: super::unsent_work::UnsentWork,
+    pub chat_of_draft: Option<String>,
+    pub harness_toast_id: Option<u64>,
+    pub quota_toast_id: Option<u64>,
 }
 
 impl AsyncRefreshState {

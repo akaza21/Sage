@@ -23,6 +23,7 @@ pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
 };
 pub use self::turn_ops::build_command_prompt;
+pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
 mod model_discovery;
@@ -39,6 +40,7 @@ mod turn_ops;
 mod turn_steer;
 mod voice;
 mod workspace;
+mod worktrees;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
 pub use self::preferences::default_os_sage_profile_dir;
@@ -76,7 +78,8 @@ pub use sage_core::artifacts::{
     CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
 };
 pub use workspace::{
-    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, SearchHit, validate_safe_svg_bytes,
+    FileQuery, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ReplaceReport,
+    ReplacedFile, SearchHit, next_file_search, validate_safe_svg_bytes,
 };
 
 /// Live events pushed from Rust backend services to the GPUI UI layer.
@@ -188,6 +191,7 @@ pub(super) struct RuntimeInner {
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
+    saves_and_moves: Mutex<()>,
     chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
@@ -297,6 +301,7 @@ impl BackendRuntime {
             resource_monitor: Mutex::new(ResourceMonitor::new()),
             last_acp_project_id,
             layout_lock: Mutex::default(),
+            saves_and_moves: Mutex::default(),
             chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),

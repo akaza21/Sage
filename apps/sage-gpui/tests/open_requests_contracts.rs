@@ -16,6 +16,7 @@ use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::ModelOption;
+use sage_domain::resource::ResourceRef;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -25,7 +26,7 @@ use sage_gpui::state::{
     SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::{RailAttention, SubagentUiState};
+use sage_ui_model::{EditorChatPopoverMode, RailAttention, SubagentUiState};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
@@ -2086,6 +2087,7 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
     bench.ask(0, PERMISSION);
     for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
         bench.state.update(bench.vcx, |s, cx| {
+            s.confirm_quit_active_turns = 1;
             s.overlay = Some(overlay);
             cx.notify();
         });
@@ -2131,6 +2133,34 @@ fn a_request_that_ends_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) 
     bench.play(SETTLED);
     assert_eq!(bench.held(), 0);
     assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), focus);
+}
+
+#[gpui::test]
+fn a_request_beside_the_code_takes_the_keyboard_only_from_its_chat(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    std::fs::write(bench.dirs[1].join("notes.txt"), "text").unwrap();
+    for (chat, is_writing) in [(0, false), (1, true)] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.open_chat_in_agent(&bench.project, bench.chats[chat].clone(), cx);
+            let file = ResourceRef {
+                root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+                relative_path: "notes.txt".into(),
+            };
+            s.open_file_in_editor(file, cx);
+            s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+        });
+        bench.play(SETTLED);
+        bench.press(label("cmd-alt-b", "ctrl-alt-b"));
+        bench.play(SETTLED);
+        if !is_writing {
+            bench.click("explorer-entry-notes.txt");
+        }
+        let focus = bench.vcx.update(|w, cx| w.focused(cx));
+        bench.ask(chat, PERMISSION);
+        bench.play(SETTLED);
+        let has_moved = bench.vcx.update(|w, cx| w.focused(cx)) != focus;
+        assert_eq!(has_moved, is_writing);
+    }
 }
 
 #[gpui::test]
@@ -3417,4 +3447,39 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     now.settle(0);
     let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
     assert_eq!(open, Some(chat));
+}
+
+#[test]
+fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
+    let (profile, repo) = (temp_dir("edits"), temp_dir("edits-repo"));
+    let rt = BackendRuntime::open_in(profile).expect("open runtime");
+    let project = rt.create_project(&repo).unwrap().project.unwrap();
+    let file = ResourceRef {
+        root_id: project.roots[0].id.clone(),
+        relative_path: "src/a.rs".into(),
+    };
+    let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
+    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+        let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
+        for at in times {
+            let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
+            let connection = rt.database().write_connection().unwrap();
+            connection
+                .execute(
+                    "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,
+                       turn_id,runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,
+                       old_blob,new_blob,old_bytes,new_bytes,content_digest,created_at)
+                     SELECT id,project_id,chat_id,session_id,turn_id,1,0,1,?2,?3,X'61',X'62',1,1,
+                       payload_digest,updated_at FROM items WHERE id=?1",
+                    [&item, &file.root_id, &file.relative_path],
+                )
+                .unwrap();
+        }
+    }
+    let edits = rt.file_edits(&project.id, &file, 10).unwrap();
+    let edits: Vec<_> = edits
+        .iter()
+        .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
+        .collect();
+    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
 }

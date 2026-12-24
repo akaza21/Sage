@@ -3,19 +3,26 @@
 //! Agent right-pane Changes diff.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, ListAlignment, ListState,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, ListAlignment, ListOffset,
+    ListState, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, h_flex, v_flex};
+
+use sage_domain::editor::FileDiff;
 
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
+use super::diff_syntax::DiffSyntax;
+use super::line_comment::LineComment;
+
+const ROWS_ABOVE_CHANGE: usize = 5;
 
 /// Which chat composer receives a diff line comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,10 +109,15 @@ pub(crate) struct DiffSurface {
     /// Visible width of the hosting diff viewport, measured each prepaint so the inline comment
     /// box stays inside the pane even when long lines widen the scrollable content.
     pub(crate) viewport_w: Rc<Cell<f32>>,
+    /// Right edge of the visible part, measured from the left edge of the scrolled rows.
+    pub(crate) visible_right: Rc<Cell<f32>>,
     pub(crate) prepared: Option<PreparedDiff>,
+    pub(crate) syntax: DiffSyntax,
+    pub(crate) open_folds: BTreeSet<u32>,
+    pub(crate) current_change: Option<usize>,
     pub(crate) list_state: ListState,
     pub(crate) selected_row: Option<usize>,
-    pub(crate) comment_line: Option<(usize, u32)>,
+    pub(crate) comment: Option<LineComment>,
     pub(crate) comment_input: Entity<InputState>,
     focus_comment_pending: bool,
 }
@@ -118,10 +130,14 @@ impl DiffSurface {
     ) -> Self {
         Self {
             viewport_w: Rc::default(),
+            visible_right: Rc::default(),
             prepared: None,
+            syntax: DiffSyntax::default(),
+            open_folds: BTreeSet::new(),
+            current_change: None,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             selected_row: None,
-            comment_line: None,
+            comment: None,
             comment_input: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
             focus_comment_pending: false,
         }
@@ -129,37 +145,81 @@ impl DiffSurface {
 
     pub(crate) fn set_prepared(&mut self, prepared: Option<PreparedDiff>) {
         self.prepared = prepared;
+        let changes = self.prepared.as_ref().map_or(0, |p| p.changes.len());
+        self.current_change = match (self.current_change, changes) {
+            (None, _) | (_, 0) => None,
+            (Some(current), _) => Some(current.min(changes - 1)),
+        };
         self.sync_list_len();
     }
 
     pub(crate) fn sync_list_len(&mut self) {
-        let len = self
-            .prepared
-            .as_ref()
-            .map_or(0, |p| p.virtual_len(self.comment_line));
+        let mut top = self.list_state.logical_scroll_top();
+        let mut len = self.prepared.as_ref().map_or(0, |p| p.rows.len());
+        if let (Some(prepared), Some(comment)) = (&self.prepared, &mut self.comment) {
+            len += 1;
+            if let Some(left) = comment.place(prepared) {
+                top.item_ix = (top.item_ix + comment.row).saturating_sub(left);
+            }
+        }
         self.list_state.reset(len);
+        self.list_state.scroll_to(top);
     }
 
-    pub(crate) fn toggle_comment(&mut self, row_key: usize, line_no: u32) {
-        if self.comment_line == Some((row_key, line_no)) {
-            self.comment_line = None;
-        } else {
-            self.comment_line = Some((row_key, line_no));
+    /// Moves to the next or previous change, around the ends, and brings it into view.
+    pub(crate) fn step_change(&mut self, forward: bool) {
+        let Some(prepared) = &self.prepared else {
+            return;
+        };
+        let count = prepared.changes.len();
+        let next = match self.current_change {
+            _ if count == 0 => return,
+            None if forward => 0,
+            None => count - 1,
+            Some(current) if forward => (current + 1) % count,
+            Some(current) => (current + count - 1) % count,
+        };
+        let first_row = prepared.changes[next].rows.start;
+        self.current_change = Some(next);
+        self.list_state.scroll_to(ListOffset {
+            item_ix: first_row.saturating_sub(ROWS_ABOVE_CHANGE),
+            offset_in_item: px(0.0),
+        });
+    }
+
+    /// Opens the comment box on a row, or moves the open one there. A box with text stays open.
+    pub(crate) fn toggle_comment(&mut self, row: usize, cx: &App) {
+        let is_empty = self.comment_input.read(cx).value().is_empty();
+        let open = self
+            .comment
+            .take_if(|comment| is_empty || comment.row != row);
+        if self.comment.is_some() {
+            self.focus_comment_pending = true;
+        } else if open.is_none_or(|comment| comment.row != row) {
+            let prepared = self.prepared.as_ref();
+            self.comment = prepared.and_then(|prepared| LineComment::at_row(prepared, row));
             self.focus_comment_pending = true;
         }
         self.sync_list_len();
     }
 
+    pub(crate) fn follow_comment(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
+        if let Some(comment) = &mut self.comment {
+            comment.follow(old, new);
+        }
+    }
+
     pub(crate) fn clear_comment(&mut self) {
-        if self.comment_line.take().is_some() {
+        if self.comment.take().is_some() {
             self.sync_list_len();
         }
     }
 
-    /// Drops the selected row and open comment (scope / layout / file switches).
+    /// Drops the selected row and change (scope / layout / file switches).
     pub(crate) fn reset_interaction(&mut self) {
         self.selected_row = None;
-        self.clear_comment();
+        self.current_change = None;
+        self.list_state.scroll_to(ListOffset::default());
     }
 
     pub(crate) fn focus_pending_comment(&mut self, window: &mut Window, cx: &mut App) {
@@ -176,6 +236,15 @@ pub(crate) trait DiffHost: 'static + Sized {
     fn diff_surface_mut(&mut self) -> &mut DiffSurface;
     fn workbench(&self) -> &Entity<WorkbenchState>;
     fn comment_destination(&self) -> CommentDestination;
+    fn open_fold(&mut self, _first_line: u32, _window: &mut Window, _cx: &mut Context<Self>) {}
+    fn change_buttons(
+        &self,
+        _change: usize,
+        _ent: &Entity<Self>,
+        _palette: SagePalette,
+    ) -> Option<AnyElement> {
+        None
+    }
     /// Agent-resolvable path included in the prompt payload sent to harnesses.
     fn comment_path(&self, cx: &App) -> String;
     /// Display-only short label for the composer context chip (may carry a multi-root prefix).
@@ -207,15 +276,12 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let Some((_, line_no)) = host.diff_surface().comment_line else {
+    let surface = host.diff_surface();
+    let Some(comment) = &surface.comment else {
         return;
     };
-    let body = host
-        .diff_surface()
-        .comment_input
-        .read(cx)
-        .value()
-        .to_string();
+    let line_no = comment.line;
+    let body = comment.message(&surface.comment_input.read(cx).value());
     let payload_path = host.comment_path(cx);
     let chip_name = host.comment_label(cx);
     let state = host.workbench().clone();
@@ -237,12 +303,36 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     }
 }
 
+pub(super) fn with_open_comment<V: DiffHost>(
+    host: &V,
+    ent: &Entity<V>,
+    notice: AnyElement,
+    palette: SagePalette,
+) -> AnyElement {
+    if host.diff_surface().comment.is_none() {
+        return notice;
+    }
+    v_flex()
+        .size_full()
+        .bg(palette.card)
+        .child(render_inline_comment_box(host, ent, palette))
+        .child(notice)
+        .into_any_element()
+}
+
 pub(crate) fn render_inline_comment_box<V: DiffHost>(
     host: &V,
     ent: &Entity<V>,
-    line_no: u32,
     p: SagePalette,
 ) -> AnyElement {
+    let comment = host.diff_surface().comment.as_ref();
+    let line_no = comment.map_or(1, |comment| comment.line);
+    let lines_changed = comment.is_some_and(LineComment::lines_changed);
+    let hint = if lines_changed {
+        format!("Line {line_no} · these lines changed")
+    } else {
+        host.comment_destination().hint(line_no)
+    };
     // Bound the card to the visible pane (PR06-LIVE-P2): a narrow pane drops the gutter indent
     // and the fixed width keeps long typed text from pushing `Comment` past the pane edge.
     let vw = Some(host.diff_surface().viewport_w.get())
@@ -294,8 +384,15 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .min_w_0()
                         .truncate()
                         .text_size(px(11.5))
-                        .text_color(p.text_muted)
-                        .child(host.comment_destination().hint(line_no)),
+                        .text_color(if lines_changed {
+                            p.warning
+                        } else {
+                            p.text_muted
+                        })
+                        .when(lines_changed, |hint| {
+                            hint.debug_selector(|| "diff-comment-lines-changed".into())
+                        })
+                        .child(hint),
                 )
                 .child(
                     button("diff-comment-cancel", "Cancel")
@@ -304,9 +401,13 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .flex_shrink_0()
                         .text_color(p.text_secondary)
                         .hover(move |s| s.bg(p.row_hover))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             e_cancel.update(cx, |v, cx| {
-                                v.diff_surface_mut().clear_comment();
+                                let surface = v.diff_surface_mut();
+                                surface
+                                    .comment_input
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                surface.clear_comment();
                                 cx.notify();
                             });
                         }),

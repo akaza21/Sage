@@ -172,7 +172,6 @@ pub enum EditorReviewIntent {
     SetPopoverMode {
         popover_mode: EditorChatPopoverMode,
     },
-    TogglePopover,
 }
 
 fn valid_id(value: &str) -> bool {
@@ -321,23 +320,9 @@ pub fn reduce_editor_review(
             let mut next = state.clone();
             if let Some(session) = next.session.as_mut() {
                 session.popover_mode = popover_mode;
-                if let Some(expanded) = expanded_mode(popover_mode) {
-                    next.last_expanded_popover_mode = expanded;
-                }
             }
-            next
-        }
-        EditorReviewIntent::TogglePopover => {
-            let mut next = state.clone();
-            if let Some(session) = next.session.as_mut() {
-                session.popover_mode = match session.popover_mode {
-                    EditorChatPopoverMode::Closed | EditorChatPopoverMode::Pill => {
-                        next.last_expanded_popover_mode.into()
-                    }
-                    EditorChatPopoverMode::Floating | EditorChatPopoverMode::Docked => {
-                        EditorChatPopoverMode::Pill
-                    }
-                };
+            if let Some(expanded) = expanded_mode(popover_mode) {
+                next.last_expanded_popover_mode = expanded;
             }
             next
         }

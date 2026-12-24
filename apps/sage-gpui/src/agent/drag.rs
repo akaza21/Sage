@@ -38,7 +38,9 @@ impl AgentView {
                     });
                 }
             }
-            SplitterKind::EditorToolRail => {}
+            SplitterKind::EditorToolRail
+            | SplitterKind::EditorPanel
+            | SplitterKind::EditorSides => {}
         }
         cx.notify();
     }
@@ -116,7 +118,9 @@ impl AgentView {
                     cx.notify();
                 }
             }
-            SplitterKind::EditorToolRail => {}
+            SplitterKind::EditorToolRail
+            | SplitterKind::EditorPanel
+            | SplitterKind::EditorSides => {}
         }
     }
 }

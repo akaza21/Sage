@@ -118,11 +118,6 @@ impl InotifyFolders {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn subfolders(&self) -> bool {
-        self.subfolders
-    }
-
-    #[cfg(target_os = "linux")]
     pub(super) fn dropped_from(&self, next: &Self) -> Vec<i32> {
         self.by_watch
             .keys()
@@ -282,7 +277,15 @@ const EXTRA_IGNORED_WATCH_DIRS: &[&str] = &[
 ];
 
 #[cfg(any(not(windows), test))]
-pub(super) fn skip_unix_watch_directory_name(name: &std::ffi::OsStr) -> bool {
+pub(super) type SkipFolder = fn(top_level: bool, name: &std::ffi::OsStr) -> bool;
+
+#[cfg(not(windows))]
+pub(super) fn skip_git_folder(top_level: bool, name: &std::ffi::OsStr) -> bool {
+    top_level && name != "refs"
+}
+
+#[cfg(any(not(windows), test))]
+pub(super) fn skip_checkout_folder(_top_level: bool, name: &std::ffi::OsStr) -> bool {
     sage_workspace::directory_skip::skip_workspace_directory_name(name)
         || name
             .to_str()
@@ -295,13 +298,20 @@ pub(super) const MAX_UNIX_WATCH_ENTRIES: u64 = sage_workspace::file_walk::MAX_WO
 #[cfg(any(not(windows), test))]
 pub(super) fn bounded_watch_directories(
     root: &Path,
+    skip: SkipFolder,
 ) -> Result<(Vec<PathBuf>, bool), WorkspaceNotifyError> {
-    bounded_watch_directories_within(root, MAX_UNIX_WATCH_ENTRIES, MAX_UNIX_WATCH_DIRECTORIES)
+    bounded_watch_directories_within(
+        root,
+        skip,
+        MAX_UNIX_WATCH_ENTRIES,
+        MAX_UNIX_WATCH_DIRECTORIES,
+    )
 }
 
 #[cfg(any(not(windows), test))]
 fn bounded_watch_directories_within(
     root: &Path,
+    skip: SkipFolder,
     max_entries: u64,
     max_directories: usize,
 ) -> Result<(Vec<PathBuf>, bool), WorkspaceNotifyError> {
@@ -333,7 +343,7 @@ fn bounded_watch_directories_within(
             if file_type.is_symlink() || !file_type.is_dir() {
                 continue;
             }
-            if skip_unix_watch_directory_name(&entry.file_name()) {
+            if skip(index == 1, &entry.file_name()) {
                 continue;
             }
             if found.len() >= max_directories {
@@ -428,7 +438,7 @@ mod tests {
         for name in ["src", ".git", "node_modules", "target"] {
             std::fs::create_dir(root.join(name)).unwrap();
         }
-        let (dirs, truncated) = bounded_watch_directories(&root).unwrap();
+        let (dirs, truncated) = bounded_watch_directories(&root, skip_checkout_folder).unwrap();
         assert!(!truncated);
         let names: Vec<_> = dirs
             .iter()
@@ -438,7 +448,8 @@ mod tests {
             names.contains(&"src") && !names.contains(&".git") && !names.contains(&"node_modules")
         );
 
-        let (capped, hit_cap) = bounded_watch_directories_within(&root, 2, 1).unwrap();
+        let (capped, hit_cap) =
+            bounded_watch_directories_within(&root, skip_checkout_folder, 2, 1).unwrap();
         assert!(hit_cap && capped.len() == 1);
         std::fs::remove_dir_all(root).unwrap();
     }

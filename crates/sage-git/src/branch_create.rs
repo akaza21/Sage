@@ -1,46 +1,16 @@
 use sage_core::error::{AppError, AppResult};
 
 use crate::{
-    branches::{LocalBranchList, MAX_BRANCH_NAME_BYTES, list_local_branches, valid_branch_name},
-    budget,
+    branches::{has_local_branch, valid_branch_name},
+    checkout::switch,
 };
 use sage_workspace::Workspace;
 
-const MAX_GIT_CREATE_BRANCH_OUTPUT_BYTES: usize = 64 * 1024;
-
-pub(crate) fn admit_unlisted_local_branch_create<'a>(
-    listed: &LocalBranchList,
-    requested: &'a str,
-) -> AppResult<&'a str> {
-    if requested.is_empty()
-        || requested.len() > MAX_BRANCH_NAME_BYTES
-        || !valid_branch_name(requested)
-    {
-        return Err(AppError::InvalidRequest(
-            "Git create branch identity exceeds its bounded contract".into(),
-        ));
-    }
-    if listed.names.iter().any(|name| name == requested) {
-        return Err(AppError::InvalidRequest(
-            "Git create branch requires an unlisted local name".into(),
-        ));
-    }
-    Ok(requested)
-}
-
-pub async fn create_unlisted_local_branch(workspace: &Workspace, requested: &str) -> AppResult<()> {
-    create_unlisted_local_branch_with_policy(
-        workspace,
-        requested,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
-    )
-    .await
-}
-
-pub(crate) async fn create_unlisted_local_branch_with_policy(
+/// One command, so that no branch is left behind when the changes don't fit on it.
+pub async fn switch_to_new_branch(
     workspace: &Workspace,
     requested: &str,
-    process_policy: crate::GitProcessPolicy,
+    from: Option<&str>,
 ) -> AppResult<()> {
     if !matches!(
         crate::workspace::repository_boundary(workspace).await?,
@@ -68,29 +38,34 @@ pub(crate) async fn create_unlisted_local_branch_with_policy(
             "Git create branch requires resolved conflicts".into(),
         ));
     }
-    let listed = list_local_branches(workspace).await?;
-    let admitted = admit_unlisted_local_branch_create(&listed, requested)?;
-    if listed.truncated {
-        let ref_name = format!("refs/heads/{admitted}");
-        let exists = crate::workspace::run_git(
-            workspace,
-            &["show-ref", "--verify", "--quiet", "--", &ref_name],
-            1,
-        )
-        .await?;
-        if exists.status.success() {
-            return Err(AppError::InvalidRequest(
-                "Git create branch requires an unlisted local name".into(),
-            ));
-        }
+    if !valid_branch_name(requested) {
+        return Err(AppError::InvalidRequest(
+            "Git create branch identity exceeds its bounded contract".into(),
+        ));
     }
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &["branch", "--", admitted],
-        MAX_GIT_CREATE_BRANCH_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)?;
-    Ok(())
+    if has_local_branch(workspace, requested).await? {
+        return Err(AppError::InvalidRequest(format!(
+            "There is already a branch “{requested}”"
+        )));
+    }
+    let mut args = vec!["switch", "-q", "--no-track", "-c", requested];
+    if let Some(from) = from {
+        if !has_local_branch(workspace, from).await? {
+            return Err(AppError::InvalidRequest(format!(
+                "There is no branch “{from}” any more."
+            )));
+        }
+        args.push(from);
+    }
+    let switched = switch(workspace, &args, from.unwrap_or(requested)).await;
+    if matches!(
+        switched,
+        Err(AppError::Git(_) | AppError::InvalidRequest(_))
+    ) && has_local_branch(workspace, requested).await?
+    {
+        return Err(AppError::InvalidRequest(format!(
+            "The branch “{requested}” is there, but Git could not open it. Switch to it from the list"
+        )));
+    }
+    switched
 }

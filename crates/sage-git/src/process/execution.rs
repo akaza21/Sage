@@ -1,4 +1,4 @@
-use std::{path::Path, process::Stdio, sync::Arc};
+use std::{path::Path, process::Stdio, sync::Arc, time::Instant};
 
 use sage_core::error::{AppError, AppResult};
 use sage_process::process_tree::{GitChild, ProcessTree};
@@ -59,6 +59,10 @@ pub(super) async fn run_admitted(
     if policy.mutation {
         containment::await_mutation_admission(&registry, policy.admission_timeout).await?;
     }
+    let _turn = tokio::select! {
+        turn = super::turns::turn(root, args, &policy) => turn,
+        () = cancellation::cancelled() => return Err(cancellation::error()),
+    };
     let reaper_lease = tokio::select! {
         result = containment::reserve_reaper_owner_with_priority(Arc::clone(&registry), policy.admission_timeout, policy.high_priority) => result?,
         () = cancellation::cancelled() => return Err(cancellation::error()),
@@ -87,6 +91,7 @@ pub(super) async fn run_admitted(
     }
     let mut child =
         sage_process::spawn::spawn_suspended_tokio(&mut command).map_err(AppError::Io)?;
+    let started = Instant::now();
     #[cfg(any(test, feature = "test-support"))]
     command_counts::record(root, args);
     let tree = match ProcessTree::contain(&child) {
@@ -209,6 +214,12 @@ pub(super) async fn run_admitted(
         }),
     };
 
+    crate::command_log::record(
+        root,
+        args,
+        started.elapsed(),
+        !(policy.mutation || policy.remote_transport),
+    );
     match completed {
         Ok(output) => Ok(output),
         Err(failure) => {

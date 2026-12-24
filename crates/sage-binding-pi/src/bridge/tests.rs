@@ -187,16 +187,7 @@ fn pi_bridge_install_requires_exact_owned_bytes() {
     );
 }
 
-#[test]
-fn pi_bridge_exempts_only_matching_readonly_builtins_and_matches_digest() {
-    use sha2::{Digest, Sha256};
-
-    let expected_digest: String = Sha256::digest(include_bytes!("extension.mjs"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    assert_eq!(install::digest(), expected_digest);
-
+fn run_probe(script: &str) {
     let f = Fixture::new();
     let stub_pkg = f.path.join("node_modules/@earendil-works/pi-coding-agent");
     std::fs::create_dir_all(&stub_pkg).unwrap();
@@ -213,8 +204,34 @@ fn pi_bridge_exempts_only_matching_readonly_builtins_and_matches_digest() {
     let bridge = f.path.join("extension.mjs");
     std::fs::write(&bridge, include_bytes!("extension.mjs")).unwrap();
     let probe = f.path.join("probe.mjs");
-    std::fs::write(
-        &probe,
+    std::fs::write(&probe, script).unwrap();
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(&probe).arg(&bridge);
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = cmd.output().expect("spawn node probe for extension.mjs");
+    assert!(
+        output.status.success(),
+        "bridge probe failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn pi_bridge_exempts_only_matching_readonly_builtins_and_matches_digest() {
+    use sha2::{Digest, Sha256};
+
+    let expected_digest: String = Sha256::digest(include_bytes!("extension.mjs"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(install::digest(), expected_digest);
+
+    run_probe(
         r#"
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -267,44 +284,12 @@ assert.deepEqual(
   ],
 );
 "#,
-    )
-    .unwrap();
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg(&probe).arg(&bridge);
-    for key in ["PATH", "SystemRoot"] {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
-    let output = cmd.output().expect("spawn node probe for extension.mjs");
-    assert!(
-        output.status.success(),
-        "bridge exemption probe failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
     );
 }
 
 #[test]
 fn pi_bridge_registers_seven_agents_tools_only_when_capability_enabled() {
-    let f = Fixture::new();
-    let stub_pkg = f.path.join("node_modules/@earendil-works/pi-coding-agent");
-    std::fs::create_dir_all(&stub_pkg).unwrap();
-    std::fs::write(
-        stub_pkg.join("package.json"),
-        r#"{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        stub_pkg.join("index.js"),
-        "export function createBashToolDefinition(){return{name:'bash',parameters:{},async execute(){return{content:[],details:{}}}};}export function createReadToolDefinition(){return{name:'read',parameters:{},async execute(){return{content:[],details:{}}}};}",
-    )
-    .unwrap();
-    let bridge = f.path.join("extension.mjs");
-    std::fs::write(&bridge, include_bytes!("extension.mjs")).unwrap();
-    let probe = f.path.join("probe_agents.mjs");
-    std::fs::write(
-        &probe,
+    run_probe(
         r#"
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -342,20 +327,92 @@ for (const name of [
   assert.ok(on.includes(name), `${name} must register when SAGE_AGENTS_TOOLS=1`);
 }
 "#,
-    )
-    .unwrap();
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg(&probe).arg(&bridge);
-    for key in ["PATH", "SystemRoot"] {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
-    let output = cmd.output().expect("spawn node agents probe");
-    assert!(
-        output.status.success(),
-        "agents probe failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn pi_bridge_question_waits_until_answered_stopped_or_given_up() {
+    run_probe(
+        r#"
+import assert from "node:assert/strict";
+import { mock } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+mock.timers.enable({ apis: ["setTimeout"] });
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const handlers = {};
+const tools = [];
+mod.default({
+  getAllTools: () => tools,
+  registerTool: (tool) => tools.push({ ...tool, sourceInfo: { path: process.argv[2] } }),
+  getActiveTools: () => [],
+  setActiveTools() {},
+  on: (name, fn) => (handlers[name] = fn),
+});
+handlers.session_start({}, { ui: { setStatus() {} } });
+const open = new Map();
+const withdrawn = [];
+const input = (title, body, { signal, timeout } = {}) => {
+  if (title === "sage.pi.withdraw.v1") {
+    withdrawn.push(body);
+    return Promise.resolve("withdrawn");
+  }
+  const id = JSON.parse(body).toolCallId;
+  return new Promise((resolve) => {
+    const done = (value) => open.delete(id) && resolve(value);
+    open.set(id, done);
+    signal?.addEventListener("abort", () => done(undefined));
+    if (timeout) setTimeout(() => done(undefined), timeout);
+  });
+};
+const turn = new AbortController();
+const ask = (toolCallId, parentToolCallId, signal = turn.signal) =>
+  handlers.tool_call(
+    { toolName: "deploy", toolCallId, parentToolCallId, input: {} },
+    { signal, ui: { input } },
+  );
+
+const first = ask("first");
+const second = ask("second");
+await settle();
+mock.timers.tick(24 * 60 * 60 * 1000);
+await settle();
+assert.deepEqual([[...open.keys()], withdrawn], [["first"], []]);
+open.get("first")("approved");
+assert.equal(await first, undefined);
+await settle();
+assert.deepEqual([...open.keys()], ["second"]);
+
+const nested = Array.from({ length: 8 }, (_, index) => ask(`nested-${index}`, "script"));
+assert.match((await ask("ninth")).reason, /queue is full/);
+handlers.tool_execution_end({ toolCallId: "script" });
+for (const call of await Promise.all(nested)) assert.equal(call.block, true);
+open.get("second")("approved");
+assert.equal(await second, undefined);
+
+const ctx = { signal: turn.signal, ui: { input } };
+const bash = { toolName: "bash", toolCallId: "bash", parentToolCallId: "script", input: {} };
+await handlers.tool_call(bash, ctx);
+const left = tools.find((tool) => tool.name === "bash").execute("bash", {}, turn.signal, null, ctx);
+await settle();
+assert.deepEqual([...open.keys()], ["bash"]);
+handlers.tool_execution_end({ toolCallId: "script" });
+await assert.rejects(left, /Cancelled/);
+
+const orphan = ask("orphan", "late");
+await settle();
+handlers.agent_end();
+assert.equal((await orphan).block, true);
+const stopped = [ask("stopped"), ask("waiting")];
+await settle();
+turn.abort();
+for (const call of await Promise.all(stopped)) assert.equal(call.block, true);
+assert.deepEqual([withdrawn, open.size], [["bash", "orphan", "stopped"], 0]);
+const next = ask("next", undefined, new AbortController().signal);
+await settle();
+open.get("next")("approved");
+assert.equal(await next, undefined);
+"#,
     );
 }

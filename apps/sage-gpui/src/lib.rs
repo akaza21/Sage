@@ -7,7 +7,7 @@
 //! - `shell`: Root window, custom TitleBar (Surface/Agent/Editor switch), overlays
 //! - `surface`: Rail and page router for Now, Threads, Projects, Recents, and Apps
 //! - `agent`: Project/Chat sidebar, 1-2 split Chat panes, Composer, Changes/Preview right pane
-//! - `editor`: Explorer/Search/Git/Outline rail, File/Diff/Settings tabs, Review popover
+//! - `editor`: Explorer/Search/Git side bar, File/Diff/Settings tabs, Review popover
 //! - `terminal`: Pure-Rust `alacritty_terminal` + `sage-terminal` PTY dock
 //! - `browser`: Cross-platform Preview & Pinned Web Apps pane (`sage-browser`)
 //! - `settings`: Unified Settings (Appearance, Harnesses, Voice, Resources, Browser)

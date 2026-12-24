@@ -1,21 +1,13 @@
-//! Shared fail-closed OS file actions (`Open externally` + `Reveal in folder`) and their shared
-//! cursor-anchored context menu reused by Editor File tabs and the Agent Files tree (`U7`).
+//! Shared fail-closed OS file actions (`Open Externally` + `Reveal in Folder`) and their shared
+//! context menu rows, used by the Explorer, Editor File tabs and the Agent Files tree (`U7`).
 
 use std::path::{Component, Path, PathBuf};
 
-use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    Point, StatefulInteractiveElement as _, Styled as _, Window, div, px,
-};
-use gpui_component::IconName;
+use gpui::{Entity, Pixels, Point};
 use sage_domain::resource::ResourceRef;
 
-use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverDismissRegistry, PopoverPlacement, clamp_popover_rect,
-    render_anchored_popover,
-};
-use crate::state::WorkbenchState;
-use crate::ui::{MenuRow, context_menu_surface};
+use crate::state::{EditorSideAt, WorkbenchState};
+use crate::ui::{ContextMenuItem, toast};
 
 /// Small DENY-by-default allow-list of non-executable document and media types safe to open via
 /// the OS default handler (`R2`/`U7`). Excludes all scripts, interpreters, code, macros, and
@@ -53,7 +45,7 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Fail-closed gate for `Open externally`: admits only known-safe non-executable extensions on
+/// Fail-closed gate for `Open Externally`: admits only known-safe non-executable extensions on
 /// local, non-UNC paths without parent-directory traversal (`U7`, Wave 16 A5).
 pub fn is_safe_external_open_path(path: &Path) -> bool {
     if is_unc_or_traversal(path) {
@@ -66,15 +58,14 @@ pub fn is_safe_external_open_path(path: &Path) -> bool {
     SAFE_EXTERNAL_OPEN_EXTENSIONS.contains(&lower.as_str())
 }
 
-fn resolve_via_runtime(
+fn checked_path(
     state: &WorkbenchState,
     project_id: &str,
     resource: &ResourceRef,
-    allow_root: bool,
 ) -> Result<PathBuf, String> {
     let (path, _) = state
         .runtime
-        .resolve_resource_path_checked(project_id, resource, allow_root)
+        .resolve_resource_path_checked(project_id, resource, true)
         .map_err(|err| err.to_string())?;
     if is_unc_or_traversal(&path) {
         return Err("Network or UNC paths cannot be opened externally.".to_owned());
@@ -86,7 +77,7 @@ fn resolve_via_runtime(
 pub fn open_path_externally(path: &Path) -> Result<(), String> {
     if !is_safe_external_open_path(path) {
         return Err(
-            "Opening this file type externally is blocked for safety. Use Reveal in folder instead."
+            "Opening this file type externally is blocked for safety. Use Reveal in Folder instead."
                 .to_owned(),
         );
     }
@@ -118,97 +109,48 @@ pub struct FileContextMenuTarget {
     pub position: Point<Pixels>,
 }
 
-/// Shared cursor-anchored context menu for Editor File tabs and Agent Files-tree rows (`U7`).
-pub fn render_file_context_menu(
-    menu_id: &'static str,
-    target: FileContextMenuTarget,
-    host_bounds: &BoundsCell,
-    state: Entity<WorkbenchState>,
-    window: &Window,
-    on_close: impl Fn(&mut App) + Clone + 'static,
-    cx: &mut App,
-) -> AnyElement {
-    let palette = &state.read(cx).palette();
-    let vw = f32::from(window.viewport_size().width);
-    let vh = f32::from(window.viewport_size().height);
-    let container_origin = host_bounds.get().map_or((0.0, 0.0), |b| {
-        (f32::from(b.origin.x), f32::from(b.origin.y))
+/// Rows that hand a file or folder to the system, for every menu about files (`U7`).
+pub fn system_file_rows(
+    state: &Entity<WorkbenchState>,
+    project_id: &str,
+    resource: &ResourceRef,
+    is_dir: bool,
+) -> Vec<ContextMenuItem> {
+    let row = |id, label, open: fn(&Path) -> Result<(), String>| {
+        let (state, project_id) = (state.clone(), project_id.to_owned());
+        let resource = resource.clone();
+        ContextMenuItem::new(id, label, move |_, cx| {
+            let path = checked_path(state.read(cx), &project_id, &resource);
+            if let Err(err) = path.and_then(|path| open(&path)) {
+                toast(&state, err, true, cx);
+            }
+        })
+    };
+    let open = (!is_dir).then(|| {
+        row(
+            "file-ctx-open-external",
+            "Open Externally",
+            open_path_externally,
+        )
     });
-    let menu_w = 200.0;
-    let menu_h = if target.is_dir { 34.0 } else { 58.0 };
-    let pos = clamp_popover_rect(PopoverPlacement {
-        anchor: PopoverAnchor::Cursor(f32::from(target.position.x), f32::from(target.position.y)),
-        width: menu_w,
-        height: menu_h,
-        viewport_w: vw,
-        viewport_h: vh,
-        container_origin,
-        min_left: 8.0,
-        prefer_below: true,
-        center_horizontally: false,
-        gap_above: 2.0,
-        gap_below: 2.0,
-    });
-
-    let mut card = context_menu_surface(palette).w(px(menu_w));
-    if !target.is_dir {
-        let st = state.clone();
-        let pid = target.project_id.clone();
-        let res = target.resource.clone();
-        let close = on_close.clone();
-        card = card.child(
-            MenuRow::new(format!("{menu_id}-open-external"), "Open externally")
-                .icon(IconName::ExternalLink)
-                .build_compact(palette)
-                .debug_selector(|| "file-ctx-open-external".to_owned())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    PopoverDismissRegistry::unregister(menu_id, cx);
-                    close(cx);
-                    st.update(cx, |s, cx| {
-                        let result = resolve_via_runtime(s, &pid, &res, false)
-                            .and_then(|p| open_path_externally(&p));
-                        if let Err(err) = result {
-                            s.push_toast(err, true);
-                            cx.notify();
-                        }
-                    });
-                }),
-        );
-    }
-
-    let st_rev = state;
-    let pid_rev = target.project_id;
-    let res_rev = target.resource;
-    let close_rev = on_close.clone();
-    card = card.child(
-        MenuRow::new(format!("{menu_id}-reveal-folder"), "Reveal in folder")
-            .icon(IconName::FolderOpen)
-            .build_compact(palette)
-            .debug_selector(|| "file-ctx-reveal-folder".to_owned())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                PopoverDismissRegistry::unregister(menu_id, cx);
-                close_rev(cx);
-                st_rev.update(cx, |s, cx| {
-                    let result = resolve_via_runtime(s, &pid_rev, &res_rev, true)
-                        .and_then(|p| reveal_path_in_folder(&p));
-                    if let Err(err) = result {
-                        s.push_toast(err, true);
-                        cx.notify();
-                    }
-                });
-            }),
+    let reveal = row(
+        "file-ctx-reveal-folder",
+        "Reveal in Folder",
+        reveal_path_in_folder,
     );
+    open.into_iter().chain([reveal]).collect()
+}
 
-    render_anchored_popover(
-        menu_id,
-        div().absolute().left(px(pos.left)).top(px(pos.top)),
-        card.into_any_element(),
-        move |cx| {
-            on_close(cx);
-            true
-        },
-        cx,
-    )
+#[derive(Clone)]
+pub(crate) enum MenuTarget {
+    TreeEntry { resource: ResourceRef, is_dir: bool },
+    Tab { at: EditorSideAt, tab_id: String },
+    Worktree { root_id: String, path: PathBuf },
+    ActivityBar,
+}
+
+#[derive(Clone)]
+pub(crate) struct FileMenu {
+    pub target: MenuTarget,
+    pub position: Point<Pixels>,
 }

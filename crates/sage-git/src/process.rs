@@ -2,6 +2,7 @@ use std::{
     path::Path,
     process::{ExitStatus, Stdio},
     sync::Arc,
+    time::Instant,
 };
 
 use sage_core::error::{AppError, AppResult, GitCredentialHelperFailure};
@@ -27,6 +28,7 @@ mod root_authority;
 mod submodule_isolation;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
+mod turns;
 use execution::run_admitted;
 use readers::{ReaderTasks, read_bounded};
 use sage_process::process_tree::{GitChild, ProcessTree};
@@ -149,7 +151,9 @@ pub fn fixture_git() -> std::process::Command {
 }
 
 const MAX_HOST_CONFIG_BYTES: usize = 1024 * 1024;
-const PATHNAME_COMMANDS: &[&str] = &["check-ignore"];
+/// `stash` removes the untracked files it saved through a `:/` pathspec of its
+/// own, which would match nothing.
+const WITHOUT_LITERAL_PATHSPECS: &[&str] = &["check-ignore", "stash"];
 
 fn configured_command(
     root: &Path,
@@ -164,11 +168,11 @@ fn configured_command(
     }
     if !args
         .first()
-        .is_some_and(|name| PATHNAME_COMMANDS.contains(name))
+        .is_some_and(|name| WITHOUT_LITERAL_PATHSPECS.contains(name))
     {
         command.arg("--literal-pathspecs");
     }
-    const BASE_CFG: &str = "core.hooksPath=/dev/null core.fsmonitor=false core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
+    const BASE_CFG: &str = "core.hooksPath=/dev/null core.longpaths=true core.fsmonitor=false core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
     const BASE_ENV: &str = "GIT_ALLOW_PROTOCOL=file:git:http:https:ssh GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 LC_ALL=C";
     for s in BASE_CFG.split(' ').chain(submodule_isolation::CONFIG) {
         command.args(["-c", s]);
@@ -251,6 +255,7 @@ async fn read_host_config(
         cmd.current_dir(p);
     }
     let mut child = sage_process::spawn::spawn_suspended_tokio(&mut cmd).map_err(|_| err)?;
+    let started = Instant::now();
     let Ok(tree) = ProcessTree::contain(&child) else {
         let _ = child.start_kill();
         return Err(err);
@@ -282,6 +287,9 @@ async fn read_host_config(
         let _ = (tree.terminate(), child.start_kill());
     }
     tree.close();
+    let shown = [&["config", "--list", "-z"], scope].concat();
+    let folder = repository.map_or(Path::new(""), |(root, _)| root);
+    crate::command_log::record(folder, &shown, started.elapsed(), true);
     let (st, out, e) = done?;
     if !out.truncated && st.success() {
         Ok(out.bytes)

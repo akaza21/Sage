@@ -13,6 +13,7 @@ use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
 use super::menus::{MARK_ALL_DONE, OpenMenu};
 use crate::popover::bounds_tracker;
+use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, action_button, icon_button, segmented_bar};
 
@@ -173,7 +174,7 @@ impl ThreadsPage {
                     .children(tabs),
             )
             .children(self.finished_threads(self.state.read(cx)).next().map(|_| {
-                let keys = crate::platform::label("⇧⌘D", "Ctrl+Shift+D");
+                let keys = keys_of(&MarkAllDone, cx);
                 let (id, name) = ("threads-mark-all-done", format!("{MARK_ALL_DONE} ({keys})"));
                 let run = cx.listener(|this, _, _, cx| this.mark_all_done(cx));
                 if layout == Layout::Narrow {
@@ -271,7 +272,7 @@ impl ThreadsPage {
             None if self.board.shown => self.board_hint(),
             None => format!(
                 "Space to peek · Enter to open · {} to switch threads",
-                crate::platform::label("⌘K", "Ctrl+K")
+                keys_of(&OpenChatSearch, cx)
             ),
         };
         h_flex()

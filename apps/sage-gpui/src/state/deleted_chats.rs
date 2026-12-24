@@ -1,4 +1,6 @@
 use gpui::Context;
+use sage_core::error::AppResult;
+use sage_workbench_store::CleanupOutcome;
 
 use super::{WorkbenchState, composer_chips::drop_chip_thumbnails};
 
@@ -36,6 +38,35 @@ impl WorkbenchState {
         self.undo_archive
             .take_if(|undo| deleted.contains(&undo.chat_id));
         self.reload_bootstrap();
+        cx.notify();
+    }
+
+    pub(crate) fn forget_removed_project(
+        &mut self,
+        project_id: &str,
+        name: &str,
+        removed: AppResult<CleanupOutcome>,
+        cx: &mut Context<Self>,
+    ) {
+        let refusal = removed.and_then(|outcome| {
+            self.forget_deleted_chats(&outcome.deleted, cx);
+            outcome.refusal.map_or(Ok(()), Err)
+        });
+        if let Err(error) = refusal {
+            let why = error.public_message();
+            self.push_toast(format!("{name} can't be removed: {why}"), true);
+        } else {
+            self.prune_project_editor_state(project_id);
+            let _ = self.runtime.settings().clear_agent_chat_split(project_id);
+            self.undo_archive
+                .take_if(|undo| undo.project_id == project_id);
+            if (self.active_project.as_ref()).is_some_and(|open| open.id == project_id) {
+                self.active_chat_id = None;
+                self.split_chats = None;
+            }
+            self.reload_bootstrap();
+            self.push_toast(format!("Removed {name}"), false);
+        }
         cx.notify();
     }
 }
