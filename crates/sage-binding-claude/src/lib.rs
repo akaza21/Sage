@@ -5,7 +5,6 @@ pub mod sdk;
 pub(crate) use access_modes::{
     known_mode, mode_change_admitted, option_admitted, option_target_mode, wider_mode,
 };
-pub(crate) use manifest::LAUNCH_ENVIRONMENT_KEYS;
 pub use manifest::known_commands;
 
 pub(crate) const OPEN_CHILDREN: usize = 16;

@@ -128,8 +128,6 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
      - `package_manifest: None` (standalone Go binary, not an npm shim)
      - `other_tool_label: "Tool"` (respects `harness-render-contract.md` ban on harness names as tool labels)
      - `task_tool_lifecycle: true`, `vendor_updates: &[]`
-     - `passthrough_env: ANTIGRAVITY_PASSTHROUGH_ENV`:
-       - `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `AGY_ADC_AUTH`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS`
      - `remediation: "Run agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC."`
      - `agent_label: "Antigravity"`, `session_mode: None`, `launch_policy: StandardAcpLaunchPolicy::Inherit`
      - `elicitation: true`, `authenticate_on_auth_required: true`, `close_characterised: true`
@@ -157,7 +155,7 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
   2. If `McpAdmission::has_http_or_sse()` and `profile.http_mcp_arg` is `Some(flag)`: append `flag` (`--process-per-session`).
   3. If workspace sandbox setting is active and `profile.sandbox_arg` is `Some(flag)`: append `flag` (`--sandbox`).
   4. (Starting in AGY-09) For each validated additional project root (capped at `MAX_ADDITIONAL_DIRS = 8`) when `profile.add_dir_arg` is `Some(flag)`: append `[flag, canonical_root]`.
-- **Environment**: `WINDOWS_PROCESS_BASELINE_KEYS` (on Windows) + `profile.passthrough_env` (read lazily at launch, never persisted in SQLite or logs) + any user-configured passthrough env names.
+- **Environment**: the user's whole environment (`sage_acp_core::inherited_environment`) plus `profile.launch_env`, read at launch and never persisted in SQLite or logs.
 - **Process Containment**:
   - Windows: `RequiredContainment::EnforcedTree` (Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `TreeLimits::ade_0006a()`).
   - Unix: `RequiredContainment::TrustedCooperativeTree` (process group + SIGTERM/SIGKILL reap within `ProcessDeadlines::ade_0006a()`).

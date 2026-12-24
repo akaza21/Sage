@@ -46,7 +46,6 @@ pub(super) fn render_custom_acp_section(
             let agent_id = agent.id.clone();
             let agent_for_edit = agent.clone();
             let args_text = (!agent.args.is_empty()).then(|| agent.args.join(" "));
-            let env_text = (!agent.env.is_empty()).then(|| agent.env.join(", "));
             card = card.child(
                 card_row()
                     .gap(px(8.0))
@@ -113,9 +112,6 @@ pub(super) fn render_custom_acp_section(
                     ))
                     .when_some(args_text, |el, args| {
                         el.child(meta_kv("Arguments", args, palette, mono))
-                    })
-                    .when_some(env_text, |el, env| {
-                        el.child(meta_kv("Env Vars", env, palette, mono))
                     }),
             );
         }
@@ -262,15 +258,9 @@ fn render_custom_acp_form(
                     div()
                         .text_size(px(11.5))
                         .text_color(palette.text_muted)
-                        .child("Do not put API keys here; pass environment variable names below."),
+                        .child("Do not put API keys here. The agent reads them from your environment variables."),
                 ),
         )
-        .child(field_box(
-            "Pass-through Env Var Names (optional, comma-separated)",
-            &view.custom_acp_env_input,
-            field_bg,
-            palette,
-        ))
         .child(
             h_flex()
                 .pt(px(2.0))

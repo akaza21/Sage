@@ -193,7 +193,8 @@ pub use mcp::{
     McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
 };
 pub use native_launch::{
-    MAX_ADDITIONAL_DIRS, contained_launch_spec, digest_identity, present_environment,
+    MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
+    inherited_environment, set_variable,
 };
 pub use native_probe::{LineProbe, cache_entry, exchange_lines, lock, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};

@@ -10,7 +10,6 @@ pub struct CustomAcpAgent {
     pub name: String,
     pub executable: String,
     pub args: Vec<String>,
-    pub env: Vec<String>,
 }
 
 pub fn custom_acp_number(id: &str) -> Option<u32> {

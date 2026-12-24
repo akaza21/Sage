@@ -14,10 +14,10 @@ pub(super) fn admitted_binding_fixture() -> AdmittedCodexBinding {
     let executable = parent.join("codex.cmd");
     std::fs::write(&executable, b"@echo off\r\n").unwrap();
     std::fs::write(parent.join("node.exe"), b"node").unwrap();
-    let mut binding = AdmittedCodexBinding::admit_observed_with_node_for_test(
+    let mut binding = AdmittedCodexBinding::admit_observed(
         executable,
         crate::test_identity::version_line("codex"),
-        parent.path().to_path_buf(),
+        None,
     )
     .expect("observed admission fixture");
     binding._cleanup = Some(TestCleanup(vec![parent]));
@@ -53,9 +53,10 @@ fn admitted_observed_steer_journey_fixture_from(
     source: &std::path::Path,
 ) -> AdmittedCodexBinding {
     let (entrypoint, cleanup) = journey_fixture_entrypoint(source);
-    let mut binding = AdmittedCodexBinding::admit_observed_for_test(
+    let mut binding = AdmittedCodexBinding::admit_observed(
         entrypoint.path.clone(),
         crate::test_identity::version_line("codex"),
+        None,
     )
     .expect("observed fixture admission");
     binding.journey_test_entrypoint = Some(entrypoint);

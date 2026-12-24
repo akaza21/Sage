@@ -153,7 +153,6 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
         name: "Team agent".into(),
         executable: p.to_string_lossy().into_owned(),
         args: vec![],
-        env: vec![],
     };
     let (reg, cat) = new_catalog();
     discover(&cat, vec![]);
@@ -203,7 +202,7 @@ fn model_listing_digest_gate_and_codex_drift_invalidation() {
     write_file(&exe, b"observed-codex");
     let reg = CodexBindingRegistration::unavailable_for_test();
     let binding = reg
-        .authenticate_observed_for_test(exe, "codex-cli 0.167.1".into())
+        .authenticate_observed(exe.clone(), "codex-cli 0.167.1".into(), None)
         .unwrap();
     let cat = HarnessCatalog::with_registry(Arc::new(BindingRegistry::with_codex(reg.clone())));
     cat.apply_presence(vec![]);
@@ -224,7 +223,7 @@ fn model_listing_digest_gate_and_codex_drift_invalidation() {
     assert!(cat.known_models("codex").unwrap().is_empty());
     listed.refresh(listed.generation(), binding.binding_digest(), models());
     assert_eq!(cat.known_models("codex").unwrap()[0].id, "gpt-6.1-sol");
-    reg.induce_drift_for_test();
+    write_file(&exe, b"changed-codex");
     assert_eq!(
         cat.refresh_codex_registration(),
         Err(CodexAdmissionRefusal::Drift)

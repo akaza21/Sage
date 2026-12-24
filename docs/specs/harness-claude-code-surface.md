@@ -23,7 +23,7 @@
   - `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true`
   - `CLAUDE_CODE_FORWARD_SUBAGENT_TEXT=1` (also requested via `initialize` `{ "forwardSubagentText": true, "perTaskStopAffordance": true }`)
   - `ENABLE_TOOL_SEARCH=false`
-  - Inherits only curated allowlisted environment variables (`LAUNCH_ENVIRONMENT_KEYS`); unset `CLAUDE_CONFIG_DIR` stays unset.
+  - Inherits the user's whole environment (`sage_acp_core::inherited_environment`) except `SAGE_*` and the variables of a parent agent session; an unset or empty `CLAUDE_CONFIG_DIR` stays unset.
 - **Process Tree Isolation:** Contained via Windows Job Object (`sage_process::process_tree::ProcessTree`) or Unix process group (`sage_process::process_group::ProcessGroup`). Reaped deterministically on session close or timeout.
 
 ---

@@ -14,7 +14,7 @@ use sage_domain::harness::ModelOption;
 
 use super::{
     ModelSummary,
-    native_admission::{AdmittedPiBinding, launch_environment},
+    native_admission::AdmittedPiBinding,
     translator::payload::{parse_models, parse_state},
 };
 
@@ -68,9 +68,13 @@ pub(crate) fn models(binding: &AdmittedPiBinding) -> Option<Vec<ModelOption>> {
         return None;
     }
     let (node_path, entrypoint_path) = binding.probe_launch();
-    let probed = run(node_path, entrypoint_path, &launch_environment())
-        .map(|(state, available)| model_options(state.as_ref(), &available))
-        .filter(|list| !list.is_empty());
+    let probed = run(
+        node_path,
+        entrypoint_path,
+        &sage_acp_core::inherited_environment(),
+    )
+    .map(|(state, available)| model_options(state.as_ref(), &available))
+    .filter(|list| !list.is_empty());
     cache_entry(
         &PROBED,
         MAX_CACHED_BINDINGS,

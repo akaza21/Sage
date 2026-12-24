@@ -64,7 +64,6 @@ pub fn custom_runtime_in(label: &str, root: &Path) -> Fixture {
         name: "Scripted agent".into(),
         executable: executable.to_string_lossy().into_owned(),
         args: Vec::new(),
-        env: Vec::new(),
     }));
     let binding = registration.admitted().expect("admitted");
     let project_root = ProjectRootAuthority::for_test(

@@ -62,7 +62,7 @@ fn antigravity_launch_env_disables_auto_update_in_profile_and_spawned_child() {
         version: Some("1.5.22".to_owned()),
     }));
     let binding = reg.admitted().expect("admitted binding");
-    let env = binding_environment(&binding).expect("binding environment");
+    let env = binding_environment(&binding);
     assert!(
         env.iter()
             .any(|(k, v)| k == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "true"),
