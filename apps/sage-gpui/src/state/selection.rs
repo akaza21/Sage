@@ -292,12 +292,16 @@ impl WorkbenchState {
         }
     }
 
-    pub fn composer_notice(&self, chat_key: &str, starts_thread: bool) -> Option<String> {
-        if starts_thread {
+    pub fn composer_notices(&self, chat_key: &str, starts_thread: bool) -> Vec<String> {
+        let about_agent = if starts_thread {
             self.new_thread_target_gone().map(str::to_owned)
         } else {
             self.notice_of_new_agent(chat_key)
-        }
+        };
+        about_agent
+            .into_iter()
+            .chain(self.notice_of_secret_files(chat_key))
+            .collect()
     }
 
     fn notice_of_new_agent(&self, chat_key: &str) -> Option<String> {
