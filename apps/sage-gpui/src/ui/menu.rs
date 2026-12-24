@@ -267,11 +267,28 @@ pub(crate) fn step_menu_focus(
     let before = window.focused(cx);
     match event.keystroke.key.as_str() {
         "down" => window.focus_next(cx),
+        "up" if menu.is_focused(window) => focus_last_row(menu, window, cx),
         "up" => window.focus_prev(cx),
         _ => return,
     }
     cx.stop_propagation();
     if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
         window.focus(&before, cx);
+    }
+}
+
+fn focus_last_row(menu: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus_next(cx);
+    let first = window.focused(cx);
+    let mut last = first.clone();
+    while menu.contains_focused(window, cx) {
+        last = window.focused(cx);
+        window.focus_next(cx);
+        if window.focused(cx) == first {
+            break;
+        }
+    }
+    if let Some(last) = last {
+        window.focus(&last, cx);
     }
 }

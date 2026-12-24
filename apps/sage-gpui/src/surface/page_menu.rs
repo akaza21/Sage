@@ -6,7 +6,7 @@ use gpui_component::VirtualListScrollHandle;
 
 use crate::popover::{PopoverAnchor, render_popover_at};
 use crate::theme::SagePalette;
-use crate::ui::MenuRow;
+use crate::ui::{MenuRow, step_menu_focus};
 
 pub(super) fn asks_for_menu(event: &KeyDownEvent) -> bool {
     let pressed = &event.keystroke;
@@ -50,39 +50,13 @@ impl<V: 'static> PageMenu<'_, V> {
                 .track_focus(self.focus)
                 .tab_group()
                 .on_key_down(move |event, window, cx| {
-                    let before = window.focused(cx);
-                    match event.keystroke.key.as_str() {
-                        "down" => window.focus_next(cx),
-                        "up" if menu.is_focused(window) => focus_last_row(&menu, window, cx),
-                        "up" => window.focus_prev(cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
-                        window.focus(&before, cx);
-                    }
+                    step_menu_focus(&menu, event, window, cx);
                 })
                 .into_any_element(),
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
             window,
             cx,
         )
-    }
-}
-
-fn focus_last_row(menu: &FocusHandle, window: &mut Window, cx: &mut App) {
-    window.focus_next(cx);
-    let first = window.focused(cx);
-    let mut last = first.clone();
-    while menu.contains_focused(window, cx) {
-        last = window.focused(cx);
-        window.focus_next(cx);
-        if window.focused(cx) == first {
-            break;
-        }
-    }
-    if let Some(last) = last {
-        window.focus(&last, cx);
     }
 }
 

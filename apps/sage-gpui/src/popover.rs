@@ -280,9 +280,7 @@ impl PopoverDismissRegistry {
             .collect();
         let mut any_closed = false;
         for cb in callbacks {
-            if cb(cx) {
-                any_closed = true;
-            }
+            any_closed |= cb(cx);
         }
         any_closed
     }

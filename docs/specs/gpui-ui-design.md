@@ -47,9 +47,9 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | Part | Use |
 | --- | --- |
 | `Status`, `status_label` | What a thread is doing, always an icon with its word: Needs input, Review, Running, Interrupted, Waiting, Done, Failed. |
-| `ContextMenu`, `ContextMenuItem` | A whole right-click menu at the pointer: rows in groups, kept inside the window, closes on a choice, an outside click, or Escape. Arrows and `Enter` work without taking the keyboard from the view. |
+| `ContextMenu`, `ContextMenuItem` | A whole menu, at the pointer or below its button: rows in groups with icons, check marks, shortcuts, and submenus, kept inside the window. It closes on a choice, an outside click, `Tab`, or Escape. Arrows, `Enter`, and `Space` work without taking the keyboard from the view. |
 | `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
-| `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach, access and model menus keep their own rows and captions. |
+| `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach and access menus keep their own rows and captions, and the model menu shares `model_menu_row`. |
 | `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
 | `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
 

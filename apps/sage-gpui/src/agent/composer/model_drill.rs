@@ -4,14 +4,14 @@
 
 use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::v_flex;
 use sage_domain::harness::ModelOption;
 
 use super::model_flyouts::{ModelRowProps, render_model_row};
-use super::model_menu_parts::render_effort_rows;
+use super::model_menu_parts::{RowMark, model_menu_row, opens_more, render_effort_rows};
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -133,37 +133,15 @@ fn render_older_entry(
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let id = format!("m-older-btn-{}", props.slot_tag);
-    let dbg = id.clone();
+    let mark = RowMark::Dot.when(props.in_older);
     let comp = composer.clone();
-    crate::popover::popover_menu_row_shell(SharedString::from(id), palette)
-        .debug_selector(move || dbg.clone())
-        .rounded(px(8.0))
+    model_menu_row(id, mark, "Older models", palette.text_body, palette)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             comp.update(cx, |c, cx| {
                 c.set_model_flyout(ModelFlyout::Older, false, cx)
             });
         })
-        .child(
-            h_flex()
-                .w(px(14.0))
-                .justify_center()
-                .flex_shrink_0()
-                .when(props.in_older, |d| {
-                    d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
-                }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(palette.text_body)
-                .child("Older models"),
-        )
-        .child(
-            Icon::new(IconName::ChevronRight)
-                .size(px(12.0))
-                .text_color(palette.text_dim),
-        )
+        .child(opens_more(palette))
         .into_any_element()
 }
