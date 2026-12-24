@@ -63,6 +63,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Changes in Agent is one list: a file opens its changes under its own row, and a second click folds it. In the wide view the list stays beside the changes, which now fill the full height. The shown file stays open when other files join the list, except while Following latest opens the newest one.
 - On Now, in the notch, and in Peek, a typed number only selects a lasting answer to a request, such as "Allow similar actions". `Enter` confirms it. Answers that count once still go out on the number alone.
 - The Editor is closer to its design: denser Explorer rows with guide lines, larger icons in the side bar, tabs, and panel, code on the same background as its card, and tab titles in the color of the file's Git status. The page without an open file lists the most used commands with their keys, `Ln, Col` in the status bar opens Go to Line, and Keyboard Shortcuts and Output are in the menus.
 - Settings > Keyboard Shortcuts lists every command with its keys and can be searched. Menus, tooltips and that page read the keys from the same list, so they always agree.

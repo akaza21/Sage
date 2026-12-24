@@ -1,4 +1,4 @@
-//! Agent Mode right-pane diff panel (`R01–R04`): file header plus the shared Editor diff row
+//! Diff panel of the expanded `Changes` lens (`R05`): file header plus the shared Editor diff row
 //! renderer. Code colors are shown in the Editor only.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
@@ -11,10 +11,12 @@ use crate::theme::SagePalette;
 
 use super::{AgentRightPane, notice_row};
 
+pub(super) const CODE_PX: f32 = 12.0;
+pub(super) const NO_HUNKS: &str = "No diff hunks for this scope.";
+
 pub(super) fn render_diff_panel(
     pane: &AgentRightPane,
     changes: &[FileChange],
-    expanded: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -75,14 +77,14 @@ pub(super) fn render_diff_panel(
     let chrome = DiffListChrome {
         hscroll_id: "rp-diff-hscroll".into(),
         bg: None,
-        code_px: 12.0,
-        bottom_pad: if expanded { 64.0 } else { 0.0 },
+        code_px: CODE_PX,
+        bottom_pad: 64.0,
     };
     let body = render_diff_body(
         pane,
         cx.entity(),
         pane.diff_cache.as_ref().map(|(_, r)| r),
-        "No diff hunks for this scope.",
+        NO_HUNKS,
         chrome,
         *p,
         mono,
