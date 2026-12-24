@@ -293,7 +293,7 @@ impl ImageTabView {
                 .spawn(async move {
                     runtime
                         .read_image_file(&pid, &res)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.public_message())
                         .and_then(|b| decode_render_image(format, b, svg_renderer))
                 })
                 .await;

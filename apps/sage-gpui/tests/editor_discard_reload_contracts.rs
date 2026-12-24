@@ -344,6 +344,15 @@ fn git_discard_reloads_active_clean_tab_and_clears_gutter(cx: &mut TestAppContex
         "reloaded clean tab must save without conflict error"
     );
 
+    fs::remove_file(repo.join("alpha.txt")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the tab says that its file is gone", |vcx| {
+        vcx.debug_bounds("code-write-again").is_some()
+    });
+    click(&mut vcx, "code-write-again");
+    wait_until(&mut vcx, "the file is written again", |_| {
+        repo.join("alpha.txt").exists()
+    });
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1233,7 +1242,7 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
 fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAppContext) {
     let long_line = format!("foo foo {}\n", "wide ".repeat(40));
     let files = [("a.txt", long_line.as_str())];
-    let (base, _, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
+    let (base, repo, _rt, _, root_id, state, mut vcx) = setup_repo_workbench(cx, "search", &files);
     vcx.simulate_keystrokes(SEARCH);
     settle(&mut vcx);
     vcx.simulate_input("foo");
@@ -1251,6 +1260,31 @@ fn search_lists_every_match_and_dismiss_leaves_out_only_that_one(cx: &mut TestAp
     assert!(vcx.debug_bounds(first).is_some());
     assert!(vcx.debug_bounds(second).is_none());
     assert!(!tab_is_dirty(&state, &mut vcx, "a.txt"));
+
+    fs::write(repo.join("b.txt"), "foo\nfoo\nfoo\n").unwrap();
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_input("foo");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    let rows: [&str; 3] =
+        [1, 2, 3].map(|line| &*format!("search-match-{root_id}:b.txt:{line}:1").leak());
+    wait_until(&mut vcx, "the matches of the new file", |vcx| {
+        vcx.debug_bounds(rows[2]).is_some()
+    });
+    while vcx.debug_bounds(first).is_some() {
+        vcx.update(|window, cx| window.focus_next(cx));
+        vcx.simulate_keystrokes("delete");
+        settle(&mut vcx);
+    }
+    for _ in ["Dismiss", "first match"] {
+        vcx.update(|window, cx| window.focus_next(cx));
+    }
+    for _ in ["first match", "second match"] {
+        vcx.simulate_keystrokes("delete");
+        settle(&mut vcx);
+    }
+    let left = rows.map(|row| vcx.debug_bounds(row).is_some());
+    assert_eq!(left, [false, false, true]);
     let _ = fs::remove_dir_all(&base);
 }
 

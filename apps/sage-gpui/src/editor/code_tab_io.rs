@@ -182,7 +182,7 @@ impl CodeDocument {
                     }
                 })
                 .await
-                .map_err(|e| e.to_string());
+                .map_err(|e| e.public_message());
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
@@ -235,6 +235,9 @@ impl CodeDocument {
         match outcome {
             Ok(saved) if saved.outcome == "conflict" => {
                 self.show_conflict(&saved.document);
+                if std::mem::take(&mut self.is_deleted) && reason != SaveReason::Auto {
+                    return self.overwrite_on_conflict(cx);
+                }
                 toast(
                     &self.state,
                     "Save conflict: the file changed or was deleted outside Sage.",
@@ -317,7 +320,7 @@ impl CodeDocument {
                 .spawn(async move {
                     runtime
                         .discard_editor_document(&pid, &resource)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.public_message())
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -367,7 +370,12 @@ impl CodeDocument {
             let _ = this.update(cx, |view, cx| {
                 view.load_task = None;
                 if let Err(err) = discarded {
-                    toast(&view.state, format!("Discard failed: {err}"), true, cx);
+                    toast(
+                        &view.state,
+                        format!("Discard failed: {}", err.public_message()),
+                        true,
+                        cx,
+                    );
                     return;
                 }
                 view.dirty = false;

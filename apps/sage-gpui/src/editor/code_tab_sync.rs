@@ -59,16 +59,22 @@ impl CodeDocument {
         let stamp = (self.edit_seq, self.doc_revision, fp);
         let (pid, res) = (self.project_id.clone(), self.resource.clone());
         self.disk_sync_task = Some(cx.spawn(async move |this, cx| {
-            let (doc, diff) = cx
+            let (doc, is_deleted, diff) = cx
                 .background_executor()
                 .spawn(async move {
                     let doc = runtime.open_editor_document(&pid, &res).ok();
-                    (doc, runtime.git_file_diff(&pid, &res).ok())
+                    let root = runtime.project_root_path(&pid, &res.root_id);
+                    let is_deleted = doc.is_none()
+                        && root.is_some_and(|root| {
+                            root.is_dir() && !root.join(&res.relative_path).exists()
+                        });
+                    (doc, is_deleted, runtime.git_file_diff(&pid, &res).ok())
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {
                 v.disk_sync_task = None;
                 v.apply_disk_sync_outcome(stamp, doc, diff, cx);
+                v.is_deleted = is_deleted;
             });
         }));
     }

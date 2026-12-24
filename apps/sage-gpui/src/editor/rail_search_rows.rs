@@ -224,6 +224,7 @@ impl SearchState {
             .cursor_pointer()
             .when(self.selected.as_ref() == Some(scope), |row| {
                 row.bg(palette.row_selected)
+                    .track_focus(&self.selected_focus)
             })
             .hover(move |row| row.bg(palette.row_hover))
             .on_hover(cx.listener(move |rail, is_over: &bool, _, cx| {
@@ -236,10 +237,15 @@ impl SearchState {
                 cx.notify();
             }))
             .focus_visible(move |row| row.border_color(palette.accent))
-            .on_key_down(cx.listener(move |rail, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |rail, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "delete" | "backspace") {
                     cx.stop_propagation();
                     rail.dismiss_results(&dismissed, cx);
+                    if rail.search.selected.is_some() {
+                        window.focus(&rail.search.selected_focus, cx);
+                    } else {
+                        rail.search.focus_input(window, cx);
+                    }
                 }
             }))
     }
@@ -283,7 +289,7 @@ impl SearchState {
 
 impl EditorRail {
     fn dismiss_results(&mut self, scope: &ResultScope, cx: &mut Cx<'_>) {
-        self.search.results.dismiss(scope);
+        self.search.selected = self.search.results.dismiss(scope);
         cx.notify();
     }
 }
