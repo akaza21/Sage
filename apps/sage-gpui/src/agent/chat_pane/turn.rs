@@ -115,7 +115,12 @@ pub(super) fn render_turn(
                     && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
                 has_unloaded_newer: pane_ref.earlier_turns.has_newer_unloaded(),
                 hl,
-                attached_images: &images_sent_with(item, ctx),
+                attached_images: &images_sent_with(
+                    item,
+                    ctx.turn_items,
+                    ctx.resolved_attachments,
+                    ctx.resolved_attachment_names,
+                ),
             },
             pane,
             pane_ref.state.clone(),

@@ -34,7 +34,7 @@ use super::code_tab_find::FindWidget;
 use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile};
 use super::code_tab_place::PlaceMemory;
 use super::diff_tab::{NextChange, PreviousChange};
-use super::file_options::PickFileOption;
+use super::file_options::{PickFileOption, format_line_ending_label};
 use super::original_request::render_original_request;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
@@ -42,14 +42,6 @@ use super::rail_search_model::SearchJumpTarget;
 pub(super) enum CodeTabEvent {
     CursorChanged,
     Focused,
-}
-
-pub fn format_line_ending_label(raw: &str) -> &'static str {
-    if raw.eq_ignore_ascii_case("crlf") {
-        "CRLF"
-    } else {
-        "LF"
-    }
 }
 
 pub(super) struct CodeTabView {

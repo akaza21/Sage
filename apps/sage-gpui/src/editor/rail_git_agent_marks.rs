@@ -12,7 +12,6 @@ use crate::state::WorkbenchState;
 use crate::ui::Status;
 
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_git::GitRailState;
 
 #[derive(Default)]
 pub(super) struct AgentMarks {
@@ -42,14 +41,10 @@ pub(super) fn thread_working_here(state: &WorkbenchState) -> Option<&ListedThrea
     Some(&working.thread)
 }
 
-impl GitRailState {
-    pub(super) fn load_agent_marks(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.agent_marks.read.is_some() {
-            self.agent_marks.is_outdated = true;
+impl AgentMarks {
+    pub(super) fn load(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<EditorRail>) {
+        if self.read.is_some() {
+            self.is_outdated = true;
             return;
         }
         let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
@@ -80,7 +75,7 @@ impl GitRailState {
             });
             edits.collect::<Vec<_>>()
         });
-        self.agent_marks.read = Some(cx.spawn(async move |rail, cx| {
+        self.read = Some(cx.spawn(async move |rail, cx| {
             let edits = read.await;
             let _ = rail.update(cx, |rail, cx| {
                 let state = rail.state.read(cx);
@@ -93,7 +88,7 @@ impl GitRailState {
                 let last = std::mem::take(&mut rail.git.agent_marks);
                 rail.git.agent_marks.files = marks;
                 if last.is_outdated {
-                    rail.git.load_agent_marks(&rail.state, cx);
+                    rail.git.agent_marks.load(&rail.state, cx);
                 }
                 cx.notify();
             });
