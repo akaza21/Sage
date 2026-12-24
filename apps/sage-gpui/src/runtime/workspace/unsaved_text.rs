@@ -25,11 +25,8 @@ impl BackendRuntime {
         if latest_revision.load(Ordering::Acquire) != request.revision {
             return Ok(());
         }
-        let store = DbEditorStore(&self.inner.database);
-        if request.resource.is_untitled() {
-            return keep_untitled(&store, project_id, request).map(drop);
-        }
-        if self.inner.is_quitting.load(Ordering::Acquire) {
+        let is_untitled = request.resource.is_untitled();
+        if !is_untitled && self.inner.is_quitting.load(Ordering::Acquire) {
             return Ok(());
         }
         let refuse = |why: String| Err(AppError::ResourceLimit(why));
@@ -40,6 +37,10 @@ impl BackendRuntime {
         let kept = self.database().unsaved_editor_files(project_id)?;
         if kept.len() >= MAX_KEPT_FILES && !kept.contains(&request.resource) {
             return refuse(format!("{MAX_KEPT_FILES} other files are not saved"));
+        }
+        let store = DbEditorStore(&self.inner.database);
+        if is_untitled {
+            return keep_untitled(&store, project_id, request).map(drop);
         }
         let workspace = self.workspace_for_root(project_id, &request.resource.root_id)?;
         let path = workspace.root().join(&request.resource.relative_path);

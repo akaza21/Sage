@@ -1207,6 +1207,17 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
     vcx.simulate_keystrokes("backspace");
     settle(&mut vcx);
     assert!(!tab_is_dirty(&state, &mut vcx, "app.txt"));
+    let new_file = if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    };
+    vcx.simulate_keystrokes(new_file);
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("y");
+    settle(&mut vcx);
+    assert!(tab_is_dirty(&state, &mut vcx, "untitled://Untitled-1"));
     stash(&mut vcx);
     let app_is = |text: &str| fs::read_to_string(repo.join("app.txt")).unwrap() == text;
     wait_until(&mut vcx, "the folder is clean", |_| {

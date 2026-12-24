@@ -1496,6 +1496,17 @@ fn an_untitled_file_outlasts_quitting_and_is_saved_where_you_choose(cx: &mut Tes
         shown(&state, vcx) == tabs(&["new.rs"], "new.rs")
     });
     assert_eq!(on_disk("last.txt"), "d");
-    let kept = rt.database().unsaved_editor_files(&api.project_id);
-    assert_eq!(kept.unwrap(), []);
+    let kept = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    assert_eq!(kept(), []);
+
+    for _ in 0..13 {
+        press("n", &mut vcx);
+        type_text("e", &mut vcx);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(&mut vcx);
+    }
+    wait_until(&mut vcx, "the file quitting asks about", |vcx| {
+        state.read_with(vcx, |s, _| s.unsaved_files().count) == 1
+    });
+    assert_eq!(kept().len(), 12);
 }
