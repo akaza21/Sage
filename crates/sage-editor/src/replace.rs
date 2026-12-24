@@ -1,8 +1,8 @@
 use sage_core::error::{AppError, AppResult};
 
 use crate::content::{
-    detect_line_ending, encode_materialized, fingerprint, materialize_content,
-    reject_oversized_materialized, reject_unsupported_content,
+    encode_materialized, fingerprint, materialize_content, reject_oversized_materialized,
+    reject_unsupported_content,
 };
 use crate::{
     filesystem::{
@@ -16,9 +16,9 @@ use sage_domain::{
     editor::{PersistedEditorBuffer, ReplaceRecord},
     resource::ResourceRef,
 };
-use sage_workspace::{Workspace, directory_skip::protected_workspace_name};
+use sage_workspace::{Workspace, detect_line_ending, directory_skip::protected_workspace_name};
 
-/// `content` has `\n` line ends; `line_ending` is the File's own, restored on write.
+/// `content` has `\n` line ends, or its own when `line_ending` is mixed; restored on write.
 pub struct ReplaceSource {
     pub resource: ResourceRef,
     pub fingerprint: String,
@@ -40,12 +40,13 @@ pub enum DiskReplace {
     },
 }
 
-/// `\n`-ended `replaced` in the File's `line_ending`; refused if line ends would change.
+/// `replaced` in the File's `line_ending`; refused if line ends would change.
 pub fn replaced_file_text(original: &str, replaced: &str, line_ending: &str) -> AppResult<String> {
     reject_unsupported_content(replaced)?;
     let materialized = materialize_content(replaced, line_ending);
-    let line_ends_kept = detect_line_ending(&materialized).is_ok_and(|kept| kept == line_ending);
-    if !line_ends_kept || replaced.matches('\r').count() > original.matches('\r').count() {
+    let [before, after] = [original, replaced].map(|text| text.matches('\r').count());
+    let lost_some = line_ending == "mixed" && after < before;
+    if detect_line_ending(&materialized) != line_ending || after > before || lost_some {
         return Err(AppError::InvalidRequest(
             "the replaced text would change the File's line endings".into(),
         ));

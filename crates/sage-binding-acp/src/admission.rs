@@ -33,7 +33,7 @@ pub struct StandardAcpCandidate {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StandardAcpLaunchExtension {
     pub args: Vec<String>,
-    pub passthrough_env: Vec<String>,
+    pub saved_env_names: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -124,7 +124,7 @@ pub(crate) fn admit_extended(
                 .unwrap_or_default(),
         );
     if extension != StandardAcpLaunchExtension::default() {
-        for (tag, values) in [(b'a', &extension.args), (b'e', &extension.passthrough_env)] {
+        for (tag, values) in [(b'a', &extension.args), (b'e', &extension.saved_env_names)] {
             for value in values {
                 digest.update([tag]);
                 digest.update((value.len() as u64).to_le_bytes());

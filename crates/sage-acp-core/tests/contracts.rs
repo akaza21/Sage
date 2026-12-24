@@ -697,3 +697,31 @@ fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
     push_pending_change(&mut many, "a.rs", "", &"\"\n".repeat(300));
     assert!(many.ends_with("this change is too long to show here"));
 }
+
+#[test]
+fn agents_receive_the_whole_environment_except_sage_and_parent_session_variables() {
+    let environment = sage_acp_core::agent_environment(
+        [
+            ("PATH", "/usr/bin"),
+            ("DEMO_TOKEN", "value"),
+            ("https_proxy", "http://proxy"),
+            ("CLAUDE_CONFIG_DIR", ""),
+            ("SAGE_PROFILE_DIR", "/profile"),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_USE_BEDROCK", "1"),
+            ("=C:", "C:\\work"),
+        ]
+        .map(|(name, value)| (name.into(), value.into())),
+    );
+    let names: Vec<_> = environment.iter().map(|(name, _)| name).collect();
+    assert_eq!(
+        names,
+        [
+            "PATH",
+            "DEMO_TOKEN",
+            "https_proxy",
+            "CLAUDE_CODE_USE_BEDROCK"
+        ]
+    );
+    assert!(sage_acp_core::BoundedEnvironment::new(environment).is_ok());
+}

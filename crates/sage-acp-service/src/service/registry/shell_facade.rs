@@ -116,18 +116,9 @@ impl BindingRegistry {
     }
 
     pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        if !self.claude_sdk_admission().is_available() {
-            return None;
-        }
-        let mut env = sage_binding_claude::sdk::launch_environment();
-        if let Some(config_dir) = self.config_dir("claude-code") {
-            env.retain(|(key, _)| key != "CLAUDE_CONFIG_DIR");
-            env.push((
-                OsString::from("CLAUDE_CONFIG_DIR"),
-                OsString::from(config_dir),
-            ));
-        }
-        Some(env)
+        self.claude_sdk_admission()
+            .admitted()
+            .map(|binding| binding.effective_launch_environment())
     }
 
     pub fn admit_discovered_codex(&self, discovered: Option<&InstalledHarness>) {

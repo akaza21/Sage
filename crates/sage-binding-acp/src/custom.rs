@@ -35,7 +35,6 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
         other_tool_label: "Agent tool",
         task_tool_lifecycle: false,
         vendor_updates: &[],
-        passthrough_env: &[],
         launch_env: &[],
         remediation: "Complete the agent's sign-in outside Sage, then try again.",
         agent_label: "The agent",
@@ -271,7 +270,7 @@ fn admit_agent(
     };
     let extension = StandardAcpLaunchExtension {
         args: agent.args.clone(),
-        passthrough_env: agent.env.clone(),
+        saved_env_names: agent.saved_env_names.clone(),
     };
     admit_extended(profile, &agent.id, candidate, extension)
         .map_err(|_| CustomAcpUnavailable::ExecutableInvalid)

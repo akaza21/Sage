@@ -4,8 +4,8 @@ mod persist;
 
 use gpui::Context;
 use sage_domain::chat::{
-    AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT,
-    MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
+    AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS,
+    MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
 };
 
 use super::{ActiveOverlay, WorkbenchState};
@@ -138,6 +138,7 @@ pub(super) struct InitialLayout {
     pub window_mode: WorkbenchWindowMode,
     pub agent_sidebar_width: f32,
     pub editor_tool_rail_width: f32,
+    pub editor_panel_height: f32,
     pub right_pane_open: bool,
     pub right_pane_expanded: bool,
     pub agent_right_pane_width: Option<f32>,
@@ -153,11 +154,12 @@ impl WorkbenchState {
     pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
         persist::flush_for(&runtime.browser_profile_dir());
         if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
-            let (rail, sidebar, pane, maximized) = layout.normalized_widths();
+            let (rail, sidebar, pane, panel, maximized) = layout.normalized_sizes();
             InitialLayout {
                 window_mode: layout.window_mode,
                 agent_sidebar_width: f32::from(sidebar.unwrap_or(AGENT_SIDEBAR_BOUNDS.1)),
                 editor_tool_rail_width: f32::from(rail),
+                editor_panel_height: f32::from(panel.unwrap_or(EDITOR_PANEL_BOUNDS.1)),
                 right_pane_open: layout.agent_pane_open,
                 right_pane_expanded: maximized,
                 agent_right_pane_width: pane.map(f32::from),
@@ -167,6 +169,7 @@ impl WorkbenchState {
                 window_mode: WorkbenchWindowMode::Surface,
                 agent_sidebar_width: f32::from(AGENT_SIDEBAR_BOUNDS.1),
                 editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
+                editor_panel_height: f32::from(EDITOR_PANEL_BOUNDS.1),
                 right_pane_open: false,
                 right_pane_expanded: false,
                 agent_right_pane_width: None,
@@ -404,6 +407,7 @@ impl WorkbenchState {
             agent_pane_open: self.right_pane_open,
             agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
             agent_pane_width: self.agent_right_pane_width.map(f64::from),
+            editor_panel_height: Some(f64::from(self.editor_panel_height)),
         };
         persist::enqueue_layout(self.runtime.clone(), layout);
     }

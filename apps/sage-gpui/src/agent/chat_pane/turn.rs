@@ -19,7 +19,6 @@ use sage_ui_model::{HarnessMark, TurnViewModel};
 use self::work::TurnWork;
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
-use super::approval::is_plan_approval_card;
 use super::artifact_card::render_turn_artifact_cards;
 use super::display_prefs::{resolve_disclosure, should_collapse_turn_work};
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
@@ -27,11 +26,9 @@ use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_images_section};
 use super::items::AssistantMdProps;
-use super::plan_card::{is_persistent_plan_card_item, render_plan_user_feedback_note};
-use super::proposed_plan::render_proposed_plan;
 use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
-use super::turn_items::{TurnRenderCtx, render_final_md, render_working_item};
+use super::turn_items::{TurnRenderCtx, render_final_md};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::theme::{SagePalette, harness_mark};
 
@@ -135,18 +132,6 @@ pub(super) fn render_turn(
     }
 
     let hoist_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
-    let has_pending_plan_approval = turn.items.as_slice().iter().any(|item| {
-        matches!(
-            &item.content,
-            ItemContent::PermissionRequest {
-                state: sage_acp_protocol::lifecycle::ServerRequestState::Received
-                    | sage_acp_protocol::lifecycle::ServerRequestState::Asked,
-                is_plan_approval,
-                summary,
-                ..
-            } if is_plan_approval_card(*is_plan_approval, summary.as_str())
-        )
-    });
     let work = TurnWork {
         pane_ref,
         vm,
@@ -158,28 +143,6 @@ pub(super) fn render_turn(
     }
     .render();
     col = col.children(work.before_answer);
-    // Z5: while the plan approval card is open (`Asked`), avoid duplicating the full plan above it;
-    // once decided, keep the persistent Markdown plan card visible (with any Z6 user feedback note).
-    if !has_pending_plan_approval {
-        for wid in vm.working_item_ids.iter().chain(&vm.plan_item_id) {
-            let Some(&(idx, item)) = by_id.get(wid.as_str()) else {
-                continue;
-            };
-            if let Some(plan) =
-                render_proposed_plan(slot_tag, turn, item, ctx, &pane_ref.state, palette)
-            {
-                col = col.child(plan);
-            } else if is_persistent_plan_card_item(item) {
-                let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-                col = col.child(render_working_item(
-                    pane_ref, item, false, ctx, hl, palette, pane,
-                ));
-                if let Some(note_el) = render_plan_user_feedback_note(turn, palette) {
-                    col = col.child(note_el);
-                }
-            }
-        }
-    }
 
     if !ctx.viewed_images.is_empty() {
         let img_key = format!("{slot_tag}-imgs-{}", turn.id.as_str());

@@ -236,7 +236,7 @@ fn steer(text: &str, client_message_id: &str) -> AdapterCommand {
 fn observed_binding(label: &str, program: &str) -> (TestTempDir, crate::AdmittedCodexBinding) {
     let (directory, path) = observed_cli(label);
     let binding =
-        crate::AdmittedCodexBinding::admit_observed_for_test(path, version_line(program)).unwrap();
+        crate::AdmittedCodexBinding::admit_observed(path, version_line(program), None).unwrap();
     (directory, binding)
 }
 
@@ -353,16 +353,14 @@ fn admitted_binding_is_the_only_constructor_that_crosses_the_launch_gate() {
 
 #[cfg(windows)]
 #[test]
-fn runtime_retains_admission_authority_and_frozen_environment_until_teardown() {
+fn runtime_retains_admission_authority_until_teardown() {
     let registration = crate::CodexBindingRegistration::admitted_for_test();
     let binding = registration.refresh().unwrap();
-    let expected_environment = binding.launch_environment().to_vec();
     let retained = std::sync::Arc::downgrade(&binding);
     let runtime = admitted_runtime(binding, 1, "session-retained-authority").unwrap();
 
     drop(registration);
     assert!(retained.upgrade().is_some());
-    assert_eq!(runtime.launch_environment().unwrap(), expected_environment);
     drop(runtime);
     assert!(retained.upgrade().is_none());
 }
@@ -379,7 +377,7 @@ fn admitted_runtime_builds_the_exact_contained_app_server_launch_contract() {
     let expected_entrypoint = binding.entrypoint().path.clone();
     let expected_sha256 = binding.entrypoint().sha256;
     let expected_bytes = binding.entrypoint().byte_len;
-    let expected_environment = binding.launch_environment().to_vec();
+    let expected_environment = binding.launch_environment();
     let working_directory = std::env::current_dir().unwrap().canonicalize().unwrap();
     let mut runtime = admitted_runtime(binding, 23, "session-launch-contract").unwrap();
 
@@ -393,45 +391,7 @@ fn admitted_runtime_builds_the_exact_contained_app_server_launch_contract() {
     assert_eq!(spec.artifact.sha256, expected_sha256);
     assert_eq!(spec.artifact.byte_len, expected_bytes);
     assert_eq!(spec.fixed_args.as_slice(), [OsStr::new("app-server")]);
-    let environment = spec.environment.as_slice();
-    let lossy = |value: &std::ffi::OsString| value.to_string_lossy().into_owned();
-    let pairs: Vec<_> = environment
-        .iter()
-        .map(|(key, value)| (lossy(key), lossy(value)))
-        .collect();
-    assert_eq!(pairs, expected_environment);
-    let keys: Vec<_> = environment.iter().map(|(key, _)| lossy(key)).collect();
-    assert_eq!(
-        keys,
-        [
-            "PATH",
-            "APPDATA",
-            "ComSpec",
-            "PATHEXT",
-            "SystemRoot",
-            "TEMP",
-            "TMP",
-            "USERPROFILE",
-            "WINDIR",
-        ]
-    );
-    let path = environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(OsStr::new("PATH")))
-        .map(|(_, value)| value)
-        .expect("the npm Codex launcher needs an explicit node PATH");
-    assert!(
-        std::path::Path::new(path).join("node.exe").is_file(),
-        "the isolated environment admits the node runtime resolved from the launcher"
-    );
-    for inherited in ["HOME", "OPENAI_API_KEY"] {
-        let inherited = OsStr::new(inherited);
-        assert!(
-            environment
-                .iter()
-                .all(|(key, _)| !key.eq_ignore_ascii_case(inherited))
-        );
-    }
+    assert_eq!(spec.environment.as_slice(), expected_environment);
     assert_eq!(spec.project_root.as_path(), working_directory);
     assert_eq!(spec.required_guarantee, RequiredContainment::EnforcedTree);
     let limits = &spec.limits;

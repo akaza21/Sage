@@ -56,7 +56,6 @@ pub(super) struct SettingsInputs {
     pub custom_acp_name_input: Entity<InputState>,
     pub custom_acp_exe_input: Entity<InputState>,
     pub custom_acp_args_input: Entity<TextareaState>,
-    pub custom_acp_env_input: Entity<InputState>,
 }
 
 impl SettingsInputs {
@@ -90,8 +89,6 @@ impl SettingsInputs {
                     .auto_grow(2, 5)
                     .placeholder("--acp\n--stdio")
             }),
-            custom_acp_env_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("e.g. OPENAI_API_KEY, MY_TOKEN")),
         }
     }
 }

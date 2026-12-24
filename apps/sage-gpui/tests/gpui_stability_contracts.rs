@@ -299,6 +299,12 @@ fn draft_reuse_project_attach_and_default_agent_contracts(cx: &mut TestAppContex
         );
         assert_eq!(s.active_chat_id.as_deref(), Some(first_draft_id.as_str()));
         assert_ne!(s.active_chat_id.as_deref(), Some(existing_chat.as_str()));
+
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(existing_chat.as_str()));
+        s.navigate_forward(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(first_draft_id.as_str()));
+        assert_eq!(s.active_project.as_ref().unwrap().id, proj.id);
     });
 
     let _ = fs::remove_dir_all(profile);

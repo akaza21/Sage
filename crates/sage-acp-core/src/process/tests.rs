@@ -74,14 +74,15 @@ fn launch_inputs_reject_nul_invalid_environment_and_case_aliases() {
         BoundedEnvironment::new(vec![(OsString::from("A=B"), OsString::from("v"))]).err(),
         Some(LaunchError::InvalidEnvironment)
     );
-    assert_eq!(
+    let aliases = |first: &str| {
         BoundedEnvironment::new(vec![
-            (OsString::from("Path"), OsString::from("a")),
+            (OsString::from(first), OsString::from("a")),
             (OsString::from("PATH"), OsString::from("b")),
         ])
-        .err(),
-        Some(LaunchError::InvalidEnvironment)
-    );
+        .err()
+    };
+    assert_eq!(aliases("PATH"), Some(LaunchError::InvalidEnvironment));
+    assert_eq!(aliases("Path").is_some(), cfg!(windows));
 }
 
 #[test]

@@ -21,10 +21,10 @@ pub(crate) struct FileChoice {
 }
 
 pub fn format_line_ending_label(raw: &str) -> &'static str {
-    if raw.eq_ignore_ascii_case("crlf") {
-        "CRLF"
-    } else {
-        "LF"
+    match raw {
+        "crlf" => "CRLF",
+        "mixed" => "Mixed",
+        _ => "LF",
     }
 }
 
@@ -40,7 +40,7 @@ impl CodeDocument {
     }
 
     pub(super) fn has_other_line_ending(&self) -> bool {
-        (self.doc_line_ending == "crlf") != self.is_saved_with_crlf && self.text.contains('\n')
+        self.doc_line_ending != self.saved_line_ending && self.text.contains('\n')
     }
 
     fn change_option(&mut self, change: FileChange, cx: &mut Context<Self>) {

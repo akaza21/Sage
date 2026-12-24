@@ -276,7 +276,15 @@ pub(crate) fn project_turn(
             .iter()
             .any(|i| i.origin == ItemOrigin::HarnessActivity && i.activity_id.is_none());
 
-    let tool_rollups = build_tool_rollups(&working_items, terminal);
+    let shown_plan = plan_item.filter(|item| {
+        matches!(&item.content, ItemContent::Plan { markdown: Some(plan), .. } if !plan.as_str().trim().is_empty())
+    });
+    let plan_at = shown_plan.map_or(0, |plan| {
+        working_items.partition_point(|item| item.ordinal < plan.ordinal)
+    });
+    let (before_plan, after_plan) = working_items.split_at(plan_at);
+    let mut tool_rollups = build_tool_rollups(before_plan, terminal);
+    tool_rollups.extend(build_tool_rollups(after_plan, terminal));
     let working_item_ids = working_items.into_iter().map(|i| i.id.clone()).collect();
 
     TurnViewModel {
