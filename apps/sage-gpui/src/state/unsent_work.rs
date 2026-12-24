@@ -8,6 +8,7 @@ use gpui::{AppContext as _, Context};
 use sage_core::time::now_millis;
 
 mod body;
+mod commit_message;
 mod restore;
 mod target;
 mod writer;
@@ -41,6 +42,7 @@ type Body = Box<dyn FnOnce() -> String + Send>;
 pub(super) struct UnsentWork {
     saved: HashMap<Key, u64>,
     commit_messages: HashMap<String, (String, String)>,
+    merge_messages: HashMap<String, String>,
     sending: HashMap<String, Sending>,
     too_large: HashSet<Key>,
     warned: HashSet<String>,
@@ -182,29 +184,6 @@ impl WorkbenchState {
         }
     }
 
-    pub(crate) fn commit_message(&self, root_id: &str) -> String {
-        let messages = &self.async_refresh.unsent.commit_messages;
-        messages
-            .get(root_id)
-            .map(|(_, message)| message.clone())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn set_commit_message(
-        &mut self,
-        root_id: &str,
-        message: String,
-        cx: &mut Context<Self>,
-    ) {
-        let messages = &mut self.async_refresh.unsent.commit_messages;
-        if message.is_empty() {
-            messages.remove(root_id);
-        } else if let Some(project) = &self.active_project {
-            messages.insert(root_id.to_owned(), (project.id.clone(), message));
-        }
-        self.save_unsent_work_soon(cx);
-    }
-
     pub(super) fn save_unsent_work_now(&mut self) {
         self.queue_unsent_changes();
         self.write_waiting()();
@@ -326,14 +305,7 @@ impl WorkbenchState {
             .chain(self.queued_prompts.keys())
             .chain(sends.keys())
             .collect();
-        let commit_messages = &self.async_refresh.unsent.commit_messages;
-        let mut parts: Vec<_> = commit_messages
-            .iter()
-            .map(|(root, (project, message))| {
-                let key = (project.clone(), format!("{COMMIT_MESSAGE}{root}"));
-                (key, Part::Text(message.into()))
-            })
-            .collect();
+        let mut parts = self.typed_commit_messages();
         let mut sent_ids = HashSet::new();
         for (chat, Sending { since, queued }) in sends {
             let first = parts.len();

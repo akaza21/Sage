@@ -158,27 +158,17 @@ pub fn replace_on_disk(
     };
     // Read again just before the replace: a write since the first read
     // makes the matches stale.
-    let latest = parent.read_document_with_identity(file_name);
-    let (latest, identity, target) = match latest {
-        Ok(read) => read,
+    let names = (temp_name, file_name);
+    match parent.replace_unless_changed(workspace, parent_path, names, expected_fingerprint) {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            abandon();
+            return Ok(DiskReplace::Stale);
+        }
         Err(error) => {
             abandon();
             return Err(error);
         }
-    };
-    // Windows cannot replace a file while this handle is open.
-    drop(target);
-    if latest.version.fingerprint != expected_fingerprint {
-        abandon();
-        return Ok(DiskReplace::Stale);
-    }
-    let replaced = parent
-        .ensure_entry_is(file_name, identity)
-        .and_then(|()| parent.ensure_named_by(workspace, parent_path))
-        .and_then(|()| parent.replace(temp_name, file_name));
-    if let Err(error) = replaced {
-        abandon();
-        return Err(error);
     }
     // The File is replaced from here on: what follows can only fail to
     // prove it, never undo it, so none of it reports the File as refused.

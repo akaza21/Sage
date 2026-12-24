@@ -262,19 +262,25 @@ impl EditorRail {
         let total = files.len();
         self.search.replace.task = Some(cx.spawn(async move |this, cx| {
             let project = project_id.clone();
-            let mut skipped = cx
+            let mut kept = cx
                 .background_spawn(async move { runtime.undo_replace(&project, files) })
                 .await;
             let _ = this.update(cx, |rail, cx| {
-                let restored = total - skipped.len();
-                let kept = unsaved.iter().map(|file| file.resource.clone());
-                skipped.extend(kept.map(|file| (file, UNSAVED_REASON.to_owned())));
+                let restored = total - kept.len();
+                kept.extend(
+                    unsaved
+                        .into_iter()
+                        .map(|file| (file, UNSAVED_REASON.to_owned())),
+                );
+                let skipped = kept
+                    .iter()
+                    .map(|(file, why)| (file.resource.clone(), why.clone()));
                 rail.search.replace.task = None;
                 rail.search.replace.last = Some(LastReplace {
                     project_id,
                     message: format!("Put back {}.", counted(restored, "file", "files")),
-                    skipped,
-                    undo: unsaved,
+                    skipped: skipped.collect(),
+                    undo: kept.into_iter().map(|(file, _)| file).collect(),
                 });
                 rail.search.rerun_if_ran(&rail.state, cx);
             });

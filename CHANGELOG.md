@@ -88,9 +88,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The commit box no longer offers the message of an older merge when that merge was finished outside Sage and another one started. Text you typed stays.
+- Undo after Replace in files can be pressed again for files that could not be put back the first time.
 - Source Control can commit again after a rebase that stopped at a conflict and was then finished.
 - The model menu ticks only the chosen model, and its tabs stay in place when another agent is picked. The message box keeps a gray frame while an agent works. In Agent's Changes, the file names and line counts are right after the wide view closes.
 - Several very large diagrams or SVG pictures in view at once no longer make a chat redraw without end.
+- On Windows, saving a file, Replace in files, and its Undo no longer fail because something reads the file at that moment. Sage waits up to a second for it.
 - Source Control: More Actions looks and works like the other menus, also with the arrow keys. A refused push says that the remote has newer commits, and Pull looks for them itself. `Escape` closes the question after a worktree could not be deleted, and the commit box stays in view in a low window.
 - With several folders open, the branch picker and the list of modified files in an empty Editor name the folder.
 - In the Editor, the keyboard stays in the file tree after a rename, and goes to the open file when a panel that filled the window closes. `Escape` answers the question before a discard with Cancel, and the `Up` and `Down` keys bring a cursor that was scrolled away back into view.
