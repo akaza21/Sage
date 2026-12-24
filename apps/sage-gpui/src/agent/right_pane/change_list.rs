@@ -1,8 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, ListOffset, Pixels, Role, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Div, IntoElement, ListOffset, Pixels, Role, Stateful, div, prelude::*, px,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
@@ -15,7 +14,6 @@ use crate::editor::diff_surface::DiffSurface;
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::changes::{apply_pending_diff_focus, collect_changes};
 use super::diff_view::{CODE_PX, NO_HUNKS};
 use super::file_list::file_row;
 
@@ -90,21 +88,7 @@ impl AgentRightPane {
         self.diff_surface.diff_rows.end + index - self.selected_change_idx - 1
     }
 
-    pub(super) fn sync_changes(
-        &mut self,
-        expanded: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Rc<[FileChange]> {
-        apply_pending_diff_focus(self, cx);
-        let changes = collect_changes(self.state.read(cx), self.scope);
-        self.sync_active_diff(&changes, window, cx);
-        self.sync_diff_prepared(expanded);
-        self.sync_change_list(changes.len(), expanded);
-        changes.into()
-    }
-
-    fn sync_change_list(&mut self, files: usize, expanded: bool) {
+    pub(super) fn sync_change_list(&mut self, files: usize, expanded: bool) {
         if expanded || files == 0 {
             self.open_file.reveal_at = None;
             return self.diff_surface.set_rows_around(0, 0);

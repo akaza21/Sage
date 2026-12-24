@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -54,12 +54,25 @@ pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<Fil
     }
 }
 
+impl AgentRightPane {
+    pub(super) fn sync_changes(
+        &mut self,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Rc<[FileChange]> {
+        apply_pending_diff_focus(self, cx);
+        let changes = collect_changes(self.state.read(cx), self.scope);
+        self.sync_active_diff(&changes, window, cx);
+        self.sync_diff_prepared(expanded);
+        self.sync_change_list(changes.len(), expanded);
+        changes.into()
+    }
+}
+
 /// Consumes `pending_right_pane_diff` (`S-141`), switching `scope` if needed so the requested
 /// file's diff opens directly in the Agent right-pane Changes tab without switching to Editor mode.
-pub(super) fn apply_pending_diff_focus(
-    pane: &mut AgentRightPane,
-    cx: &mut Context<AgentRightPane>,
-) {
+fn apply_pending_diff_focus(pane: &mut AgentRightPane, cx: &mut Context<AgentRightPane>) {
     let state = pane.state.read(cx);
     let active = state.active_chat_id.as_ref();
     if active.is_some_and(|chat_id| !state.chat_pages.contains_key(chat_id)) {

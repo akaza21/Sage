@@ -17,10 +17,9 @@ use sage_workbench_store::EditorValue;
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-use super::git_rules::{Transport, push_remote};
+use super::git_rules::{Transport, message_placeholder, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
-use super::rail_git_commit::message_placeholder;
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_groups::say_when_work_takes_long;
 use super::rail_git_questions::Question;

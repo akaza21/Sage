@@ -16,8 +16,7 @@ use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click};
 
 use super::git_rules::{
     ExclusiveSequence, PrimaryTransport, Transport, can_change_last_commit, can_start_commit,
-    current_local_branch, exclusive_sequence, has_conflicts, has_staged_changes,
-    primary_transport_action, push_remote,
+    exclusive_sequence, has_conflicts, has_staged_changes, primary_transport_action, push_remote,
 };
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::GitRailState;
@@ -342,12 +341,4 @@ fn render_commit_menu(
         });
     };
     Some(menu.render(p, window, close, cx))
-}
-
-pub(super) fn message_placeholder(branch: Option<&str>) -> String {
-    let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
-    match current_local_branch(branch) {
-        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
-        None => format!("Message ({keys} to commit)"),
-    }
 }
