@@ -161,12 +161,15 @@ impl StandardAcpRuntime {
         value: Value,
         id: u64,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        if self.safety_alerted {
-            return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
-        }
         let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
         if active.turn.as_ref().map(|turn| turn.request_id) != Some(id) {
             return Err(AdapterRuntimeError::Frame);
+        }
+        if std::mem::take(&mut self.safety_alerted) {
+            self.close_pending = false;
+            self.finish_prompt_result(value)?;
+            self.held = Default::default();
+            return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
         }
         self.finish_prompt_result(value)
     }

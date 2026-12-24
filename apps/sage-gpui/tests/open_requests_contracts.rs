@@ -3650,7 +3650,7 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    let [early, middle, late] = [20, 30, 40].map(|at| now_millis() - 60_000 + at);
     for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {

@@ -45,10 +45,12 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
         agent_pane_open: true,
         agent_pane_maximized: true,
         agent_pane_width: None,
+        editor_panel_height: None,
     };
     let surface = WorkbenchLayout {
         window_mode: WorkbenchWindowMode::Surface,
         agent_pane_width: Some(640.0),
+        editor_panel_height: Some(410.0),
         ..saved
     };
 
@@ -80,6 +82,7 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
         upgraded_again.workbench_layout().unwrap(),
         Some(WorkbenchLayout {
             agent_pane_width: surface.agent_pane_width,
+            editor_panel_height: surface.editor_panel_height,
             ..saved
         })
     );

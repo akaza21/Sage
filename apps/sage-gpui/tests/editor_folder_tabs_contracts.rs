@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -102,6 +103,10 @@ fn two_folders(
     });
     let base = TempDir(std::env::temp_dir().join(format!("sage-folder-tabs-{}", Uuid::new_v4())));
     let rt = BackendRuntime::open_in(base.0.join("profile")).unwrap();
+    let no_welcome = ("workbench.startupEditor".to_owned(), "none".into());
+    rt.settings()
+        .set_editor_settings(&BTreeMap::from([no_welcome]))
+        .unwrap();
     let web = add_folder(&rt, &base.0, "web");
     let api = add_folder(&rt, &base.0, "api");
     let (state, mut vcx) = open_window(&rt, cx);
@@ -1406,7 +1411,7 @@ fn a_file_that_could_not_be_opened_is_read_again_and_an_arrow_key_shows_the_curs
     cx: &mut TestAppContext,
 ) {
     let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
-    fs::write(api.path.join("one.txt"), "mixed\r\nends\n").unwrap();
+    fs::write(api.path.join("one.txt"), "not\0text\n").unwrap();
     state.update(&mut vcx, |s, cx| s.open_file_tab(api.file("one.txt"), cx));
     settle(&mut vcx);
     fs::write(api.path.join("one.txt"), "good\n").unwrap();

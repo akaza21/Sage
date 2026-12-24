@@ -31,8 +31,7 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         AppError::GitTimedOut { .. } | AppError::GitContainment { .. } => {
             return error.public_message();
         }
-        AppError::MixedLineEndings
-        | AppError::TaskInterrupted(_)
+        AppError::TaskInterrupted(_)
         | AppError::NewerProfile { .. }
         | AppError::UnknownHarness(_)
         | AppError::HarnessUnavailable(_) => messages.fallback,

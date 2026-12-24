@@ -11,7 +11,7 @@ mod resource;
 mod save;
 mod untitled;
 
-pub use content::SaveFormatOptions;
+pub use content::{SaveFormatOptions, canonicalize_editor_content};
 pub use document::{
     discard_document, open_document, revert_document, snapshot_buffer, version_on_disk,
     version_to_replace,
