@@ -50,6 +50,8 @@ pub(super) fn render_code_body(
             .into_any_element()
     } else {
         let options = &view.options;
+        let path = &document.resource.relative_path;
+        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
         div()
             .debug_selector(|| "code-tab-editor-body".into())
             .relative()
@@ -65,6 +67,7 @@ pub(super) fn render_code_body(
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
+                    .aria_label(name)
                     .font_family(options.font_family.clone())
                     .text_size(px(options.font_size))
                     .line_height(options.line_height)

@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
+use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -21,9 +21,10 @@ use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_groups::say_when_work_takes_long;
+use super::rail_git_keys::ChangeList;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
-use super::rail_git_tree::ScmViewMode;
+use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
 
@@ -69,6 +70,7 @@ pub(super) struct GitRailState {
     pub(super) question_opens: bool,
     pub(super) question_focus: FocusHandle,
     pub(super) focus_before_question: Option<FocusHandle>,
+    pub(super) list: ChangeList,
     refill_messages: Vec<String>,
     pub(super) merge_message_reads: HashMap<String, Task<()>>,
     git_task: Option<Task<()>>,
@@ -127,6 +129,7 @@ impl GitRailState {
             question_opens: false,
             question_focus: cx.focus_handle(),
             focus_before_question: None,
+            list: ChangeList::new(cx),
             refill_messages: Vec::new(),
             merge_message_reads: HashMap::new(),
             git_task: None,
@@ -319,10 +322,16 @@ impl GitRailState {
         };
         self.question = None;
         self.confirm_discard = None;
+        let is_cut = is_list_cut(state, &root_id, cx);
         let next = then.zip(remote);
         let done_root = root_id.clone();
+        let committed = if stage_all_first {
+            "Committed all changes"
+        } else {
+            "Committed staged changes"
+        };
         let meta = GitWorkMeta {
-            success_toast: Some("Committed staged changes".into()),
+            success_toast: Some(committed.into()),
             err_prefix: "Commit failed",
         };
         let committed_message = message.clone();
@@ -330,14 +339,13 @@ impl GitRailState {
             meta,
             move || {
                 let left_out = if stage_all_first && !stageable_resources.is_empty() {
-                    runtime
-                        .git_change_files(
-                            &pid,
-                            &root_id,
-                            &stageable_resources,
-                            GitFileMutationAction::Stage,
-                        )
-                        .map_err(|err| err.public_message())?
+                    let staged = if is_cut {
+                        runtime.git_stage_all_to_commit(&pid, &root_id)
+                    } else {
+                        let action = GitFileMutationAction::Stage;
+                        runtime.git_change_files(&pid, &root_id, &stageable_resources, action)
+                    };
+                    staged.map_err(|err| err.public_message())?
                 } else {
                     0
                 };
@@ -390,4 +398,9 @@ impl EditorRail {
         });
         self.git.refill_messages.push(root_id.to_owned());
     }
+}
+
+pub(super) fn is_list_cut(state: &Entity<WorkbenchState>, root_id: &str, cx: &App) -> bool {
+    let mut roots = state.read(cx).repositories.roots.iter();
+    roots.any(|root| root.root_id == root_id && is_root_truncated(root))
 }

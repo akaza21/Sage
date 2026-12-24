@@ -17,7 +17,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Archive, Undo, Restore, and Delete take the whole thread with its side threads and forks. The Archive shows one row per thread.
 - Threads page: sort by date created and show only threads with a pull request. Peek shows the branch, the agent, the age, and the linked pull requests.
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
-- Saved views on the Threads page: name the current filters and layout, and bring them back later.
+- Saved views on the Threads page: name the current filters and layout, bring them back later, and rename them. Saving under a name that is already used asks before it replaces the old view.
+- Turn Notifications work: when they are on, Sage says when an agent finishes a turn in a chat that is not on screen, with a button that opens it. When Sage is not the window in front, Windows shows it too. They are off unless you turn them on.
+- Outline beside long chats, in Agent and in the chat beside the code: one mark for each loaded request once there are five. The tooltip shows the request, a click goes there, and Settings can turn it off.
+- Idle Model Unload in Settings > Voice works: after a dictation the speech model stays loaded for the chosen time, five minutes unless you change it, so the next dictation starts faster. `Immediate` frees its memory at once, as before. The microphone is closed in between.
+- Hover Overview works again: resting on a chat in Agent's sidebar shows its title, status, agent and latest result.
 - Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
 - Subagents under the reply that started them: one group with how many are done, and a row for each. A subagent opened in the chat's place shows its name, computer, and result, with `Message parent` and `Open as chat`.
 - Find and replace in the Editor: `Ctrl/Cmd+F` finds and `Ctrl+H` replaces, with Match Case, Match Whole Word, and Use Regular Expression, where `$1` stands for the first group. `F3` and `Shift+F3` go to the next and previous match.
@@ -96,6 +100,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Stage All, Unstage All, and a commit with nothing staged work with more than 300 changed files, also those that the list does not show. Discard All stays off there and says what to do instead.
+- A commit of everything says "Committed all changes", and Line Numbers in the Editor's View menu goes back to Relative after it was switched off.
+- The Editor's side bar can be used without a mouse: `View: Show Explorer` and `View: Show Source Control` move the keyboard into the files or the changes. There arrows, `Home`, `End`, and `Enter` work, and `Escape` goes back to the text. After a file is staged, the keyboard goes to the next one.
+- Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.
 - A comment typed in one of two copies of a changes tab stays when the copies become one again, by Join Both Sides or by dragging the tab.
 - Save As is no longer offered for a picture, where it did nothing.

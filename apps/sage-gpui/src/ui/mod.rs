@@ -3,6 +3,7 @@
 //! menus, dialogs, headings, springs, and the single toast / copy-and-toast helper every surface
 //! uses.
 
+mod cached_view;
 mod context_menu;
 mod controls;
 mod dialog;
@@ -15,6 +16,7 @@ mod section_heading;
 mod status;
 mod toast;
 
+pub use cached_view::cached_unless_screen_reader;
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
     SegmentSize, action_button, check_mark, confirm_buttons, divider, first_click, inline_pill,

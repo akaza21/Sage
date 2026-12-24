@@ -1,7 +1,8 @@
 //! One group of changes: its heading with the count and the actions for all of its files.
 
 use gpui::{
-    Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px, transparent_black,
+    ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
+    transparent_black,
 };
 use gpui_component::button::Button;
 use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
@@ -13,7 +14,6 @@ use crate::ui::{first_click, panel_icon_button};
 
 use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
-use super::rail_git_questions::Question;
 use super::rail_git_rows::{ChangeGroup, ChangeRows, reveal};
 
 pub(super) fn render_group(
@@ -122,7 +122,8 @@ fn group_actions(
                 .disabled(rows.git.busy)
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     cx.stop_propagation();
-                    rail.git.ask(root_id.clone(), Question::DiscardAll, cx);
+                    rail.git
+                        .ask_to_discard_all(&rail.state, root_id.clone(), cx);
                 })),
         );
     }
@@ -131,16 +132,24 @@ fn group_actions(
         .iter()
         .map(|change| change.resource.clone())
         .collect();
+    let is_filtered = rows.filter_active;
     let name = format!("scm-{}-all", rows.group.key());
     buttons.push(
         panel_icon_button(id(label), icon, label)
             .debug_selector(move || name.clone())
             .disabled(rows.git.busy)
-            .on_click(first_click(cx.listener(move |rail, _, _, cx| {
+            .on_click(first_click(cx.listener(move |rail, event, _, cx| {
                 cx.stop_propagation();
+                if ClickEvent::is_keyboard(event) {
+                    rail.focus_changes(cx);
+                }
                 let (root_id, resources) = (root_id.clone(), resources.clone());
-                rail.git
-                    .change_files(&rail.state, root_id, resources, action, cx);
+                let git = &mut rail.git;
+                if is_filtered {
+                    git.change_files(&rail.state, root_id, resources, action, cx);
+                } else {
+                    git.change_all(&rail.state, root_id, resources, action, cx);
+                }
             }))),
     );
     buttons

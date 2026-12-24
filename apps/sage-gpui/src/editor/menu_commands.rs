@@ -159,8 +159,15 @@ impl EditorView {
                     }
                 }
             }
-            EditorCommand::ShowExplorer => self.show_side_bar(EditorRailTab::Explorer, cx),
-            EditorCommand::ShowSourceControl => self.show_side_bar(EditorRailTab::Git, cx),
+            EditorCommand::ShowExplorer => {
+                self.show_side_bar(EditorRailTab::Explorer, cx);
+                self.rail
+                    .update(cx, |rail, cx| rail.focus_files(window, cx));
+            }
+            EditorCommand::ShowSourceControl => {
+                self.show_side_bar(EditorRailTab::Git, cx);
+                self.rail.update(cx, |rail, cx| rail.focus_changes(cx));
+            }
             EditorCommand::ShowPullRequest => self.show_side_bar(EditorRailTab::PullRequest, cx),
             EditorCommand::ReopenClosedTab => {
                 self.state
@@ -171,8 +178,15 @@ impl EditorView {
             EditorCommand::CloseAllTabs => self.close_active_tabs_like(ClosedTabs::All, cx),
             EditorCommand::ToggleWordWrap => self.flip_setting("editor.wordWrap", cx),
             EditorCommand::ToggleLineNumbers => {
-                let is_off = self.has_setting("editor.lineNumbers", EditorValue::Text("off"), cx);
-                self.set_setting("editor.lineNumbers", is_off, cx);
+                let key = "editor.lineNumbers";
+                let next = match self.state.read(cx).editor_settings.get(key) {
+                    Some(EditorValue::Text(shown)) if *shown != "off" => {
+                        self.hidden_line_numbers = Some(shown);
+                        "off"
+                    }
+                    _ => self.hidden_line_numbers.take().unwrap_or("on"),
+                };
+                self.set_setting(key, next, cx);
             }
             EditorCommand::ToggleOriginalRequest => self.state.update(cx, |state, cx| {
                 if let Some(chat_id) = state.editor_chat().map(|(chat, _)| chat.to_owned()) {
@@ -195,6 +209,14 @@ impl EditorView {
             EditorCommand::LargerCode => self.change_font_size(true, cx),
             EditorCommand::SmallerCode => self.change_font_size(false, cx),
         }
+    }
+
+    pub(crate) fn return_to_text(&self, cx: &mut Context<Self>) {
+        self.show_center(cx);
+        self.state.update(cx, |state, cx| {
+            state.ask_editor_focus();
+            cx.notify();
+        });
     }
 
     fn show_side_bar(&self, tab: EditorRailTab, cx: &mut Context<Self>) {

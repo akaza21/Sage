@@ -67,18 +67,17 @@ async fn summary(
     }
     let output = run_git(
         workspace.root(),
-        &[
-            "status",
-            "--branch",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-        ],
+        &crate::status::STATUS_ARGUMENTS,
         MAX_SUMMARY_STATUS_BYTES,
     )
     .await?;
     ensure_success(&output)?;
-    let parsed = parse_status(workspace.root_id(), &output.stdout, output.stdout_truncated)?;
+    let parsed = parse_status(
+        workspace.root_id(),
+        &output.stdout,
+        output.stdout_truncated,
+        crate::parse::MAX_CHANGES,
+    )?;
     Ok(RepositorySummary {
         r#ref: repository.clone(),
         state: "repository".into(),

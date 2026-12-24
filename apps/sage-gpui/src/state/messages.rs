@@ -1,3 +1,5 @@
+mod turn_notifications;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +14,7 @@ const MAX_MESSAGES: usize = 50;
 pub enum MessageAction {
     Cancel(Arc<AtomicBool>),
     OpenFolder(PathBuf),
+    OpenChat { project_id: String, chat_id: String },
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +153,13 @@ impl WorkbenchState {
             MessageAction::OpenFolder(folder) => {
                 self.forget_message(id, cx);
                 self.open_new_folder(folder, cx);
+            }
+            MessageAction::OpenChat {
+                project_id,
+                chat_id,
+            } => {
+                self.forget_message(id, cx);
+                self.open_chat_in_agent(project_id, chat_id.clone(), cx);
             }
         }
     }

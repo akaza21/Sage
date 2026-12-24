@@ -7,7 +7,7 @@ use gpui::{
 use gpui_base::FocusTrapElement as _;
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, IconNamed, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::SavedThreadView;
 
@@ -15,9 +15,11 @@ use super::super::ThreadsPage;
 use super::super::board::Grouping;
 use super::super::filter::ProjectFilter;
 use super::super::menus::OpenMenu;
+use super::Rename;
 use crate::popover::{popover_surface, render_anchored_popover};
+use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
-use crate::ui::{action_button, icon_button};
+use crate::ui::{action_button, confirm_buttons, icon_button};
 
 const DIALOG_PX: f32 = 578.0;
 const DIALOG_TOP_PX: f32 = 182.0;
@@ -50,14 +52,18 @@ impl ThreadsPage {
         let top = DIALOG_TOP_PX.min(f32::from(page.height) * 0.2);
         let name = self.saved_views.name.read(cx).value();
         let current = self.describe_filters(&self.current_view(name.to_string(), cx));
-        let replaces = self.saved_views.views.iter().any(|v| v.name == name.trim());
-        let (view, retry) = (cx.weak_entity(), cx.weak_entity());
+        let retry = cx.weak_entity();
         let card = popover_surface(&palette)
             .id("saved-views")
             .w(px(width))
             .role(Role::Dialog)
             .aria_label("Saved views")
             .p_0()
+            .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
+                if !this.stop_asking(window, cx) {
+                    cx.propagate();
+                }
+            }))
             .child(
                 h_flex()
                     .h(px(48.0))
@@ -70,11 +76,15 @@ impl ThreadsPage {
                     .text_color(palette.text_primary)
                     .child("Saved views")
                     .child(
-                        dialog_icon_button("saved-views-close".into(), "Close", palette).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.close_menu(cx);
-                            }),
-                        ),
+                        dialog_icon_button(
+                            "saved-views-close".into(),
+                            IconName::Close,
+                            "Close",
+                            palette,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                        })),
                     ),
             )
             .child(
@@ -125,53 +135,7 @@ impl ThreadsPage {
                             .text_color(palette.text_muted)
                             .child(current),
                     )
-                    .child(
-                        h_flex()
-                            .gap(px(9.0))
-                            .items_center()
-                            .child(
-                                div()
-                                    .debug_selector(|| "saved-views-name".to_owned())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(36.0))
-                                    .px(px(8.0))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(9.0))
-                                    .bg(palette.input_bg)
-                                    .border_1()
-                                    .border_color(palette.hairline_strong)
-                                    .child(
-                                        Input::new(&self.saved_views.name)
-                                            .small()
-                                            .appearance(false)
-                                            .bordered(false),
-                                    ),
-                            )
-                            .child(
-                                action_button(
-                                    "saved-views-save",
-                                    if replaces {
-                                        "Replace view"
-                                    } else {
-                                        "Save view"
-                                    },
-                                    IconName::Plus,
-                                    name.trim().is_empty(),
-                                    palette,
-                                    move |_, window, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            this.save_current_view(window, cx);
-                                        });
-                                    },
-                                )
-                                .debug_selector(|| "saved-views-save".to_owned())
-                                .h(px(36.0))
-                                .tab_index(0)
-                                .focus_visible(move |style| style.border_color(palette.accent)),
-                            ),
-                    ),
+                    .child(self.render_save_row(palette, cx)),
             )
             .focus_trap("saved-views-focus", &self.menu_focus);
         let page = cx.weak_entity();
@@ -199,6 +163,86 @@ impl ThreadsPage {
             .into_any_element()
     }
 
+    fn render_save_row(&self, palette: SagePalette, cx: &Context<Self>) -> Div {
+        let saved = &self.saved_views;
+        let (view, cancel) = (cx.weak_entity(), cx.weak_entity());
+        if let Some(taken) = &saved.replace {
+            return h_flex()
+                .min_h(px(36.0))
+                .gap(px(9.0))
+                .justify_between()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.0))
+                        .text_color(palette.text_primary)
+                        .child(format!("Replace “{}” with these filters?", taken.name)),
+                )
+                .child(confirm_buttons(
+                    "saved-views-replace",
+                    "Replace view",
+                    palette,
+                    Some(&saved.keep_focus),
+                    move |window, cx| {
+                        let _ = cancel.update(cx, |this, cx| this.stop_asking(window, cx));
+                    },
+                    move |window, cx| {
+                        let _ = view.update(cx, |this, cx| this.replace_saved_view(window, cx));
+                    },
+                ));
+        }
+        let name = saved.name.read(cx).value();
+        let replaces = saved.views.iter().any(|view| view.name == name.trim());
+
+        h_flex()
+            .gap(px(9.0))
+            .items_center()
+            .child(
+                div()
+                    .debug_selector(|| "saved-views-name".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(36.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(9.0))
+                    .bg(palette.input_bg)
+                    .border_1()
+                    .border_color(palette.hairline_strong)
+                    .child(
+                        Input::new(&self.saved_views.name)
+                            .small()
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+            )
+            .child(
+                action_button(
+                    "saved-views-save",
+                    if replaces {
+                        "Replace view"
+                    } else {
+                        "Save view"
+                    },
+                    IconName::Plus,
+                    name.trim().is_empty(),
+                    palette,
+                    move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.save_current_view(window, cx);
+                        });
+                    },
+                )
+                .debug_selector(|| "saved-views-save".to_owned())
+                .h(px(36.0))
+                .tab_index(0)
+                .focus_visible(move |style| style.border_color(palette.accent)),
+            )
+    }
+
     fn render_view_rows(&self, palette: SagePalette, cx: &Context<Self>) -> AnyElement {
         let saved = &self.saved_views;
         if saved.views.is_empty() {
@@ -222,14 +266,7 @@ impl ThreadsPage {
             } else {
                 AssetIcon::ListTree
             };
-            let selector = format!("saved-view-{}", view.name);
-            let (show, delete) = (view.name.clone(), view.name.clone());
-            h_flex()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .role(Role::Button)
-                .aria_label(view.name.clone())
-                .tab_index(0)
+            let row = h_flex()
                 .h(px(62.0))
                 .flex_shrink_0()
                 .px(px(6.0))
@@ -237,18 +274,30 @@ impl ThreadsPage {
                 .items_center()
                 .border_1()
                 .border_color(transparent_black())
+                .child(
+                    Icon::new(icon)
+                        .size(px(15.0))
+                        .flex_shrink_0()
+                        .text_color(palette.text_muted),
+                );
+            if let Some(rename) = saved.rename.as_ref().filter(|r| r.view == view.name) {
+                return row
+                    .child(render_new_name(rename, palette))
+                    .into_any_element();
+            }
+            let selector = format!("saved-view-{}", view.name);
+            let [show, rename, delete] = [(); 3].map(|()| view.name.clone());
+            row.id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .role(Role::Button)
+                .aria_label(view.name.clone())
+                .tab_index(0)
                 .cursor_pointer()
                 .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
                 .focus_visible(move |style| style.border_color(palette.accent).rounded(px(8.0)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_saved_view(&show, window, cx);
                 }))
-                .child(
-                    Icon::new(icon)
-                        .size(px(15.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_muted),
-                )
                 .child(
                     v_flex()
                         .flex_1()
@@ -272,7 +321,20 @@ impl ThreadsPage {
                 )
                 .child(
                     dialog_icon_button(
+                        format!("saved-view-rename-{}", view.name),
+                        AssetIcon::Pencil,
+                        "Rename this view",
+                        palette,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.rename_saved_view(rename.clone(), window, cx);
+                    })),
+                )
+                .child(
+                    dialog_icon_button(
                         format!("saved-view-delete-{}", view.name),
+                        IconName::Close,
                         "Delete this view",
                         palette,
                     )
@@ -281,6 +343,7 @@ impl ThreadsPage {
                         this.delete_saved_view(delete.clone(), window, cx);
                     })),
                 )
+                .into_any_element()
         });
         v_flex()
             .id("saved-views-rows")
@@ -291,11 +354,34 @@ impl ThreadsPage {
     }
 }
 
-fn dialog_icon_button(id: String, label: &'static str, palette: SagePalette) -> Stateful<Div> {
+fn render_new_name(rename: &Rename, palette: SagePalette) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(2.0))
+        .child(
+            div()
+                .debug_selector(|| "saved-view-new-name".to_owned())
+                .child(Input::new(&rename.name).small()),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(palette.text_muted)
+                .child("Enter to save"),
+        )
+}
+
+fn dialog_icon_button(
+    id: String,
+    icon: impl IconNamed,
+    label: &'static str,
+    palette: SagePalette,
+) -> Stateful<Div> {
     let selector = id.clone();
     icon_button(
         SharedString::from(id),
-        Icon::new(IconName::Close)
+        Icon::new(icon)
             .size(px(13.0))
             .text_color(palette.text_muted),
         label,
