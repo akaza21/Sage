@@ -244,10 +244,8 @@ impl CodeDocument {
                 if was_told && is_still_gone && reason != SaveReason::Auto {
                     return self.overwrite_on_conflict(cx);
                 }
-                toast(
-                    &self.state,
-                    "Save conflict: the file changed or was deleted outside Sage.",
-                    true,
+                self.tell_failure(
+                    "Save conflict: the file changed or was deleted outside Sage.".to_owned(),
                     cx,
                 );
             }
@@ -273,12 +271,17 @@ impl CodeDocument {
                 self.conflict_message = None;
                 self.confirm_revert = false;
                 self.auto_save_failed = false;
+                self.copy.told_failure = None;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
                 let tab_id = self.tab_id.clone();
                 let should_close = reason == SaveReason::Closing && !still_dirty;
+                let failures = std::mem::take(&mut self.failure_messages);
                 self.state.update(cx, |st, cx| {
+                    for failure in failures {
+                        st.forget_message(failure, cx);
+                    }
                     st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
                     if reason != SaveReason::Auto {
                         st.push_toast(format!("Saved {name}"), false);
@@ -299,10 +302,19 @@ impl CodeDocument {
                 let told_before =
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
-                    toast(&self.state, format!("Save failed: {err}"), true, cx);
+                    self.tell_failure(format!("Save failed: {err}"), cx);
+                    self.copy.told_failure = Some(err);
                 }
             }
         }
+    }
+
+    pub(super) fn tell_failure(&mut self, words: String, cx: &mut Context<Self>) {
+        let message = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.add_message(words, true, false)
+        });
+        self.failure_messages.push(message);
     }
 
     pub(super) fn show_conflict(&mut self, on_disk: DocumentVersion) -> bool {

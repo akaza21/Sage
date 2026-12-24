@@ -67,6 +67,7 @@ pub(super) struct CodeDocument {
     pub(super) disk_sync_task: Option<Task<()>>,
     pub(super) auto_save_task: Option<Task<()>>,
     pub(super) auto_save_failed: bool,
+    pub(super) failure_messages: Vec<u64>,
     pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
@@ -94,7 +95,7 @@ pub(super) struct UnsavedCopy {
     pub(super) waiting_since: Option<Instant>,
     pub(super) task: Option<Task<()>>,
     pub(super) exists: bool,
-    pub(super) told_failure: bool,
+    pub(super) told_failure: Option<String>,
 }
 
 impl UnsavedCopy {
@@ -190,6 +191,7 @@ impl CodeDocument {
             disk_sync_task: None,
             auto_save_task: None,
             auto_save_failed: false,
+            failure_messages: Vec::new(),
             copy: UnsavedCopy::default(),
             asked_to_close: false,
             auto_save_rules: seen_rules,

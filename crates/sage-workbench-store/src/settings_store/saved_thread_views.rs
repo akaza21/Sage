@@ -46,6 +46,16 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+fn valid_name(name: &str) -> AppResult<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::InvalidRequest(format!(
+            "A view needs a name of at most {MAX_NAME_CHARS} characters."
+        )));
+    }
+    Ok(name)
+}
+
 impl SettingsStore {
     pub fn saved_thread_views(&self) -> AppResult<Vec<SavedThreadView>> {
         let connection = self
@@ -74,12 +84,7 @@ impl SettingsStore {
     }
 
     pub fn save_thread_view(&self, view: &SavedThreadView) -> AppResult<()> {
-        let name = view.name.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-            return Err(AppError::InvalidRequest(format!(
-                "A view needs a name of at most {MAX_NAME_CHARS} characters."
-            )));
-        }
+        let name = valid_name(&view.name)?;
         if view.query.chars().count() > MAX_QUERY_CHARS {
             return Err(AppError::InvalidRequest(
                 "The search text is too long to save.".into(),
@@ -111,6 +116,25 @@ impl SettingsStore {
         if saved == 0 {
             return Err(AppError::InvalidRequest(format!(
                 "There are already {MAX_SAVED_VIEWS} saved views. Delete one first."
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn rename_saved_thread_view(&self, name: &str, to: &str) -> AppResult<()> {
+        let to = valid_name(to)?;
+        let renamed = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .execute(
+                "UPDATE OR IGNORE saved_thread_views SET name = ?2 WHERE name = ?1",
+                [name, to],
+            )
+            .db()?;
+        if renamed == 0 {
+            return Err(AppError::InvalidRequest(format!(
+                "There is already a view named “{to}”."
             )));
         }
         Ok(())

@@ -1,3 +1,5 @@
+mod turn_notifications;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +14,7 @@ const MAX_MESSAGES: usize = 50;
 pub enum MessageAction {
     Cancel(Arc<AtomicBool>),
     OpenFolder(PathBuf),
+    OpenChat { project_id: String, chat_id: String },
 }
 
 #[derive(Debug, Clone)]
@@ -42,7 +45,12 @@ impl WorkbenchState {
         self.add_message(message.into(), is_error, false);
     }
 
-    fn add_message(&mut self, message: String, is_error: bool, in_progress: bool) -> u64 {
+    pub(crate) fn add_message(
+        &mut self,
+        message: String,
+        is_error: bool,
+        in_progress: bool,
+    ) -> u64 {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         let toast = ToastMessage {
@@ -150,6 +158,13 @@ impl WorkbenchState {
             MessageAction::OpenFolder(folder) => {
                 self.forget_message(id, cx);
                 self.open_new_folder(folder, cx);
+            }
+            MessageAction::OpenChat {
+                project_id,
+                chat_id,
+            } => {
+                self.forget_message(id, cx);
+                self.open_chat_in_agent(project_id, chat_id.clone(), cx);
             }
         }
     }

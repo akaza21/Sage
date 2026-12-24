@@ -59,6 +59,7 @@ pub(super) fn message_card(
         let (run, close): (_, Option<_>) = match action {
             MessageAction::Cancel(_) => ("Cancel", None),
             MessageAction::OpenFolder(_) => ("Open", Some("Not Now")),
+            MessageAction::OpenChat { .. } => ("Open", None),
         };
         let (running, closing) = (state.clone(), state.clone());
         h_flex()

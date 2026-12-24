@@ -23,6 +23,7 @@ mod code_tab_sync;
 pub mod cursor_highlights;
 mod diff_blocks;
 pub(crate) mod diff_inline;
+mod diff_layout;
 pub mod diff_model;
 pub(crate) mod diff_render;
 mod diff_runs;
@@ -58,6 +59,7 @@ mod rail_git_graph_lanes;
 mod rail_git_graph_rows;
 mod rail_git_graph_view;
 mod rail_git_groups;
+mod rail_git_keys;
 mod rail_git_menus;
 mod rail_git_merge_message;
 mod rail_git_ops;
@@ -126,6 +128,7 @@ pub use self::file_options::{PickFileOption, format_line_ending_label};
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 pub use self::menu_commands::EditorCommand;
+pub(crate) use self::rail::SIDE_BAR_KEY_CONTEXT;
 use self::rail::{EditorRail, EditorRailEvent};
 pub(crate) use self::rail_activity::move_side_bar_label;
 pub(crate) use self::rail_explorer::{
@@ -136,7 +139,7 @@ pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
-use self::sides::{SideTab, keep_views_of_moved_tabs};
+use self::sides::{SideTab, keep_comments_of_joined_tabs, keep_views_of_moved_tabs};
 pub use self::status_bar::SwitchBranch;
 pub use self::status_bar::welcome_modified_files;
 use crate::file_actions::FileMenu;
@@ -174,6 +177,7 @@ pub struct EditorView {
     drawn_focus: Option<FocusHandle>,
     open_sides: OpenSides,
     side_bar_steps_aside: bool,
+    hidden_line_numbers: Option<&'static str>,
     drag_rail_width: Option<f32>,
     panel_height: f32,
     _subs: Vec<Subscription>,
@@ -189,7 +193,7 @@ impl EditorView {
         let rail = cx.new(|cx| EditorRail::new(state.clone(), terminal_dock.clone(), window, cx));
         let review_popover = cx.new(|cx| ReviewPopover::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
-            this.prune_closed_tabs(cx);
+            this.prune_closed_tabs(window, cx);
             this.keep_one_side_open(window, cx);
             cx.notify();
         });
@@ -253,6 +257,7 @@ impl EditorView {
             drawn_focus: None,
             open_sides: OpenSides::default(),
             side_bar_steps_aside: false,
+            hidden_line_numbers: None,
             drag_rail_width: None,
             panel_height: PANEL_DEFAULT_HEIGHT_PX,
             _subs: vec![state_sub, rail_sub, bounds_sub],
@@ -271,7 +276,7 @@ impl EditorView {
         }
     }
 
-    fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
+    fn prune_closed_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tabs = &self.state.read(cx).editor_tabs;
         let is_asked = |closing: &ClosingTabs| tabs.iter().any(|tab| tab.id == closing.asked);
         if !self.closing_tabs.as_ref().is_none_or(is_asked) {
@@ -310,6 +315,7 @@ impl EditorView {
             view.update(cx, |view, _| view.side = at);
         });
         keep_views_of_moved_tabs(&mut self.image_tabs, is_open, |_, _| {});
+        keep_comments_of_joined_tabs(&mut self.diff_tabs, is_open, window, cx);
         keep_views_of_moved_tabs(&mut self.diff_tabs, is_open, |_, _| {});
         self.code_tabs.retain(|tab, _| is_open(tab));
         self.diff_tabs.retain(|tab, _| is_open(tab));

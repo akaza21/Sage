@@ -16,7 +16,7 @@ pub(crate) struct ParsedStatus {
     pub(crate) changes: Vec<FileChange>,
     /// The change cap was hit or Git output was cut short.
     pub(crate) truncated: bool,
-    /// More than `MAX_CHANGES` exist: another change followed the full list.
+    /// More than `max_changes` exist: another change followed the full list.
     pub(crate) overflowed: bool,
 }
 
@@ -24,6 +24,7 @@ pub(crate) fn parse_status(
     root_id: &str,
     bytes: &[u8],
     output_truncated: bool,
+    max_changes: usize,
 ) -> AppResult<ParsedStatus> {
     let bytes = complete_nul_records(bytes, output_truncated);
     let fields = bytes.split(|byte| *byte == 0).collect::<Vec<_>>();
@@ -110,7 +111,7 @@ pub(crate) fn parse_status(
         {
             continue;
         }
-        if changes.len() == MAX_CHANGES {
+        if changes.len() == max_changes {
             truncated = true;
             overflowed = true;
             break;

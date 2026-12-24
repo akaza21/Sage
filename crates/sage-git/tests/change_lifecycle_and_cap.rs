@@ -12,7 +12,10 @@ use sage_git::public_error::{pull, remote_transport};
 use sage_git::pull::pull_fast_forward;
 use sage_git::remote_transport::{push_listed_remote, sync_listed_remote};
 use sage_git::{
-    MAX_STATUS_CHANGES, batch::mutate_paths, commit::commit_staged, mutation::mutate_file,
+    MAX_STATUS_CHANGES,
+    batch::{mutate_all, mutate_paths, stage_all_to_commit},
+    commit::commit_staged,
+    mutation::mutate_file,
 };
 use sage_test_support::{
     factories::{TestFolders, fixture_git_stdout, init_fixture_git_repo, run_fixture_git},
@@ -51,6 +54,131 @@ fn project_status_shares_one_change_budget_across_roots() {
         status.truncated,
         "project must report the cut so the UI shows its cap notice"
     );
+}
+
+#[test]
+fn more_changes_than_the_list_shows_are_all_staged_unstaged_and_committed() {
+    let dir = TempDir::new("sage-git-many");
+    let root = dir.path();
+    init_fixture_git_repo(root);
+    let write_all = |text: &str| {
+        for index in 0..=MAX_STATUS_CHANGES {
+            fs::write(root.join(format!("f{index:03}.txt")), text).unwrap();
+        }
+    };
+    write_all("one\n");
+    fs::write(root.join("z.txt"), "base\n").unwrap();
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    run_fixture_git(root, &["add", "."]);
+    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+    run_fixture_git(root, &["checkout", "-q", "-b", "other"]);
+    fs::write(root.join("z.txt"), "theirs\n").unwrap();
+    run_fixture_git(root, &["commit", "-qam", "theirs"]);
+    run_fixture_git(root, &["checkout", "-q", "-"]);
+    write_all("two\n");
+    for path in ["ignored.txt", "new.txt"] {
+        fs::write(root.join(path), "new\n").unwrap();
+    }
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    init_fixture_git_repo(&nested);
+    fs::write(nested.join("own.txt"), "own\n").unwrap();
+
+    let ws = Workspace::open("p", "r", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let staged = || {
+        let names = fixture_git_stdout(root, &["diff", "--cached", "--name-only"]);
+        names.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let everything = MAX_STATUS_CHANGES + 2;
+    runtime.block_on(mutate_all(&ws, Stage)).unwrap();
+    assert_eq!(staged().len(), everything);
+    assert!(
+        staged()
+            .iter()
+            .all(|name| name != "ignored.txt" && !name.starts_with("nested"))
+    );
+    runtime.block_on(mutate_all(&ws, Unstage)).unwrap();
+    assert_eq!(staged().len(), 0);
+    assert!(runtime.block_on(mutate_all(&ws, Discard)).is_err());
+
+    run_fixture_git(root, &["add", "new.txt"]);
+    assert!(runtime.block_on(stage_all_to_commit(&ws)).is_err());
+    assert_eq!(staged(), ["new.txt"]);
+    run_fixture_git(root, &["reset", "-q"]);
+    runtime.block_on(stage_all_to_commit(&ws)).unwrap();
+    runtime.block_on(commit_staged(&ws, "Everything")).unwrap();
+    let committed = fixture_git_stdout(root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(committed.lines().count(), everything);
+
+    fs::write(root.join("z.txt"), "ours\n").unwrap();
+    run_fixture_git(root, &["commit", "-qam", "ours"]);
+    let mut merge = std::process::Command::new("git");
+    let merge = merge.current_dir(root).args(["merge", "-q", "other"]);
+    assert!(!merge.output().unwrap().status.success());
+    write_all("three\n");
+    let listed = |path: &str| ResourceRef {
+        root_id: "r".into(),
+        relative_path: path.into(),
+    };
+    let past_the_list = [listed("f000.txt"), listed("f300.txt")];
+    assert!(
+        runtime
+            .block_on(mutate_paths(&ws, &past_the_list, Stage))
+            .is_err()
+    );
+    let two = [listed("f000.txt"), listed("f001.txt")];
+    runtime.block_on(mutate_paths(&ws, &two, Discard)).unwrap();
+    runtime.block_on(mutate_all(&ws, Stage)).unwrap();
+    let conflicts = fixture_git_stdout(root, &["diff", "--name-only", "--diff-filter=U"]);
+    assert_eq!(conflicts, "z.txt\n");
+    assert!(runtime.block_on(commit_staged(&ws, "Merge")).is_err());
+    fs::write(root.join("z.txt"), "both\n").unwrap();
+    run_fixture_git(root, &["add", "z.txt"]);
+    runtime.block_on(commit_staged(&ws, "Merge")).unwrap();
+    let parents = fixture_git_stdout(root, &["show", "-s", "--format=%P", "HEAD"]);
+    assert_eq!(parents.split_whitespace().count(), 2);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_leaves_the_other_changes_and_their_counts() {
+    let dir = TempDir::new("sage-git-held");
+    let root = dir.path();
+    init_fixture_git_repo(root);
+    let held = root.join("held.txt");
+    let write = |text: &str| {
+        for path in [&held, &root.join("free.txt")] {
+            fs::write(path, text).unwrap();
+        }
+    };
+    write("one\n");
+    run_fixture_git(root, &["add", "."]);
+    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+    write("one\ntwo\n");
+    #[cfg(windows)]
+    let _holder = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut alone = fs::OpenOptions::new();
+        alone.read(true).share_mode(0).open(&held).unwrap()
+    };
+    #[cfg(unix)]
+    {
+        fs::remove_file(&held).unwrap();
+        let mut fifo = std::process::Command::new("mkfifo");
+        assert!(fifo.arg(&held).status().unwrap().success());
+    }
+
+    let ws = Workspace::open("proj-held", "root-held", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let status = runtime.block_on(sage_git::status(&ws)).unwrap();
+    let mut listed = status.changes.iter();
+    let mut next = || {
+        listed
+            .next()
+            .map(|c| (&*c.resource.relative_path, c.additions))
+    };
+    assert_eq!(next(), Some(("free.txt", Some(1))));
+    assert_eq!(next(), Some(("held.txt", None)));
 }
 
 #[test]

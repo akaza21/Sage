@@ -25,6 +25,9 @@ pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
 pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.repo_window_focus(true);
+        for chat_id in state.chats_on_screen() {
+            state.drop_turn_notice(&chat_id);
+        }
         cx.notify();
     });
     let updated = state.read(cx).runtime.recheck_harness_binaries();
@@ -156,7 +159,7 @@ impl WorkbenchView {
             }
             false
         });
-        if !closed {
+        if !closed && !self.leave_side_bar(window, cx) {
             cx.propagate();
         }
     }

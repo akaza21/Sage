@@ -19,6 +19,7 @@ use super::earlier_turns_ui::{
 };
 use super::finished_work::{centered_turn_slot, render_finished_work};
 use super::image_cache::resolve_chronological_turn_media;
+use super::outline_rail::render_outline_rail;
 use super::pane_ops::slot_width;
 use super::pending_turn::{
     chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
@@ -29,7 +30,6 @@ use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::thread_links::render_thread_links;
-use super::user_bubble::render_pending_followup_bubble;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
@@ -277,25 +277,11 @@ pub(super) fn render_loaded_chat_body(
             pane,
         )));
     }
-    if let Some(cid) = chat_id {
-        for pending in state_snap.queued_prompts_for(cid) {
-            scroll_child_count += 1;
-            scroll = scroll.child(centered_turn_slot(render_pending_followup_bubble(
-                pending,
-                pending
-                    .held
-                    .then(|| state_snap.queued_access_label(cid, pending)),
-                cid,
-                slot_tag,
-                chat_running,
-                pane_ref.state.clone(),
-                palette,
-            )));
-        }
-        if let Some(links) = render_thread_links(cid, &pane_ref.state, state_snap, palette) {
-            scroll_child_count += 1;
-            scroll = scroll.child(centered_turn_slot(links));
-        }
+    if let Some(cid) = chat_id
+        && let Some(links) = render_thread_links(cid, &pane_ref.state, state_snap, palette)
+    {
+        scroll_child_count += 1;
+        scroll = scroll.child(centered_turn_slot(links));
     }
     pane_ref.resize_anchor.set_child_count(scroll_child_count);
     let visible_notices: Vec<_> = chat
@@ -317,6 +303,9 @@ pub(super) fn render_loaded_chat_body(
         .relative()
         .size_full()
         .child(scroll)
+        .children(render_outline_rail(
+            pane_ref, state_snap, chat, pane, palette,
+        ))
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
     v_flex()

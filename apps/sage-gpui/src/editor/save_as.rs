@@ -122,11 +122,11 @@ impl CodeDocument {
                     }
                     Ok(_) => {
                         let words = "Save As failed: the file changed at the same time. Try again.";
-                        toast(&document.state, words, true, cx);
+                        document.tell_failure(words.to_owned(), cx);
                     }
                     Err(err) => {
                         let words = format!("Save As failed: {}", err.public_message());
-                        toast(&document.state, words, true, cx);
+                        document.tell_failure(words, cx);
                     }
                 }
                 cx.notify();

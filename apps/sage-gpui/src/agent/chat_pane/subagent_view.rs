@@ -23,6 +23,7 @@ use super::subagent_project::{
 use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
+use crate::agent::widgets::conversation_column;
 use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
 use crate::theme::SagePalette;
 
@@ -75,11 +76,9 @@ pub(super) fn render_subagent_transcript_view(
         HarnessMark::Monogram { .. } => None,
     };
 
-    let mut body = v_flex()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
+    let mut body = conversation_column()
+        .flex()
+        .flex_col()
         .py(px(20.0))
         .gap(px(20.0))
         .when(in_center, |body| {

@@ -229,6 +229,10 @@ fn main() {
                 while let Some(cmd) = tray_rx.recv().await {
                     let _ = window_handle.update(cx, |_, window, cx| match cmd {
                         TrayCommand::RestoreWindow => restore_window_from_tray(window),
+                        TrayCommand::OpenNotifiedChat => {
+                            restore_window_from_tray(window);
+                            tray_state.update(cx, |state, cx| state.open_notified_chat(cx));
+                        }
                         TrayCommand::RequestQuit => handle_explicit_quit(&tray_state, window, cx),
                     });
                 }

@@ -14,7 +14,7 @@ use super::pane_ops;
 use super::pinned_request::render_pinned_request;
 use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
-use crate::shell::{OpenCommandPalette, ToggleWindowMode, keys_of};
+use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
@@ -300,18 +300,26 @@ pub(super) fn render_draft_view(
         );
     }
 
-    let kbd = |keys: String| {
-        div()
-            .px(px(6.0))
-            .py(px(1.5))
-            .rounded(px(4.0))
-            .bg(palette.composer)
-            .border_1()
-            .border_color(palette.hairline_strong)
-            .text_size(px(11.0))
-            .text_color(palette.text_secondary)
-            .child(keys)
+    let hint = |label: &'static str, keys: String| {
+        let cap = (!keys.is_empty()).then(|| {
+            div()
+                .px(px(6.0))
+                .py(px(1.5))
+                .rounded(px(4.0))
+                .bg(palette.composer)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .text_size(px(11.0))
+                .text_color(palette.text_secondary)
+                .child(keys)
+        });
+        h_flex()
+            .flex_shrink_0()
+            .gap(px(6.0))
+            .child(label)
+            .children(cap)
     };
+    let is_in_editor = slot_tag == ChatSlot::Editor.tag();
 
     let picker_comp = composer.clone();
     let hero_project_pop = render_hero_project_popover(slot_tag, state, composer, palette, cx);
@@ -387,14 +395,15 @@ pub(super) fn render_draft_view(
                     h_flex()
                         .pt(px(8.0))
                         .gap(px(6.0))
-                        .items_center()
+                        .flex_wrap()
+                        .justify_center()
                         .text_size(px(11.5))
                         .text_color(palette.text_muted)
-                        .child("Switch to Editor")
-                        .child(kbd(keys_of(&ToggleWindowMode, cx)))
-                        .child("·")
-                        .child("Command Palette")
-                        .child(kbd(keys_of(&OpenCommandPalette, cx))),
+                        .when(!is_in_editor, |hints| {
+                            let keys = keys_of(&SwitchToEditorMode, cx);
+                            hints.child(hint("Switch to Editor", keys)).child("·")
+                        })
+                        .child(hint("Command Palette", keys_of(&OpenCommandPalette, cx))),
                 ),
         )
         .child(composer.clone())

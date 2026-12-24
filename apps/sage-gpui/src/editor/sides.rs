@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use gpui::{Action, AnyElement, Context, DragMoveEvent, Window, div, prelude::*, px, relative};
+use gpui::{
+    Action, AnyElement, App, Context, DragMoveEvent, Entity, Window, div, prelude::*, px, relative,
+};
 use gpui_component::{h_flex, v_flex};
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind, render_vertical_splitter_with_click};
@@ -8,6 +10,7 @@ use crate::state::{EditorSideAt, EditorTabKind, SideCommand};
 use crate::theme::SagePalette;
 
 use super::EditorView;
+use super::diff_tab::DiffTabView;
 use super::review_bar::render_review_bar;
 use super::status_bar::ActiveTabMeta;
 use super::tab_strip::StripPlace;
@@ -45,6 +48,34 @@ pub(super) fn keep_views_of_moved_tabs<V>(
         if let Some(mut view) = views.remove(&(at, id.clone())) {
             moved_to(&mut view, at.other());
             views.insert((at.other(), id), view);
+        }
+    }
+}
+
+pub(super) fn keep_comments_of_joined_tabs(
+    views: &mut HashMap<SideTab, Entity<DiffTabView>>,
+    is_open: impl Fn(&SideTab) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let joined: Vec<SideTab> = views
+        .iter()
+        .filter(|(tab, view)| !is_open(tab) && view.read(cx).has_unsent_comment(cx))
+        .map(|((at, id), _)| (at.other(), id.clone()))
+        .filter(|there| is_open(there) && views.contains_key(there))
+        .collect();
+    for there in joined {
+        let Some(left) = views.remove(&(there.0.other(), there.1.clone())) else {
+            continue;
+        };
+        match views.get(&there) {
+            Some(kept) if kept.read(cx).has_unsent_comment(cx) => {
+                kept.clone()
+                    .update(cx, |kept, cx| kept.add_comment_of(&left, window, cx));
+            }
+            _ => {
+                views.insert(there, left);
+            }
         }
     }
 }

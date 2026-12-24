@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
 use sage_acp_protocol::contract::{
     ClientIntentId, RuntimeEpoch, SageChatId, SageItemId, SageProjectId, SageTurnId,
 };
@@ -26,6 +26,7 @@ use sage_acp_store::{
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::{LaunchWindowAction, decide_launch_window_action};
 use sage_gpui::state::WorkbenchState;
 use sage_ui_model::{RailAttention, RailSessionStatus, project_chat_rail_status};
@@ -439,4 +440,52 @@ fn s52_restored_empty_draft_adopts_configured_default_agent(cx: &mut TestAppCont
 
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
+}
+
+#[gpui::test]
+fn chat_width_context_ring_and_editor_button_do_what_they_say(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let runtime = BackendRuntime::open_in(temp_dir("width-profile")).expect("open runtime");
+    let created = runtime.create_project(&temp_dir("width-repo"));
+    let project = created.expect("create project").project.expect("project");
+    let chat = runtime.create_chat(&project.id).expect("create chat");
+    let state = cx.new(|cx| {
+        let mut state = WorkbenchState::new(runtime);
+        state.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        state.active_project = Some(project);
+        state.select_chat(chat, cx);
+        state
+    });
+    let shown = state.clone();
+    let (_, vcx) = cx.add_window_view(|window, cx| WorkbenchView::new(shown, window, cx));
+    vcx.simulate_resize(size(px(1440.0), px(900.0)));
+    vcx.run_until_parked();
+    let message_box = vcx.debug_bounds("composer-primary").expect("message box");
+    assert_eq!(message_box.size.width, px(728.0));
+    assert!(vcx.debug_bounds("comp-ctx-primary").is_some());
+
+    state.update(vcx, |state, cx| state.open_settings(cx));
+    vcx.run_until_parked();
+    for setting in ["ui-conv-width-narrow", "ui-show-context-usage-knob"] {
+        let control = vcx.debug_bounds(setting).expect(setting).center();
+        vcx.simulate_click(control, Modifiers::default());
+        vcx.run_until_parked();
+    }
+    state.update(vcx, |state, cx| {
+        state.set_window_mode(WorkbenchWindowMode::Agent, cx)
+    });
+    vcx.run_until_parked();
+    let message_box = vcx.debug_bounds("composer-primary").expect("message box");
+    assert_eq!(message_box.size.width, px(600.0));
+    assert!(vcx.debug_bounds("comp-ctx-primary").is_none());
+
+    let button = vcx.debug_bounds("hdr-open-editor-primary");
+    vcx.simulate_click(
+        button.expect("Editor button").center(),
+        Modifiers::default(),
+    );
+    vcx.run_until_parked();
+    let mode = state.read_with(vcx, |state, _| state.window_mode);
+    assert_eq!(mode, WorkbenchWindowMode::Editor);
 }

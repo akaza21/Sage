@@ -4,7 +4,6 @@ use gpui::{
     Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::v_flex;
 
 use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
@@ -19,7 +18,9 @@ use super::popover_router::{ActivePopoverCtx, render_active_popover};
 use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
+use super::waiting_messages::render_waiting_messages;
 use super::{ComposerPopover, ComposerView};
+use crate::agent::widgets::conversation_column;
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
 use crate::shell::{ToggleDictation, with_keys};
 
@@ -335,16 +336,16 @@ impl Render for ComposerView {
             .access_change_notice
             .clone()
             .filter(|notice| s.is_access_stepped_down(&chat_key, self.plan_mode, notice));
+        let waiting = render_waiting_messages(s, &self.state, &chat_key, slot_tag, &palette);
         let target_gone = s.new_thread_target_gone().filter(|_| starts_thread);
 
-        v_flex()
+        conversation_column()
+            .when(starts_thread, |col| col.max_w(px(728.0)))
+            .flex()
+            .flex_col()
             .track_focus(&self.focus_handle)
             .debug_selector(move || format!("composer-{slot_tag}"))
             .relative()
-            .w_full()
-            .max_w(px(744.0))
-            .mx_auto()
-            .px(px(if narrow { 14.0 } else { 24.0 }))
             .pt(px(6.0))
             .pb(px(10.0))
             .on_action(cx.listener(|this, _: &ToggleDictation, win, cx| {
@@ -376,6 +377,7 @@ impl Render for ComposerView {
                     msg, slot_tag, &this_ent, &palette,
                 ))
             })
+            .children(waiting)
             .child(
                 div()
                     .relative()

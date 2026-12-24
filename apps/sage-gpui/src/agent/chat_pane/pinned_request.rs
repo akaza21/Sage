@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::WorkbenchState;
@@ -29,13 +29,8 @@ pub(super) fn render_pin_button(
         ("Pin first request", palette.text_secondary)
     };
     let icon = Icon::new(AssetIcon::Pin).text_color(color);
-    Some(toggle_button(
-        format!("hdr-pin-request-{slot_tag}"),
-        icon,
-        label,
-        chat_id,
-        state,
-    ))
+    let id = format!("hdr-pin-request-{slot_tag}");
+    Some(toggle_button(id, icon, label, chat_id, state).small())
 }
 
 pub(super) fn render_pinned_request(

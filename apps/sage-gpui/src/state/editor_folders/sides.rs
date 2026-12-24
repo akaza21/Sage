@@ -106,6 +106,10 @@ impl WorkbenchState {
         self.has_two_editor_sides() && self.editor_folders.both_fit
     }
 
+    pub(crate) fn was_moved_or_split(&self, tab_id: &str) -> bool {
+        self.editor_folders.moved_tab_id.as_deref() == Some(tab_id)
+    }
+
     pub(crate) const fn both_editor_sides_fit(&self) -> bool {
         self.editor_folders.both_fit
     }
@@ -296,6 +300,9 @@ impl WorkbenchState {
         };
         let tab = source.tabs[old_index].clone();
         let copy = copy && !tab.kind.exists_once();
+        if !matches!(landing, TabLanding::Side(at) | TabLanding::Strip { at, .. } if at == from) {
+            self.editor_folders.moved_tab_id = Some(tab_id.to_owned());
+        }
         match landing {
             TabLanding::Side(at) if at == from => {}
             TabLanding::Strip { at, index } if at == from => {

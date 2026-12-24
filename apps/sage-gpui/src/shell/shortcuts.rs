@@ -78,6 +78,14 @@ impl Command {
             .any(|(own, _)| parse(own, cx).as_ref() == Some(keys))
     }
 
+    fn gives_up(&self, default: &str, chosen: &[&Self], cx: &App) -> bool {
+        parse(default, cx).is_some_and(|keys| {
+            chosen.iter().any(|other| {
+                other.overlaps(self) && other.uses(&keys, cx) && !other.uses_by_default(&keys, cx)
+            })
+        })
+    }
+
     fn uses_by_default(&self, keys: &KeybindingKeystroke, cx: &App) -> bool {
         self.default_keys(TargetPlatform::CURRENT)
             .any(|(own, _)| parse(own, cx).as_ref() == Some(keys))
@@ -167,9 +175,13 @@ fn is_used_by_text_fields(typed: &Keystroke, cx: &App) -> bool {
 }
 
 pub fn command_bindings_for(platform: TargetPlatform, cx: &App) -> Vec<KeyBinding> {
+    let chosen: Vec<_> = all_commands()
+        .filter(|command| command.has_chosen_keys(cx))
+        .collect();
     let commands = all_commands().flat_map(|command| {
         let keys = command.keys_and_places(platform, cx).into_iter();
-        keys.map(|(keys, place)| (command.action, keys, place))
+        keys.filter(|(keys, _)| command.has_chosen_keys(cx) || !command.gives_up(keys, &chosen, cx))
+            .map(|(keys, place)| (command.action, keys, place))
     });
     commands
         .filter_map(|(action, keys, place)| {

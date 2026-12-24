@@ -271,6 +271,22 @@ impl WorkbenchState {
         self.enter_editor_review_for_file_in_chat(None, None, resource, cx);
     }
 
+    pub fn open_chat_in_editor(&mut self, chat_id: Option<&str>, cx: &mut Context<Self>) {
+        let edited = chat_id.map(|id| {
+            let (_, files) = self.chat_edited_files_for(id, ChatTurnFilter::LatestEditingTurn);
+            files.into_iter().next()
+        });
+        match edited.flatten() {
+            Some(file) => self.enter_editor_review_for_file_in_chat(
+                chat_id.map(str::to_owned),
+                None,
+                file.resource,
+                cx,
+            ),
+            None => self.set_window_mode(WorkbenchWindowMode::Editor, cx),
+        }
+    }
+
     /// Opens the Review tab in Editor mode scoped to `(chat_id, turn_id, resource)`,
     /// focusing `chat_id` first when invoked from an unfocused pane in 2-chat split mode.
     pub fn enter_editor_review_for_file_in_chat(

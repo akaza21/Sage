@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, fs::File, path::Path, time::Instant};
 
 use sage_core::error::{AppError, AppResult};
 
@@ -16,6 +16,14 @@ use sage_domain::{
 };
 use sage_workspace::Workspace;
 
+pub(crate) const STATUS_ARGUMENTS: [&str; 5] = [
+    "status",
+    "--branch",
+    "--porcelain=v2",
+    "-z",
+    "--untracked-files=all",
+];
+const MAX_ALL_CHANGES_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NUMSTAT_PATH_ARG_BYTES: usize = 16 * 1024;
 pub(crate) type NumstatCounts = (Option<u64>, Option<u64>);
@@ -29,6 +37,37 @@ pub(crate) async fn status_without_index_refresh(
     workspace: &Workspace,
 ) -> AppResult<RootRepositoryStatus> {
     status_inner(workspace, false).await
+}
+
+fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
+    for change in changes {
+        for resource in std::iter::once(&mut change.resource).chain(&mut change.original_resource) {
+            if let Ok(identity) = workspace.git_resource_identity(resource) {
+                *resource = identity;
+            }
+        }
+    }
+}
+
+/// Every change, also those that [`status`] leaves out of its capped list.
+pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<Vec<FileChange>> {
+    let root = workspace.root();
+    if !matches!(repository_boundary(root).await?, RepositoryBoundary::Exact) {
+        return Err(AppError::InvalidRequest(
+            "Git mutations require a Project root that equals the repository top level".into(),
+        ));
+    }
+    let output = run_git(root, &STATUS_ARGUMENTS, MAX_ALL_CHANGES_BYTES).await?;
+    ensure_success(&output)?;
+    let (root_id, is_cut) = (workspace.root_id(), output.stdout_truncated);
+    let mut parsed = parse_status(root_id, &output.stdout, is_cut, usize::MAX)?;
+    if parsed.truncated {
+        return Err(AppError::ResourceLimit(
+            "There are too many changed files to change them all at once. Use Git itself.".into(),
+        ));
+    }
+    name_as_on_disk(workspace, &mut parsed.changes);
+    Ok(parsed.changes)
 }
 
 async fn status_inner(
@@ -63,18 +102,7 @@ async fn status_inner(
         }
     }
     let status_started = Instant::now();
-    let status_output = run_git(
-        workspace.root(),
-        &[
-            "status",
-            "--branch",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-        ],
-        MAX_STATUS_BYTES,
-    )
-    .await?;
+    let status_output = run_git(workspace.root(), &STATUS_ARGUMENTS, MAX_STATUS_BYTES).await?;
     ensure_success(&status_output)?;
     let status_elapsed = status_started.elapsed();
     let stamp = change_stamp(workspace.root());
@@ -96,14 +124,9 @@ async fn status_inner(
         workspace.root_id(),
         &status_output.stdout,
         status_output.stdout_truncated,
+        MAX_CHANGES,
     )?;
-    for change in &mut changes {
-        for resource in std::iter::once(&mut change.resource).chain(&mut change.original_resource) {
-            if let Ok(identity) = workspace.git_resource_identity(resource) {
-                *resource = identity;
-            }
-        }
-    }
+    name_as_on_disk(workspace, &mut changes);
     let worktree_stat_hash =
         status_cache::enrich_blob_hashes_and_stat_key(workspace.root(), &mut changes).await;
     status_cache::record_status_baseline(
@@ -151,10 +174,19 @@ async fn status_inner(
         if let Some(cached) = status_cache::get_numstat(workspace.root(), numstat_key) {
             cached
         } else {
-            let computed =
-                numstat_for_paths(workspace, &metadata.diff_base, &numstat_paths).await?;
-            status_cache::put_numstat(workspace.root(), numstat_key, &computed.0, computed.1);
-            computed
+            let base = &metadata.diff_base;
+            match numstat_for_paths(workspace, base, &numstat_paths).await? {
+                Some((stats, truncated)) => {
+                    status_cache::put_numstat(workspace.root(), numstat_key, &stats, truncated);
+                    (stats, truncated)
+                }
+                None => {
+                    let mut readable = numstat_paths;
+                    readable.retain(|path| !is_unreadable(&workspace.root().join(path)));
+                    let counted = numstat_for_paths(workspace, base, &readable).await?;
+                    counted.unwrap_or_default()
+                }
+            }
         }
     };
     for change in &mut changes {
@@ -313,13 +345,21 @@ pub async fn project_status(
     }
 }
 
+fn is_unreadable(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|entry| {
+        let is_other = !entry.is_file() && !entry.is_dir() && !entry.is_symlink();
+        is_other || entry.is_file() && File::open(path).is_err()
+    })
+}
+
+/// `None` when Git refuses, as it does for all paths when it cannot read one of them.
 async fn numstat_for_paths(
     workspace: &Workspace,
     base: &str,
     paths: &[&str],
-) -> AppResult<(NumstatByPath, bool)> {
+) -> AppResult<Option<(NumstatByPath, bool)>> {
     if paths.is_empty() {
-        return Ok((HashMap::new(), false));
+        return Ok(None);
     }
     let total_bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
     let mut args = vec![
@@ -335,10 +375,13 @@ async fn numstat_for_paths(
         args.extend_from_slice(paths);
     }
     let output = run_git(workspace.root(), &args, MAX_STATUS_BYTES).await?;
-    ensure_success(&output)?;
+    if !output.status.success() {
+        return Ok(None);
+    }
     let mut stats = HashMap::new();
     let truncated = merge_numstat(&mut stats, &output.stdout, output.stdout_truncated)?;
-    Ok((canonicalize_numstat_paths(workspace, stats)?, truncated))
+    let stats = canonicalize_numstat_paths(workspace, stats)?;
+    Ok(Some((stats, truncated)))
 }
 
 #[cfg(test)]

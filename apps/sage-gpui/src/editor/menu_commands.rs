@@ -7,8 +7,9 @@ use serde_json::Value;
 use super::EditorView;
 use super::code_document::SaveReason;
 use super::file_menu::ClosedTabs;
+use super::image_tab::image_format_for_path;
 use crate::settings::CODE_SIZES;
-use crate::state::{ActiveOverlay, EditorRailTab, EditorTabKind, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SettingsSection, WorkbenchState};
 use crate::ui::toast;
 
 const AUTO_SAVE: &str = "files.autoSave";
@@ -37,7 +38,9 @@ pub enum EditorCommand {
     ToggleBreadcrumbs,
     ToggleLineNumbers,
     ToggleOriginalRequest,
+    ToggleInlineView,
     CustomizeLayout,
+    KeyboardShortcuts,
     LargerCode,
     SmallerCode,
 }
@@ -56,8 +59,19 @@ impl EditorCommand {
             Self::RevertFile => {
                 active.is_some_and(|tab| tab.is_unsaved() && !tab.kind.is_untitled())
             }
-            Self::SaveAs | Self::RunSelectedText => {
-                active.is_some_and(|tab| matches!(tab.kind, EditorTabKind::File { .. }))
+            Self::SaveAs | Self::RunSelectedText => active.is_some_and(|tab| match &tab.kind {
+                EditorTabKind::File { resource, .. } => {
+                    image_format_for_path(&resource.relative_path).is_none()
+                }
+                _ => false,
+            }),
+            Self::ToggleInlineView => {
+                let kind = active.map(|tab| &tab.kind);
+                !state.has_two_editor_sides()
+                    && matches!(
+                        kind,
+                        Some(EditorTabKind::Diff { .. } | EditorTabKind::Review { .. })
+                    )
             }
             Self::ReopenClosedTab => state.has_closed_tab(),
             Self::CloseOtherTabs => active.is_some() && tabs.len() > 1,
@@ -145,8 +159,15 @@ impl EditorView {
                     }
                 }
             }
-            EditorCommand::ShowExplorer => self.show_side_bar(EditorRailTab::Explorer, cx),
-            EditorCommand::ShowSourceControl => self.show_side_bar(EditorRailTab::Git, cx),
+            EditorCommand::ShowExplorer => {
+                self.show_side_bar(EditorRailTab::Explorer, cx);
+                self.rail
+                    .update(cx, |rail, cx| rail.focus_files(window, cx));
+            }
+            EditorCommand::ShowSourceControl => {
+                self.show_side_bar(EditorRailTab::Git, cx);
+                self.rail.update(cx, |rail, cx| rail.focus_changes(cx));
+            }
             EditorCommand::ShowPullRequest => self.show_side_bar(EditorRailTab::PullRequest, cx),
             EditorCommand::ReopenClosedTab => {
                 self.state
@@ -157,8 +178,15 @@ impl EditorView {
             EditorCommand::CloseAllTabs => self.close_active_tabs_like(ClosedTabs::All, cx),
             EditorCommand::ToggleWordWrap => self.flip_setting("editor.wordWrap", cx),
             EditorCommand::ToggleLineNumbers => {
-                let is_off = self.has_setting("editor.lineNumbers", EditorValue::Text("off"), cx);
-                self.set_setting("editor.lineNumbers", is_off, cx);
+                let key = "editor.lineNumbers";
+                let next = match self.state.read(cx).editor_settings.get(key) {
+                    Some(EditorValue::Text(shown)) if *shown != "off" => {
+                        self.hidden_line_numbers = Some(shown);
+                        "off"
+                    }
+                    _ => self.hidden_line_numbers.take().unwrap_or("on"),
+                };
+                self.set_setting(key, next, cx);
             }
             EditorCommand::ToggleOriginalRequest => self.state.update(cx, |state, cx| {
                 if let Some(chat_id) = state.editor_chat().map(|(chat, _)| chat.to_owned()) {
@@ -166,6 +194,14 @@ impl EditorView {
                 }
             }),
             EditorCommand::ToggleBreadcrumbs => self.flip_setting("breadcrumbs.enabled", cx),
+            EditorCommand::ToggleInlineView => {
+                if let Some(diff) = self.active_diff_view(cx) {
+                    diff.update(cx, |diff, cx| diff.toggle_side_by_side(cx));
+                }
+            }
+            EditorCommand::KeyboardShortcuts => self.state.update(cx, |state, cx| {
+                state.open_settings_section(SettingsSection::Shortcuts, cx);
+            }),
             EditorCommand::CustomizeLayout => self.state.update(cx, |state, cx| {
                 state.overlay = Some(ActiveOverlay::CustomizeLayout);
                 cx.notify();
@@ -173,6 +209,14 @@ impl EditorView {
             EditorCommand::LargerCode => self.change_font_size(true, cx),
             EditorCommand::SmallerCode => self.change_font_size(false, cx),
         }
+    }
+
+    pub(crate) fn return_to_text(&self, cx: &mut Context<Self>) {
+        self.show_center(cx);
+        self.state.update(cx, |state, cx| {
+            state.ask_editor_focus();
+            cx.notify();
+        });
     }
 
     fn show_side_bar(&self, tab: EditorRailTab, cx: &mut Context<Self>) {

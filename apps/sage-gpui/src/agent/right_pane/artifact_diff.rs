@@ -261,6 +261,7 @@ fn render_artifact_rows(
                 .w_full()
                 .px(px(8.0))
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .font_family(MONO_FONT_FAMILY)
                 .text_xs()
                 .line_height(px(20.0))

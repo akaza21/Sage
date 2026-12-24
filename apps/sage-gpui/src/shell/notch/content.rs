@@ -164,82 +164,83 @@ impl Notch {
         let text = self.seen.search_label.clone();
         let hover = palette.fill_soft;
         let only_icon = room.shows_only_icon();
-        h_flex()
-            .h(px(26.0))
-            .child(
-                h_flex()
-                    .id("titlebar-command-center")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .gap(px(8.0))
-                    .px(px(if only_icon { 8.0 } else { 11.0 }))
-                    .rounded(px(7.0))
-                    .cursor_pointer()
-                    .hover(move |search| search.bg(hover))
-                    .labeled(format!("{text} ({shortcut})"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.update(cx, |state, cx| {
-                            state.overlay = Some(opens);
-                            cx.notify();
-                        });
-                    }))
-                    .child(
-                        Icon::new(IconName::Search)
-                            .size(px(14.0))
-                            .text_color(palette.text_muted),
-                    )
-                    .when(!only_icon, |search| {
-                        search.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(13.0))
-                                .text_color(palette.text_primary)
-                                .child(text),
-                        )
-                    })
-                    .when(room.shows_shortcut(waiting), |search| {
-                        search.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_muted)
-                                .child(shortcut),
-                        )
-                    }),
-            )
-            .when(waiting > 0, |rest| {
-                let threads = if waiting == 1 {
-                    "thread needs"
-                } else {
-                    "threads need"
-                };
-                let shortcut = keys_of(&OpenInbox, cx);
-                rest.child(
-                    h_flex()
-                        .id("notch-count")
-                        .debug_selector(|| "notch-count".into())
-                        .h_full()
-                        .flex_shrink_0()
-                        .gap(px(4.0))
-                        .px(px(if only_icon { 4.0 } else { 9.0 }))
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .hover(move |count| count.bg(hover))
-                        .labeled(format!("{waiting} {threads} you ({shortcut})"))
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_inbox(window, cx)))
-                        .child(Status::NeedsInput.icon(palette).size(px(13.0)))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font_medium()
-                                .text_color(palette.warning)
-                                .child(waiting.to_string()),
-                        ),
+        h_flex().h(px(26.0)).child(
+            h_flex()
+                .id("titlebar-command-center")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .gap(px(8.0))
+                .px(px(if only_icon { 8.0 } else { 11.0 }))
+                .rounded(px(7.0))
+                .cursor_pointer()
+                .hover(move |search| search.bg(hover))
+                .labeled(format!("{text} ({shortcut})"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.overlay = Some(opens);
+                        cx.notify();
+                    });
+                }))
+                .child(
+                    Icon::new(IconName::Search)
+                        .size(px(14.0))
+                        .text_color(palette.text_muted),
                 )
-            })
+                .when(!only_icon, |search| {
+                    search.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .text_color(palette.text_primary)
+                            .child(text),
+                    )
+                })
+                .when(waiting > 0, |search| {
+                    let threads = if waiting == 1 {
+                        "thread needs"
+                    } else {
+                        "threads need"
+                    };
+                    let shortcut = keys_of(&OpenInbox, cx);
+                    search.child(
+                        h_flex()
+                            .id("notch-count")
+                            .debug_selector(|| "notch-count".into())
+                            .h_full()
+                            .flex_shrink_0()
+                            .gap(px(4.0))
+                            .px(px(if only_icon { 4.0 } else { 9.0 }))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .hover(move |count| count.bg(hover))
+                            .labeled(format!("{waiting} {threads} you ({shortcut})"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_inbox(window, cx);
+                            }))
+                            .child(Status::NeedsInput.icon(palette).size(px(13.0)))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_medium()
+                                    .text_color(palette.warning)
+                                    .child(waiting.to_string()),
+                            ),
+                    )
+                })
+                .when(room.shows_shortcut(waiting), |search| {
+                    search.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .text_color(palette.text_muted)
+                            .child(shortcut),
+                    )
+                }),
+        )
     }
 
     fn render_answered(&self, palette: &SagePalette, cx: &mut Context<Self>) -> Div {

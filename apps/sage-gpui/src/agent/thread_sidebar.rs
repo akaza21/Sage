@@ -19,9 +19,10 @@ use crate::loading::{
 use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
 use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::{DarkThemePreset, SagePalette};
-use crate::ui::{Labeled as _, Status, quiet_button, unread_dot};
+use crate::ui::{Status, quiet_button, unread_dot};
 
 mod heading;
+mod hover_overview;
 
 pub(super) struct ThreadSidebar {
     state: Entity<WorkbenchState>,
@@ -52,6 +53,7 @@ struct Shown {
     workspace_error: Option<String>,
     error: Option<String>,
     loading: bool,
+    hover_overview: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -136,6 +138,7 @@ impl Shown {
             workspace_error: state.bootstrap_error.clone(),
             error: state.thread_list().error().map(str::to_owned),
             loading: !(state.bootstrap_loaded && state.thread_list().loaded()),
+            hover_overview: state.sidebar_enrichment.show_hover_overview,
         }
     }
 }
@@ -215,12 +218,7 @@ impl ThreadSidebar {
                 palette.text_secondary
             })
             .when(selected, |row| row.bg(palette.row_selected))
-            .map(|row| match &chat.chat_id {
-                Some(chat_id) if self.has_menu(chat_id) => {
-                    row.role(Role::Button).aria_label(title.clone())
-                }
-                _ => row.labeled(title.clone()),
-            })
+            .map(|row| self.describe_row(row, chat))
             .aria_selected(selected)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let (Some(project_id), Some(chat_id)) = (&project_id, &chat_id) {

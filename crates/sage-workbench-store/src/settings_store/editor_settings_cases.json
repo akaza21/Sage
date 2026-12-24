@@ -9,7 +9,7 @@
     "editor.highlightActiveLine": true,
     "editor.indentGuides": true,
     "editor.insertSpaces": true,
-    "editor.lineHeight": "1.65",
+    "editor.lineHeight": "1.5",
     "editor.lineNumbers": true,
     "editor.matchBrackets": true,
     "editor.multiCursorModifier": "alt",

@@ -18,6 +18,7 @@ use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
 use super::welcome::render_welcome;
+use crate::ui::cached_unless_screen_reader;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
 
@@ -282,7 +283,7 @@ impl EditorView {
                     indent: Some((code.options.tab_size, code.options.insert_spaces)),
                     line_col: Some(code.cursor_line_col()),
                 };
-                (view.cached(full_size).into_any_element(), meta)
+                (cached_unless_screen_reader(view, full_size, window), meta)
             }
             EditorTabKind::Diff {
                 project_id,
@@ -300,7 +301,12 @@ impl EditorView {
                         compared: Some(compared),
                         ..
                     } => Some(compared.scope()),
-                    _ => scope.and_then(|(_, scope)| scope),
+                    _ => scope.map(|(_, scope)| scope).unwrap_or_else(|| {
+                        let is_copy = state.read(cx).was_moved_or_split(&tab.id);
+                        let there = (key.0.other(), key.1.clone());
+                        let copied = self.diff_tabs.get(&there).filter(|_| is_copy);
+                        copied.and_then(|view| view.read(cx).scope.clone())
+                    }),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
                     let (id, project_id) = (tab.id.clone(), project_id.clone());
@@ -320,7 +326,7 @@ impl EditorView {
                     self.focused_diff_tab = Some(key);
                 }
                 (
-                    view.clone().cached(full_size).into_any_element(),
+                    cached_unless_screen_reader(view.clone(), full_size, window),
                     ActiveTabMeta::default(),
                 )
             }

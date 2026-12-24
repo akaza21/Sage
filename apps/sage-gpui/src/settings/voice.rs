@@ -335,6 +335,7 @@ impl SettingsView {
         next.idle_unload_secs = idle_unload_secs;
         match runtime.settings().set_voice_preferences(next) {
             Ok(saved) => {
+                runtime.set_voice_idle_unload(saved.idle_unload_secs);
                 self.voice_prefs = saved;
                 cx.notify();
             }

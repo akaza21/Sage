@@ -30,7 +30,7 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Choice {
             choices: &["1.35", "1.5", "1.65", "1.8"],
         },
-        default: SettingValue::Text("1.65"),
+        default: SettingValue::Text("1.5"),
     },
     SettingSpec {
         key: "editor.lineNumbers",
