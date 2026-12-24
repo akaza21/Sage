@@ -28,7 +28,9 @@ use sage_gpui::state::{
     SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::{EditorChatPopoverMode, RailAttention, SubagentUiState};
+use sage_ui_model::{
+    EditorChatPopoverMode, EditorReviewIntent, EditorReviewScope, RailAttention, SubagentUiState,
+};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
@@ -3742,9 +3744,10 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     write(3);
     now.state.update(now.cx, |s, cx| {
         s.set_overview_open(false, cx);
-        s.open_diff_in_right_pane_for_chat(Some(chat), Some(ids[1].clone()), file, cx);
+        let (chat, file) = (Some(chat.clone()), file.clone());
+        s.open_diff_in_right_pane_for_chat(chat, Some(ids[1].clone()), file, cx);
     });
-    let mut shown_lines = || {
+    let shown_lines = |now: &mut NowBench| {
         let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
         let refresh = sage_repo_state::RefreshReason::UserRefresh;
         let refreshed = rt.repo_state().refresh_and_wait(&project, refresh);
@@ -3754,23 +3757,52 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
             s.handle_backend_event(BackendEvent::RepoStateChanged { project_id }, cx);
         });
         now.settle(1_000);
-        let rows = [
-            "diff-cmt-0",
-            "diff-cmt-1",
-            "diff-cmt-2",
-            "diff-cmt-3",
-            "diff-cmt-4",
-        ];
-        rows.into_iter().filter(|row| now.shows(row)).count()
+        let is_shown = |row: &i32| now.shows(format!("diff-cmt-{row}").leak());
+        (0..12).filter(is_shown).count()
     };
-    assert_eq!(shown_lines(), 5, "Git shows all that is not committed");
+    assert_eq!(
+        shown_lines(&mut now),
+        5,
+        "Git shows all that is not committed"
+    );
     git_in(&repo, &["add", "."]);
     git_in(&repo, &["commit", "-q", "-m", "Fix the login"]);
-    assert_eq!(shown_lines(), 3, "one line replaced and one added");
+    assert_eq!(
+        shown_lines(&mut now),
+        6,
+        "one line replaced, one added and three around them"
+    );
     write(9);
-    assert_eq!(shown_lines(), 3, "the later lines are not from this chat");
+    assert_eq!(
+        shown_lines(&mut now),
+        6,
+        "the later lines are not from this chat"
+    );
     git_in(&repo, &["checkout", "-q", "-f", "other"]);
-    assert_eq!(shown_lines(), 3);
+    let no_comments = "a line without a known place takes no comment";
+    assert_eq!(shown_lines(&mut now), 0, "{no_comments}");
     write(9);
-    assert_eq!(shown_lines(), 3);
+    assert_eq!(shown_lines(&mut now), 6);
+
+    let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
+    let new_lines = |text: &str| {
+        std::fs::write(repo.join("src/login.rs"), text).unwrap();
+        let git = rt.git_file_diff(&project, &file);
+        let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &file, git);
+        let lines = diff.unwrap().hunks.remove(0).lines;
+        lines.iter().map(|line| line.new_line).collect::<Vec<_>>()
+    };
+    assert_eq!(new_lines("top\ntwo\nthree\n")[2..], [Some(2), Some(3)]);
+    assert_eq!(new_lines(&"two\nthree\n".repeat(2)), [None; 3]);
+    write(9);
+
+    now.state.update(now.cx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(chat), Some(ids[1].clone()), file, cx);
+    });
+    assert_eq!(shown_lines(&mut now), 6, "the review in the Editor");
+    let scope = EditorReviewScope::AllGit;
+    now.state.update(now.cx, |s, cx| {
+        s.dispatch_review_intent(EditorReviewIntent::SetScope { scope }, cx);
+    });
+    assert_eq!(shown_lines(&mut now), 11);
 }

@@ -21,7 +21,7 @@ pub struct FileCommit {
 pub async fn files_committed_since(
     workspace: &Workspace,
     seconds: i64,
-    branches: &[&str],
+    history: &[&str],
 ) -> AppResult<HashMap<String, i64>> {
     let since = format!("--since=@{seconds}");
     let mut args = vec![
@@ -34,7 +34,7 @@ pub async fn files_committed_since(
         "--format=%x01%ct",
         &since,
     ];
-    args.extend(branches);
+    args.extend(history);
     let output = run_git(workspace, &args, MAX_COMMITTED_BYTES).await?;
     let mut committed = HashMap::new();
     if !output.succeeded() && !output.stdout_truncated {

@@ -73,14 +73,7 @@ pub fn file_edits(
         super::turn_undo::visible_turn!("f.session_id", "f.turn_id"),
         " GROUP BY c.id ORDER BY edited_at DESC, c.id LIMIT ?4"
     ))?;
-    let edits = statement.query_map(params![project, root, path, limit as i64], |row| {
-        Ok(FileEdit {
-            chat_id: row.get(0)?,
-            chat_title: row.get(1)?,
-            binding_id: row.get(2)?,
-            edited_at: row.get(3)?,
-        })
-    })?;
+    let edits = statement.query_map(params![project, root, path, limit as i64], read_edit)?;
     edits.collect::<Result<_, _>>().map_err(StoreError::from)
 }
 

@@ -32,7 +32,7 @@ pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<Fil
     let repo_iter = s.repositories.roots.iter().flat_map(|r| r.changes.iter());
     match scope {
         ChangeScope::ThisTurn => {
-            let mut edited = s.right_pane_this_turn_files();
+            let mut edited = s.right_pane_this_turn().1;
             edited.truncate(MAX_GIT_CHANGES);
             edited
         }
@@ -209,7 +209,7 @@ fn render_changes_toolbar(
                     || st.repositories.roots.iter().any(is_root_truncated)
                     || count >= MAX_GIT_CHANGES
             }
-            ChangeScope::ThisTurn => st.right_pane_this_turn_files().len() > MAX_GIT_CHANGES,
+            ChangeScope::ThisTurn => st.right_pane_this_turn().1.len() > MAX_GIT_CHANGES,
             ChangeScope::ThisChat => st.active_chat_edited_files(false).len() > MAX_GIT_CHANGES,
         }
     };
