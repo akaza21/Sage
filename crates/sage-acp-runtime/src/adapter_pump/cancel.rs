@@ -73,12 +73,13 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 ));
             }
         }
+        let frames = egress.len();
         for value in egress {
             self.enqueue_cancelled_permission(value)?;
         }
         self.pending_permissions
             .retain(|pending| pending.settles_as.is_some());
-        Ok(intents.len())
+        Ok(frames)
     }
 
     pub fn queue_cancel_notification(

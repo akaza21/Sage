@@ -4975,6 +4975,39 @@ fn a_question_codex_asks_while_it_works_is_answered_during_the_turn() {
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
+#[test]
+fn stopping_while_codex_waits_for_an_answer_ends_the_turn_as_stopped() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks_while_working");
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let session = page.current_session_id.unwrap();
+    let turn = page.turns.as_slice()[0].id.clone();
+    rt.cancel_turn(
+        &project,
+        &chat,
+        session.as_str(),
+        turn.as_str(),
+        "codex-app-server",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let state = loop {
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let state = page.turns.as_slice()[0].state;
+        if state.is_terminal() {
+            break state;
+        }
+        assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(state, sage_acp_protocol::lifecycle::TurnState::Cancelled);
+    assert_eq!(codex.count_rpc("turn/interrupt"), 1);
+    assert!(rt.open_requests().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
 #[gpui::test]
 fn a_plan_message_reaches_a_running_turn_only_while_that_turn_plans(cx: &mut TestAppContext) {
     for (running, reaches_it) in [(M::Plan, true), (M::Ask, false)] {
