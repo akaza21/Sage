@@ -24,6 +24,11 @@ impl BackendRuntime {
     /// using the persisted `DisplayVersionCache` and emits `HarnessesUpdated` as each settles.
     pub fn rediscover_harnesses_blocking(&self) {
         let _lock = self.inner.harnesses.lock_rediscovery();
+        // SAFETY: Windows lets one thread change the environment while others read it.
+        #[cfg(windows)]
+        unsafe {
+            sage_acp_core::complete_search_path();
+        }
         let saved = self.inner.settings.harness_overrides().unwrap_or_default();
         let mut config_dirs = BTreeMap::new();
         let mut overrides: HashMap<String, PathBuf> = HashMap::new();
