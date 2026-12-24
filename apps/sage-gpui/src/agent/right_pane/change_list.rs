@@ -11,6 +11,7 @@ use sage_domain::repository::FileChange;
 use crate::editor::diff_render::{
     DiffListChrome, render_diff_list, render_diff_notice, render_diff_row,
 };
+use crate::editor::diff_surface::DiffSurface;
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
@@ -25,6 +26,21 @@ const FILES_KEPT_ABOVE: f32 = 2.0;
 pub(super) struct OpenFile {
     pub(super) folded: bool,
     reveal_at: Option<Pixels>,
+}
+
+impl DiffSurface {
+    fn set_rows_around(&mut self, before: usize, after: usize) {
+        if (self.diff_rows.start, self.rows_after) == (before, after) {
+            return;
+        }
+        let mut top = self.list_state.logical_scroll_top();
+        if top.item_ix >= self.diff_rows.start {
+            top.item_ix = top.item_ix - self.diff_rows.start + before;
+        }
+        (self.diff_rows.start, self.rows_after) = (before, after);
+        self.sync_list_len();
+        self.list_state.scroll_to(top);
+    }
 }
 
 impl AgentRightPane {
@@ -173,6 +189,7 @@ pub(super) fn render_change_list(
             pane.render_change_row(pane.selected_change_idx, change, p, cx)
                 .absolute()
                 .top_0()
+                .block_mouse_except_scroll()
                 .left_0()
                 .right_0()
         });

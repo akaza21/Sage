@@ -118,7 +118,7 @@ pub(crate) struct DiffSurface {
     pub(crate) current_change: Option<usize>,
     pub(crate) list_state: ListState,
     pub(crate) diff_rows: Range<usize>,
-    rows_after: usize,
+    pub(crate) rows_after: usize,
     pub(crate) selected_row: Option<usize>,
     pub(crate) comment: Option<LineComment>,
     pub(crate) comment_input: Entity<InputState>,
@@ -158,29 +158,21 @@ impl DiffSurface {
         self.sync_list_len();
     }
 
-    pub(crate) fn set_rows_around(&mut self, before: usize, after: usize) {
-        if (self.diff_rows.start, self.rows_after) == (before, after) {
-            return;
-        }
-        let mut top = self.list_state.logical_scroll_top();
-        if top.item_ix >= self.diff_rows.start {
-            top.item_ix = top.item_ix - self.diff_rows.start + before;
-        }
-        (self.diff_rows.start, self.rows_after) = (before, after);
-        self.sync_list_len();
-        self.list_state.scroll_to(top);
-    }
-
     pub(crate) fn sync_list_len(&mut self) {
         let mut top = self.list_state.logical_scroll_top();
+        let is_below = self.rows_after > 0 && top.item_ix >= self.diff_rows.end;
         let mut len = self.prepared.as_ref().map_or(0, |p| p.rows.len());
         if let (Some(prepared), Some(comment)) = (&self.prepared, &mut self.comment) {
             len += 1;
-            if let Some(left) = comment.place(prepared) {
+            if let Some(left) = comment.place(prepared).filter(|_| !is_below) {
                 top.item_ix = (top.item_ix + comment.row).saturating_sub(left);
             }
         }
-        self.diff_rows.end = self.diff_rows.start + len;
+        let end = self.diff_rows.start + len;
+        if is_below {
+            top.item_ix = top.item_ix - self.diff_rows.end + end;
+        }
+        self.diff_rows.end = end;
         self.list_state.reset(self.diff_rows.end + self.rows_after);
         self.list_state.scroll_to(top);
     }

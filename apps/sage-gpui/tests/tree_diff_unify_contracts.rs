@@ -666,12 +666,10 @@ fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext
 fn a_changed_file_opens_in_place_between_the_other_files(cx: &mut TestAppContext) {
     let fx = fixture(cx, WorkbenchWindowMode::Agent);
     let long: String = (0..200).map(|n| format!("line {n}\n")).collect();
-    for (file, text) in [
-        ("README.md", "# b\n"),
-        ("src/lib.rs", long.as_str()),
-        ("z.rs", "z\n"),
-    ] {
-        fs::write(fx.repo_a.join(file), text).unwrap();
+    fs::write(fx.repo_a.join("README.md"), "# b\n").unwrap();
+    fs::write(fx.repo_a.join("src/lib.rs"), &long).unwrap();
+    for n in 10..70 {
+        fs::write(fx.repo_a.join(format!("z{n}.rs")), "z\n").unwrap();
     }
     let resource = ResourceRef {
         root_id: fx.proj_a.roots[0].id.clone(),
@@ -696,23 +694,40 @@ fn a_changed_file_opens_in_place_between_the_other_files(cx: &mut TestAppContext
         "the other files stay in the list"
     );
     let below = vcx.debug_bounds(second).unwrap().center() + point(px(0.0), px(300.0));
-    for _ in 0..3 {
+    let scroll = |vcx: &mut VisualTestContext| {
         vcx.simulate_event(ScrollEvent {
             position: below,
             delta: ScrollDelta::Pixels(point(px(0.0), px(-500.0))),
             ..Default::default()
         });
         draw_settle(vcx);
-    }
+    };
+    scroll(vcx);
     assert!(top(vcx, line).is_none() && top(vcx, first).is_none());
-    click(vcx, second);
+    let name = vcx.debug_bounds(second).unwrap();
+    let arrow = point(name.left() + px(6.0), name.center().y);
+    vcx.simulate_click(arrow, Modifiers::default());
+    draw_settle(vcx);
     assert!(
         top(vcx, "rp-chg-2").is_some(),
         "the name stays on top and folds the file"
     );
     assert!(top(vcx, "diff-cmt-150").is_none());
+    click(vcx, second);
+    assert!(top(vcx, "diff-comment-submit").is_none());
     click(vcx, "rp-next-file");
     assert!(top(vcx, "rp-chg-2") < top(vcx, line));
+
+    click(vcx, "rp-prev-file");
+    let place = (0..40).find_map(|_| {
+        scroll(vcx);
+        top(vcx, "rp-chg-50")
+    });
+    let longer = long + &"more\n".repeat(8);
+    fs::write(fx.repo_a.join("src/lib.rs"), longer).unwrap();
+    refresh_repo(&fx, vcx);
+    draw_settle(vcx);
+    assert!(place.is_some() && top(vcx, "rp-chg-50") == place);
     let _ = fs::remove_dir_all(&fx.base);
 }
 
