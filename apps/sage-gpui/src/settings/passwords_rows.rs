@@ -153,8 +153,7 @@ pub(super) fn render_delete_all(
                     this.run_vault_op(
                         |rt| rt.passwords().delete_all().map_err(|e| e.to_string()),
                         "Deleted all saved passwords.",
-                        true,
-                        true,
+                        SettingsView::refresh_passwords_overview,
                         cx,
                     );
                 }))
@@ -279,8 +278,7 @@ fn render_row_delete(
                     this.run_vault_op(
                         move |rt| rt.passwords().delete(&id).map_err(|e| e.to_string()),
                         "Deleted saved password.",
-                        false,
-                        true,
+                        SettingsView::refresh_passwords_overview,
                         cx,
                     );
                 }))
