@@ -19,6 +19,7 @@ use crate::state::WorkbenchState;
 use super::git_rules::{Transport, message_placeholder, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
+use super::rail_git_discard::is_list_cut;
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_groups::say_when_work_takes_long;
 use super::rail_git_questions::Question;
@@ -319,10 +320,16 @@ impl GitRailState {
         };
         self.question = None;
         self.confirm_discard = None;
+        let is_cut = is_list_cut(state, &root_id, cx);
         let next = then.zip(remote);
         let done_root = root_id.clone();
+        let committed = if stage_all_first {
+            "Committed all changes"
+        } else {
+            "Committed staged changes"
+        };
         let meta = GitWorkMeta {
-            success_toast: Some("Committed staged changes".into()),
+            success_toast: Some(committed.into()),
             err_prefix: "Commit failed",
         };
         let committed_message = message.clone();
@@ -330,14 +337,13 @@ impl GitRailState {
             meta,
             move || {
                 let left_out = if stage_all_first && !stageable_resources.is_empty() {
-                    runtime
-                        .git_change_files(
-                            &pid,
-                            &root_id,
-                            &stageable_resources,
-                            GitFileMutationAction::Stage,
-                        )
-                        .map_err(|err| err.public_message())?
+                    let staged = if is_cut {
+                        runtime.git_stage_all_to_commit(&pid, &root_id)
+                    } else {
+                        let action = GitFileMutationAction::Stage;
+                        runtime.git_change_files(&pid, &root_id, &stageable_resources, action)
+                    };
+                    staged.map_err(|err| err.public_message())?
                 } else {
                     0
                 };

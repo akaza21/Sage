@@ -77,8 +77,7 @@ pub(super) fn render_more_menu(
         let can_run = is_free && !files.is_empty();
         item(&rail, label, label, can_run, move |rail, _, cx| {
             let (root_id, files) = (root_id.clone(), files.clone());
-            rail.git
-                .change_files(&rail.state, root_id, files, action, cx);
+            rail.git.change_all(&rail.state, root_id, files, action, cx);
         })
     };
     let root_id = rid.clone();

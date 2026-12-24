@@ -157,8 +157,15 @@ impl EditorView {
             EditorCommand::CloseAllTabs => self.close_active_tabs_like(ClosedTabs::All, cx),
             EditorCommand::ToggleWordWrap => self.flip_setting("editor.wordWrap", cx),
             EditorCommand::ToggleLineNumbers => {
-                let is_off = self.has_setting("editor.lineNumbers", EditorValue::Text("off"), cx);
-                self.set_setting("editor.lineNumbers", is_off, cx);
+                let key = "editor.lineNumbers";
+                let next = match self.state.read(cx).editor_settings.get(key) {
+                    Some(EditorValue::Text(shown)) if *shown != "off" => {
+                        self.hidden_line_numbers = Some(shown);
+                        "off"
+                    }
+                    _ => self.hidden_line_numbers.take().unwrap_or("on"),
+                };
+                self.set_setting(key, next, cx);
             }
             EditorCommand::ToggleOriginalRequest => self.state.update(cx, |state, cx| {
                 if let Some(chat_id) = state.editor_chat().map(|(chat, _)| chat.to_owned()) {

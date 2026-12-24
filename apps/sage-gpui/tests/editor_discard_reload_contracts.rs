@@ -32,7 +32,7 @@ use sage_gpui::state::{
     ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, SideCommand, WorkbenchState,
 };
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::default_editor_settings;
+use sage_workbench_store::{EditorValue, default_editor_settings};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -924,6 +924,14 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     vcx.simulate_keystrokes("alt-z");
     let wraps = state.read_with(vcx, |s, _| s.editor_settings["editor.wordWrap"].clone());
     assert_ne!(wraps, default_editor_settings()["editor.wordWrap"]);
+    state.update(vcx, |s, cx| {
+        s.save_editor_setting("editor.lineNumbers", "relative".into(), cx);
+    });
+    for expected in ["off", "relative"] {
+        vcx.dispatch_action(sage_gpui::editor::EditorCommand::ToggleLineNumbers);
+        let now = state.read_with(vcx, |s, _| s.editor_settings["editor.lineNumbers"].clone());
+        assert_eq!(now, EditorValue::Text(expected));
+    }
 
     focus_code_editor(vcx);
     vcx.simulate_input("three ");
@@ -1175,6 +1183,31 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     assert!(is_ahead(&mut vcx));
     click(&mut vcx, "scm-question-ok");
     wait_until(&mut vcx, "the commit is pushed", |vcx| !is_ahead(vcx));
+
+    for index in 0..301 {
+        fs::write(repo.join(format!("many-{index}.txt")), "many\n").unwrap();
+    }
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let said = |vcx: &VisualTestContext, words: &str| {
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains(words))
+        })
+    };
+    click(&mut vcx, "scm-changes-all");
+    wait_until(&mut vcx, "all files are staged", |vcx| {
+        vcx.debug_bounds("scm-group-changes").is_none()
+    });
+    click(&mut vcx, "scm-staged-all");
+    wait_until(&mut vcx, "no file is staged", |vcx| {
+        vcx.debug_bounds("scm-group-staged").is_none()
+    });
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("Many");
+    vcx.simulate_keystrokes(COMMIT);
+    wait_until(&mut vcx, "every file is committed", |vcx| {
+        last_is(vcx, "Many") && vcx.debug_bounds("scm-group-changes").is_none()
+    });
+    assert!(said(&vcx, "Committed all changes"));
     let _ = fs::remove_dir_all(&base);
 }
 

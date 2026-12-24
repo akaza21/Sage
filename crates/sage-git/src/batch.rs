@@ -1,7 +1,12 @@
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+};
 
 use sage_core::error::{AppError, AppResult};
-use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
+use sage_domain::{
+    file_operations::GitFileMutationAction, repository::FileChange, resource::ResourceRef,
+};
 use sage_workspace::Workspace;
 
 use crate::{
@@ -41,8 +46,78 @@ pub async fn mutate_paths(
             "Git batch supports only stage, unstage and discard".into(),
         ));
     }
-    let (mut left_out, mut resources): (Vec<_>, Vec<_>) = resources
+    let projected = crate::status::status_without_index_refresh(workspace).await?;
+    if projected.state != "repository" {
+        return Err(AppError::InvalidRequest(
+            "Git mutations require a Project root that equals the repository top level".into(),
+        ));
+    }
+    let is_listed = |file: &ResourceRef| projected.changes.iter().any(|c| c.resource == *file);
+    if (projected.truncated || projected.changes_overflowed) && !resources.iter().all(is_listed) {
+        return Err(AppError::InvalidRequest(
+            "there are too many changes to find all of these files among them".into(),
+        ));
+    }
+    mutate_listed(
+        workspace,
+        resources.iter().collect(),
+        &projected.changes,
+        action,
+    )
+    .await
+}
+
+/// Stages or unstages every change, however many there are. Conflicts stay as they are.
+pub async fn mutate_all(workspace: &Workspace, action: GitFileMutationAction) -> AppResult<usize> {
+    let changes = crate::status::all_changes(workspace).await?;
+    mutate_all_listed(workspace, &changes, action).await
+}
+
+/// Refuses when something is staged that the capped list may not have shown: the commit would take
+/// more than the person was told.
+pub async fn stage_all_to_commit(workspace: &Workspace) -> AppResult<usize> {
+    let changes = crate::status::all_changes(workspace).await?;
+    if changes
         .iter()
+        .any(|change| change.index_status != "unchanged")
+    {
+        return Err(AppError::InvalidRequest(
+            "Some files are already staged or in conflict, but there are too many changes to show \
+             them. Stage all changes first, then commit again."
+                .into(),
+        ));
+    }
+    mutate_all_listed(workspace, &changes, GitFileMutationAction::Stage).await
+}
+
+async fn mutate_all_listed(
+    workspace: &Workspace,
+    changes: &[FileChange],
+    action: GitFileMutationAction,
+) -> AppResult<usize> {
+    let status_of: fn(&FileChange) -> &str = match action {
+        GitFileMutationAction::Stage => |change| &change.worktree_status,
+        GitFileMutationAction::Unstage => |change| &change.index_status,
+        _ => {
+            return Err(AppError::InvalidRequest(
+                "all changes can only be staged or unstaged at once".into(),
+            ));
+        }
+    };
+    let is_wanted = |change: &&FileChange| !matches!(status_of(change), "unchanged" | "conflicted");
+    let wanted = changes.iter().filter(is_wanted);
+    let resources = wanted.map(|change| &change.resource).collect();
+    mutate_listed(workspace, resources, changes, action).await
+}
+
+async fn mutate_listed(
+    workspace: &Workspace,
+    resources: Vec<&ResourceRef>,
+    changes: &[FileChange],
+    action: GitFileMutationAction,
+) -> AppResult<usize> {
+    let (mut left_out, mut resources): (HashSet<_>, HashSet<_>) = resources
+        .into_iter()
         .partition(|resource| is_behind_folder_link(workspace, resource));
     if resources.is_empty() {
         std::mem::swap(&mut left_out, &mut resources);
@@ -50,25 +125,10 @@ pub async fn mutate_paths(
     for resource in &resources {
         validate_resource_identity(workspace, resource)?;
     }
-    let projected = crate::status::status_without_index_refresh(workspace).await?;
-    if projected.state != "repository" || projected.truncated || projected.changes_overflowed {
-        return Err(AppError::InvalidRequest(
-            "Git batch requires complete repository status at its top level".into(),
-        ));
-    }
     let mut paths = BTreeSet::new();
-    let still_changed = projected
-        .changes
-        .iter()
-        .filter(|change| resources.contains(&&change.resource));
-    for change in still_changed {
-        for path in mutation_paths(workspace, change, action)? {
-            if paths.len() == MAX_BATCH_PATHS && !paths.contains(&path) {
-                return Err(AppError::InvalidRequest(
-                    "Git batch exceeds 300 paths including rename sources".into(),
-                ));
-            }
-            paths.insert(path);
+    for change in changes {
+        if resources.contains(&change.resource) {
+            paths.extend(mutation_paths(workspace, change, action)?);
         }
     }
     if paths.is_empty() {
@@ -77,6 +137,11 @@ pub async fn mutate_paths(
     if action == GitFileMutationAction::Stage {
         crate::filters::refuse_filtered_files(workspace, &paths).await?;
     }
+    let time_limit = if paths.len() > MAX_BATCH_PATHS {
+        budget::UNTIL_DONE
+    } else {
+        budget::mutation(action)
+    };
     let mut arguments = match action {
         GitFileMutationAction::Stage => vec!["add"],
         // Path-limited reset also handles an unborn HEAD, without a separate probe.
@@ -97,7 +162,7 @@ pub async fn mutate_paths(
         workspace.root(),
         &arguments,
         64 * 1024,
-        GitProcessPolicy::mutation(budget::mutation(action)).with_stdin(input),
+        GitProcessPolicy::mutation(time_limit).with_stdin(input),
     )
     .await?;
     crate::ensure_success(&output).map(|()| left_out.len())

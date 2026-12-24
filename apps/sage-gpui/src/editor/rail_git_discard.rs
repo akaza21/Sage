@@ -1,17 +1,20 @@
 //! Stage, unstage and discard files; a discard refuses files with unsaved text.
 
-use gpui::{Context, Entity};
+use gpui::{App, Context, Entity};
+use sage_core::error::AppResult;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::state::WorkbenchState;
+use crate::ui::toast;
 
 use super::git_rules::is_safe_discard;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_questions::{Question, Resolution};
+use super::rail_git_tree::is_root_truncated;
 
 impl GitRailState {
     pub(super) fn change_files(
@@ -37,20 +40,41 @@ impl GitRailState {
         if !keeps_text && refuse_unsaved(state, &pid, &resources, cx) {
             return;
         }
+        let change = move || runtime.git_change_files(&pid, &root_id, &resources, action);
+        self.start_change(change, cx);
+    }
+
+    /// Stages or unstages all of `shown`, and also what a cut list does not show.
+    pub(super) fn change_all(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        shown: Vec<ResourceRef>,
+        action: GitFileMutationAction,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if !is_list_cut(state, &root_id, cx) {
+            return self.change_files(state, root_id, shown, action, cx);
+        }
+        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
+            return;
+        };
+        self.confirm_discard = None;
+        self.question = None;
+        self.start_change(move || runtime.git_change_all(&pid, &root_id, action), cx);
+    }
+
+    fn start_change(
+        &mut self,
+        change: impl FnOnce() -> AppResult<usize> + Send + 'static,
+        cx: &mut Context<EditorRail>,
+    ) {
         let meta = GitWorkMeta {
             success_toast: None,
             err_prefix: "Git action failed",
         };
-        self.spawn_git_work_then(
-            meta,
-            move || {
-                runtime
-                    .git_change_files(&pid, &root_id, &resources, action)
-                    .map_err(|err| err.public_message())
-            },
-            EditorRail::say_left_out,
-            cx,
-        );
+        let change = move || change().map_err(|err| err.public_message());
+        self.spawn_git_work_then(meta, change, EditorRail::say_left_out, cx);
     }
 
     pub(super) fn resolve_conflict(
@@ -146,12 +170,26 @@ impl GitRailState {
         );
     }
 
+    pub(super) fn ask_to_discard_all(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if !refuse_cut_list(state, &root_id, cx) {
+            self.ask(root_id, Question::DiscardAll, cx);
+        }
+    }
+
     pub(super) fn discard_all_safe_in_root(
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: String,
         cx: &mut Context<EditorRail>,
     ) {
+        if refuse_cut_list(state, &root_id, cx) {
+            return;
+        }
         let safe: Vec<ResourceRef> = state
             .read(cx)
             .repositories
@@ -168,6 +206,24 @@ impl GitRailState {
             .unwrap_or_default();
         self.change_files(state, root_id, safe, GitFileMutationAction::Discard, cx);
     }
+}
+
+pub(super) fn is_list_cut(state: &Entity<WorkbenchState>, root_id: &str, cx: &App) -> bool {
+    let mut roots = state.read(cx).repositories.roots.iter();
+    roots.any(|root| root.root_id == root_id && is_root_truncated(root))
+}
+
+fn refuse_cut_list(
+    state: &Entity<WorkbenchState>,
+    root_id: &str,
+    cx: &mut Context<EditorRail>,
+) -> bool {
+    let is_cut = is_list_cut(state, root_id, cx);
+    if is_cut {
+        let words = "There are more changes than Sage can show, so it does not discard them all at once. Discard a file or a folder at a time, or commit first.";
+        toast(state, words, true, cx);
+    }
+    is_cut
 }
 
 fn refuse_unsaved<'a>(
