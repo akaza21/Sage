@@ -2856,8 +2856,17 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
                 (sess_id, now),
             )
             .unwrap();
+        s.runtime
+            .database()
+            .connection()
+            .execute(
+                "INSERT INTO session_runtime_epochs (project_id, chat_id, session_id, runtime_epoch, state, started_at) \
+                 VALUES (?1, ?2, ?3, 3, 'running', ?4)",
+                (project_id.as_str(), first_chat.as_str(), sess_id, now),
+            )
+            .unwrap();
         let ChildTranscriptRead::FromEarlierSession(ended) = read() else {
-            panic!("its agent has ended");
+            panic!("its agent has ended and started again");
         };
         let (turn, command) = (&ended.turns[0], &ended.turns[0].items[0]);
         assert_eq!(turn.status, "interrupted");

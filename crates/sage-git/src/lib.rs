@@ -22,6 +22,7 @@ mod diff_parse;
 pub mod discovery;
 pub mod file_history;
 mod filters;
+pub mod gh_program;
 mod history;
 mod identity;
 mod in_progress;

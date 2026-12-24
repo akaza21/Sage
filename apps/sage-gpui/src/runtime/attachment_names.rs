@@ -13,7 +13,7 @@ const ATTACHMENT_NAMES_FILE: &str = "attachment-names.json";
 
 static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn content_hash_hex(bytes: &[u8]) -> String {
+pub(super) fn content_hash_hex(bytes: &[u8]) -> String {
     // 128-bit FNV-1a: fast, deterministic, zero extra dependencies, negligible collision risk.
     let mut hash: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
     for &b in bytes {

@@ -376,6 +376,10 @@ fn artifact_comment_targets_and_unified_inline_comment_submission(cx: &mut TestA
             "src/lib.rs:3\ntighten this".to_owned()
         )]
     );
+    let sent = state.read_with(cx, |s, _| {
+        sage_gpui::state::compose_prompt("", &[], s.context_chips_for(&chat))
+    });
+    assert_eq!(sent, "tighten this\n(Comment on `src/lib.rs:3`)");
 
     // Rendered Editor Diff tab: gutter `+` opens the shared box; Comment attaches the chip.
     fs::write(

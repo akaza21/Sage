@@ -191,14 +191,24 @@ fn push_refuses_an_ssh_command() {
 fn trace2_scopes_credential_helper_argv_to_remote_transport_only() {
     use crate::process::credential_helpers as ch;
     use sage_core::error::GitCredentialHelperFailure as F;
-    for (s, g, w) in [
-        (&b""[..], &b""[..], Ok(vec![])),
-        (b"credential.helper\nmanager\0credential.helper\nwincred\0", b"credential.helper\nmanager\0credential.helper\ncache\0", Ok(vec!["manager", "wincred", "cache"])),
-        (b"credential.helper\nmanager\0", b"credential.helper\n\0credential.helper\nosxkeychain\0", Ok(vec!["osxkeychain"])),
-        (b"credential.helper\nmanager\0", b"credential.https://github.com.helper\n\0credential.https://github.com.helper\n!gh\0", Err(F::NotAdmitted)),
-        (b"credential.helper\nmanager\0", b"includeIf.gitdir:~/w/.path\nw.cfg\0", Err(F::NotAdmitted)),
-        (b"credential.helper\n!sh\0credential.helper\n/bin/h\0credential.helper\nstore\0credential.helper\nnetrc\0credential.https://x.helper\nmanager\0", b"", Err(F::NotAdmitted)),
-    ] { assert_eq!(ch::parse_host_helpers(s, g), w); }
+    for (s, g, w, failure) in [
+        (&b""[..], &b""[..], vec![], None),
+        (b"credential.helper\nmanager\0credential.helper\nwincred\0", b"credential.helper\nmanager\0credential.helper\ncache\0", vec!["credential.helper=manager", "credential.helper=wincred", "credential.helper=cache"], None),
+        (b"credential.helper\nmanager\0", b"credential.helper\n\0credential.helper\nosxkeychain\0", vec!["credential.helper=osxkeychain"], None),
+        (b"credential.helper\nmanager\0", b"credential.https://github.com.helper\n\0credential.https://github.com.helper\n!gh\0", vec!["credential.helper=manager", "credential.https://github.com.helper="], Some(F::NotAdmitted)),
+        (b"credential.helper\nmanager\0", b"includeIf.gitdir:~/w/.path\nw.cfg\0", vec![], Some(F::NotAdmitted)),
+        (b"credential.helper\n!sh\0credential.helper\n/bin/h\0credential.helper\nstore\0credential.helper\nnetrc\0credential.https://x.helper\nmanager\0", b"", vec![], Some(F::NotAdmitted)),
+        (
+            b"credential.helper\nmanager-core\0",
+            b"credential.https://github.com.helper\n\0credential.https://github.com.helper\n!'/opt/G H/gh' auth git-credential\0credential.https://x.y.helper\n!/opt/G H/gh auth git-credential; id\0credential.http://x.y.helper\n!/opt/G H/gh auth git-credential\0credential.https://x.y.helper\n!/tmp/gh auth git-credential\0",
+            vec!["credential.helper=manager-core", "credential.https://github.com.helper=", "credential.https://github.com.helper=!'/opt/G H/gh' auth git-credential"],
+            None,
+        ),
+    ] {
+        let same_gh = |path: &std::path::Path| (path == std::path::Path::new("/opt/G H/gh")).then(|| path.to_owned());
+        let found = ch::parse_host_helpers(s, g, same_gh);
+        assert_eq!((found.settings, found.failure), (w.into_iter().map(String::from).collect(), failure));
+    }
     assert!(!ch::is_auth_failure(
         "remote: ERR Authentication failed\nremote: [host credential helper not admitted]"
     ));

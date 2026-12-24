@@ -53,6 +53,7 @@ pub(super) fn render_project_menu(
                     "proj-rm",
                     "Remove project",
                     palette,
+                    None,
                     move |_, cx| cancel(cx),
                     move |_, cx| {
                         remove_project_with_cleanup(&rm_st, &rm_pid, &rm_name, cx);

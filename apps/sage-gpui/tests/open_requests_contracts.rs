@@ -2184,7 +2184,7 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
     bench.ask(0, PERMISSION);
     for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
         bench.state.update(bench.vcx, |s, cx| {
-            s.confirm_quit_active_turns = 1;
+            s.confirm_quit_running = 1;
             s.overlay = Some(overlay);
             cx.notify();
         });
@@ -2257,7 +2257,15 @@ fn a_request_beside_the_code_takes_the_keyboard_only_from_its_chat(cx: &mut Test
         bench.play(SETTLED);
         let has_moved = bench.vcx.update(|w, cx| w.focused(cx)) != focus;
         assert_eq!(has_moved, is_writing);
+        let counted = bench.vcx.debug_bounds("notch-count").is_some();
+        assert_eq!(counted, is_writing, "only the other chat waits unseen");
     }
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Floating, cx);
+    });
+    bench.play(SETTLED);
+    let mut bounds = |part| bench.vcx.debug_bounds(part).unwrap();
+    assert!(bounds("perm-actions").bottom() <= bounds("composer-editor").top());
 }
 
 #[gpui::test]

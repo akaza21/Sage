@@ -49,6 +49,10 @@ pub(super) fn prompt(bridge: &mut SdkBridge, id: u64) -> Value {
     )
 }
 
+fn message(text: &str) -> Prompt {
+    Prompt::new("prompt", text).unwrap()
+}
+
 fn prompted() -> SdkBridge {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
@@ -420,7 +424,7 @@ fn lifecycle(uuid: &str, state: &str) -> Value {
 #[test]
 fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
     let mut bridge = prompted();
-    let (user, uuid) = bridge.steer("also check the tests").unwrap();
+    let (user, uuid) = bridge.steer(&message("also check the tests")).unwrap();
     assert_eq!(user["type"], "user");
     assert_eq!(user["uuid"], uuid.as_str());
     let content = json!([{"type":"text","text":"also check the tests"}]);
@@ -449,8 +453,8 @@ fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
 #[test]
 fn quitting_sends_the_whole_stop_without_waiting_for_answers() {
     let mut bridge = prompted();
-    bridge.steer("one").unwrap();
-    bridge.steer("two").unwrap();
+    bridge.steer(&message("one")).unwrap();
+    bridge.steer(&message("two")).unwrap();
     for step in ["cancel_async_message", "cancel_async_message", "interrupt"] {
         let sent = bridge.outbound(BridgeCommand::Cancel).unwrap();
         assert_eq!(sent["request"]["subtype"], step);
@@ -461,13 +465,13 @@ fn quitting_sends_the_whole_stop_without_waiting_for_answers() {
 #[test]
 fn stopping_withdraws_waiting_messages_before_interrupting() {
     let mut bridge = prompted();
-    let (_, first) = bridge.steer("one").unwrap();
-    let (_, second) = bridge.steer("two").unwrap();
+    let (_, first) = bridge.steer(&message("one")).unwrap();
+    let (_, second) = bridge.steer(&message("two")).unwrap();
     let cancel = bridge.outbound(BridgeCommand::Cancel).unwrap();
     let withdraw = |uuid: &str| json!({"subtype":"cancel_async_message","message_uuid":uuid});
     assert_eq!(cancel["request"], withdraw(&first));
     assert!(
-        bridge.steer("three").is_err(),
+        bridge.steer(&message("three")).is_err(),
         "nothing joins a stopping turn"
     );
     let next = bridge.recv(success(&cancel, json!({"cancelled":true})));

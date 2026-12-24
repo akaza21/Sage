@@ -164,13 +164,18 @@ impl Contents<'_> {
     fn file(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
         let editor = self.editor.read(self.cx);
-        let recent = state
-            .recent_folders()
-            .into_iter()
+        let folders = state.recent_folders();
+        let recent = folders
+            .iter()
             .map(|project| {
-                let id = project.id.clone();
-                self.change_state(project.name.clone(), move |state, cx| {
-                    state.open_project_folder(&id, cx);
+                let folder = (*project).clone();
+                let same_name = folders.iter().filter(|other| other.name == project.name);
+                let label = match &project.parent_path {
+                    Some(parent) if same_name.count() > 1 => format!("{} ({parent})", project.name),
+                    _ => project.name.clone(),
+                };
+                self.change_state(label, move |state, cx| {
+                    state.open_recent_folder(&folder, cx)
                 })
             })
             .collect();

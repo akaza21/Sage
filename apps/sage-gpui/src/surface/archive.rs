@@ -164,6 +164,7 @@ impl ListPage for ArchivePage {
                     &format!("archive-delete-{id}"),
                     chat.delete_label.clone(),
                     palette,
+                    None,
                     move |_, cx| {
                         let _ = cancel.update(cx, |this, cx| this.set_deleting(None, cx));
                     },

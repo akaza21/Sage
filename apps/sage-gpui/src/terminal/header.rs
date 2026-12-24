@@ -154,6 +154,7 @@ pub(super) fn render_header(
                 IconName::Close,
                 with_keys("Hide Panel", &ToggleTerminal, cx),
             )
+            .debug_selector(|| "term-close-dock".to_owned())
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {
                     s.terminal_open = false;

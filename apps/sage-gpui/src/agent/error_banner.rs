@@ -16,7 +16,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::chat_pane::ChatPane;
 use super::chat_pane::error_format::{FormattedTurnError, TurnErrorSeverity};
 use super::widgets::{BannerActionStyle, render_banner_action_button, render_recovered_auth_row};
-use crate::state::{SettingsSection, WorkbenchState};
+use crate::state::{SentPrompt, SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
 
@@ -26,7 +26,7 @@ pub(super) struct TurnErrorBannerProps<'a> {
     pub session_id: &'a str,
     pub formatted: &'a FormattedTurnError,
     pub details_expanded: bool,
-    pub retry_prompt: Option<&'a str>,
+    pub retry_prompt: Option<(&'a str, &'a str)>,
     pub chat_id: Option<&'a str>,
     pub can_retry: bool,
     pub auth_recovered: bool,
@@ -285,8 +285,12 @@ fn build_retry_action(
     if !props.can_retry {
         return None;
     }
-    let (prompt, cid) = props.retry_prompt.zip(props.chat_id)?;
-    let (prompt_owned, cid_owned, st) = (prompt.to_owned(), cid.to_owned(), state.clone());
+    let ((message, text), cid) = props.retry_prompt.zip(props.chat_id)?;
+    let (prompt_owned, cid_owned, st) = (
+        SentPrompt::new(message, text),
+        cid.to_owned(),
+        state.clone(),
+    );
     let (session_owned, turn_owned) = (props.session_id.to_owned(), props.turn_id.to_owned());
     Some(render_banner_action_button(
         format!("err-retry-{}-{}", props.slot_tag, props.turn_id),
@@ -298,9 +302,9 @@ fn build_retry_action(
         BannerActionStyle::GhostPrimary,
         palette,
         move |_, _, cx| {
-            let (text, target) = (prompt_owned.clone(), cid_owned.clone());
+            let (prompt, target) = (prompt_owned.clone(), cid_owned.clone());
             let (session, turn) = (session_owned.clone(), turn_owned.clone());
-            st.update(cx, |s, cx| s.retry_turn(target, session, turn, text, cx));
+            st.update(cx, |s, cx| s.retry_turn(target, session, turn, prompt, cx));
         },
     ))
 }

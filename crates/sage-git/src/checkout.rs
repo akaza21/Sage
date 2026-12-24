@@ -45,7 +45,7 @@ pub(crate) async fn switch(workspace: &Workspace, args: &[&str], onto: &str) -> 
         workspace.root(),
         args,
         MAX_GIT_CHECKOUT_OUTPUT_BYTES,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
+        crate::GitProcessPolicy::mutation(budget::UNTIL_DONE),
     )
     .await?;
     if String::from_utf8_lossy(&output.stderr).contains("would be overwritten by checkout") {

@@ -27,6 +27,7 @@ use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
+use sage_gpui::shell::close_guard::{confirm_quit_text, handle_explicit_quit};
 use sage_gpui::state::{
     ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, SideCommand, WorkbenchState,
 };
@@ -264,6 +265,10 @@ fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     settle(vcx);
     click(vcx, disc);
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds(ok).is_none());
+    click(vcx, disc);
     click(vcx, ok);
 }
 
@@ -453,6 +458,52 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
     );
     assert!(!tab_is_dirty(&state, &mut vcx, "keep.txt"));
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
+    git(&repo, &["checkout", "-qb", "other"]);
+    fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    git(&repo, &["commit", "-qam", "theirs"]);
+    git(&repo, &["checkout", "-q", "-"]);
+    fs::write(repo.join("a.txt"), "ours\n").unwrap();
+    git(&repo, &["stash", "-q"]);
+    git(&repo, &["merge", "-q", "--ff-only", "other"]);
+    let popped = std::process::Command::new("git")
+        .args(["stash", "pop"])
+        .current_dir(&repo)
+        .output();
+    assert!(!popped.unwrap().status.success());
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let is_conflicted = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let mut changes = s.repositories.roots.iter().flat_map(|root| &root.changes);
+            changes.any(|change| change.index_status == "conflicted")
+        })
+    };
+
+    let row = &*format!("scm-conflicts-{root_id}:a.txt").leak();
+    wait_until(&mut vcx, "the conflict", |vcx| {
+        vcx.debug_bounds(row).is_some()
+    });
+    let over = vcx.debug_bounds(row).unwrap().center();
+    vcx.simulate_mouse_move(over, None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, format!("{row}-resolved").leak());
+    wait_until(&mut vcx, "the question about the marks", |vcx| {
+        vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    assert!(is_conflicted(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the file is resolved", |vcx| !is_conflicted(vcx));
+    assert!(
+        fs::read_to_string(repo.join("a.txt"))
+            .unwrap()
+            .contains("<<<")
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1069,6 +1120,46 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
         vcx.debug_bounds("scm-stash-row").is_none()
     });
     assert!(app_is("two\n"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn quitting_asks_while_git_writes_and_says_when_it_is_done(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "quit", &[("app.txt", "one\n")]);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/repo.git", server.local_addr().unwrap());
+    git(&repo, &["remote", "add", "origin", &url]);
+    git(&repo, &["commit", "--allow-empty", "-m", "newer"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&repo, &["reset", "--hard", "HEAD~1"]);
+    git(&repo, &["branch", "-u", "origin/main"]);
+    let runtime = rt.clone();
+    let pull = std::thread::spawn(move || runtime.git_pull(&pid, &root_id));
+    server.set_nonblocking(true).unwrap();
+    let mut silent_remote = None;
+    wait_until(&mut vcx, "Git asks the remote", |_| {
+        silent_remote = server.accept().ok();
+        silent_remote.is_some()
+    });
+    vcx.update(|window, cx| {
+        handle_explicit_quit(&state, window, cx);
+    });
+    let question = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            assert_eq!(s.overlay, Some(ActiveOverlay::ConfirmQuit));
+            let is_writing = s.runtime.running_git_writers() > 0;
+            confirm_quit_text(0, is_writing, &s.unsaved_files(), false)
+        })
+    };
+    let (title, detail) = question(&vcx);
+    assert_eq!(title, "Git is still working");
+    assert!(detail.contains("half changed"), "{detail}");
+    drop((server, silent_remote));
+    assert!(pull.join().unwrap().is_err());
+    state.update(&mut vcx, |_, cx| cx.notify());
+    settle(&mut vcx);
+    assert_eq!(question(&vcx).0, "The work has finished");
     let _ = fs::remove_dir_all(&base);
 }
 

@@ -1,6 +1,8 @@
 //! Explorer CRUD actions (New File, New Folder, Rename, Move to Trash) via `sage-workspace`.
 
-use gpui::{AnyElement, App, Context, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable as _, FontWeight, Window, div, prelude::*, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -23,6 +25,9 @@ impl ExplorerState {
         if self.focus_crud_pending {
             self.focus_crud_pending = false;
             self.crud_input.update(cx, |i, cx| i.focus(window, cx));
+        }
+        if self.crud_mode.is_none() && self.crud_input.focus_handle(cx).is_focused(window) {
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -181,7 +186,9 @@ impl ExplorerState {
                         rail.explorer.reveal(&rail.state, &res, cx);
                         rail.state.update(cx, |st, cx| {
                             st.push_toast(msg, false);
-                            if !is_folder {
+                            if renamed_from.is_some() {
+                                st.open_file_tab(res.clone(), cx);
+                            } else if !is_folder {
                                 st.open_file_to_type_in(res.clone(), cx);
                             }
                         });

@@ -21,6 +21,7 @@ mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;
+pub use fork_rewind::SentPrompt;
 mod layout;
 mod marked_done;
 mod messages;
@@ -73,7 +74,7 @@ pub use changes::{
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
-pub use citation_format::{compose_prompt, format_citation_payload};
+pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
     DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
@@ -214,7 +215,7 @@ pub struct WorkbenchState {
     pub editor_panel_fills_center: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
-    pub confirm_quit_active_turns: usize,
+    pub confirm_quit_running: usize,
     pub keep_in_tray: bool,
     pub requested_settings_section: Option<SettingsSection>,
     pub requested_browser_target: Option<BrowserSettingsTarget>,
@@ -379,7 +380,7 @@ impl WorkbenchState {
             editor_panel_fills_center: false,
             pending_terminal_command: None,
             overlay: None,
-            confirm_quit_active_turns: 0,
+            confirm_quit_running: 0,
             keep_in_tray,
             requested_settings_section: None,
             requested_browser_target: None,

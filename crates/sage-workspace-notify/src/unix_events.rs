@@ -279,7 +279,7 @@ const EXTRA_IGNORED_WATCH_DIRS: &[&str] = &[
 #[cfg(any(not(windows), test))]
 pub(super) type SkipFolder = fn(top_level: bool, name: &std::ffi::OsStr) -> bool;
 
-#[cfg(any(not(windows), test))]
+#[cfg(not(windows))]
 pub(super) fn skip_git_folder(top_level: bool, name: &std::ffi::OsStr) -> bool {
     top_level && name != "refs"
 }

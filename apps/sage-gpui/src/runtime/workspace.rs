@@ -184,6 +184,14 @@ impl BackendRuntime {
             .map(|r| r.absolute_path)
     }
 
+    pub fn missing_project_folder(&self, project_id: &str) -> Option<std::path::PathBuf> {
+        let roots = self.inner.database.root_records(project_id).ok()?;
+        let gone = |path: &std::path::Path| matches!(path.try_exists(), Ok(false));
+        let mut folders = roots.into_iter().map(|root| root.absolute_path);
+        let first = folders.next().filter(|folder| gone(folder))?;
+        folders.all(|folder| gone(&folder)).then_some(first)
+    }
+
     /// Resolves a verified local file or folder path (including the project root itself when
     /// `allow_root` is `true`, e.g. for `Reveal in folder` — `P3-12`).
     pub fn resolve_resource_path_checked(

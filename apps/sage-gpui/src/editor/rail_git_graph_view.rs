@@ -234,7 +234,7 @@ impl CommitGraph {
             id: MENU_ID,
             width: 200.0,
             groups: vec![rows],
-            at: *at,
+            at: (*at).into(),
             host_bounds: &self.bounds,
         };
         let graph = cx.weak_entity();

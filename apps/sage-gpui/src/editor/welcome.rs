@@ -26,12 +26,12 @@ pub(super) fn render_welcome(
         .recent_folders()
         .into_iter()
         .map(|project| {
-            let id = project.id.clone();
+            let folder = project.clone();
             let path = project.parent_path.clone();
             let open = cx.listener(move |editor, _: &ClickEvent, _, cx| {
                 editor
                     .state
-                    .update(cx, |state, cx| state.open_project_folder(&id, cx));
+                    .update(cx, |state, cx| state.open_recent_folder(&folder, cx));
             });
             let key = SharedString::from(format!("welcome-recent-{}", project.id));
             h_flex()

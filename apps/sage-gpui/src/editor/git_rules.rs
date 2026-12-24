@@ -111,6 +111,32 @@ pub fn partition_root_changes(changes: &[FileChange]) -> PartitionedChanges<'_> 
     }
 }
 
+/// The names of the two sides of a conflict, and which version each one keeps.
+pub const fn conflict_sides(
+    sequence: Option<ExclusiveSequence>,
+) -> [(&'static str, &'static str); 2] {
+    let ours = "the version of your branch";
+    match sequence {
+        Some(ExclusiveSequence::Merge) => [
+            ("Ours", ours),
+            ("Theirs", "the version of the other branch"),
+        ],
+        Some(ExclusiveSequence::Rebase) => [
+            ("Base", "the version of the branch you rebase onto"),
+            ("My Commit", "the version of your commit"),
+        ],
+        Some(ExclusiveSequence::CherryPick) => [
+            ("Current", ours),
+            ("Picked", "the version of the picked commit"),
+        ],
+        Some(ExclusiveSequence::Revert) => [
+            ("Current", ours),
+            ("Reverted", "the version from before the reverted commit"),
+        ],
+        None => [("Current", ours), ("Stash", "the version from the stash")],
+    }
+}
+
 pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
     let mut active = None;
     let flags = [

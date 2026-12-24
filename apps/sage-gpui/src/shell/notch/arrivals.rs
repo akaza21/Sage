@@ -47,6 +47,10 @@ impl Seen {
                 (WorkbenchWindowMode::Surface, SurfacePage::Threads) => {
                     requests.peeked_chats().to_vec()
                 }
+                (WorkbenchWindowMode::Editor, _) if state.shows_editor_chat() => {
+                    let shown = state.editor_chat().map(|(chat, _)| chat.to_owned());
+                    shown.into_iter().collect()
+                }
                 _ => Vec::new(),
             },
             on_now: mode == WorkbenchWindowMode::Surface && state.surface_page == SurfacePage::Now,

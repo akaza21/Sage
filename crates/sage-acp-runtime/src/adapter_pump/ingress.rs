@@ -226,6 +226,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 continue;
             }
             self.note_steer_response(&event);
+            match self.steered_facts(&event, now_millis, prospective_terminal) {
+                Ok(mut steered) => facts.append(&mut steered),
+                Err(error) => return self.fail_deferred_protocol(mode, error).await,
+            }
             if let AdapterEvent::FilePair {
                 id,
                 external_item_id,
