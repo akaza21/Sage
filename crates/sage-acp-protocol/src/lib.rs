@@ -18,7 +18,6 @@ pub mod declared_test;
 pub mod file_diff;
 pub mod intent;
 pub mod lifecycle;
-pub mod page_admission;
 pub mod permissions;
 pub mod release_version;
 pub mod scheduler;

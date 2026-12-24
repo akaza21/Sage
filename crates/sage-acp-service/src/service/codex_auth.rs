@@ -41,16 +41,11 @@ struct AuthState {
     revision: u64,
 }
 
-struct ActiveCancel {
-    scope: CodexAuthScope,
-    flag: Arc<AtomicBool>,
-}
-
 pub struct CodexAuthManager {
     registration: CodexBindingRegistration,
     gate: Arc<CodexOperationGate>,
     state: Mutex<AuthState>,
-    cancel: Mutex<Option<ActiveCancel>>,
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
     next_revision: AtomicU64,
 }
 
@@ -150,7 +145,7 @@ impl CodexAuthManager {
         let runtime_epoch = self.gate.allocate_runtime_epoch()?;
         let cancel = Arc::new(AtomicBool::new(false));
         if matches!(prepared.action, CodexAuthAction::Login) {
-            self.install_cancel(prepared.scope.clone(), Arc::clone(&cancel))?;
+            self.install_cancel(Arc::clone(&cancel))?;
             self.publish(CodexAuthPhase::Waiting);
         }
         let mut protocol = CodexAuthProtocol::from_admitted_binding(&binding, runtime_epoch);
@@ -205,22 +200,7 @@ impl CodexAuthManager {
         Ok(response(prepared.scope, state))
     }
 
-    pub fn cancel(&self, scope: CodexAuthScope) -> Result<CodexAuthResponse, CodexRunError> {
-        let slot = self.cancel.lock().map_err(|_| CodexRunError::Cleanup)?;
-        let active = slot.as_ref().ok_or(CodexRunError::InvalidScope)?;
-        if active.scope != scope {
-            return Err(CodexRunError::InvalidScope);
-        }
-        active.flag.store(true, Ordering::Release);
-        drop(slot);
-        Ok(self.snapshot(scope))
-    }
-
-    fn install_cancel(
-        &self,
-        scope: CodexAuthScope,
-        cancel: Arc<AtomicBool>,
-    ) -> Result<(), CodexDiscoveryRunError> {
+    fn install_cancel(&self, cancel: Arc<AtomicBool>) -> Result<(), CodexDiscoveryRunError> {
         let mut slot = self
             .cancel
             .lock()
@@ -228,10 +208,7 @@ impl CodexAuthManager {
         if slot.is_some() {
             return Err(CodexDiscoveryRunError::Busy);
         }
-        *slot = Some(ActiveCancel {
-            scope,
-            flag: cancel,
-        });
+        *slot = Some(cancel);
         Ok(())
     }
 
@@ -261,7 +238,7 @@ impl CodexAuthManager {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
-            active.flag.store(true, Ordering::Release);
+            active.store(true, Ordering::Release);
         }
         self.clear_cancel();
         self.publish(CodexAuthPhase::SignedOut);

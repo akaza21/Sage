@@ -9,7 +9,6 @@ mod journal_support;
 mod live_engine;
 #[cfg(any(test, feature = "test-support"))]
 mod mailbox;
-mod notice_routes;
 mod notifier;
 mod process_driver;
 mod projection_publisher;
@@ -49,7 +48,6 @@ pub use journal::{
 pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
 #[cfg(any(test, feature = "test-support"))]
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
-pub use notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
 pub use notifier::{
     NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
     ProjectionNotifier, PublishError, PublishOutcome,

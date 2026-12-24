@@ -55,16 +55,6 @@ impl AcpService {
         self.turn_undo(owner, &capabilities, turn.as_str())
     }
 
-    pub async fn undo_turn(
-        &self,
-        owner: &RuntimeOwner,
-        turn_id: SageTurnId,
-        keep_files: bool,
-    ) -> Result<Option<sage_acp_protocol::contract::SafeText<512>>, SessionControlError> {
-        self.apply_rewind(owner, turn_id, Rewind::Undo { keep_files })
-            .await
-    }
-
     pub async fn rewind_conversation(
         &self,
         owner: &RuntimeOwner,
@@ -271,35 +261,6 @@ impl AcpService {
             || self.holds_undone_turn(owner).unwrap_or(true),
         )
         .await
-    }
-
-    pub async fn relaunch_without_undone_turn(
-        &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        owner: &RuntimeOwner,
-        generation: sage_acp_protocol::contract::ProjectGeneration,
-        project_root: crate::service::registry::BindingProjectRoot,
-    ) -> Result<RuntimeOwner, UndoneRelaunchError> {
-        self.park_undone_runtime(owner)
-            .await
-            .map_err(UndoneRelaunchError::Parking)?;
-        let snapshot = self
-            .intent_snapshot(owner.project_id.clone(), generation, owner.chat_id.clone())
-            .map_err(|error| UndoneRelaunchError::Activation(session::store_error(error)))?;
-        let command = sage_acp_store::ActivateSessionCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            expected_projection_revision: snapshot.projection_revision,
-            client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: session::next_runtime_epoch(&self.database, &owner.session_id)
-                .map_err(UndoneRelaunchError::Activation)?,
-            artifact_digest: String::new(),
-            now_millis: sage_core::time::now_millis(),
-        };
-        self.activate_head_session(admitted, command, project_root)
-            .await
-            .map_err(UndoneRelaunchError::Activation)
     }
 }
 

@@ -78,11 +78,6 @@ impl DelegationError {
         self
     }
 
-    pub fn with_retry_after(mut self, retry_after_ms: u64) -> Self {
-        self.retry_after_ms = Some(retry_after_ms);
-        self
-    }
-
     pub fn invalid_arguments(message: impl Into<String>) -> Self {
         Self::new(DelegationErrorCode::InvalidArguments, message)
     }

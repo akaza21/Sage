@@ -238,11 +238,6 @@ impl LaunchSpec {
         }
     }
 
-    pub fn with_absolute_cleanup_deadline(mut self, deadline: Option<Instant>) -> Self {
-        self.absolute_cleanup_deadline = deadline;
-        self
-    }
-
     pub fn has_test_after_artifact_verified(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         {

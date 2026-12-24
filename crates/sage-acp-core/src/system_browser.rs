@@ -21,13 +21,6 @@ pub const fn available() -> bool {
     cfg!(any(windows, target_os = "macos", target_os = "linux"))
 }
 
-pub fn open_dev_bridge(url: &url::Url) -> Result<(), BrowserError> {
-    if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") {
-        return Err(BrowserError::Failed);
-    }
-    open(url.as_str())
-}
-
 fn validate_local_path(path: &Path) -> Result<&str, BrowserError> {
     let raw = path.to_str().ok_or(BrowserError::Failed)?;
     if !path.is_absolute()

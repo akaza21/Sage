@@ -22,24 +22,6 @@ pub enum AcpHostError {
     Failed(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum PromptDraftError {
-    #[error("Attachment draft is invalid.")]
-    InvalidDraft,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum PickedImageError {
-    #[error("Cannot read attachment.")]
-    ReadFailed,
-    #[error("{0}")]
-    TooLarge(String),
-    #[error("Attachment reader failed.")]
-    ReaderFailed,
-    #[error(transparent)]
-    App(#[from] sage_core::error::AppError),
-}
-
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RuntimeIdentityError {

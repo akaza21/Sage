@@ -222,13 +222,6 @@ fn registry() -> std::sync::MutexGuard<'static, NotifyRegistry> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub fn cancel_all_workspace_watches() -> bool {
-    for watch in registry().watches.values() {
-        watch.cancelled.store(true, Ordering::Release);
-    }
-    git_relevance::wait_for_queries()
-}
-
 pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotifyError> {
     let session = bind_workspace_notify(value)?;
     let project_id = session.project_id.clone();

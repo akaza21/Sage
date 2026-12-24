@@ -40,12 +40,6 @@ impl SessionAccessMode {
     pub fn needs_confirmation(self) -> bool {
         matches!(self, Self::FullAccess)
     }
-
-    /// Modes that run actions without asking beyond file edits; stepping down from one stops
-    /// the running turn.
-    pub fn runs_unasked(self) -> bool {
-        matches!(self, Self::FullAccess | Self::Auto)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

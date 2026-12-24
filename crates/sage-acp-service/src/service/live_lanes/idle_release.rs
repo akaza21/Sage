@@ -80,8 +80,6 @@ impl IdleRelease {
 }
 
 impl AcpService {
-    pub const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
-
     pub fn set_shown_chats(&self, chats: impl IntoIterator<Item = SageChatId>) {
         let now = Instant::now();
         let shown: HashSet<SageChatId> = chats.into_iter().collect();
@@ -100,22 +98,6 @@ impl AcpService {
         }
         view.hidden_since.retain(|key, _| !shown.contains(key));
         view.shown = Some(shown);
-    }
-
-    pub fn has_active_lanes(&self) -> bool {
-        self.lanes
-            .iter()
-            .any(|lane| lane.scheduler.active().is_some())
-    }
-
-    pub fn has_running_turns(&self) -> bool {
-        self.lanes
-            .iter()
-            .any(|lane| lane.scheduler.active().is_some_and(|a| a.turn_reserved))
-    }
-
-    pub fn is_idle_release_stopped(&self) -> bool {
-        self.idle_release.is_stopped()
     }
 
     pub fn release_idle_runtimes(&self, now: Instant) -> Option<usize> {

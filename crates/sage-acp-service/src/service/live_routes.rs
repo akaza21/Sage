@@ -25,16 +25,6 @@ use sage_acp_core::{ProjectionChangedV1, PromptSendError};
 const TURN_SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
 impl AcpService {
-    pub async fn activate_session(
-        &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
-    ) -> Result<RuntimeOwner, CodexSessionError> {
-        self.activate_session_with_full_access(admitted, command, project_root, None)
-            .await
-    }
-
     pub async fn activate_session_with_full_access(
         &self,
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,
@@ -50,16 +40,6 @@ impl AcpService {
             full_access_override,
         )
         .await
-    }
-
-    pub(in crate::service) async fn activate_head_session(
-        &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
-    ) -> Result<RuntimeOwner, CodexSessionError> {
-        self.activate_head_session_with_full_access(admitted, command, project_root, None)
-            .await
     }
 
     pub(in crate::service) async fn activate_head_session_with_full_access(
@@ -215,38 +195,6 @@ impl AcpService {
         self.lane_for(&owner)
             .ok_or(CodexSessionError::Intent)?
             .close_session(command)
-    }
-
-    pub fn end_session_natively(&self, owner: RuntimeOwner) -> Result<(), CodexSessionError> {
-        self.lane_for(&owner)
-            .ok_or(CodexSessionError::Intent)?
-            .end_session_natively(owner)
-    }
-
-    pub fn dispose_temporary_runtime(
-        &self,
-        project: &sage_acp_protocol::contract::SageProjectId,
-        chat: &sage_acp_protocol::contract::SageChatId,
-    ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::chat_is_temporary(&self.database, chat.as_str())
-            .map_err(|_| CodexSessionError::Recovery)?
-        {
-            return Err(CodexSessionError::Intent);
-        }
-        self.file_stages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear_chat(project.as_str(), chat.as_str());
-        self.revoke_browser_chat(project, chat);
-        let lane = self.lanes().find(|lane| {
-            lane.scheduler.active().is_some_and(|active| {
-                &active.tree.project_id == project && &active.tree.chat_id == chat
-            })
-        });
-        match lane {
-            Some(lane) => lane.dispose_temporary_runtime(project, chat),
-            None => Ok(()),
-        }
     }
 
     pub(in crate::service) fn retain_config_effect_recovery(

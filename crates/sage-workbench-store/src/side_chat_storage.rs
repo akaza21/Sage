@@ -105,16 +105,10 @@ pub(crate) fn link_side_thread_in(
         .db()
 }
 
-pub(crate) type SideChatRow = (String, String, Option<String>, bool);
-
 pub trait SideChatStore {
     fn purge_side_chats(&self) -> AppResult<()>;
 
     fn remove_side_chat(&self, project: &str, chat: &str) -> AppResult<()>;
-
-    fn chat_has_live_runtime_epoch(&self, project: &str, chat: &str) -> AppResult<bool>;
-
-    fn list_side_chat_rows(&self) -> AppResult<Vec<SideChatRow>>;
 
     fn main_chat_of(&self, project: &str, chat: &str) -> AppResult<Option<String>>;
 }
@@ -134,34 +128,6 @@ impl SideChatStore for Database {
         Ok(main_chat.flatten())
     }
 
-    fn chat_has_live_runtime_epoch(&self, project: &str, chat: &str) -> AppResult<bool> {
-        self.connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE project_id=?1 AND chat_id=?2 AND state IN ('starting','running','terminating'))",
-                params![project, chat],
-                |row| row.get(0),
-            )
-            .db()
-    }
-
-    fn list_side_chat_rows(&self) -> AppResult<Vec<SideChatRow>> {
-        let connection = self.connection();
-        let mut statement = connection
-            .prepare("SELECT w.id,w.project_id,json_extract(w.metadata_json,'$.parentChatId'),EXISTS(SELECT 1 FROM turns t WHERE t.project_id=w.project_id AND t.chat_id=w.id AND t.state NOT IN ('completed','cancelled','failed','interrupted','deliveryUnknown')) FROM workbench_tabs w WHERE w.kind='chat' AND json_extract(w.metadata_json,'$.ephemeral')=1 ORDER BY w.id LIMIT 9")
-            .db()?;
-        statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, bool>(3)?,
-                ))
-            })
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()
-    }
     fn purge_side_chats(&self) -> AppResult<()> {
         let rows = self
             .connection()

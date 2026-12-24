@@ -68,11 +68,6 @@ impl SelectableMarkdown {
         }
     }
 
-    pub fn preserve_soft_breaks(mut self, preserve: bool) -> Self {
-        self.preserve_soft_breaks = preserve;
-        self
-    }
-
     pub fn state(mut self, state: Entity<WorkbenchState>) -> Self {
         self.state = Some(state);
         self

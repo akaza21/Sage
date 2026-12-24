@@ -32,22 +32,6 @@ pub struct ResourceTrashCommit {
     pub warning: Option<String>,
 }
 
-impl ResourceTrashCommit {
-    pub fn unconfirmed(
-        source: ResourceRef,
-        parent: ResourceRef,
-        warning: impl Into<String>,
-    ) -> Self {
-        Self {
-            source,
-            parent,
-            resource_confirmed: false,
-            parent_listing: None,
-            warning: Some(warning.into()),
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct ResourceTrashMarker {
     mutation_started: AtomicBool,
@@ -68,13 +52,6 @@ impl ResourceTrashMarker {
 
     pub fn mutation_started(&self) -> bool {
         self.mutation_started.load(Ordering::Acquire)
-    }
-
-    fn authority(&self) -> Option<Arc<platform::ResourceTrashAuthority>> {
-        self.authority
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 }
 
@@ -194,32 +171,6 @@ impl Workspace {
             || self.list_directory(&parent),
         )?;
         Ok(commit_from_observation(source, parent, observation))
-    }
-
-    pub fn confirm_trashed_resource(
-        &self,
-        source: &ResourceRef,
-        marker: &ResourceTrashMarker,
-    ) -> AppResult<ResourceTrashCommit> {
-        let parent_path = source
-            .relative_path
-            .rsplit_once('/')
-            .map_or("", |(parent, _)| parent);
-        let parent = ResourceRef {
-            root_id: source.root_id.clone(),
-            relative_path: parent_path.into(),
-        };
-        let authority = marker.authority().ok_or_else(|| {
-            AppError::InvalidRequest(format!("{TRASH_NAME} recovery authority is unavailable"))
-        })?;
-        let observation = platform::observe_recovery(authority, self.root(), parent_path, || {
-            self.list_directory(&parent)
-        })?;
-        let mut commit = commit_from_observation(source, parent, observation);
-        commit.warning = Some(format!(
-            "{TRASH_NAME} outcome was interrupted; Explorer and the durable layout were reconciled from retained filesystem authority."
-        ));
-        Ok(commit)
     }
 }
 

@@ -1,5 +1,4 @@
 use super::*;
-use sage_acp_core::NoticeSink;
 use sage_acp_protocol::{
     contract::BoundedVec,
     scheduler::RuntimeOwner,
@@ -13,11 +12,6 @@ mod stored;
 pub use stored::QueueError;
 
 impl AcpService {
-    pub fn set_session_config_notice_sink(&self, sink: NoticeSink) {
-        for lane in self.lanes() {
-            lane.runtime.config.set_sink(sink.clone());
-        }
-    }
     pub fn configure_session(
         &self,
         intent: ConfigIntent,
@@ -103,29 +97,6 @@ impl AcpService {
             && self
                 .session_capabilities(&intent.owner)
                 .is_some_and(|capabilities| capabilities.model_change_during_turn)
-    }
-    pub fn live_owner_of(
-        &self,
-        session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-    ) -> Option<RuntimeOwner> {
-        self.lanes()
-            .filter(|lane| lane.runtime.is_active())
-            .filter_map(|lane| lane.runtime.owner())
-            .find(|owner| owner.session_id == *session_id)
-    }
-    pub fn cancellable_turn(
-        &self,
-        owner: &RuntimeOwner,
-        generation: sage_acp_protocol::contract::ProjectGeneration,
-    ) -> Result<Option<sage_acp_protocol::contract::SageTurnId>, StoreError> {
-        let snapshot =
-            self.intent_snapshot(owner.project_id.clone(), generation, owner.chat_id.clone())?;
-        let current = snapshot.session_id.as_ref() == Some(&owner.session_id)
-            && snapshot.runtime_epoch == Some(owner.runtime_epoch)
-            && snapshot.turn_state.is_some_and(|state| {
-                state.can_transition_to(sage_acp_protocol::lifecycle::TurnState::Cancelling)
-            });
-        Ok(snapshot.turn_id.filter(|_| current))
     }
     #[cfg(all(any(test, feature = "test-support"), windows))]
     pub fn report_session_config_for_test(

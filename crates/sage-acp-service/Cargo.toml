@@ -14,7 +14,6 @@ doctest = false
 workspace = true
 
 [dependencies]
-base64.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-acp-runtime.workspace = true
@@ -30,7 +29,6 @@ sage-domain.workspace = true
 sage-images.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
-sage-ui-model.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true
 serde.workspace = true

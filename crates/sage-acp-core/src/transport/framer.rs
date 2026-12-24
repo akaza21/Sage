@@ -93,10 +93,6 @@ impl IncrementalFrameDecoder {
         self.spec = spec;
     }
 
-    pub fn envelope_spec(&self) -> EnvelopeSpec {
-        self.spec
-    }
-
     pub fn take_rejected_method(&mut self) -> Option<super::BoundedMethodTag> {
         self.rejected_method.take().map(|tag| *tag)
     }

@@ -37,8 +37,8 @@ pub use record::{
 mod test_support;
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use test_support::{
-    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_close_dispatch_for_test,
-    take_test_factory_construction_for_test, take_test_turn_dispatch_for_test,
+    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_factory_construction_for_test,
+    take_test_turn_dispatch_for_test,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -142,7 +142,6 @@ impl BindingRegistry {
                 supported_capabilities: codex::capabilities,
                 turn_dispatch: crate::service::AcpService::send_session_turn,
                 cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-                close_dispatch: crate::service::AcpService::close_session,
                 launch_effort: Some(sage_binding_codex::launch_effort_option),
                 model_provider: ModelProvider::CodexAccount,
                 auth_provider: AuthProvider::Codex,
@@ -161,7 +160,6 @@ impl BindingRegistry {
                 supported_capabilities: standard_acp::capabilities,
                 turn_dispatch: crate::service::AcpService::send_session_turn,
                 cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-                close_dispatch: crate::service::AcpService::close_session,
                 launch_effort: None,
                 model_provider: ModelProvider::NoAccountModels,
                 auth_provider: AuthProvider::None,
@@ -177,7 +175,6 @@ impl BindingRegistry {
                 supported_capabilities: standard_acp::capabilities,
                 turn_dispatch: crate::service::AcpService::send_session_turn,
                 cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-                close_dispatch: crate::service::AcpService::close_session,
                 launch_effort: Some(standard_acp::launch_effort_option),
                 model_provider: ModelProvider::CuratedCliProbe,
                 auth_provider: AuthProvider::StandardAcp,
@@ -252,10 +249,6 @@ impl BindingRegistry {
             unreachable!()
         };
         admission
-    }
-
-    pub fn opencode(&self) -> &BindingRecord {
-        &self.opencode
     }
 
     pub fn pi_admission(&self) -> &Arc<sage_binding_pi::native_admission::PiBindingRegistration> {
@@ -392,7 +385,6 @@ impl BindingRegistry {
             supported_capabilities: codex::capabilities,
             turn_dispatch: test_support::turn_dispatch,
             cancel_dispatch: test_support::cancel_dispatch,
-            close_dispatch: test_support::close_dispatch,
             launch_effort: Some(sage_binding_codex::launch_effort_option),
             model_provider: ModelProvider::CodexAccount,
             auth_provider: AuthProvider::Codex,

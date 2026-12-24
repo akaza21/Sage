@@ -174,26 +174,6 @@ impl DiffLineCommentContext {
             )
         }
     }
-
-    pub fn validate_line_exists(
-        &self,
-        old_text: &str,
-        new_text: &str,
-    ) -> Result<(), AttachedContextError> {
-        let selected = match self.side {
-            DiffLineSide::Old => old_text,
-            DiffLineSide::New => new_text,
-        };
-        let line_count = if selected.is_empty() {
-            0
-        } else {
-            selected.split_inclusive('\n').count() as u64
-        };
-        if self.end_line > line_count {
-            return Err(AttachedContextError::LineRange);
-        }
-        Ok(())
-    }
 }
 
 impl<'de> Deserialize<'de> for DiffLineCommentContext {

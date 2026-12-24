@@ -284,12 +284,6 @@ impl AcpService {
         (cell.state(), rpc_accepted)
     }
 
-    pub fn session_binding_id(&self, owner: &RuntimeOwner) -> Option<String> {
-        sage_acp_store::session_binding_id(&self.database, owner.session_id.as_str())
-            .ok()
-            .flatten()
-    }
-
     pub fn set_quota_changed_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) {
         *self
             .quota_changed

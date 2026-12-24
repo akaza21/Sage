@@ -144,22 +144,6 @@ impl BrowserSnapshotCache {
             .is_some_and(|dir| write_pinned_to_disk_checked(dir, app_id, record, None))
     }
 
-    pub fn remove_key(&mut self, key: &SnapshotKey) {
-        bump_clear_generation();
-        self.remove_ram_key(key);
-        if let (SnapshotKey::PinnedApp(app_id), Some(dir)) = (key, self.disk_dir.as_deref()) {
-            remove_pinned_disk_entry(dir, app_id);
-        }
-    }
-
-    pub fn remove_origin(&mut self, origin: &str) {
-        bump_clear_generation();
-        self.remove_ram_origin(origin);
-        if let Some(dir) = self.disk_dir.as_deref() {
-            remove_origin_disk_entries(dir, origin);
-        }
-    }
-
     fn remove_ram_origin(&mut self, origin: &str) {
         let mut kept = VecDeque::with_capacity(self.entries.len());
         let mut bytes = 0usize;
