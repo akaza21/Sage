@@ -11,6 +11,7 @@ use sage_domain::resource::ResourceRef;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
+use super::rail::MovedFile;
 use super::symbols::{DocumentSymbol, document_symbols};
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
@@ -18,6 +19,7 @@ const TYPING_PAUSE: Duration = Duration::from_millis(250);
 pub(super) enum DocumentEvent {
     Edited,
     GutterChanged,
+    SavedAs(MovedFile),
 }
 
 pub(super) struct CodeDocument {
@@ -55,6 +57,7 @@ pub(super) struct CodeDocument {
     pub(super) disk_stale: bool,
     pub(super) load_task: Option<Task<()>>,
     pub(super) save_task: Option<Task<()>>,
+    pub(super) save_as_task: Option<Task<()>>,
     pub(super) gutter_task: Option<Task<()>>,
     pub(super) disk_sync_task: Option<Task<()>>,
     pub(super) auto_save_task: Option<Task<()>>,
@@ -62,7 +65,7 @@ pub(super) struct CodeDocument {
     pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
-    _state_sub: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -138,6 +141,10 @@ impl CodeDocument {
                 document.auto_save_soon(cx);
             }
         });
+        let quit_sub = cx.on_app_quit(|document, cx| {
+            document.keep_untitled_at_quit(cx);
+            async {}
+        });
         let mut document = Self {
             state,
             tab_id,
@@ -173,6 +180,7 @@ impl CodeDocument {
             disk_stale: false,
             load_task: None,
             save_task: None,
+            save_as_task: None,
             gutter_task: None,
             disk_sync_task: None,
             auto_save_task: None,
@@ -180,7 +188,7 @@ impl CodeDocument {
             copy: UnsavedCopy::default(),
             asked_to_close: false,
             auto_save_rules: seen_rules,
-            _state_sub: state_sub,
+            _subscriptions: [state_sub, quit_sub],
         };
         document.spawn_load_document(cx);
         document.refresh_git_gutter(cx);
@@ -252,6 +260,9 @@ impl CodeDocument {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) {
+        if self.resource == resource {
+            return;
+        }
         self.tab_id = tab_id;
         let old = std::mem::replace(&mut self.resource, resource);
         self.disk_sync_task = None;

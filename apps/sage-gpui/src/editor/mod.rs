@@ -86,6 +86,7 @@ mod relative_numbers;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
+mod save_as;
 mod side_actions;
 mod sides;
 mod status_bar;

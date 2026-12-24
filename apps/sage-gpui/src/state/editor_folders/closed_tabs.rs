@@ -51,7 +51,8 @@ impl WorkbenchState {
         if !matches!(
             tab.kind,
             EditorTabKind::File { .. } | EditorTabKind::Diff { .. }
-        ) {
+        ) || tab.kind.is_untitled()
+        {
             return;
         }
         let closed = &mut self.editor_folders.closed;

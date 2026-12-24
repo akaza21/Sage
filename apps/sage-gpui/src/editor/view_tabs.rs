@@ -7,7 +7,7 @@ use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, edit
 use crate::theme::SagePalette;
 
 use super::EditorView;
-use super::code_document::CodeDocument;
+use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::code_tab_bar::language_name;
@@ -127,7 +127,16 @@ impl EditorView {
         let (project_id, resource) = (project_id.to_owned(), resource.clone());
         let state = self.state.clone();
         let document = self.document_of(&tab.id, cx).unwrap_or_else(|| {
-            cx.new(|cx| CodeDocument::new(state.clone(), tab.id.clone(), project_id, resource, cx))
+            let document = cx.new(|cx| {
+                CodeDocument::new(state.clone(), tab.id.clone(), project_id, resource, cx)
+            });
+            cx.subscribe(&document, |this, _, event: &DocumentEvent, cx| {
+                if let DocumentEvent::SavedAs(moved) = event {
+                    this.keep_view_of_moved_file(moved, cx);
+                }
+            })
+            .detach();
+            document
         });
         let view = cx.new(|cx| CodeTabView::new(state, at, document, window, cx));
         let events = cx.subscribe(&view, |this, view, event: &CodeTabEvent, cx| match event {

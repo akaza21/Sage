@@ -32,6 +32,12 @@ pub const SVG_SAVE_FILTER: SaveFileFilter = SaveFileFilter {
     default_ext: "svg",
 };
 
+pub(crate) const ALL_FILES_SAVE_FILTER: SaveFileFilter = SaveFileFilter {
+    description: "All files (*.*)",
+    pattern: "*.*",
+    default_ext: "",
+};
+
 static ACTIVE_NATIVE_DIALOGS: AtomicUsize = AtomicUsize::new(0);
 
 /// RAII guard tracking an open Sage-owned native OS dialog so window-activation blur ignores

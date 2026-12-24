@@ -44,7 +44,7 @@ impl PathBar {
         project_id: String,
         resource: ResourceRef,
     ) -> Self {
-        let parts = resource.relative_path.split('/').count();
+        let parts = resource.shown_path().split('/').count();
         Self {
             state,
             project_id,
@@ -271,7 +271,7 @@ impl Render for PathBar {
             .then(|| state.root_display_name(&self.resource.root_id))
             .flatten()
             .map(str::to_owned);
-        let path = self.resource.relative_path.clone();
+        let path = self.resource.shown_path().to_owned();
         let last = self.part_bounds.len() - 1;
         let chevron = || {
             Icon::new(IconName::ChevronRight)

@@ -46,6 +46,7 @@ pub(super) struct EditorFolders {
     changed: BTreeSet<String>,
     save_task: Option<Task<()>>,
     pub branch_repository: Option<String>,
+    lost_at_quit: HashSet<String>,
 }
 
 impl Default for EditorFolders {
@@ -63,6 +64,7 @@ impl Default for EditorFolders {
             changed: BTreeSet::new(),
             branch_repository: None,
             save_task: None,
+            lost_at_quit: HashSet::new(),
         }
     }
 }
