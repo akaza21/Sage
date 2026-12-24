@@ -2305,8 +2305,8 @@ fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) 
     let level = |bench: &mut NotchBench| bench.state.read_with(bench.vcx, |s, _| s.window_mode);
     bench.search("r e d");
     assert_eq!(bench.size().0, 632);
-    assert!(bench.vcx.debug_bounds("notch-found-1").is_some());
-    assert!(bench.vcx.debug_bounds("notch-found-2").is_none());
+    assert!(bench.vcx.debug_bounds("quick-open-1").is_some());
+    assert!(bench.vcx.debug_bounds("quick-open-2").is_none());
     bench.press("space p down up enter");
     bench.play(SETTLED);
     assert_eq!(bench.size(), (280, 28));
@@ -2364,7 +2364,7 @@ fn a_request_during_a_search_shows_no_answers(cx: &mut TestAppContext) {
     let focus = bench.vcx.update(|w, cx| w.focused(cx));
 
     bench.search("z z z");
-    assert!(bench.vcx.debug_bounds("notch-found-0").is_none());
+    assert!(bench.vcx.debug_bounds("quick-open-0").is_none());
     bench.ask(1, QUESTION);
     bench.play(SETTLED);
     assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());

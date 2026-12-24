@@ -1,19 +1,13 @@
-use std::collections::BTreeMap;
-
 use gpui::{AppContext as _, Context, Window};
-use sage_acp_protocol::contract::SageChatId;
 use sage_core::error::AppResult;
 use sage_workspace::path_index::query::Outcome;
 
 use super::QuickOpen;
 use super::entries::{Entry, split_line};
 use crate::runtime::{FileQuery, next_file_search};
-use crate::shell::notch::search::Row;
 
 const MAX_FILES: usize = 12;
 const FILES_AFTER_RECENT: usize = 4;
-const MAX_THREADS: usize = 5;
-const MAX_RECENT_THREADS: usize = 3;
 
 impl QuickOpen {
     pub(super) fn find_files(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -48,7 +42,8 @@ impl QuickOpen {
             self.note = Some("Open a project folder first to search files.");
         }
         self.is_listing = project.is_some();
-        let chats = self.list_files_and_threads(cx);
+        self.list_found(cx);
+        let chats = self.threads_without_status();
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let statuses = cx.background_spawn({
                 let runtime = runtime.clone();
@@ -64,10 +59,7 @@ impl QuickOpen {
                 });
             }
             let rails = statuses.await;
-            let _ = this.update(cx, |this, cx| {
-                this.rails.extend(rails);
-                this.list_files_and_threads(cx);
-            });
+            let _ = this.update(cx, |this, cx| this.add_statuses(rails, cx));
         }));
     }
 
@@ -78,7 +70,6 @@ impl QuickOpen {
         group: &'static str,
         cx: &mut Context<Self>,
     ) {
-        let before = self.files.len();
         match found {
             Ok(Outcome::Ready {
                 results, truncated, ..
@@ -103,33 +94,6 @@ impl QuickOpen {
                 self.note = Some("The files of this project could not be read.");
             }
         }
-        if self.picked > 0 && self.picked >= before {
-            self.picked = self.picked - before + self.files.len();
-        }
-        self.list_files_and_threads(cx);
-    }
-
-    fn list_files_and_threads(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> BTreeMap<String, Vec<SageChatId>> {
-        let query = self.chats.query();
-        let limit = if query.is_empty() {
-            MAX_RECENT_THREADS
-        } else {
-            MAX_THREADS
-        };
-        let hits = self.chats.results();
-        let hits = &hits[..hits.len().min(limit)];
-        let threads = Row::all(hits, query, &self.rails, self.state.read(cx));
-        let chats = Row::without_status(&threads, &self.rails);
-        let threads = threads.into_iter().enumerate().map(|(at, thread)| Entry {
-            group: (at == 0).then(|| "threads".into()),
-            ..Entry::thread(thread)
-        });
-        self.entries = self.files.iter().cloned().chain(threads).collect();
-        self.picked = self.picked.min(self.entries.len().saturating_sub(1));
-        cx.notify();
-        chats
+        self.list_found(cx);
     }
 }

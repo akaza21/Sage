@@ -17,8 +17,7 @@ impl Notch {
                 let now = cx.background_executor().now();
                 let held_until = this.enter_held_until.take();
                 let repeats = is_enter && held_until.is_some_and(|until| now <= until);
-                let takes_keys =
-                    matches!(this.layer.mode, Mode::Open | Mode::Search | Mode::QuickOpen);
+                let takes_keys = matches!(this.layer.mode, Mode::Open | Mode::Search);
                 if is_enter && (repeats || takes_keys) {
                     this.enter_held_until = Some(now + LONGEST_REPEAT_DELAY);
                 }
