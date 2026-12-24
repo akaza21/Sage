@@ -3,9 +3,8 @@ use sage_core::error::AppResult;
 use sage_domain::editor::BufferRebaseRequest;
 use sage_domain::resource::ResourceRef;
 
-use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
+use super::code_document::{CodeDocument, DocumentEvent, MovedFile, SaveReason};
 use super::code_tab_bar::file_basename;
-use super::rail::MovedFile;
 use crate::native_dialog::{
     ALL_FILES_SAVE_FILTER, extract_win32_hwnd, prompt_save_path_with_filter,
 };

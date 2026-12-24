@@ -15,7 +15,7 @@ use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
-use super::code_document::CodeDocument;
+use super::code_document::{CodeDocument, MovedFile};
 use super::code_tab::CodeTabView;
 use super::rail_activity::{activity_bar_width, render_activity_bar};
 use super::rail_explorer::ExplorerState;
@@ -36,12 +36,6 @@ pub(super) enum EditorRailEvent {
     JumpToLine(usize),
     JumpToMatch(SearchJumpTarget),
     OpenScopedDiff(ResourceRef, Option<GitDiffScope>),
-}
-
-pub(super) struct MovedFile {
-    pub(super) project_id: String,
-    pub(super) from: ResourceRef,
-    pub(super) to: ResourceRef,
 }
 
 pub(super) struct EditorRail {

@@ -7,13 +7,12 @@ use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, edit
 use crate::theme::SagePalette;
 
 use super::EditorView;
-use super::code_document::{CodeDocument, DocumentEvent};
+use super::code_document::{CodeDocument, DocumentEvent, MovedFile};
 use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::code_tab_bar::language_name;
 use super::diff_tab::DiffTabView;
 use super::image_tab::{ImageTabView, image_format_for_path, image_format_label};
-use super::rail::MovedFile;
 use super::rail_git_branches::BranchAction;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;

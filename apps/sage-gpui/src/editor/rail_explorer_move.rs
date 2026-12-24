@@ -11,7 +11,8 @@ use crate::file_actions::full_path;
 use crate::state::{Comparison, WorkbenchState};
 use crate::ui::toast;
 
-use super::rail::{EditorRail, EditorRailEvent, MovedFile, project_and_runtime};
+use super::code_document::MovedFile;
+use super::rail::{EditorRail, EditorRailEvent, project_and_runtime};
 use super::rail_explorer::{ExplorerState, FolderLanding, HeldFile};
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::rail_git_graph::ROW_HEIGHT;

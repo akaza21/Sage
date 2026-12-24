@@ -11,10 +11,15 @@ use sage_domain::resource::ResourceRef;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
-use super::rail::MovedFile;
 use super::symbols::{DocumentSymbol, document_symbols};
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
+
+pub(super) struct MovedFile {
+    pub(super) project_id: String,
+    pub(super) from: ResourceRef,
+    pub(super) to: ResourceRef,
+}
 
 pub(super) enum DocumentEvent {
     Edited,
