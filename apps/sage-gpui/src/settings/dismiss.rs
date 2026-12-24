@@ -58,6 +58,7 @@ impl SettingsView {
             return false;
         };
         self.harness_draft_for = Some(harness_id);
+        self.harness_mcp = None;
         self.clear_harness_verify_state();
         true
     }

@@ -1,6 +1,6 @@
 //! Child subagent transcripts and background terminals/activities for `apps/sage-gpui`.
 
-use sage_acp_core::{BackgroundTerminal, TerminalAction};
+use sage_acp_core::{BackgroundTerminal, NativeRpcReply, SessionControlError, TerminalAction};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_control::SessionControl;
@@ -82,6 +82,29 @@ impl BackendRuntime {
             .control_session(owner, SessionControl::StopActivity { activity_id })
             .map_err(|e| invalid(e.to_string()))?;
         Ok(())
+    }
+
+    /// Asks the running chat of this agent about its MCP servers.
+    pub fn control_mcp_servers(
+        &self,
+        harness_id: &str,
+        control: SessionControl,
+    ) -> Result<NativeRpcReply, String> {
+        self.harness_definitions()
+            .into_iter()
+            .find(|harness| harness.id == harness_id)
+            .and_then(|harness| {
+                self.inner
+                    .acp
+                    .control_binding(harness.binding_id.as_deref()?, control)
+            })
+            .ok_or("Send a message in a chat with this agent, then refresh.")?
+            .map_err(|error| match error {
+                SessionControlError::Refused(Some(reason)) => reason.as_str().to_owned(),
+                SessionControlError::Refused(None) => "This agent doesn't answer that.".into(),
+                SessionControlError::Unavailable => "The agent is busy. Try again shortly.".into(),
+                _ => "The agent did not answer. Try again.".into(),
+            })
     }
 
     /// Queries or stops active harness background terminals (used by Overview `Background Tasks`).
