@@ -73,28 +73,17 @@ pub fn save_document(
         }
     };
 
-    let (latest_disk, target_identity, target) = match parent.read_document_with_identity(file_name)
-    {
-        Ok(read) => read,
+    let names = (temp_name, file_name);
+    match parent.replace_unless_changed(workspace, parent_path, names, &buffer.base_fingerprint) {
+        Ok(None) => {}
+        Ok(changed) => {
+            abandon();
+            return Ok(conflict_result(resource, changed, buffer));
+        }
         Err(error) => {
             abandon();
             return Err(error);
         }
-    };
-    // Windows cannot replace a file while this handle is open.
-    drop(target);
-    if latest_disk.version.fingerprint != buffer.base_fingerprint {
-        abandon();
-        return Ok(conflict_result(resource, Some(latest_disk), buffer));
-    }
-
-    let replaced = parent
-        .ensure_entry_is(file_name, target_identity)
-        .and_then(|()| parent.ensure_named_by(workspace, parent_path))
-        .and_then(|()| parent.replace(temp_name, file_name));
-    if let Err(error) = replaced {
-        abandon();
-        return Err(error);
     }
     store.clear_editor_pending_temp(workspace.project_id(), &resource)?;
     parent.sync()?;

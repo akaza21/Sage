@@ -3,6 +3,7 @@ use sage_core::error::{AppError, AppResult};
 use crate::{
     branches::{has_local_branch, valid_branch_name},
     checkout::switch,
+    in_progress::{InProgress, in_progress},
 };
 use sage_workspace::Workspace;
 
@@ -20,11 +21,7 @@ pub async fn switch_to_new_branch(
             "Git create branch requires a Project root that equals the repository top level".into(),
         ));
     }
-    if crate::conflict::merge_in_progress(workspace).await?
-        || crate::conflict::rebase_in_progress(workspace).await?
-        || crate::conflict::cherry_pick_in_progress(workspace).await?
-        || crate::conflict::revert_in_progress(workspace).await?
-    {
+    if in_progress(workspace).await? != InProgress::default() {
         return Err(AppError::InvalidRequest(
             "Git create branch cannot run during an in-progress merge, rebase, cherry-pick, or revert"
                 .into(),

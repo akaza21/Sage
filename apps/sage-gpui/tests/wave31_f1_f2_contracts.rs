@@ -33,7 +33,8 @@ use sage_gpui::file_actions::is_safe_external_open_path;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    EditorTab, EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
+    ActiveOverlay, EditorTab, EditorTabKind, LoadedChat, RightPaneLens, SubagentTranscriptRequest,
+    WorkbenchState,
 };
 use sage_ui_model::{ChatViewModelCache, EditorChatPopoverMode};
 use uuid::Uuid;
@@ -889,6 +890,27 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
     let both = "why this? @src/sample.rs @\"shared folder:src/sample.rs\" ";
     assert_eq!(draft(vcx).as_deref(), Some(both));
     assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
+    ws.state.update(vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Floating, cx);
+        s.overlay = Some(ActiveOverlay::CustomizeLayout);
+        cx.notify();
+    });
+    draw_settle(vcx);
+    vcx.simulate_input("chat");
+    let chat_mode = |s: &WorkbenchState, _: &_| s.editor_chat().map(|(_, mode)| mode);
+    for mode in [EditorChatPopoverMode::Closed, EditorChatPopoverMode::Docked].map(Some) {
+        vcx.simulate_keystrokes("down enter");
+        draw_settle(vcx);
+        assert_eq!(ws.state.read_with(vcx, chat_mode), mode);
+    }
+    vcx.simulate_input("x");
+    assert_eq!(
+        draft(vcx).as_deref(),
+        Some(both),
+        "the list has the keyboard"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_settle(vcx);
 
     vcx.simulate_resize(size(px(800.0), px(720.0)));
     ws.state.update(vcx, |s, cx| {

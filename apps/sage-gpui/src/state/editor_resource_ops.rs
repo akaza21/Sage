@@ -26,6 +26,11 @@ impl EditorTabKind {
         )
     }
 
+    pub(crate) fn is_untitled(&self) -> bool {
+        self.project_resource()
+            .is_some_and(|(_, resource)| resource.is_untitled())
+    }
+
     /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings and Welcome.
     pub fn project_resource(&self) -> Option<(&str, &ResourceRef)> {
         match self {
@@ -142,7 +147,8 @@ impl WorkbenchState {
             .rsplit('/')
             .next()
             .unwrap_or_default();
-        let base = if self.has_multiple_roots()
+        let base = if !resource.is_untitled()
+            && self.has_multiple_roots()
             && let Some(root_name) = self.root_display_name(&resource.root_id)
         {
             format!("{root_name}/{name}")

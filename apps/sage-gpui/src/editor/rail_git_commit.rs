@@ -1,8 +1,8 @@
 //! Message box, Commit button with its menu, and the bar of a merge or rebase.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Focusable as _, FontWeight, Role, SharedString,
-    Window, div, point, prelude::*, px,
+    AnyElement, App, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, point,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Textarea;
@@ -18,57 +18,12 @@ use super::git_rules::{
     ExclusiveSequence, PrimaryTransport, Transport, can_change_last_commit, can_start_commit,
     exclusive_sequence, has_conflicts, has_staged_changes, primary_transport_action, push_remote,
 };
-use super::rail::{EditorRail, project_and_runtime};
+use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::{Question, render_question};
 
 pub(super) const COMMIT_MENU: &str = "scm-commit-menu";
 const COMMIT_MENU_WIDTH: f32 = 220.0;
-
-impl EditorRail {
-    pub(super) fn follow_merges(&mut self, cx: &mut Context<Self>) {
-        let Some((project_id, runtime)) = project_and_runtime(&self.state, cx) else {
-            return;
-        };
-        let roots = &self.state.read(cx).repositories.roots;
-        let roots = roots
-            .iter()
-            .map(|root| (root.root_id.clone(), root.merge_in_progress));
-        for (root_id, is_merging) in roots.collect::<Vec<_>>() {
-            let offered = self.git.merge_messages.get(&root_id).cloned();
-            if !is_merging {
-                self.git.merge_messages.remove(&root_id);
-                let typed = self.state.read(cx).commit_message(&root_id);
-                if !typed.is_empty() && offered == Some(typed) {
-                    self.set_commit_message(&root_id, String::new(), cx);
-                }
-            }
-            if !is_merging || offered.is_some() {
-                continue;
-            }
-            self.git
-                .merge_messages
-                .insert(root_id.clone(), String::new());
-            let (runtime, project_id, root) =
-                (runtime.clone(), project_id.clone(), root_id.clone());
-            let read =
-                cx.background_spawn(async move { runtime.git_merge_message(&project_id, &root) });
-            cx.spawn(async move |rail, cx| {
-                let Ok(message) = read.await else { return };
-                let _ = rail.update(cx, |rail, cx| {
-                    let is_merging = rail.git.merge_messages.contains_key(&root_id);
-                    let typed = rail.state.read(cx).commit_message(&root_id);
-                    if is_merging && (typed.is_empty() || typed == message) {
-                        rail.set_commit_message(&root_id, message.clone(), cx);
-                        rail.git.merge_messages.insert(root_id, message);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
-    }
-}
 
 pub(super) fn render_commit(
     git: &GitRailState,

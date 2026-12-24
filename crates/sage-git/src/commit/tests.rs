@@ -208,3 +208,57 @@ fn a_filter_of_the_person_stops_staging() {
         let _ = fs::remove_file(repo.root.join(".git/index"));
     }
 }
+
+#[test]
+fn a_merge_is_committed_with_few_git_programs() {
+    let repository = TestRepository::new();
+    let root = &repository.root;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(root, &["checkout", "-qb", "later"]);
+    git(root, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    git(root, &["checkout", "-q", "-"]);
+    git(root, &["merge", "-q", "--no-ff", "--no-commit", "later"]);
+    let workspace = repository.workspace();
+    let programs = crate::process::GitCommandCounts::observe(workspace.root());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(commit_staged(&workspace, "Merge branch 'later'"))
+        .unwrap();
+    assert!(programs.total() <= 15, "{}", programs.total());
+    let parents = git_stdout(root, &["log", "-1", "--format=%P"]);
+    assert_eq!(parents.split_whitespace().count(), 2);
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert!(!root.join(".git/MERGE_MSG").exists());
+}
+
+#[test]
+fn a_commit_works_after_a_rebase_with_a_conflict_is_finished() {
+    let repository = TestRepository::new();
+    let root = &repository.root;
+    let file = root.join("a.txt");
+    let commit = |text: &str| {
+        fs::write(&file, text).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", text]);
+    };
+    commit("base");
+    git(root, &["checkout", "-qb", "work"]);
+    commit("work");
+    git(root, &["checkout", "-q", "-"]);
+    commit("main");
+    git(root, &["checkout", "-q", "work"]);
+    let rebase = crate::process::fixture_git()
+        .args(["rebase", "-q", "@{-1}"])
+        .current_dir(root)
+        .output();
+    assert!(!rebase.unwrap().status.success());
+    fs::write(&file, "both").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["-c", "core.editor=true", "rebase", "--continue"]);
+    fs::write(&file, "next").unwrap();
+    git(root, &["add", "."]);
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(commit_staged(&repository.workspace(), "next"))
+        .unwrap();
+}

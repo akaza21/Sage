@@ -69,14 +69,14 @@ impl BackendRuntime {
         &self,
         project_id: &str,
         files: Vec<ReplacedFile>,
-    ) -> Vec<(ResourceRef, String)> {
+    ) -> Vec<(ReplacedFile, String)> {
         let mut skipped = Vec::new();
         for file in files {
             let restored = self.replace_file(project_id, &file.resource, &file.fingerprint, |_| {
-                Ok((file.before, file.count))
+                Ok((file.before.clone(), file.count))
             });
             if let Err(reason) = restored {
-                skipped.push((file.resource, reason));
+                skipped.push((file, reason));
             }
         }
         self.after_workspace_edit(project_id, skipped)

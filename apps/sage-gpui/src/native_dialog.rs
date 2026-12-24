@@ -32,6 +32,12 @@ pub const SVG_SAVE_FILTER: SaveFileFilter = SaveFileFilter {
     default_ext: "svg",
 };
 
+pub(crate) const ALL_FILES_SAVE_FILTER: SaveFileFilter = SaveFileFilter {
+    description: "All files (*.*)",
+    pattern: "*.*",
+    default_ext: "",
+};
+
 static ACTIVE_NATIVE_DIALOGS: AtomicUsize = AtomicUsize::new(0);
 
 /// RAII guard tracking an open Sage-owned native OS dialog so window-activation blur ignores
@@ -144,7 +150,6 @@ pub async fn prompt_save_path_with_filter(
     chosen.map(|path| ensure_save_extension(path, filter.default_ext))
 }
 
-#[cfg(windows)]
 async fn prompt_platform_save(
     owner_hwnd: Option<isize>,
     dir: PathBuf,
@@ -152,24 +157,19 @@ async fn prompt_platform_save(
     filter: SaveFileFilter,
     cx: &gpui::AsyncApp,
 ) -> Option<PathBuf> {
-    cx.background_executor()
-        .spawn(async move { windows_com::run_file_save(owner_hwnd, &dir, &suggested_name, filter) })
-        .await
-}
-
-#[cfg(not(windows))]
-async fn prompt_platform_save(
-    _owner_hwnd: Option<isize>,
-    dir: PathBuf,
-    suggested_name: String,
-    _filter: SaveFileFilter,
-    cx: &gpui::AsyncApp,
-) -> Option<PathBuf> {
-    let rx = cx.update(|cx: &mut gpui::App| cx.prompt_for_new_path(&dir, Some(&suggested_name)));
-    match rx.await {
-        Ok(Ok(path)) => path,
-        _ => None,
+    #[cfg(windows)]
+    if owner_hwnd.is_some() {
+        return cx
+            .background_executor()
+            .spawn(async move {
+                windows_com::run_file_save(owner_hwnd, &dir, &suggested_name, filter)
+            })
+            .await;
     }
+    #[cfg(not(windows))]
+    let _ = (owner_hwnd, filter);
+    let rx = cx.update(|cx: &mut gpui::App| cx.prompt_for_new_path(&dir, Some(&suggested_name)));
+    rx.await.ok()?.ok()?
 }
 
 #[cfg(windows)]

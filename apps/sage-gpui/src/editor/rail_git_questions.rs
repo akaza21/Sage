@@ -146,7 +146,10 @@ impl Question {
     fn answer(self, rail: &mut EditorRail, root_id: String, cx: &mut Context<EditorRail>) {
         let (git, state) = (&mut rail.git, &rail.state);
         match self {
-            Self::StageAll(then) => git.commit_root(state, root_id, then, true, cx),
+            Self::StageAll(then) => {
+                let message = git.message(&root_id, cx);
+                git.commit_root(state, root_id, message, then, true, cx);
+            }
             Self::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
             Self::Resolve(resolution) => git.resolve_conflict(state, resolution, true, cx),
             Self::Amend(last) => git.amend(state, root_id, last.sha, cx),

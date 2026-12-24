@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use gpui::Context;
+use gpui::{AppContext as _, Context};
+use sage_core::error::AppResult;
 use sage_domain::editor::BufferSnapshotRequest;
 
 use super::code_document::CodeDocument;
@@ -44,32 +45,51 @@ impl CodeDocument {
             .detach();
     }
 
-    fn keep_copy(&mut self, cx: &mut Context<Self>) {
-        let Some(base) = self.doc_base.clone().filter(|_| self.can_save()) else {
-            return;
-        };
+    pub(super) fn keep_untitled_at_quit(&mut self, cx: &mut Context<Self>) {
+        if self.resource.is_untitled()
+            && self.copy.task.is_some()
+            && let Some(keep) = self.next_copy(cx)
+            && let Err(err) = keep()
+        {
+            tracing::warn!(%err, "failed to keep the text of an untitled file while quitting");
+        }
+    }
+
+    fn next_copy(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl FnOnce() -> AppResult<()> + use<>> {
+        let base = self.doc_base.clone().filter(|_| self.can_save())?;
         let revision = self.copy.next_revision();
         self.copy.exists = true;
         let latest = self.copy.latest_revision.clone();
         let (project_id, runtime) = self.project_and_runtime(cx);
         let (resource, text) = (self.resource.clone(), self.text.clone());
         let (line_ending, encoding) = (self.doc_line_ending.clone(), self.encoding);
+        Some(move || {
+            let request = BufferSnapshotRequest {
+                resource,
+                base,
+                line_ending,
+                encoding,
+                content: text.to_string(),
+                revision,
+            };
+            runtime.keep_unsaved_text(&project_id, request, &latest)
+        })
+    }
+
+    fn keep_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(keep) = self.next_copy(cx) else {
+            return;
+        };
         self.copy.task = Some(cx.spawn(async move |this, cx| {
-            let kept = cx
-                .background_executor()
-                .spawn(async move {
-                    let request = BufferSnapshotRequest {
-                        resource,
-                        base,
-                        line_ending,
-                        encoding,
-                        content: text.to_string(),
-                        revision,
-                    };
-                    runtime.keep_unsaved_text(&project_id, request, &latest)
-                })
-                .await;
+            let kept = cx.background_spawn(async move { keep() }).await;
             let _ = this.update(cx, |document, cx| {
+                document.copy.task = None;
+                document.state.update(cx, |state, _| {
+                    state.note_untitled_kept(&document.tab_id, kept.is_ok());
+                });
                 let told = std::mem::replace(&mut document.copy.told_failure, kept.is_err());
                 if let Err(err) = kept
                     && !told

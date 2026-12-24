@@ -2,6 +2,7 @@
 
 mod file_changes;
 mod replace;
+mod save_as;
 mod search;
 mod unsaved_text;
 
@@ -18,8 +19,8 @@ use sage_domain::editor::{
 use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
-    EditorPersistence, SaveFormatOptions, open_document, rebase_buffer, save_document,
-    snapshot_buffer, version_on_disk,
+    EditorPersistence, SaveFormatOptions, open_document, open_untitled, rebase_buffer,
+    save_document, snapshot_buffer, version_on_disk,
 };
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
@@ -244,8 +245,11 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<EditorDocument> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
+        if resource.is_untitled() {
+            return open_untitled(&store, project_id, resource);
+        }
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         open_document(&store, &workspace, resource)
     }
 
