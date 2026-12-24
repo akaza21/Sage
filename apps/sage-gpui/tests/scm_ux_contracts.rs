@@ -145,7 +145,7 @@ fn scm_filter_matches_case_insensitive_and_multi_token_paths() {
 fn truncated_300_plus_formatting_is_honest_across_all_surfaces() {
     assert_eq!(
         truncated_cap_banner_text(MAX_GIT_CHANGES),
-        "Showing first 300 changes · collapse folders or filter"
+        "Showing 300 changes · the filter searches only these"
     );
 
     assert_eq!(format_group_count(300, 300, true, false), "300+");

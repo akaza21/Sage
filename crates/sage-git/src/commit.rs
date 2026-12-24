@@ -63,8 +63,7 @@ pub async fn commit_staged_with_policy(
     let [is_merging, others @ ..] = crate::in_progress::markers_present(workspace).await?;
     if others.contains(&true) {
         return Err(AppError::InvalidRequest(
-            "unfinished merge, cherry-pick, revert, or rebase requires the later Git workflow"
-                .into(),
+            "A rebase, cherry-pick or revert is not finished. Continue or abort it first.".into(),
         ));
     }
     let unmerged =
@@ -72,7 +71,7 @@ pub async fn commit_staged_with_policy(
     crate::ensure_success(&unmerged)?;
     if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
         return Err(AppError::InvalidRequest(
-            "conflicted changes require the later conflict workflow".into(),
+            "Some files still have conflicts. Resolve them first, then commit.".into(),
         ));
     }
     let merge_parent = if is_merging {
@@ -146,7 +145,7 @@ pub(crate) async fn symbolic_head_ref(workspace: &Workspace) -> AppResult<String
     .await?;
     if output.exit_code() == Some(1) {
         return Err(AppError::InvalidRequest(
-            "detached HEAD requires the later Git workflow".into(),
+            "No branch is checked out. Switch to a branch or create one first.".into(),
         ));
     }
     crate::ensure_success(&output)?;

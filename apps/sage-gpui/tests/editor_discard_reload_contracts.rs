@@ -486,6 +486,48 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
 }
 
 #[gpui::test]
+fn a_click_beside_the_files_of_source_control_never_types_in_the_open_file(
+    cx: &mut TestAppContext,
+) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "beside", &[("a.txt", "one\n")]);
+    fs::write(repo.join("a.txt"), "two\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let file = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "a.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    vcx.update(|window, _| window.activate_window());
+    let [row, discard, ok] =
+        ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:a.txt{part}").leak());
+    let type_after_click = |vcx: &mut VisualTestContext, spot| {
+        vcx.simulate_click(spot, Modifiers::default());
+        settle(vcx);
+        vcx.simulate_input("typed");
+        settle(vcx);
+    };
+
+    let shown = vcx.debug_bounds(row).unwrap();
+    let below = gpui::point(shown.center().x, shown.bottom() + shown.size.height);
+    type_after_click(&mut vcx, below);
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
+
+    vcx.simulate_mouse_move(shown.center(), None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, discard);
+    let button = vcx.debug_bounds(ok).unwrap();
+    let words = gpui::point(button.center().x, button.top() - gpui::px(10.0));
+    type_after_click(&mut vcx, words);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds(ok).is_none());
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
