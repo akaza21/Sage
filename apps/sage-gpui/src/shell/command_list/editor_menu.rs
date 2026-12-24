@@ -61,6 +61,20 @@ pub(super) const COMMANDS: &[Command] = &[
         &[keys("cmd-shift-h", "ctrl-shift-h", ANYWHERE)],
     ),
     command(
+        "preferences-open-keyboard-shortcuts",
+        "Preferences: Open Keyboard Shortcuts",
+        &EditorCommand::KeyboardShortcuts,
+        &[Editor],
+        &[],
+    ),
+    command(
+        "compare-toggle-inline-view",
+        "Compare: Toggle Inline View",
+        &EditorCommand::ToggleInlineView,
+        &[Editor],
+        &[],
+    ),
+    command(
         "terminal-run-selected-text",
         "Terminal: Run Selected Text in Active Terminal",
         &EditorCommand::RunSelectedText,
@@ -72,7 +86,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "View: Show Explorer",
         &EditorCommand::ShowExplorer,
         &[Editor],
-        &[],
+        &[keys("cmd-shift-e", "ctrl-shift-e", EDITOR_LEVEL)],
     ),
     command(
         "view-show-source-control",

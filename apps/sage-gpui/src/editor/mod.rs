@@ -23,6 +23,7 @@ mod code_tab_sync;
 pub mod cursor_highlights;
 mod diff_blocks;
 pub(crate) mod diff_inline;
+mod diff_layout;
 pub mod diff_model;
 pub(crate) mod diff_render;
 mod diff_runs;
@@ -136,7 +137,7 @@ pub(crate) use self::rail_search::SEARCH_KEY_CONTEXT;
 use self::rail_search_model::SearchJumpTarget;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
-use self::sides::{SideTab, keep_views_of_moved_tabs};
+use self::sides::{SideTab, keep_comments_of_joined_tabs, keep_views_of_moved_tabs};
 pub use self::status_bar::SwitchBranch;
 pub use self::status_bar::welcome_modified_files;
 use crate::file_actions::FileMenu;
@@ -190,7 +191,7 @@ impl EditorView {
         let rail = cx.new(|cx| EditorRail::new(state.clone(), terminal_dock.clone(), window, cx));
         let review_popover = cx.new(|cx| ReviewPopover::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
-            this.prune_closed_tabs(cx);
+            this.prune_closed_tabs(window, cx);
             this.keep_one_side_open(window, cx);
             cx.notify();
         });
@@ -273,7 +274,7 @@ impl EditorView {
         }
     }
 
-    fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
+    fn prune_closed_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tabs = &self.state.read(cx).editor_tabs;
         let is_asked = |closing: &ClosingTabs| tabs.iter().any(|tab| tab.id == closing.asked);
         if !self.closing_tabs.as_ref().is_none_or(is_asked) {
@@ -312,6 +313,7 @@ impl EditorView {
             view.update(cx, |view, _| view.side = at);
         });
         keep_views_of_moved_tabs(&mut self.image_tabs, is_open, |_, _| {});
+        keep_comments_of_joined_tabs(&mut self.diff_tabs, is_open, window, cx);
         keep_views_of_moved_tabs(&mut self.diff_tabs, is_open, |_, _| {});
         self.code_tabs.retain(|tab, _| is_open(tab));
         self.diff_tabs.retain(|tab, _| is_open(tab));

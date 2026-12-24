@@ -97,6 +97,7 @@ impl EditorOptions {
                             AssetIcon::Eraser,
                             "Clear Settings Search Input",
                         )
+                        .with_size(px(20.0))
                         .disabled(!is_searching)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.search_for("", window, cx);
@@ -109,6 +110,7 @@ impl EditorOptions {
                                 AssetIcon::ListFilter,
                                 "Filter Settings",
                             )
+                            .with_size(px(20.0))
                             .on_click(cx.listener(
                                 move |this, event: &ClickEvent, _, cx| {
                                     this.open_menu(

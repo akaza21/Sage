@@ -110,6 +110,22 @@ impl EditorView {
                     )),
                 )
             })
+            .when(
+                tab.is_some_and(|tab| matches!(tab.kind, EditorTabKind::Settings)),
+                |this| {
+                    this.child(
+                        button(
+                            "editor-keyboard-shortcuts",
+                            AssetIcon::Keyboard,
+                            "Open Keyboard Shortcuts".into(),
+                        )
+                        .on_click(|_, window, cx| {
+                            let command = EditorCommand::KeyboardShortcuts;
+                            window.dispatch_action(Box::new(command), cx);
+                        }),
+                    )
+                },
+            )
             .when(can_split, |this| {
                 this.child(
                     side_button(

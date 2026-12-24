@@ -141,6 +141,47 @@ fn more_changes_than_the_list_shows_are_all_staged_unstaged_and_committed() {
 }
 
 #[test]
+fn a_file_that_cannot_be_read_leaves_the_other_changes_and_their_counts() {
+    let dir = TempDir::new("sage-git-held");
+    let root = dir.path();
+    init_fixture_git_repo(root);
+    let held = root.join("held.txt");
+    let write = |text: &str| {
+        for path in [&held, &root.join("free.txt")] {
+            fs::write(path, text).unwrap();
+        }
+    };
+    write("one\n");
+    run_fixture_git(root, &["add", "."]);
+    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+    write("one\ntwo\n");
+    #[cfg(windows)]
+    let _holder = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut alone = fs::OpenOptions::new();
+        alone.read(true).share_mode(0).open(&held).unwrap()
+    };
+    #[cfg(unix)]
+    {
+        fs::remove_file(&held).unwrap();
+        let mut fifo = std::process::Command::new("mkfifo");
+        assert!(fifo.arg(&held).status().unwrap().success());
+    }
+
+    let ws = Workspace::open("proj-held", "root-held", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let status = runtime.block_on(sage_git::status(&ws)).unwrap();
+    let mut listed = status.changes.iter();
+    let mut next = || {
+        listed
+            .next()
+            .map(|c| (&*c.resource.relative_path, c.additions))
+    };
+    assert_eq!(next(), Some(("free.txt", Some(1))));
+    assert_eq!(next(), Some(("held.txt", None)));
+}
+
+#[test]
 fn stage_unstage_discard_and_commit_round_trip() {
     let dir = TempDir::new("sage-git-lifecycle");
     let root = dir.path();

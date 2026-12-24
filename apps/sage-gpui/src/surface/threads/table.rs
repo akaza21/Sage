@@ -9,14 +9,13 @@ use gpui::{
 use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
 
-use super::super::now::first_line;
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::order::ThreadOrder;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
-use crate::shell::display_chat_title;
+use crate::shell::{display_chat_title, first_line};
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;

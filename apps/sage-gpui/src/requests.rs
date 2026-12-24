@@ -9,6 +9,7 @@ use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::{ItemContent, OpenRequest};
+use sage_core::text::clip_utf8;
 use sage_ui_model::HarnessMark;
 
 use crate::agent::chat_pane::approval::{
@@ -16,7 +17,7 @@ use crate::agent::chat_pane::approval::{
     deny_with_instruction, extract_plan_markdown_body, is_hidden_command_summary,
     is_plan_approval_card,
 };
-use crate::shell::display_chat_title;
+use crate::shell::{MAX_LINE_BYTES, display_chat_title, first_line};
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
 
 pub(crate) use self::choices::{
@@ -43,12 +44,28 @@ pub struct RequestCard {
     pub question: String,
     pub context: String,
     pub context_is_code: bool,
+    pub is_plan: bool,
     pub choices: Vec<RequestChoice>,
     pub suggests_first: bool,
     pub takes_reply: bool,
 }
 
 impl RequestCard {
+    pub fn line(&self) -> String {
+        let asked = if self.is_plan {
+            first_line(&self.context)
+        } else {
+            let text = self.context.trim();
+            let line = clip_utf8(text.lines().next().unwrap_or_default(), MAX_LINE_BYTES);
+            let more = if line.len() < text.len() { " …" } else { "" };
+            format!("{}{more}", line.trim_end())
+        };
+        if !self.takes_reply || asked.is_empty() {
+            return self.question.clone();
+        }
+        format!("{}: {asked}", self.question)
+    }
+
     pub fn new(state: &WorkbenchState, request: &OpenRequest) -> Option<Self> {
         let ItemContent::PermissionRequest {
             label,
@@ -85,6 +102,7 @@ impl RequestCard {
             question: String::new(),
             context: String::new(),
             context_is_code: false,
+            is_plan: false,
             choices: Vec::new(),
             suggests_first: true,
             takes_reply: true,
@@ -115,6 +133,7 @@ impl RequestCard {
             card.context = context.to_owned();
         }
         let hidden = is_hidden_command_summary(summary);
+        card.is_plan = is_plan;
         card.context_is_code = *category == ToolCategory::Execute && !hidden;
         card.suggests_first = !hidden;
         card.choices = build_approval_options_for_request(

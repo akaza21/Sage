@@ -14,6 +14,7 @@ use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
 use super::pinned_request::render_pin_button;
+use crate::agent::widgets::open_chat_in_editor_button;
 use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
@@ -58,6 +59,7 @@ pub(super) fn render_header(
         (is_split && !props.narrow).then(|| SharedString::from(s.local_device_name().to_owned()));
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
+    let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
     let (swap_st, close_st) = (state.clone(), state.clone());
     let (find_st, back_st) = (state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
@@ -129,24 +131,21 @@ pub(super) fn render_header(
         .when(!is_split || is_focused, |d| {
             let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));
             let find_sel = find_id.clone();
-            d.child(
-                div()
-                    .flex_shrink_0()
-                    .debug_selector(move || find_sel.to_string())
-                    .child(
-                        ghost_icon_button(
-                            find_id,
-                            IconName::Search,
-                            with_keys("Find in chat", &FindInChat, cx),
-                        )
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            find_st.update(cx, |st, cx| {
-                                st.chat_find_open = !st.chat_find_open;
-                                cx.notify();
-                            });
-                        }),
-                    ),
+            d.children(editor).child(
+                ghost_icon_button(
+                    find_id,
+                    Icon::new(IconName::Search).text_color(palette.text_secondary),
+                    with_keys("Find in chat", &FindInChat, cx),
+                )
+                .debug_selector(move || find_sel.to_string())
+                .small()
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    find_st.update(cx, |st, cx| {
+                        st.chat_find_open = !st.chat_find_open;
+                        cx.notify();
+                    });
+                }),
             )
         })
         .when(is_split, |d| {
@@ -156,6 +155,7 @@ pub(super) fn render_header(
                     IconName::Replace,
                     "Swap split chat panes",
                 )
+                .small()
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     swap_st.update(cx, |st, cx| st.swap_split_chats(cx));
@@ -167,6 +167,7 @@ pub(super) fn render_header(
                     IconName::Close,
                     "Close from split",
                 )
+                .small()
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     if let Some(cid) = close_cid.as_deref() {

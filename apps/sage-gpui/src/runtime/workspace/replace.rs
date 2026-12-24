@@ -103,7 +103,7 @@ impl BackendRuntime {
                 Err("the new text could not be checked on disk, open the file to look".into())
             }
             Err(AppError::InvalidRequest(reason) | AppError::ResourceLimit(reason)) => Err(reason),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(error.public_message().trim_end_matches('.').to_owned()),
         }
     }
 }

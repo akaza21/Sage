@@ -7,8 +7,9 @@ use serde_json::Value;
 use super::EditorView;
 use super::code_document::SaveReason;
 use super::file_menu::ClosedTabs;
+use super::image_tab::image_format_for_path;
 use crate::settings::CODE_SIZES;
-use crate::state::{ActiveOverlay, EditorRailTab, EditorTabKind, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SettingsSection, WorkbenchState};
 use crate::ui::toast;
 
 const AUTO_SAVE: &str = "files.autoSave";
@@ -37,7 +38,9 @@ pub enum EditorCommand {
     ToggleBreadcrumbs,
     ToggleLineNumbers,
     ToggleOriginalRequest,
+    ToggleInlineView,
     CustomizeLayout,
+    KeyboardShortcuts,
     LargerCode,
     SmallerCode,
 }
@@ -56,8 +59,19 @@ impl EditorCommand {
             Self::RevertFile => {
                 active.is_some_and(|tab| tab.is_unsaved() && !tab.kind.is_untitled())
             }
-            Self::SaveAs | Self::RunSelectedText => {
-                active.is_some_and(|tab| matches!(tab.kind, EditorTabKind::File { .. }))
+            Self::SaveAs | Self::RunSelectedText => active.is_some_and(|tab| match &tab.kind {
+                EditorTabKind::File { resource, .. } => {
+                    image_format_for_path(&resource.relative_path).is_none()
+                }
+                _ => false,
+            }),
+            Self::ToggleInlineView => {
+                let kind = active.map(|tab| &tab.kind);
+                !state.has_two_editor_sides()
+                    && matches!(
+                        kind,
+                        Some(EditorTabKind::Diff { .. } | EditorTabKind::Review { .. })
+                    )
             }
             Self::ReopenClosedTab => state.has_closed_tab(),
             Self::CloseOtherTabs => active.is_some() && tabs.len() > 1,
@@ -173,6 +187,14 @@ impl EditorView {
                 }
             }),
             EditorCommand::ToggleBreadcrumbs => self.flip_setting("breadcrumbs.enabled", cx),
+            EditorCommand::ToggleInlineView => {
+                if let Some(diff) = self.active_diff_view(cx) {
+                    diff.update(cx, |diff, cx| diff.toggle_side_by_side(cx));
+                }
+            }
+            EditorCommand::KeyboardShortcuts => self.state.update(cx, |state, cx| {
+                state.open_settings_section(SettingsSection::Shortcuts, cx);
+            }),
             EditorCommand::CustomizeLayout => self.state.update(cx, |state, cx| {
                 state.overlay = Some(ActiveOverlay::CustomizeLayout);
                 cx.notify();

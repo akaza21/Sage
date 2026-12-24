@@ -154,7 +154,18 @@ pub enum AppError {
     TaskInterrupted(String),
 }
 
+/// `ERROR_SHARING_VIOLATION` and `ERROR_UNABLE_TO_REMOVE_REPLACED`: nothing was changed.
+const IN_USE_ON_WINDOWS: [i32; 2] = [32, 1175];
+
 impl AppError {
+    pub fn is_file_in_use(&self) -> bool {
+        let code = match self {
+            Self::Io(error) => error.raw_os_error(),
+            _ => None,
+        };
+        cfg!(windows) && code.is_some_and(|code| IN_USE_ON_WINDOWS.contains(&code))
+    }
+
     pub fn public_message(&self) -> String {
         match self {
             Self::InvalidRequest(message) => message.clone(),
@@ -183,6 +194,9 @@ impl AppError {
             Self::MixedLineEndings => {
                 "This file mixes Windows (CRLF) and Unix (LF) line endings, so Sage can't edit it."
                     .into()
+            }
+            Self::Io(_) if self.is_file_in_use() => {
+                "Another program is using the file. Close it there, then try again.".into()
             }
             Self::Io(error) => match error.kind() {
                 ErrorKind::AlreadyExists => "This name is already taken in this folder.".into(),

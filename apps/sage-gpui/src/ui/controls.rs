@@ -45,7 +45,7 @@ pub fn switch_track(id: impl Into<SharedString>, on: bool, palette: SagePalette)
                 .size(px(13.0))
                 .rounded_full()
                 .bg(if on {
-                    palette.text_inverse
+                    gpui::white()
                 } else {
                     palette.text_secondary
                 })
@@ -116,13 +116,15 @@ pub fn segment_pill(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let label = label.into();
+    let (id, label) = (id.into(), label.into());
+    let selector = id.clone();
     let (h, pad, text) = match size {
         SegmentSize::Regular => (25.0, 9.0, 12.0),
         SegmentSize::Compact => (22.0, 7.0, 11.0),
     };
     h_flex()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(h))

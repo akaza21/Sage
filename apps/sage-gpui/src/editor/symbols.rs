@@ -48,6 +48,9 @@ impl DocumentSymbol {
 pub fn symbol_at(symbols: &[DocumentSymbol], line: usize) -> Option<&DocumentSymbol> {
     let before = &symbols[..symbols.partition_point(|symbol| symbol.line <= line)];
     let mut found = before.last()?;
+    if before.len() == MAX_SYMBOLS && found.line < line {
+        return None;
+    }
     while found.line != line
         && found.depth > 0
         && matches!(found.kind, "const" | "let" | "var" | "static")

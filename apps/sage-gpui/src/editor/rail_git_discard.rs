@@ -1,7 +1,9 @@
 //! Stage, unstage and discard files; a discard refuses files with unsaved text.
 
+use std::io::{Error, ErrorKind};
+
 use gpui::{App, Context, Entity};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::resource_trash::TRASH_NAME;
@@ -133,11 +135,7 @@ impl GitRailState {
             return;
         }
         let meta = GitWorkMeta {
-            success_toast: match new.as_slice() {
-                [] => None,
-                [file] => Some(format!("Moved {} to the {TRASH_NAME}", file.relative_path)),
-                files => Some(format!("Moved {} files to the {TRASH_NAME}", files.len())),
-            },
+            success_toast: None,
             err_prefix: "Discard failed",
         };
         let (trashed_in, trashed) = (pid.clone(), new.clone());
@@ -151,19 +149,36 @@ impl GitRailState {
                         .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
                         .map_err(|err| err.public_message())?
                 };
-                new.iter().try_for_each(|file| {
-                    runtime
-                        .trash_workspace_resource(&pid, file, false)
-                        .map_err(|err| err.public_message())
-                })?;
-                Ok(left_out)
+                let is_missing = |err: &Error| err.kind() == ErrorKind::NotFound;
+                let is_gone = |file: &ResourceRef| {
+                    let root = runtime.project_root_path(&pid, &file.root_id);
+                    root.is_some_and(|root| {
+                        let entry = root.join(&file.relative_path).symlink_metadata();
+                        entry.is_err_and(|err| is_missing(&err))
+                    })
+                };
+                let mut moved = Vec::new();
+                for file in new {
+                    match runtime.trash_workspace_resource(&pid, &file, false) {
+                        Ok(()) => moved.push(file.relative_path),
+                        Err(AppError::Io(err)) if is_missing(&err) && is_gone(&file) => {}
+                        Err(err) => return Err(err.public_message()),
+                    }
+                }
+                Ok((left_out, moved))
             },
-            move |rail, left_out, cx| {
+            move |rail, (left_out, moved), cx| {
                 rail.say_left_out(left_out, cx);
                 rail.state.update(cx, |state, cx| {
                     for file in &trashed {
                         state.close_resource_tabs(&trashed_in, file, cx);
                     }
+                    let what = match moved.as_slice() {
+                        [] => return,
+                        [path] => path.clone(),
+                        paths => format!("{} files", paths.len()),
+                    };
+                    state.push_toast(format!("Moved {what} to the {TRASH_NAME}"), false);
                 });
             },
             cx,

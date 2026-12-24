@@ -164,8 +164,7 @@ impl Notch {
             })
             .children(next.into_iter().map(|(request, card)| {
                 let id = request.request_id.as_str().to_owned();
-                let command = card.context.lines().next().filter(|_| card.context_is_code);
-                let text = command.unwrap_or(&card.question).to_owned();
+                let text = card.line();
                 h_flex()
                     .id(SharedString::from(format!("notch-next-{id}")))
                     .h(px(32.0))
