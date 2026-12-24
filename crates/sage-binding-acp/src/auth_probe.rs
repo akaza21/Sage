@@ -49,8 +49,7 @@ fn run_acp_auth_session(
     binding
         .revalidate()
         .map_err(|_| StandardAcpAuthError::LaunchUnavailable)?;
-    let environment =
-        binding_environment(binding).ok_or(StandardAcpAuthError::LaunchUnavailable)?;
+    let environment = binding_environment(binding);
     let cwd = profile_directory(&environment).ok_or(StandardAcpAuthError::LaunchUnavailable)?;
     let mut args: Vec<OsString> = Vec::new();
     args.extend(binding.profile().fixed_args.iter().map(OsString::from));

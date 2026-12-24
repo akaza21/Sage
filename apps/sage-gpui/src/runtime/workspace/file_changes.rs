@@ -3,7 +3,7 @@ use std::sync::{Arc, MutexGuard, PoisonError, atomic::AtomicBool};
 use sage_core::error::AppResult;
 use sage_domain::file_operations::{GitFileMutationAction, TrashResourceKind};
 use sage_domain::resource::ResourceRef;
-use sage_workspace::file_rename::FileRenameMarker;
+use sage_workbench_store::EditorBufferStore as _;
 use sage_workspace::resource_trash::ResourceTrashMarker;
 
 use crate::runtime::BackendRuntime;
@@ -38,7 +38,7 @@ impl BackendRuntime {
         turn.unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn rename_workspace_file(
+    pub fn rename_workspace_entry(
         &self,
         project_id: &str,
         source: &ResourceRef,
@@ -46,9 +46,16 @@ impl BackendRuntime {
     ) -> AppResult<ResourceRef> {
         let _turn = self.one_save_or_move();
         let workspace = self.workspace_for_root(project_id, &source.root_id)?;
-        let marker = Arc::new(FileRenameMarker::default());
-        let commit = workspace.rename_file_observed(source, basename, marker);
-        self.after_workspace_edit(project_id, commit.map(|commit| commit.target))
+        let renamed = workspace.rename_entry(source, basename).and_then(|target| {
+            let database = self.database();
+            if let Err(error) = database.move_unsaved_editor_text(project_id, source, &target) {
+                let path = &source.relative_path;
+                workspace.rename_entry(&target, path.rsplit('/').next().unwrap_or(path))?;
+                return Err(error);
+            }
+            Ok(target)
+        });
+        self.after_workspace_edit(project_id, renamed)
     }
 
     pub fn move_workspace_file(

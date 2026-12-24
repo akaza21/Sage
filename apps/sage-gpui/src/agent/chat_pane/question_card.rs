@@ -21,7 +21,6 @@ use super::request_frame::{
 };
 use crate::requests::tick;
 use crate::theme::SagePalette;
-use crate::ui::toast;
 
 impl ChatPane {
     pub(super) fn submit_pending_question_answer(
@@ -50,9 +49,23 @@ impl ChatPane {
                     cx,
                 );
             }
-            Err(msg) => toast(&self.state, msg, true, cx),
+            Err(msg) => self.say_what_is_missing(Some(msg), cx),
         }
         true
+    }
+
+    pub(super) fn say_what_is_missing(&mut self, missing: Option<String>, cx: &mut Context<Self>) {
+        let old = self.answering.missing_answer_message.take();
+        if old.is_none() && missing.is_none() {
+            return;
+        }
+        self.answering.missing_answer_message = self.state.update(cx, |s, cx| {
+            if let Some(old) = old {
+                s.forget_message(old, cx);
+            }
+            cx.notify();
+            missing.map(|text| s.add_message(text, true, false))
+        });
     }
 
     pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {

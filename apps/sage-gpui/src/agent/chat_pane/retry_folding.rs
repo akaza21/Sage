@@ -5,6 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::ItemContent;
 use sage_domain::harness::HarnessDefinition;
@@ -207,6 +208,9 @@ pub(super) fn render_chronological_turn_rows(
         pane_ref.selection.pending_highlight.as_ref(),
         pane,
     );
+    let access_is_read_only = args.props.chat_id.is_some_and(|id| {
+        args.state_snap.effective_access_mode_for(id, false) == SessionAccessMode::ReadOnly
+    });
     let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| -> TurnRenderCtx<'_> {
         let (_, proj, _) = chrono_turns[idx];
         let h = turn_harnesses[idx];
@@ -280,6 +284,7 @@ pub(super) fn render_chronological_turn_rows(
             chat_running: args.chat_running,
             is_latest_turn: is_latest,
             read_only: false,
+            access_is_read_only,
             auth_recovered: is_auth_recovered(idx),
             hide_user_bubble,
             base_item_idx: base_offsets[idx],

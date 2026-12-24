@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use gpui::Context;
 use sage_domain::resource::ResourceRef;
 
@@ -5,6 +7,19 @@ use crate::state::editor_resource_ops::editor_tab_id;
 use crate::state::{EditorTabKind, WorkbenchState};
 
 impl WorkbenchState {
+    pub(crate) fn open_files_moved_with(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to: &ResourceRef,
+    ) -> HashMap<ResourceRef, ResourceRef> {
+        self.every_editor_tab()
+            .filter_map(|tab| tab.kind.project_resource())
+            .filter(|(id, _)| *id == project_id)
+            .filter_map(|(_, file)| Some((file.clone(), file.after_move(from, to)?)))
+            .collect()
+    }
+
     pub(crate) fn new_untitled_file(&mut self, cx: &mut Context<Self>) {
         let Some((project_id, root_id)) = self
             .active_project

@@ -153,28 +153,33 @@ fn multiline_and_prerelease_version_parsing_contracts() {
 fn multi_candidate_path_fallback_and_cache_retention_contract() {
     let root = temp_dir("path-fallback");
     let broken_dir = root.join("01-broken");
-    let working_dir = root.join("02-working");
+    let outdated_dir = root.join("02-outdated");
+    let working_dir = root.join("03-working");
     fs::create_dir_all(&broken_dir).unwrap();
+    fs::create_dir_all(&outdated_dir).unwrap();
     fs::create_dir_all(&working_dir).unwrap();
 
     let name = if cfg!(windows) { "pi.cmd" } else { "pi" };
     let broken_shim = broken_dir.join(name);
+    let outdated_shim = outdated_dir.join(name);
     let working_shim = working_dir.join(name);
 
     #[cfg(windows)]
     {
+        write_script(&outdated_shim, "@echo off\r\necho 0.1.0\r\n");
         write_script(&broken_shim, "@echo off\r\nexit /b 1\r\n");
         write_script(&working_shim, "@echo off\r\necho 1.5.4\r\n");
     }
     #[cfg(not(windows))]
     {
         write_script(&broken_shim, "#!/bin/sh\nexit 1\n");
+        write_script(&outdated_shim, "#!/bin/sh\necho 0.1.0\n");
         write_script(&working_shim, "#!/bin/sh\necho 1.5.4\n");
     }
 
     let prev_path = std::env::var_os("PATH");
     let joined_path =
-        std::env::join_paths([broken_dir.as_path(), working_dir.as_path()]).expect("join PATH");
+        std::env::join_paths([&broken_dir, &outdated_dir, &working_dir]).expect("join PATH");
     // SAFETY: integration test binary runs this single PATH-mutating test; restored before return.
     unsafe { std::env::set_var("PATH", &joined_path) };
 
@@ -206,7 +211,7 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     assert_eq!(
         enriched[0].0.executable.canonicalize().unwrap(),
         working_shim.canonicalize().unwrap(),
-        "discovery must fall through broken first PATH shim to working candidate"
+        "discovery must pass over a broken and an outdated copy"
     );
 
     // Persisted cache retains the working target across reloads.
@@ -274,7 +279,7 @@ fn local_path_lookup_rejects_unc_and_traversal_while_resolving_local_binary() {
 #[test]
 fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
     use sage_acp_core::{
-        InstallLayout, discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
+        discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
         unix_npm_global_roots,
     };
 
@@ -295,17 +300,13 @@ fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
     );
 
     let h = Path::new("/Users/tester");
-    let roots = unix_known_install_roots(
-        InstallLayout::NpmGlobal,
-        Some(h),
-        Some(Path::new("/opt/npm")),
-        &nvm,
-    );
+    let roots = unix_known_install_roots(Some(h), Some(Path::new("/opt/npm")), &nvm);
     for rel in [
         ".local/bin",
         ".npm-global/bin",
         "Library/pnpm",
         ".volta/bin",
+        ".yarn/bin",
         ".bun/bin",
         ".cargo/bin",
     ] {
@@ -317,18 +318,6 @@ fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
             .all(|p| roots.contains(&PathBuf::from(p)))
     );
     assert!(roots.contains(&v20));
-    let expected_direct = [
-        h.join(".local/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
-    for layout in [InstallLayout::Antigravity, InstallLayout::CursorAgent] {
-        assert_eq!(
-            unix_known_install_roots(layout, Some(h), Some(Path::new("/opt/npm")), &nvm),
-            expected_direct,
-            "layout={layout:?}"
-        );
-    }
     assert_eq!(
         unix_node_candidate_roots(Some(h), &nvm)[0],
         PathBuf::from("/opt/homebrew/bin")
@@ -337,4 +326,25 @@ fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
         unix_npm_global_roots(Some(h), None, &nvm).contains(&v20.parent().unwrap().join("lib"))
     );
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn a_desktop_start_searches_the_missing_folders_after_its_own() {
+    use sage_acp_core::search_path_with;
+
+    let root = temp_dir("search-path");
+    let [own, added] = ["own", "Jörg Müller"].map(|name| root.join(name));
+    let current = std::env::join_paths([&own]).unwrap();
+    let completed = std::env::join_paths([&own, &added]).unwrap();
+    assert_eq!(
+        search_path_with(
+            &current,
+            [own.clone(), added.clone(), PathBuf::from("relative")]
+        ),
+        Some(completed.clone())
+    );
+    assert_eq!(search_path_with(&completed, [added.clone(), own]), None);
+    let full = "a".repeat(32_760);
+    assert_eq!(search_path_with(full.as_ref(), [added]), None);
+    let _ = fs::remove_dir_all(&root);
 }

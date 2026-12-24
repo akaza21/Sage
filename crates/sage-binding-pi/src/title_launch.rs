@@ -17,12 +17,16 @@ impl TitleLaunch {
 
     pub(super) fn capture(spec: &LaunchSpec) -> Option<Self> {
         let environment = spec.environment.as_slice();
-        let home = environment
-            .iter()
-            .find(|(key, _)| key == if cfg!(windows) { "USERPROFILE" } else { "HOME" })?
-            .1
-            .clone();
-        let agent = PathBuf::from(home).join(".pi").join("agent");
+        let directory = |name: &str| {
+            environment
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| PathBuf::from(value))
+        };
+        let agent = directory("PI_CODING_AGENT_DIR").or_else(|| {
+            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            Some(directory(home)?.join(".pi").join("agent"))
+        })?;
         let paths = [
             agent.join("models.json"),
             agent.join("settings.json"),

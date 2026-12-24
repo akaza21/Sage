@@ -157,17 +157,17 @@ pub use harness_discovery::version_probe::{
 pub use harness_discovery::{
     ANTIGRAVITY_LAUNCH_ENV, ANTIGRAVITY_MIN_VERSION, BINARY_PROBE_FAILURE_BACKOFF_MS,
     BinaryFileIdentity, CLAUDE_MIN_VERSION, DiscoveredPiLaunch, DiscoverySource,
-    DisplayVersionCache, HarnessExecutable, InstallLayout, InstalledHarness, KNOWN_HARNESS_SPECS,
+    DisplayVersionCache, HarnessExecutable, InstalledHarness, KNOWN_HARNESS_SPECS,
     KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery,
     ProbeLimits, authentic_harness_file, authentic_npm_global_descendant, authentic_regular_file,
-    cached_sha256_file, claude_sdk_executable, clean_display_path,
+    cached_sha256_file, claude_sdk_executable, clean_display_path, complete_search_path,
     discover_installed_harness_presence_with_overrides, discover_nvm_node_bins,
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
     harness_update_command, is_local_probe_root, known_harness_id_for_binding, known_harness_spec,
     look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
     path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
-    unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
+    search_path_with, unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
     validate_override_file, write_json_atomic,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -193,7 +193,8 @@ pub use mcp::{
     McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
 };
 pub use native_launch::{
-    MAX_ADDITIONAL_DIRS, contained_launch_spec, digest_identity, present_environment,
+    MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
+    inherited_environment, set_variable,
 };
 pub use native_probe::{LineProbe, cache_entry, exchange_lines, lock, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};

@@ -10,6 +10,16 @@ pub struct ResourceRef {
 const UNTITLED: &str = "untitled://";
 
 impl ResourceRef {
+    /// Where this is once `from`, which is it or a folder above it, is at `to`.
+    pub fn after_move(&self, from: &Self, to: &Self) -> Option<Self> {
+        let rest = self.relative_path.strip_prefix(&from.relative_path)?;
+        let goes_along = self.root_id == from.root_id && (rest.is_empty() || rest.starts_with('/'));
+        goes_along.then(|| Self {
+            root_id: to.root_id.clone(),
+            relative_path: format!("{}{rest}", to.relative_path),
+        })
+    }
+
     pub fn untitled(root_id: String, number: usize) -> Self {
         Self {
             root_id,

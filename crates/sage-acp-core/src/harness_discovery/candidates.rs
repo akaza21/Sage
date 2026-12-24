@@ -6,10 +6,10 @@ use std::{
 };
 
 use super::{
-    DiscoverySource, InstallLayout, KNOWN_INSTALL_ROOT_CAP, KnownHarnessSpec,
+    DiscoverySource, KNOWN_INSTALL_ROOT_CAP, KnownHarnessSpec,
     validation::{
-        authentic_harness_file, basename_matches, expected_basenames, is_local_probe_root,
-        resolve_local_dir, resolve_local_file, validate_override_file,
+        authentic_harness_file, expected_basenames, is_local_probe_root, resolve_local_dir,
+        resolve_local_file, validate_override_file,
     },
 };
 
@@ -31,18 +31,7 @@ pub(crate) fn looks_for_installed_harnesses() -> bool {
     LOOK_FOR_INSTALLED.load(Ordering::Relaxed)
 }
 
-fn harness_path_roots() -> Vec<PathBuf> {
-    if looks_for_installed_harnesses() {
-        path_roots()
-    } else {
-        Vec::new()
-    }
-}
-
 fn native_claude_candidate() -> Option<Candidate> {
-    if !looks_for_installed_harnesses() {
-        return None;
-    }
     #[cfg(unix)]
     let path = std::env::var_os("HOME")
         .as_deref()
@@ -66,138 +55,69 @@ pub(crate) fn production_present_candidates_with_overrides(
     specs: &[KnownHarnessSpec],
     overrides: &HashMap<String, PathBuf>,
 ) -> Vec<(&'static str, Candidate)> {
-    production_candidate_lists_with_overrides(specs, overrides)
-        .into_iter()
-        .filter_map(|(id, mut list)| {
-            let first = list.drain(..).next()?;
-            Some((id, first))
-        })
-        .collect()
-}
-
-pub(crate) fn production_candidate_lists_with_overrides(
-    specs: &[KnownHarnessSpec],
-    overrides: &HashMap<String, PathBuf>,
-) -> Vec<(&'static str, Vec<Candidate>)> {
-    let mut names = Vec::new();
-    for spec in specs {
-        for basename in expected_basenames(spec.executable) {
-            if !names.contains(basename) {
-                names.push(*basename);
-            }
-        }
-    }
-    let path = scan_candidates_from_roots(
-        &names,
-        harness_path_roots()
-            .into_iter()
-            .map(|root| (DiscoverySource::Path, root)),
-    );
-    let antigravity = scan_candidates_from_roots(
-        &names,
-        known_install_roots(InstallLayout::Antigravity)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    let npm_global = scan_candidates_from_roots(
-        &names,
-        known_install_roots(InstallLayout::NpmGlobal)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    let cursor_agent = scan_candidates_from_roots(
-        &names,
-        known_install_roots(InstallLayout::CursorAgent)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    let native_claude = native_claude_candidate();
+    let found = installed_candidates(specs);
     specs
         .iter()
         .filter_map(|spec| {
-            let fallback = match spec.install_layout {
-                InstallLayout::Antigravity => &antigravity,
-                InstallLayout::NpmGlobal => &npm_global,
-                InstallLayout::CursorAgent => &cursor_agent,
+            let first = match overrides.get(spec.id) {
+                Some(path) => candidate(
+                    validate_override_file(path).ok()?,
+                    DiscoverySource::Override,
+                ),
+                None => spec_candidates(spec, &found).into_iter().next()?,
             };
-            let list = select_spec_candidates(
-                spec,
-                overrides.get(spec.id),
-                &path,
-                fallback,
-                native_claude.as_ref(),
-            );
-            (!list.is_empty()).then_some((spec.id, list))
+            Some((spec.id, first))
         })
         .collect()
 }
 
 pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Candidate> {
-    let names = expected_basenames(spec.executable);
-    let path = scan_candidates_from_roots(
-        names,
-        harness_path_roots()
-            .into_iter()
-            .map(|root| (DiscoverySource::Path, root)),
-    );
-    let fallback = scan_candidates_from_roots(
-        names,
-        known_install_roots(spec.install_layout)
-            .into_iter()
-            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
-    );
-    let native = (spec.executable == super::HarnessExecutable::Claude)
-        .then(native_claude_candidate)
-        .flatten();
-    select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
+    spec_candidates(spec, &installed_candidates(std::slice::from_ref(spec)))
 }
 
-pub(crate) fn select_spec_candidates(
-    spec: &KnownHarnessSpec,
-    override_path: Option<&PathBuf>,
-    path_candidates: &[Candidate],
-    fallback_candidates: &[Candidate],
-    native_claude: Option<&Candidate>,
-) -> Vec<Candidate> {
-    if let Some(override_path) = override_path {
-        return validate_override_file(override_path)
-            .ok()
-            .map(|executable| vec![candidate(executable, DiscoverySource::Override)])
-            .unwrap_or_default();
+/// Every agent program in the `PATH` folders, then the known install folders, then the copy a
+/// native Claude install keeps.
+fn installed_candidates(specs: &[KnownHarnessSpec]) -> Vec<Candidate> {
+    if !looks_for_installed_harnesses() {
+        return Vec::new();
     }
-    let mut seen_canonical = HashSet::new();
-    let mut out = Vec::new();
-    for item in path_candidates.iter().chain(fallback_candidates) {
-        let matches_spec = expected_basenames(spec.executable).iter().any(|name| {
-            basename_matches(&item.executable, name)
-                && authentic_harness_file(&item.executable, name)
-        });
-        if !matches_spec {
-            continue;
-        }
-        let dedup_key = item
-            .executable
-            .canonicalize()
-            .unwrap_or_else(|_| item.executable.clone());
-        if seen_canonical.insert(dedup_key) {
-            out.push(item.clone());
-        }
-    }
-    #[cfg(any(unix, windows))]
-    if spec.executable == super::HarnessExecutable::Claude
-        && let Some(native) = native_claude
-    {
-        let dedup_key = native
-            .executable
-            .canonicalize()
-            .unwrap_or_else(|_| native.executable.clone());
-        if seen_canonical.insert(dedup_key) {
-            out.push(native.clone());
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    let _ = native_claude;
-    out
+    let on_path = path_roots()
+        .into_iter()
+        .map(|root| (DiscoverySource::Path, root));
+    let known = known_install_roots()
+        .into_iter()
+        .filter_map(normalized_probe_root)
+        .map(|root| (DiscoverySource::KnownInstallRoot, root));
+    let mut seen = HashSet::new();
+    on_path
+        .chain(known)
+        .filter(|(_, root)| seen.insert(root.clone()))
+        .flat_map(|(source, root)| {
+            specs
+                .iter()
+                .flat_map(|spec| expected_basenames(spec.executable))
+                .map(move |name| candidate(root.join(name), source))
+        })
+        .filter(|found| found.executable.is_file())
+        .chain(native_claude_candidate())
+        .collect()
+}
+
+fn spec_candidates(spec: &KnownHarnessSpec, found: &[Candidate]) -> Vec<Candidate> {
+    let mut seen = HashSet::new();
+    found
+        .iter()
+        .filter(|item| {
+            expected_basenames(spec.executable)
+                .iter()
+                .any(|name| authentic_harness_file(&item.executable, name))
+        })
+        .filter(|item| {
+            let program = item.executable.canonicalize();
+            seen.insert(program.unwrap_or_else(|_| item.executable.clone()))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Resolves `name` (plus `.exe`/`.cmd`/`.bat` on Windows) strictly within local, non-UNC `PATH`
@@ -261,14 +181,13 @@ fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
     resolve_local_dir(&root)
 }
 
-pub(crate) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
+pub(crate) fn known_install_roots() -> Vec<PathBuf> {
     if !looks_for_installed_harnesses() {
         return Vec::new();
     }
     #[cfg(windows)]
     {
         known_install_roots_from_windows_env(
-            install_layout,
             std::env::var_os("USERPROFILE").as_deref(),
             std::env::var_os("APPDATA").as_deref(),
             std::env::var_os("LOCALAPPDATA").as_deref(),
@@ -276,79 +195,46 @@ pub(crate) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf>
     }
     #[cfg(not(windows))]
     {
-        known_install_roots_from_home(install_layout, std::env::var_os("HOME").as_deref())
+        known_install_roots_from_home(std::env::var_os("HOME").as_deref())
     }
 }
 
 #[cfg(windows)]
-pub(crate) fn known_install_roots_from_windows_env(
-    install_layout: InstallLayout,
+fn known_install_roots_from_windows_env(
     user_profile: Option<&OsStr>,
     app_data: Option<&OsStr>,
     local_app_data: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    let raw: Vec<PathBuf> = match install_layout {
-        InstallLayout::Antigravity => {
-            let mut roots = Vec::new();
-            if let Some(local_app_data) = local_app_data {
-                roots.push(PathBuf::from(local_app_data).join("agy").join("bin"));
-            }
-            if let Some(profile) = user_profile {
-                roots.push(PathBuf::from(profile).join(".local").join("bin"));
-            }
-            roots
-        }
-        InstallLayout::CursorAgent => local_app_data
-            .map(|root| PathBuf::from(root).join("cursor-agent"))
-            .into_iter()
-            .collect(),
-        InstallLayout::NpmGlobal => {
-            let mut roots = Vec::new();
-            if let Some(profile) = user_profile {
-                let profile = PathBuf::from(profile);
-                roots.push(profile.join(".local").join("bin"));
-            }
-            if let Some(app_data) = app_data {
-                roots.push(PathBuf::from(app_data).join("npm"));
-            }
-            if let Some(local_app_data) = local_app_data {
-                let local = PathBuf::from(local_app_data);
-                roots.push(local.join("pnpm"));
-                roots.push(local.join("Volta").join("bin"));
-            }
-            if let Some(app_data) = app_data {
-                roots.push(PathBuf::from(app_data).join("pnpm"));
-            }
-            if let Some(profile) = user_profile {
-                let profile = PathBuf::from(profile);
-                roots.push(profile.join(".bun").join("bin"));
-                roots.push(profile.join(".volta").join("bin"));
-                roots.push(profile.join("scoop").join("shims"));
-                roots.push(profile.join(".cargo").join("bin"));
-                roots.push(profile.join(".opencode").join("bin"));
-            }
-            roots
-        }
-    };
+    let raw = [
+        (user_profile, r".local\bin"),
+        (app_data, "npm"),
+        (local_app_data, "pnpm"),
+        (local_app_data, r"Volta\bin"),
+        (app_data, "pnpm"),
+        (user_profile, r".bun\bin"),
+        (user_profile, r".volta\bin"),
+        (user_profile, r"scoop\shims"),
+        (user_profile, r".cargo\bin"),
+        (user_profile, r".opencode\bin"),
+        (app_data, r"fnm\aliases\default"),
+        (local_app_data, r"agy\bin"),
+        (local_app_data, "cursor-agent"),
+    ]
+    .into_iter()
+    .filter_map(|(base, folder)| Some(Path::new(base?).join(folder)))
+    .collect();
     dedup_local_roots(raw)
 }
 
 #[cfg(not(windows))]
-pub(crate) fn known_install_roots_from_home(
-    install_layout: InstallLayout,
-    home: Option<&OsStr>,
-) -> Vec<PathBuf> {
+fn known_install_roots_from_home(home: Option<&OsStr>) -> Vec<PathBuf> {
     let home_path = home.map(Path::new);
     let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
     let nvm_bins = home_path
         .map(super::unix_roots::discover_nvm_node_bins)
         .unwrap_or_default();
-    let raw = super::unix_roots::unix_known_install_roots(
-        install_layout,
-        home_path,
-        npm_prefix.as_deref(),
-        &nvm_bins,
-    );
+    let raw =
+        super::unix_roots::unix_known_install_roots(home_path, npm_prefix.as_deref(), &nvm_bins);
     dedup_local_roots(raw)
 }
 
@@ -357,25 +243,5 @@ fn dedup_local_roots(raw: Vec<PathBuf>) -> Vec<PathBuf> {
     raw.into_iter()
         .filter(|root| is_local_probe_root(root) && seen.insert(root.clone()))
         .take(KNOWN_INSTALL_ROOT_CAP)
-        .collect()
-}
-
-pub(crate) fn scan_candidates_from_roots(
-    wanted_names: &[&str],
-    roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
-) -> Vec<Candidate> {
-    let mut seen = HashSet::new();
-    roots
-        .into_iter()
-        .filter_map(|(source, root)| {
-            let root = normalized_probe_root(root)?;
-            seen.insert(root.clone()).then_some((source, root))
-        })
-        .flat_map(|(source, root)| {
-            wanted_names.iter().filter_map(move |name| {
-                let executable = root.join(name);
-                authentic_harness_file(&executable, name).then(|| candidate(executable, source))
-            })
-        })
         .collect()
 }

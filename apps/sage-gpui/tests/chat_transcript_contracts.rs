@@ -2153,8 +2153,25 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             ),
             mk_item(
                 "t-w38-3",
-                "i-t3-1",
+                "i-plan-pending",
                 2,
+                ItemLifecycle::Completed,
+                Some(ToolState::Completed),
+                ItemContent::ToolCall {
+                    presentation: ToolPresentation::SwitchMode {
+                        label: SafeText::new("lbl", "Ready to code?").unwrap(),
+                        mode_id: None,
+                        mode_label: Some(SafeText::new("m", "Ready to code?").unwrap()),
+                        plan_markdown: Some(SafeText::new("p", "# Pending Plan\n- Step A").unwrap()),
+                    },
+                    input_summary: None,
+                    output_summary: None,
+                },
+            ),
+            mk_item(
+                "t-w38-3",
+                "i-t3-1",
+                3,
                 ItemLifecycle::Completed,
                 Some(ToolState::Completed),
                 ItemContent::ToolCall {
@@ -2171,7 +2188,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             mk_item(
                 "t-w38-3",
                 "i-t3-nar",
-                3,
+                4,
                 ItemLifecycle::Streaming,
                 None,
                 ItemContent::Text {
@@ -2183,7 +2200,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
             mk_item(
                 "t-w38-3",
                 "i-perm-hidden",
-                4,
+                5,
                 ItemLifecycle::Streaming,
                 None,
                 ItemContent::PermissionRequest {
@@ -2216,23 +2233,6 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                     answers: None,
                     is_plan_approval: false,
                     user_deny_note: None,
-                },
-            ),
-            mk_item(
-                "t-w38-3",
-                "i-plan-pending",
-                5,
-                ItemLifecycle::Completed,
-                Some(ToolState::Completed),
-                ItemContent::ToolCall {
-                    presentation: ToolPresentation::SwitchMode {
-                        label: SafeText::new("lbl", "Ready to code?").unwrap(),
-                        mode_id: None,
-                        mode_label: Some(SafeText::new("m", "Ready to code?").unwrap()),
-                        plan_markdown: Some(SafeText::new("p", "# Pending Plan\n- Step A").unwrap()),
-                    },
-                    input_summary: None,
-                    output_summary: None,
                 },
             ),
         ],
@@ -4627,6 +4627,84 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
 }
 
 #[gpui::test]
+fn work_after_an_accepted_plan_stays_below_it_and_the_answer_is_in_sight(cx: &mut TestAppContext) {
+    let words = |text: &str| SafeText::new("text", text).unwrap();
+    let says = |role, text: &str| ItemContent::Text {
+        role,
+        text: words(text),
+        phase: None,
+    };
+    let thought = || ItemContent::ThoughtSummary {
+        summary: words("Checking"),
+        duration_ms: Some(3_000),
+        estimated_tokens: None,
+    };
+    let steps = "1. Change one more file\n\n".repeat(60);
+    let contents = vec![
+        says(TextRole::User, "first request"),
+        thought(),
+        ItemContent::ToolCall {
+            presentation: sage_acp_store::ToolPresentation::SwitchMode {
+                label: SafeText::new("label", "Ready to code?").unwrap(),
+                mode_id: None,
+                mode_label: None,
+                plan_markdown: Some(SafeText::new("plan", steps).unwrap()),
+            },
+            input_summary: None,
+            output_summary: None,
+        },
+        thought(),
+        ItemContent::UserPrompt {
+            text: words("sent while it worked"),
+        },
+        thought(),
+        says(TextRole::Assistant, "last answer"),
+    ];
+    let (base, rt, all) = one_turn_page(TurnState::Running, contents);
+    let cid = all.chat_id.as_str().to_owned();
+    let page_at = |count: usize, turn_state| {
+        let mut page = all.clone();
+        let mut turn = page.turns.as_slice()[0].clone();
+        turn.state = turn_state;
+        turn.items = BoundedVec::new("items", turn.items.as_slice()[..count].to_vec()).unwrap();
+        page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+        page
+    };
+    let (state, vcx) = show_chat(cx, rt, page_at(2, TurnState::Running), true);
+    for (count, turn_state) in [
+        (3, TurnState::Running),
+        (4, TurnState::Running),
+        (5, TurnState::Running),
+        (6, TurnState::Running),
+        (7, TurnState::Completed),
+    ] {
+        let page = page_at(count, turn_state);
+        state.update(vcx, |s, cx| {
+            let loaded = s.chat_pages.get_mut(&cid).unwrap();
+            loaded.page = page;
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        });
+        settle(vcx);
+    }
+    let mut shown_above = vcx.debug_bounds("turn-row-t-one").unwrap().top();
+    for part in [
+        "transcript-plan-card-switch-primary-i-2",
+        "user-prompt-primary-i-4",
+        "turn-work-hdr:closed:Worked for 3s · 1 action",
+    ] {
+        let top = vcx.debug_bounds(part).expect(part).top();
+        assert!(top > shown_above, "{part} is out of order");
+        shown_above = top;
+    }
+    let answer_end = vcx.debug_bounds("turn-row-t-one").unwrap().bottom();
+    let seen = vcx.debug_bounds("chat-scope-primary").unwrap();
+    assert!(shown_above < answer_end && answer_end < seen.bottom());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn a_chat_that_was_planning_still_plans_after_a_restart(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let (project, chat) = {
@@ -4894,14 +4972,36 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             let _shutdown = ShutdownRuntime(rt.clone());
             let (project, chat) = codex.chat_that_is_asked(&rt, mode);
             let page = rt.load_chat_page(&project, &chat).unwrap();
-            let (_state, vcx) = show_chat(cx, rt.clone(), page, false);
+            let (state, vcx) = show_chat(cx, rt.clone(), page, false);
             vcx.executor().advance_clock(Duration::from_secs(1));
             settle(vcx);
+            let asks_for_answer = |vcx: &mut gpui::VisualTestContext| {
+                state.read_with(vcx, |s, _| {
+                    let mut messages = s.message_list.messages.iter().chain(&s.toasts);
+                    messages.any(|m| m.message.starts_with("Please answer"))
+                })
+            };
+            let open = |vcx: &mut gpui::VisualTestContext, chat| {
+                state.update(vcx, |s, cx| {
+                    s.active_chat_id = chat;
+                    cx.notify();
+                });
+            };
             let click = |vcx: &mut gpui::VisualTestContext, selector| {
                 let at = vcx.debug_bounds(selector).expect(selector).center();
                 vcx.simulate_click(at, gpui::Modifiers::default());
                 settle(vcx);
             };
+            if mode == "asks_question" {
+                click(vcx, "q-submit-primary");
+                assert!(asks_for_answer(vcx), "an empty answer is not sent");
+                open(vcx, None);
+                settle(vcx);
+                assert!(!asks_for_answer(vcx), "the message stays with its chat");
+                open(vcx, Some(chat.clone()));
+                settle(vcx);
+                vcx.executor().advance_clock(Duration::from_secs(1));
+            }
             click(vcx, "q-reply");
             vcx.simulate_input("postgres");
             settle(vcx);
@@ -4919,6 +5019,10 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             std::thread::sleep(Duration::from_millis(200));
             settle(vcx);
             assert_eq!(codex.rpc_log().matches("postgres").count(), 1, "{mode}");
+            assert!(
+                !asks_for_answer(vcx),
+                "the message leaves with the question"
+            );
             let _ = std::fs::remove_dir_all(&codex.base);
         }
     }
@@ -5016,6 +5120,13 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
             .unwrap();
     });
     wait_for_turns(vcx, 2);
+    for (access, warns) in [(M::ReadOnly, true), (M::WorkspaceWrite, false)] {
+        state.update(vcx, |s, cx| {
+            s.select_access_mode_for_chat(&chat, Some(access), cx)
+        });
+        settle(vcx);
+        assert_eq!(vcx.debug_bounds("plan-read-only-note").is_some(), warns);
+    }
     let at = button(vcx)
         .expect("a finished plan can be started")
         .center();

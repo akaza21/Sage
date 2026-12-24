@@ -1,5 +1,4 @@
-use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
@@ -118,6 +117,25 @@ impl BoundedOsArgs {
     }
 }
 
+/// Windows treats names that differ only in case as one variable; elsewhere they are separate.
+pub(crate) fn same_variable(a: &OsStr, b: &OsStr) -> bool {
+    a == b || cfg!(windows) && a.eq_ignore_ascii_case(b)
+}
+
+pub(crate) fn environment_variable_bytes(key: &OsStr, value: &OsStr) -> Result<u64, LaunchError> {
+    let key = key.to_str().ok_or(LaunchError::InvalidEnvironment)?;
+    let value = value.to_str().ok_or(LaunchError::InvalidEnvironment)?;
+    if key.is_empty() || key.contains(['\0', '=']) || value.contains('\0') {
+        return Err(LaunchError::InvalidEnvironment);
+    }
+    let (key, value) = (utf8_bytes(key), utf8_bytes(value));
+    if key > LIMITS.process.environment_key_bytes || value > LIMITS.process.environment_value_bytes
+    {
+        return Err(LaunchError::EnvironmentLimit);
+    }
+    Ok(key + value)
+}
+
 pub struct BoundedEnvironment(Vec<(OsString, OsString)>);
 
 impl BoundedEnvironment {
@@ -126,26 +144,15 @@ impl BoundedEnvironment {
             return Err(LaunchError::EnvironmentLimit);
         }
         let mut total = 0_u64;
-        let mut keys = HashSet::with_capacity(values.len());
-        for (key, value) in &values {
-            let key = key.to_str().ok_or(LaunchError::InvalidEnvironment)?;
-            let value = value.to_str().ok_or(LaunchError::InvalidEnvironment)?;
-            if key.is_empty() || key.contains('\0') || value.contains('\0') || key.contains('=') {
-                return Err(LaunchError::InvalidEnvironment);
-            }
-            if !keys.insert(key.to_lowercase()) {
-                return Err(LaunchError::InvalidEnvironment);
-            }
-            let key_bytes = utf8_bytes(key);
-            let value_bytes = utf8_bytes(value);
-            if key_bytes > LIMITS.process.environment_key_bytes
-                || value_bytes > LIMITS.process.environment_value_bytes
+        for (index, (key, value)) in values.iter().enumerate() {
+            if values[..index]
+                .iter()
+                .any(|(known, _)| same_variable(known, key))
             {
-                return Err(LaunchError::EnvironmentLimit);
+                return Err(LaunchError::InvalidEnvironment);
             }
-            total = total
-                .checked_add(key_bytes)
-                .and_then(|sum| sum.checked_add(value_bytes))
+            total = environment_variable_bytes(key, value)?
+                .checked_add(total)
                 .ok_or(LaunchError::EnvironmentLimit)?;
         }
         if total > LIMITS.process.environment_bytes_total {

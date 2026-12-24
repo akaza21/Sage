@@ -530,3 +530,31 @@ fn shared_spawn_helpers_start_console_children_without_console_window() {
         },
     );
 }
+
+#[test]
+fn agents_receive_the_whole_environment_except_sage_and_parent_session_variables() {
+    let environment = sage_acp_core::agent_environment(
+        [
+            ("PATH", "/usr/bin"),
+            ("DEMO_TOKEN", "value"),
+            ("https_proxy", "http://proxy"),
+            ("CLAUDE_CONFIG_DIR", ""),
+            ("SAGE_PROFILE_DIR", "/profile"),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_USE_BEDROCK", "1"),
+            ("=C:", "C:\\work"),
+        ]
+        .map(|(name, value)| (name.into(), value.into())),
+    );
+    let names: Vec<_> = environment.iter().map(|(name, _)| name).collect();
+    assert_eq!(
+        names,
+        [
+            "PATH",
+            "DEMO_TOKEN",
+            "https_proxy",
+            "CLAUDE_CODE_USE_BEDROCK"
+        ]
+    );
+    assert!(sage_acp_core::BoundedEnvironment::new(environment).is_ok());
+}

@@ -3,17 +3,22 @@ use std::collections::{HashMap, HashSet};
 use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled, px};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::contract::SageItemId;
-use sage_acp_store::{ItemProjection, TurnProjection};
+use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
 use super::super::ChatPane;
+use super::super::approval::is_plan_approval_card;
 use super::super::artifact_card::is_hoisted_artifact_card_item;
 use super::super::display_prefs::{
     is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
     render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
 };
 use super::super::format::resolved_turn_work_bounds;
-use super::super::plan_card::{is_persistent_plan_card_item, is_redundant_plan_draft_item};
+use super::super::plan_card::{
+    is_persistent_plan_card_item, is_redundant_plan_draft_item, render_plan_user_feedback_note,
+};
+use super::super::proposed_plan::render_proposed_plan;
 use super::super::rollup::{RollupRenderCtx, render_rollup};
 use super::super::subagent_group::is_grouped_subagent_item;
 use super::super::turn_items::{TurnRenderCtx, render_working_item};
@@ -73,20 +78,27 @@ impl<'a> TurnWork<'a> {
             started_at: turn_start,
         };
         let mut out = RenderedTurnWork::default();
-        let working = vm
+        let hides_plan = self.awaits_plan_approval();
+        let mut working: Vec<_> = vm
             .working_item_ids
             .iter()
+            .chain(&vm.plan_item_id)
             .filter(|id| vm.final_answer_id.as_ref() != Some(*id))
             .filter_map(|id| self.by_id.get(id.as_str()).copied())
             .filter(|(_, item)| {
+                if is_persistent_plan_card_item(item) {
+                    return !hides_plan;
+                }
                 is_working_item_visible(item, ctx.transcript_display)
-                    && !is_persistent_plan_card_item(item)
                     && !(has_plan_card && is_redundant_plan_draft_item(item))
                     && !(folds && is_hoisted_artifact_card_item(item))
                     && !(!ctx.read_only && is_grouped_subagent_item(item))
-            });
+            })
+            .collect();
+        working.sort_by_key(|&(idx, _)| idx);
         for (idx, item) in working {
-            if !always_visible.contains(&item.id) {
+            let is_plan = is_persistent_plan_card_item(item);
+            if !is_plan && !always_visible.contains(&item.id) {
                 fold.items.push((idx, item));
                 continue;
             }
@@ -97,15 +109,47 @@ impl<'a> TurnWork<'a> {
             };
             let before = std::mem::replace(&mut fold, next);
             self.push_fold(before, item.created_at, false, find_expanded, &mut out);
-            let node = self.render_item(idx, item);
-            if answer_idx.is_some_and(|answer| idx > answer) {
-                out.after_answer.push(node);
+            let nodes = if answer_idx.is_some_and(|answer| idx > answer) {
+                &mut out.after_answer
             } else {
-                out.before_answer.push(node);
+                &mut out.before_answer
+            };
+            if is_plan {
+                nodes.extend(self.render_plan(idx, item));
+            } else {
+                nodes.push(self.render_item(idx, item));
             }
         }
         self.push_fold(fold, turn_end, vm.running, find_expanded, &mut out);
         out
+    }
+
+    fn awaits_plan_approval(&self) -> bool {
+        self.turn.items.as_slice().iter().any(|item| {
+            matches!(
+                &item.content,
+                ItemContent::PermissionRequest {
+                    state: ServerRequestState::Received | ServerRequestState::Asked,
+                    is_plan_approval,
+                    summary,
+                    ..
+                } if is_plan_approval_card(*is_plan_approval, summary.as_str())
+            )
+        })
+    }
+
+    fn render_plan(&self, idx: usize, item: &ItemProjection) -> Vec<AnyElement> {
+        let (slot_tag, state) = (self.pane_ref.slot.tag(), &self.pane_ref.state);
+        if let Some(plan) =
+            render_proposed_plan(slot_tag, self.turn, item, self.ctx, state, self.palette)
+        {
+            return vec![plan];
+        }
+        let note = render_plan_user_feedback_note(self.turn, self.palette);
+        [self.render_item(idx, item)]
+            .into_iter()
+            .chain(note)
+            .collect()
     }
 
     fn folds_work(&self) -> bool {
