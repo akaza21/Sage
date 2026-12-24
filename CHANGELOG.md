@@ -108,6 +108,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.
 - The Explorer without a folder also offers Open Recent and Clone Repository, and the first page, before there is a thread, shows Sage's name instead of a search field.
+- Agents and their tools are found when Sage starts from the desktop, also after an installer changed the search path on Windows. An outdated copy no longer hides a newer one, and Pi installed with pnpm on Linux works.
+- Every agent, and the MCP servers it starts, gets all your environment variables, as in your terminal, so servers that need a key, a proxy, or a `${VARIABLE}` start. API keys set there may now be used and billed. Sage's own variables stay out, and custom agents no longer need a list of names in Settings. A native Codex on Windows starts without Node, and a changed Codex config folder counts at the next check.
 - Sage no longer closes when a question from the agent is answered in your own words on its card, with `Enter` or with `Submit answer`.
 - Small things: an empty chat shows `Ctrl+3` for the Editor instead of an empty key, and beside the code its last line fits. A switch that is off can be seen in the plus menu in light. A split shows the same part of the changes on both sides. A save that works takes the message of the failed one away. The whole search field in Settings takes a click.
 - Stage All, Unstage All, and a commit with nothing staged work with more than 300 changed files, also those that the list does not show. Discard All stays off there and says what to do instead.

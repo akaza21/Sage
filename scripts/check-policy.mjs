@@ -160,6 +160,7 @@ const WINDOWS_FEATURES = [
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_Performance",
+  "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ];

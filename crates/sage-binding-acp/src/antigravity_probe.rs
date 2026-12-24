@@ -22,9 +22,8 @@ use sage_process::process_group::ProcessGroup;
 use sage_process::process_tree::ProcessTree;
 
 use super::{
-    AdmittedStandardAcpBinding,
-    antigravity_models::parse_models_output,
-    environment::{extend_passthrough, launch_environment},
+    AdmittedStandardAcpBinding, antigravity_models::parse_models_output,
+    environment::launch_environment,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -135,7 +134,7 @@ pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOp
     if binding.revalidate().is_err() {
         return None;
     }
-    let environment = binding_environment(binding)?;
+    let environment = binding_environment(binding);
     let started = run_probe_command(
         &binding.candidate().runtime.path,
         &[OsString::from("models")],
@@ -182,14 +181,8 @@ pub(crate) fn listing_failed(binding: &AdmittedStandardAcpBinding) -> bool {
         .is_some_and(|e| e.models.is_none() && e.was_started)
 }
 
-pub fn binding_environment(
-    binding: &AdmittedStandardAcpBinding,
-) -> Option<Vec<(OsString, OsString)>> {
-    let mut entries = launch_environment(binding.profile(), |key| std::env::var_os(key))?;
-    extend_passthrough(&mut entries, &binding.extension().passthrough_env, |key| {
-        std::env::var_os(key)
-    });
-    Some(entries)
+pub fn binding_environment(binding: &AdmittedStandardAcpBinding) -> Vec<(OsString, OsString)> {
+    launch_environment(binding.profile())
 }
 
 pub fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {

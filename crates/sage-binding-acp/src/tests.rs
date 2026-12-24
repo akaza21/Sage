@@ -52,11 +52,6 @@ fn every_profile_offers_remediation_and_passes_through_only_its_own_variables() 
     for profile in super::PROFILES {
         assert!(!profile.remediation.is_empty());
         assert!(profile.remediation.len() <= 512);
-        let mut seen = std::collections::BTreeSet::new();
-        for key in profile.passthrough_env {
-            assert!(!key.is_empty());
-            assert!(seen.insert(*key), "{} repeats {key}", profile.harness_id);
-        }
     }
 }
 

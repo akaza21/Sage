@@ -130,11 +130,4 @@ impl CodexRuntime {
         runtime.launch_authority = RuntimeLaunchAuthority::admitted(binding, project_root)?;
         Ok(runtime)
     }
-
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn launch_environment(&self) -> Result<&[(String, String)], AdapterRuntimeError> {
-        self.launch_authority
-            .binding()
-            .map(|binding| binding.launch_environment())
-    }
 }
