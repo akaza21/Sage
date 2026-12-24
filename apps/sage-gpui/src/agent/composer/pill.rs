@@ -110,7 +110,8 @@ pub(super) fn render_composer_pill(
     let card_border = if dictating {
         palette.hairline_strong
     } else if props.focused || props.active_popover.is_some() {
-        palette.text_primary.opacity(0.16)
+        let strength = if palette.is_dark { 0.16 } else { 0.28 };
+        palette.text_primary.opacity(strength)
     } else {
         palette.hairline_strong
     };
