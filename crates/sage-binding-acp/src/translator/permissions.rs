@@ -102,7 +102,13 @@ impl StandardAcpTranslator {
         };
         let restated =
             !is_collab && self.adopt_permission_input(tool_call_id.as_str(), command.as_ref());
-        let summary = self.permission_summary(tool_call_id.as_str(), category, tool, command)?;
+        let summary = self.permission_summary(
+            tool_call_id.as_str(),
+            category,
+            tool,
+            command,
+            workspace_roots,
+        )?;
         let offered_option_kinds = offered_option_kinds(params)?;
         if is_collab {
             self.structural
@@ -300,6 +306,7 @@ impl StandardAcpTranslator {
         category: ToolCategory,
         tool: &Map<String, Value>,
         command: Option<SafeText<65536>>,
+        workspace_roots: &[&std::path::Path],
     ) -> Result<SafeText<65536>, TranslationError> {
         if let Some(command) = command {
             return Ok(command);
@@ -310,7 +317,7 @@ impl StandardAcpTranslator {
             .or_else(|| self.structural.collaborations.label(tool_call_id));
         let summary = match label {
             Some(named) if !self.generic_permission_label(named.as_str()) => {
-                card_summary(named.as_str(), category, tool)?
+                card_summary(named.as_str(), category, tool, workspace_roots)?
             }
             _ => SafeText::new(
                 "permissionSummary",
