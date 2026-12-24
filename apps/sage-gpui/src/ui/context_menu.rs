@@ -119,7 +119,7 @@ impl ContextMenu<'_> {
             viewport_w: f32::from(viewport.width),
             viewport_h: f32::from(viewport.height),
             container_origin: (f32::from(host.origin.x), f32::from(host.origin.y)),
-            min_left: 8.0,
+            min_left: 8.0 - f32::from(host.origin.x),
             prefer_below: true,
             center_horizontally: false,
             gap_above: 2.0,

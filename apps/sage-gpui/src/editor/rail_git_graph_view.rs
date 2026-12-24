@@ -258,7 +258,7 @@ impl Render for CommitGraph {
             .child(self.render_header(palette, cx))
             .when(self.open, |pane| {
                 pane.flex_grow(2.0)
-                    .min_h(px(120.0))
+                    .min_h(px(26.0))
                     .child(self.render_body(palette, cx))
             })
             .children(self.render_menu(window, cx))

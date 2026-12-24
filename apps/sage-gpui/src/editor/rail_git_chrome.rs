@@ -1,17 +1,18 @@
 //! Heading of the Changes section with its buttons, the notice about cut lists, and Discard All.
 
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, Window, div, prelude::*, px};
 use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
+use crate::popover::bounds_tracker;
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::theme::SagePalette;
 
 use super::git_rules::can_start_commit;
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
-use super::rail_git_menus::render_more_drawer;
+use super::rail_git_menus::{render_more_menu, render_recent_commits};
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
 use crate::ui::{first_click, panel_icon_button};
@@ -21,6 +22,7 @@ pub(super) fn render_changes_header(
     roots: &[RootRepositoryStatus],
     view_mode: ScmViewMode,
     palette: SagePalette,
+    window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Div {
     let (view_icon, view_label) = if view_mode == ScmViewMode::Tree {
@@ -65,7 +67,7 @@ pub(super) fn render_changes_header(
             button("scm-refresh", AssetIcon::RefreshCw, "Refresh")
                 .on_click(cx.listener(|rail, _, _, cx| rail.git.refresh_status(&rail.state, cx))),
         )
-        .children(only_root.map(|root| render_more_button(git, root, palette, cx)));
+        .children(only_root.map(|root| render_more_button(git, root, palette, window, cx)));
     h_flex()
         .pr_1()
         .flex_shrink_0()
@@ -85,14 +87,19 @@ pub(super) fn render_more_button(
     git: &GitRailState,
     root: &RootRepositoryStatus,
     palette: SagePalette,
+    window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Div {
     let root_id = root.root_id.clone();
-    let open = git.more_menu_root.as_ref() == Some(&root_id);
+    let shows = |shown: &Option<String>| shown.as_ref() == Some(&root_id);
+    let (open, shows_commits) = (shows(&git.more_menu_root), shows(&git.recent_commits_root));
+    let bounds = git.commit_boxes.get(&root_id);
+    let bounds = bounds.map(|commit_box| bounds_tracker(commit_box.more_button_bounds.clone()));
     let id = SharedString::from(format!("scm-more-{root_id}"));
     let selector = format!("scm-more-button-{root_id}");
     div()
         .relative()
+        .children(bounds)
         .child(
             panel_icon_button(id, IconName::Ellipsis, "More Actions…")
                 .debug_selector(move || selector)
@@ -102,7 +109,10 @@ pub(super) fn render_more_button(
                 })),
         )
         .when(open, |button| {
-            button.child(render_more_drawer(git, root, palette, cx))
+            button.children(render_more_menu(git, root, palette, window, cx))
+        })
+        .when(shows_commits, |button| {
+            button.child(render_recent_commits(root, palette, cx))
         })
 }
 

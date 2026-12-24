@@ -8,7 +8,9 @@ use std::fs;
 use sage_domain::file_operations::GitFileMutationAction::{Discard, Stage, Unstage};
 use sage_domain::resource::ResourceRef;
 use sage_git::last_commit::{amend_last_commit, undo_last_commit};
-use sage_git::remote_transport::sync_listed_remote;
+use sage_git::public_error::{pull, remote_transport};
+use sage_git::pull::pull_fast_forward;
+use sage_git::remote_transport::{push_listed_remote, sync_listed_remote};
 use sage_git::{MAX_STATUS_CHANGES, commit::commit_staged, mutation::mutate_file};
 use sage_test_support::{
     factories::{TestFolders, fixture_git_stdout, init_fixture_git_repo, run_fixture_git},
@@ -139,6 +141,12 @@ fn the_last_commit_is_amended_or_undone_only_until_it_is_pushed() {
     git(&["reset", "-q", "--hard", &pushed]);
     write("d.txt");
     git(&["commit", "-q", "-m", "other"]);
-    let error = sync().unwrap_err().to_string();
-    assert!(error.contains("both have new commits"), "{error}");
+    git(&["update-ref", "refs/remotes/origin/main", &pushed]);
+    let push = push_listed_remote(&ws, "origin");
+    let error = remote_transport(&runtime.block_on(push).unwrap_err());
+    assert!(error.contains("commits that you don't have"), "{error}");
+    let pulled = pull(&runtime.block_on(pull_fast_forward(&ws)).unwrap_err());
+    for error in [pulled, sync().unwrap_err().to_string()] {
+        assert!(error.contains("both have new commits"), "{error}");
+    }
 }

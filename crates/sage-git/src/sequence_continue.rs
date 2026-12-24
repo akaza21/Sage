@@ -83,7 +83,7 @@ pub(crate) async fn revert_in_progress(workspace: &Workspace) -> AppResult<bool>
     .await
 }
 
-pub(crate) async fn admin_marker_exists(workspace: &Workspace, marker: &str) -> AppResult<bool> {
+pub(crate) async fn admin_path(workspace: &Workspace, marker: &str) -> AppResult<PathBuf> {
     let output = crate::workspace::run_git(
         workspace,
         &["rev-parse", "--path-format=absolute", "--git-path", marker],
@@ -110,7 +110,11 @@ pub(crate) async fn admin_marker_exists(workspace: &Workspace, marker: &str) -> 
             "Git returned a non-absolute administrative path".into(),
         ));
     }
-    match std::fs::symlink_metadata(path) {
+    Ok(path)
+}
+
+pub(crate) async fn admin_marker_exists(workspace: &Workspace, marker: &str) -> AppResult<bool> {
+    match std::fs::symlink_metadata(admin_path(workspace, marker).await?) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),

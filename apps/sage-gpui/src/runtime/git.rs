@@ -295,6 +295,12 @@ impl BackendRuntime {
             .inspect_err(log_interrupted)
     }
 
+    pub fn git_merge_message(&self, project_id: &str, root_id: &str) -> AppResult<String> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let message = sage_git::merge_commit::prepared_message(&workspace);
+        self.inner.tokio.block_on(message)
+    }
+
     pub fn git_stashes(&self, project_id: &str, root_id: &str) -> AppResult<StashList> {
         let workspace = self.workspace_for_root(project_id, root_id)?;
         self.inner

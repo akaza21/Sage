@@ -6,6 +6,7 @@ use gpui_component::{Disableable as _, IconName, Sizable as _, v_flex};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
+use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::shell::DismissOverlay;
 use crate::ui::{confirm_buttons, first_click, panel_icon_button};
@@ -112,9 +113,9 @@ impl ChangeRows<'_> {
                     let (name, question) = (format!("{id}-disc"), id.to_owned());
                     let selector = name.clone();
                     let label = match (is_file, files.iter().all(|file| is_untracked(file))) {
-                        (true, true) => "Move to Trash",
-                        (true, false) => "Discard Changes",
-                        (false, _) => "Discard Folder Changes",
+                        (true, true) => format!("Move to {TRASH_NAME}"),
+                        (true, false) => "Discard Changes".into(),
+                        (false, _) => "Discard Folder Changes".into(),
                     };
                     buttons.push(
                         panel_icon_button(name, IconName::Undo2, label)
@@ -150,18 +151,18 @@ impl ChangeRows<'_> {
             _ => format!("{files} {kind}files"),
         };
         let question = match (changed.len(), new.len()) {
-            (0, new) => format!("Move {} to the Trash?", count(new, "new ")),
+            (0, new) => format!("Move {} to the {TRASH_NAME}?", count(new, "new ")),
             (changed, 0) => format!("Discard the changes in {}?", count(changed, "")),
             (changed, new) => format!(
-                "Discard the changes in {} and move {} to the Trash?",
+                "Discard the changes in {} and move {} to the {TRASH_NAME}?",
                 count(changed, ""),
                 count(new, "new ")
             ),
         };
         let label = if changed.is_empty() {
-            "Move to Trash"
+            format!("Move to {TRASH_NAME}")
         } else {
-            "Discard"
+            "Discard".into()
         };
         let (rail, cancel) = (cx.entity(), cx.entity());
         let root_id = self.root_id.to_owned();

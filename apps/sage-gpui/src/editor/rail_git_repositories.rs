@@ -269,7 +269,7 @@ impl GitRailState {
             reveal(button, &id, p)
         };
         let apply = button("apply", AssetIcon::ArchiveRestore.into(), "Apply and Keep");
-        let drop = button("drop", IconName::Delete.into(), "Drop Stash…");
+        let drop = button("drop", AssetIcon::Trash.into(), "Drop Stash…");
         row_shell(id.clone(), 40.0, p)
             .debug_selector(|| "scm-stash-row".to_owned())
             .labeled(format!("Pop “{}”", stash.message))

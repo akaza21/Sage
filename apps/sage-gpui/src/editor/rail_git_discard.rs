@@ -3,6 +3,7 @@
 use gpui::{Context, Entity};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::state::WorkbenchState;
 
@@ -110,8 +111,8 @@ impl GitRailState {
         let meta = GitWorkMeta {
             success_toast: match new.as_slice() {
                 [] => None,
-                [file] => Some(format!("Moved {} to Trash", file.relative_path)),
-                files => Some(format!("Moved {} files to Trash", files.len())),
+                [file] => Some(format!("Moved {} to the {TRASH_NAME}", file.relative_path)),
+                files => Some(format!("Moved {} files to the {TRASH_NAME}", files.len())),
             },
             err_prefix: "Discard failed",
         };
