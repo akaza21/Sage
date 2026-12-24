@@ -891,15 +891,17 @@ fn the_chat_of_a_file_stands_beside_the_code_and_keeps_its_place(cx: &mut TestAp
     assert_eq!(draft(vcx).as_deref(), Some(both));
     assert_eq!(vcx.debug_bounds("editor-chat"), Some(chat));
     ws.state.update(vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Floating, cx);
         s.overlay = Some(ActiveOverlay::CustomizeLayout);
         cx.notify();
     });
     draw_settle(vcx);
     vcx.simulate_input("chat");
-    for shows_chat in [false, true] {
+    let chat_mode = |s: &WorkbenchState, _: &_| s.editor_chat().map(|(_, mode)| mode);
+    for mode in [EditorChatPopoverMode::Closed, EditorChatPopoverMode::Docked].map(Some) {
         vcx.simulate_keystrokes("down enter");
         draw_settle(vcx);
-        assert_eq!(vcx.debug_bounds("editor-chat").is_some(), shows_chat);
+        assert_eq!(ws.state.read_with(vcx, chat_mode), mode);
     }
     vcx.simulate_input("x");
     assert_eq!(

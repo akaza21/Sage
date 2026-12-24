@@ -1,5 +1,6 @@
 use gpui::{Action, App, Context};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_ui_model::EditorChatPopoverMode;
 
 use super::entries::{Entry, EntryIcon, Run};
 use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
@@ -55,7 +56,10 @@ impl LayoutPart {
         match self {
             Self::SideBar => state.toggle_sidebar(cx),
             Self::Panel => state.toggle_terminal(cx),
-            Self::Chat => state.toggle_right_side(cx),
+            Self::Chat if self.is_on(state) => {
+                state.set_editor_chat_mode(EditorChatPopoverMode::Closed, cx);
+            }
+            Self::Chat => state.set_editor_chat_mode(EditorChatPopoverMode::Docked, cx),
             Self::Option(key) => state.toggle_editor_option(key, cx),
             Self::SideBarOnRight(_) if self.is_on(state) => {}
             Self::SideBarOnRight(_) => state.move_editor_side_bar(cx),
