@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
@@ -21,6 +22,7 @@ use super::rail_git_chrome::{
     render_changes_header, render_more_button, render_truncated_cap_strip,
 };
 use super::rail_git_commit::render_commit;
+use super::rail_git_graph_rows::small;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 use super::rail_git_sections::render_group;
 use super::rail_git_tree::{
@@ -96,11 +98,16 @@ impl GitRailState {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(side_bar_title("Source Control"))
-            .when(self.takes_long, |view| {
-                let text = "Git is still working. Keep Sage open until it is done.";
-                view.child(note(text, palette))
-            })
+            .child(
+                side_bar_title("Source Control").when(self.takes_long, |title| {
+                    let tip = "Git is still working. Keep Sage open until it is done.";
+                    title.child(
+                        small("Git is still working".into(), palette)
+                            .id("scm-takes-long")
+                            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
+                    )
+                }),
+            )
             .when(!repositories.is_empty(), |view| {
                 view.child(
                     pane_header(

@@ -244,6 +244,7 @@ impl Entry {
                     SearchJumpTarget {
                         line: hit.line_number as usize,
                         found: Some((query.clone(), hit.column_number)),
+                        ..Default::default()
                     },
                 )),
                 ..Default::default()
