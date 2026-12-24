@@ -317,12 +317,7 @@ impl EditorOptions {
             }
         };
         let closes = cx.weak_entity();
-        let menu = ContextMenu {
-            id,
-            width: 200.0,
-            groups,
-            at,
-        };
+        let menu = ContextMenu::new(id, at, groups).width(200.0);
         Some(menu.render(
             palette,
             window,

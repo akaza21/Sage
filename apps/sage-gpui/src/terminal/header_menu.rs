@@ -1,13 +1,12 @@
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, px,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, SharedString, Window,
 };
 
-use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds, render_popover_at};
+use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds};
 use crate::settings::TERMINAL_SHELLS;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, step_menu_focus};
+use crate::ui::{ContextMenu, ContextMenuItem, step_menu_focus};
 
 use super::TerminalDock;
 
@@ -38,7 +37,7 @@ impl TerminalDock {
         let is_open = self.header_menu == Some(menu);
         let opens = PopoverDismissRegistry::should_open_on_toggle(menu.id(), is_open, window, cx);
         self.header_menu = opens.then_some(menu);
-        if opens {
+        if opens && menu == HeaderMenu::OtherProjects {
             window.focus(&self.menu_focus, cx);
         }
         cx.notify();
@@ -82,7 +81,7 @@ impl TerminalDock {
 pub(super) fn render_shell_menu(
     dock: &TerminalDock,
     palette: SagePalette,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> Option<AnyElement> {
     if dock.header_menu != Some(HeaderMenu::Shells) {
@@ -93,50 +92,50 @@ pub(super) fn render_shell_menu(
     } else {
         &TERMINAL_SHELLS[..1]
     };
-    let focusable = |row: MenuRow| {
-        row.build_compact(&palette)
-            .tab_index(0)
-            .focus_visible(move |row| row.bg(palette.row_pressed))
-    };
-    let rows = shells.iter().map(|&(shell, label)| {
+    let shells = shells.iter().map(|&(shell, label)| {
         let label = if shell == "auto" {
             "Default Shell"
         } else {
             label
         };
-        focusable(MenuRow::new(format!("term-shell-{shell}"), label))
-            .debug_selector(move || format!("term-shell-{shell}"))
-            .on_click(cx.listener(move |dock, _, window, cx| {
-                dock.close_header_menu(cx);
+        dock_item(
+            format!("term-shell-{shell}"),
+            label,
+            cx,
+            move |dock, window, cx| {
                 dock.spawn_shell(Some(shell.to_owned()), None, None, true, cx);
                 window.focus(&dock.focus_handle, cx);
-            }))
+            },
+        )
     });
-    let card = context_menu_surface(&palette)
-        .w(px(SHELL_MENU_WIDTH))
-        .children(rows.collect::<Vec<_>>())
-        .child(context_menu_separator(&palette))
-        .child(
-            focusable(MenuRow::new("term-shell-settings", "Terminal Settings")).on_click(
-                cx.listener(|dock, _, _, cx| {
-                    dock.close_header_menu(cx);
-                    dock.state.update(cx, |state, cx| {
-                        state.open_settings_section(SettingsSection::Editor, cx);
-                    });
-                }),
-            ),
-        );
-    let this = cx.weak_entity();
-    Some(render_popover_at(
-        HeaderMenu::Shells.id(),
-        anchor_from_button_bounds(&dock.shell_menu_button, window.mouse_position()),
-        (SHELL_MENU_WIDTH, 2.0),
-        dock.with_menu_keys(card),
-        move |cx| {
-            this.update(cx, TerminalDock::close_header_menu)
-                .unwrap_or(false)
-        },
-        window,
+    let settings = dock_item(
+        "term-shell-settings",
+        "Terminal Settings",
         cx,
-    ))
+        |dock, _, cx| {
+            dock.state.update(cx, |state, cx| {
+                state.open_settings_section(SettingsSection::Editor, cx);
+            });
+        },
+    );
+    let groups = vec![shells.collect(), vec![settings]];
+    let at = anchor_from_button_bounds(&dock.shell_menu_button, window.mouse_position());
+    let menu = ContextMenu::new(HeaderMenu::Shells.id(), at, groups).width(SHELL_MENU_WIDTH);
+    let this = cx.weak_entity();
+    let close = move |cx: &mut App| {
+        let _ = this.update(cx, TerminalDock::close_header_menu);
+    };
+    Some(menu.render(palette, window, close, cx))
+}
+
+pub(super) fn dock_item(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    cx: &Context<TerminalDock>,
+    run: impl Fn(&mut TerminalDock, &mut Window, &mut Context<TerminalDock>) + 'static,
+) -> ContextMenuItem {
+    let dock = cx.weak_entity();
+    ContextMenuItem::new(id, label, move |window, cx| {
+        let _ = dock.update(cx, |dock, cx| run(dock, window, cx));
+    })
 }

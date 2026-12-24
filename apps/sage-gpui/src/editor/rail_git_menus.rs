@@ -153,12 +153,12 @@ pub(super) fn render_more_menu(
         ),
     ];
 
-    let menu = ContextMenu {
-        id: MORE_MENU,
-        width: MORE_MENU_WIDTH,
-        groups: vec![remote_work, changes, stashes, commits],
-        at: point(bounds.right() - px(MORE_MENU_WIDTH), bounds.bottom()).into(),
-    };
+    let menu = ContextMenu::new(
+        MORE_MENU,
+        point(bounds.right() - px(MORE_MENU_WIDTH), bounds.bottom()).into(),
+        vec![remote_work, changes, stashes, commits],
+    )
+    .width(MORE_MENU_WIDTH);
     let close = move |cx: &mut App| {
         rail.update(cx, |rail, cx| {
             if rail.git.more_menu_root.take().is_some() {

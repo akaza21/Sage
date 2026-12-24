@@ -229,12 +229,7 @@ impl CommitGraph {
                     .collect()
             }
         };
-        let menu = ContextMenu {
-            id: MENU_ID,
-            width: 200.0,
-            groups: vec![rows],
-            at: (*at).into(),
-        };
+        let menu = ContextMenu::new(MENU_ID, (*at).into(), vec![rows]).width(200.0);
         let graph = cx.weak_entity();
         let close = move |cx: &mut App| {
             let _ = graph.update(cx, |this, cx| {

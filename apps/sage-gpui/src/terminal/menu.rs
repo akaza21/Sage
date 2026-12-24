@@ -1,22 +1,21 @@
 //! Right-click terminal context menu and multi-line paste guard bar (`T4`, `T5`).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::popover::{
-    PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_surface, render_anchored_popover,
-};
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
-use super::header_menu::HeaderMenu;
-use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
+use super::header_menu::{HeaderMenu, dock_item};
+use crate::ui::{ContextMenu, ghost_icon_button};
 
 pub(super) fn render_other_projects_popover(
     dock: &TerminalDock,
@@ -144,96 +143,50 @@ pub(super) fn render_context_menu(
     dock: &TerminalDock,
     pos: Point<Pixels>,
     palette: SagePalette,
+    window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> AnyElement {
     let has_tab = dock.active_tab().is_some();
-    let geom = dock.viewport_geom.get();
-    let placed = clamp_popover_rect(PopoverPlacement {
-        anchor: PopoverAnchor::Cursor(f32::from(pos.x), f32::from(pos.y)),
-        width: 204.0,
-        height: 117.0,
-        viewport_w: f32::from(geom.size.width),
-        viewport_h: f32::from(geom.size.height),
-        container_origin: (0.0, 0.0),
-        min_left: 6.0,
-        prefer_below: true,
-        center_horizontally: false,
-        gap_above: 0.0,
-        gap_below: 0.0,
-    });
-    let (left, top) = (placed.left, placed.top);
-    let item = |id: &'static str, label: &'static str, icon: Option<IconName>| {
-        let row = MenuRow::new(id, label).disabled(!has_tab);
-        match icon {
-            Some(icon) => row.icon(icon),
-            None => row,
-        }
+    let item = |id: &'static str, label, run: fn(&mut TerminalDock, &mut Context<TerminalDock>)| {
+        dock_item(id, label, cx, move |dock, window, cx| {
+            run(dock, cx);
+            window.focus(&dock.focus_handle, cx);
+        })
+        .only_if(has_tab)
     };
-
-    let card = context_menu_surface(&palette)
-        .w(px(204.0))
-        .child(
-            item("term-ctx-copy", "Copy", Some(IconName::Copy))
-                .shortcut(crate::platform::label("Cmd+C", "Ctrl+Shift+C"))
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.copy_selection(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            item("term-ctx-paste", "Paste", Some(IconName::FileText))
-                .shortcut(crate::platform::label("Cmd+V", "Ctrl+V"))
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.paste_clipboard(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            item("term-ctx-select-all", "Select all", None)
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.select_all_active(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .child(context_menu_separator(&palette))
-        .child(
-            item("term-ctx-clear", "Clear scrollback", Some(IconName::Delete))
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.clear_active(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .into_any_element();
-    let dismiss_ent = cx.entity();
-    let anchor = div().absolute().left(px(left)).top(px(top));
-    render_anchored_popover(
-        "term-context-menu",
-        anchor,
-        card,
-        move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                if this.context_menu_pos.take().is_some() {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
-        cx,
-    )
+    let groups = vec![
+        vec![
+            item("term-ctx-copy", "Copy", |dock, cx| dock.copy_selection(cx))
+                .icon(IconName::Copy)
+                .keys(crate::platform::label("Cmd+C", "Ctrl+Shift+C")),
+            item("term-ctx-paste", "Paste", TerminalDock::paste_clipboard)
+                .icon(IconName::FileText)
+                .keys(crate::platform::label("Cmd+V", "Ctrl+V")),
+            item(
+                "term-ctx-select-all",
+                "Select all",
+                TerminalDock::select_all_active,
+            ),
+        ],
+        vec![
+            item(
+                "term-ctx-clear",
+                "Clear scrollback",
+                TerminalDock::clear_active,
+            )
+            .icon(IconName::Delete),
+        ],
+    ];
+    let this = cx.weak_entity();
+    let close = move |cx: &mut App| {
+        let _ = this.update(cx, |dock, cx| {
+            dock.context_menu_pos = None;
+            cx.notify();
+        });
+    };
+    ContextMenu::new("term-context-menu", pos.into(), groups)
+        .width(204.0)
+        .render(palette, window, close, cx)
 }
 
 pub(super) fn render_paste_guard_bar(

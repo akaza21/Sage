@@ -67,12 +67,7 @@ impl EditorView {
         }?;
         let view = cx.entity();
         let palette = self.state.read(cx).palette();
-        let menu = ContextMenu {
-            id: MENU_ID,
-            width: MENU_WIDTH,
-            groups,
-            at: menu.position.into(),
-        };
+        let menu = ContextMenu::new(MENU_ID, menu.position.into(), groups).width(MENU_WIDTH);
         let close = move |cx: &mut App| {
             view.update(cx, |this, cx| {
                 if this.file_menu.take().is_some() {

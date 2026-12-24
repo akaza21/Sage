@@ -32,17 +32,17 @@ pub(super) fn render_files_tree_context_menu(
     let target = pane.file_context_menu.clone()?;
     let ent = cx.entity();
     let palette = pane.state.read(cx).palette();
-    let menu = ContextMenu {
-        id: FILES_TREE_CTX_MENU_ID,
-        width: 200.0,
-        groups: vec![system_file_rows(
+    let menu = ContextMenu::new(
+        FILES_TREE_CTX_MENU_ID,
+        target.position.into(),
+        vec![system_file_rows(
             &pane.state,
             &target.project_id,
             &target.resource,
             target.is_dir,
         )],
-        at: target.position.into(),
-    };
+    )
+    .width(200.0);
     let close = move |cx: &mut App| {
         ent.update(cx, |this, cx| {
             if this.file_context_menu.take().is_some() {

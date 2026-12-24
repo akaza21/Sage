@@ -8,6 +8,7 @@ use gpui_component::{Icon, IconName, h_flex};
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
+#[derive(Clone)]
 pub struct MenuRow {
     id: SharedString,
     label: SharedString,
@@ -63,6 +64,15 @@ impl MenuRow {
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
+    }
+
+    pub(super) const fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub(super) fn text_length(&self) -> usize {
+        let keys = self.shortcut.as_ref().map_or(0, |it| it.chars().count());
+        self.label.chars().count() + keys
     }
 
     pub fn build(self, palette: &SagePalette) -> Stateful<Div> {

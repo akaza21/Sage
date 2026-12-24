@@ -935,6 +935,8 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     vcx.simulate_keystrokes("f10");
     settle(vcx);
     assert!(vcx.debug_bounds("editor-menu-New File…").is_some());
+    vcx.simulate_input("typed into the menu");
+    state.read_with(vcx, |s, _| assert!(!s.editor_tabs[0].is_unsaved()));
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(vcx.debug_bounds("editor-menu-New File…").is_none());

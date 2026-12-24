@@ -6,7 +6,7 @@ use alacritty_terminal::index::{Point as GridPoint, Side};
 use alacritty_terminal::term::TermMode;
 use gpui::{
     ClipboardItem, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, Window, px,
+    Point, ScrollDelta, ScrollEvent, Window,
 };
 
 use super::TerminalDock;
@@ -70,8 +70,7 @@ impl TerminalDock {
                 self.context_menu_pos = None;
                 self.forward_mouse_button(event.button, event.position, true, event.modifiers, cx);
             } else {
-                let (lx, ly) = self.viewport_local_point(event.position);
-                self.context_menu_pos = Some(Point::new(px(lx), px(ly)));
+                self.context_menu_pos = Some(event.position);
                 cx.stop_propagation();
             }
             cx.notify();

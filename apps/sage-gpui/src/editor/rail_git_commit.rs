@@ -279,12 +279,12 @@ fn render_commit_menu(
             commit("scm-c-sync", "Commit & Sync", Some(Transport::Sync)).only_if(can_send),
         ],
     ];
-    let menu = ContextMenu {
-        id: COMMIT_MENU,
-        width: COMMIT_MENU_WIDTH,
+    let menu = ContextMenu::new(
+        COMMIT_MENU,
+        point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
         groups,
-        at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
-    };
+    )
+    .width(COMMIT_MENU_WIDTH);
     let rail = cx.entity();
     let close = move |cx: &mut App| {
         rail.update(cx, |rail, cx| {
