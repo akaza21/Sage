@@ -526,9 +526,16 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "later"]);
     git(&repo, &["checkout", "-q", "-"]);
     git(&repo, &["merge", "-q", "--no-ff", "--no-commit", "later"]);
+    let message = repo.join(".git/MERGE_MSG");
+    let late = message.with_extension("late");
+    fs::rename(&message, &late).unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the merge", |vcx| {
+        state.read_with(vcx, |s, _| s.repositories.roots[0].merge_in_progress)
+    });
+    fs::rename(&late, &message).unwrap();
+    click(&mut vcx, "scm-commit");
     wait_until(&mut vcx, "the merge is committed with its message", |vcx| {
-        click(vcx, "scm-commit");
         state.read_with(vcx, |s, _| {
             s.repositories.roots[0].recent_commits[0].subject == "Merge branch 'later'"
         })
