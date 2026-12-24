@@ -145,7 +145,7 @@ impl CodeDocument {
                 self.doc_base = Some(doc.base);
                 if changed {
                     self.saved_content = doc.buffer.content.clone();
-                    self.is_saved_with_crlf = doc.line_ending == "crlf";
+                    self.saved_line_ending.clone_from(&doc.line_ending);
                     self.encoding = doc.encoding;
                     if doc.line_ending != "none" {
                         self.doc_line_ending = doc.line_ending;

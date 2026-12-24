@@ -34,6 +34,8 @@ impl DiffSurface {
         let mut top = self.list_state.logical_scroll_top();
         if top.item_ix >= self.diff_rows.start {
             top.item_ix = top.item_ix - self.diff_rows.start + before;
+        } else if before == 0 {
+            top = ListOffset::default();
         }
         (self.diff_rows.start, self.rows_after) = (before, after);
         self.sync_list_len();

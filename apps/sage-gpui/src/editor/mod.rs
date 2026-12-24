@@ -105,7 +105,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window, prelude::*};
+use gpui::{
+    Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Task, Window, prelude::*,
+};
 use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
@@ -125,7 +127,7 @@ pub(crate) use self::code_tab_keys::{
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 pub use self::file_options::{PickFileOption, format_line_ending_label};
-use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
+use self::frame::OpenSides;
 use self::image_tab::ImageTabView;
 pub use self::menu_commands::EditorCommand;
 pub(crate) use self::rail::SIDE_BAR_KEY_CONTEXT;
@@ -179,7 +181,8 @@ pub struct EditorView {
     side_bar_steps_aside: bool,
     hidden_line_numbers: Option<&'static str>,
     drag_rail_width: Option<f32>,
-    panel_height: f32,
+    drag_panel_height: Option<f32>,
+    side_bar_click: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -259,7 +262,8 @@ impl EditorView {
             side_bar_steps_aside: false,
             hidden_line_numbers: None,
             drag_rail_width: None,
-            panel_height: PANEL_DEFAULT_HEIGHT_PX,
+            drag_panel_height: None,
+            side_bar_click: None,
             _subs: vec![state_sub, rail_sub, bounds_sub],
         }
     }

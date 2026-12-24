@@ -15,7 +15,7 @@ pub(super) struct ChangeList {
     selected: Option<String>,
     shown: RefCell<Vec<String>>,
     shown_before: RefCell<Vec<String>>,
-    selected_bounds: BoundsCell,
+    pub(super) selected_bounds: BoundsCell,
     first_repository: RefCell<Option<String>>,
     takes_keyboard: Cell<bool>,
     scrolls_to_selected: Cell<bool>,
@@ -82,9 +82,14 @@ impl ChangeList {
             "end" => last,
             _ => return false,
         };
-        self.selected = Some(shown[to].clone());
-        self.scrolls_to_selected.set(true);
+        let to = shown[to].clone();
+        self.scroll_to(to);
         true
+    }
+
+    pub(super) fn scroll_to(&mut self, id: String) {
+        self.selected = Some(id);
+        self.scrolls_to_selected.set(true);
     }
 
     pub(super) fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<EditorRail>) {
