@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use gpui::SharedString;
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
-use similar::{ChangeTag, TextDiff};
+use similar::{Change, ChangeTag, TextDiff};
 
 use super::diff_runs::{
     build_split_pairs, build_unified_pairs, folded_part, is_changed, split_runs,
@@ -102,6 +102,20 @@ pub struct PreparedDiff {
     pub deletions: usize,
 }
 
+pub(crate) fn diff_line(change: Change<&str>) -> DiffLine {
+    DiffLine {
+        kind: match change.tag() {
+            ChangeTag::Equal => "context",
+            ChangeTag::Insert => "added",
+            ChangeTag::Delete => "removed",
+        }
+        .to_owned(),
+        old_line: change.old_index().map(line_number),
+        new_line: change.new_index().map(line_number),
+        text: change.value().trim_end_matches(['\r', '\n']).to_owned(),
+    }
+}
+
 impl PreparedDiff {
     pub fn build(diff: &FileDiff, split_mode: bool, max_lines: usize) -> Self {
         Self::build_hunks(&diff.hunks, diff.truncated, split_mode, max_lines, None)
@@ -130,17 +144,7 @@ impl PreparedDiff {
         let lines = TextDiff::from_lines(original, edited)
             .iter_all_changes()
             .take(max_lines.saturating_add(1))
-            .map(|change| DiffLine {
-                kind: match change.tag() {
-                    ChangeTag::Equal => "context",
-                    ChangeTag::Insert => "added",
-                    ChangeTag::Delete => "removed",
-                }
-                .to_owned(),
-                old_line: change.old_index().map(line_number),
-                new_line: change.new_index().map(line_number),
-                text: change.value().trim_end_matches(['\r', '\n']).to_owned(),
-            })
+            .map(diff_line)
             .collect();
         let hunk = DiffHunk {
             header: String::new(),

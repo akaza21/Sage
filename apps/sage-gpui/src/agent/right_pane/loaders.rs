@@ -5,11 +5,16 @@ use gpui::{
     px,
 };
 use gpui_component::{Icon, IconName, v_flex};
+use sage_core::error::AppResult;
+use sage_domain::editor::{DiffHunk, FileDiff};
 use sage_domain::repository::FileChange;
+use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_repo_state::RefreshReason;
+use similar::TextDiff;
 
-use crate::editor::diff_model::PreparedDiff;
+use crate::editor::diff_model::{PreparedDiff, diff_line};
+use crate::runtime::BackendRuntime;
 use crate::theme::SagePalette;
 
 use super::header_model::ChangeScope;
@@ -52,6 +57,42 @@ fn scope_to_git(scope: ChangeScope) -> (Option<GitDiffScope>, u8) {
         ChangeScope::Unstaged => (Some(GitDiffScope::Unstaged), 2),
         ChangeScope::ThisTurn | ChangeScope::ThisChat => (None, 0),
     }
+}
+
+pub(super) type ChatTurn = (String, Option<String>);
+
+fn chat_diff(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    resource: &ResourceRef,
+    chat: &ChatTurn,
+) -> AppResult<FileDiff> {
+    let uncommitted = runtime.git_file_diff(project_id, resource);
+    let has_uncommitted = matches!(&uncommitted, Ok(diff) if diff.binary || !diff.hunks.is_empty());
+    let edits = runtime.chat_edits_git_lacks(project_id, resource, chat, has_uncommitted)?;
+    if edits.is_empty() {
+        return uncommitted;
+    }
+    let hunks = edits.iter();
+    Ok(FileDiff {
+        resource: resource.clone(),
+        hunks: hunks
+            .flat_map(|edit| hunks_between(&edit.old_text, &edit.new_text))
+            .collect(),
+        binary: false,
+        truncated: false,
+    })
+}
+
+fn hunks_between(old: &str, new: &str) -> Vec<DiffHunk> {
+    TextDiff::from_lines(old, new)
+        .unified_diff()
+        .iter_hunks()
+        .map(|hunk| DiffHunk {
+            header: hunk.header().to_string(),
+            lines: hunk.iter_changes().map(diff_line).collect(),
+        })
+        .collect()
 }
 
 impl AgentRightPane {
@@ -133,13 +174,20 @@ impl AgentRightPane {
             return;
         }
 
-        let (follow_latest, pid, revision, runtime) = {
+        let (follow_latest, pid, revision, runtime, chat) = {
             let s = self.state.read(cx);
             (
                 s.right_pane_follow_latest,
                 s.active_project.as_ref().map(|p| p.id.clone()),
                 s.git_revision,
                 s.runtime.clone(),
+                match self.scope {
+                    ChangeScope::ThisTurn => {
+                        s.active_chat_id.clone().zip(Some(s.right_pane_turn_id()))
+                    }
+                    ChangeScope::ThisChat => s.active_chat_id.clone().zip(Some(None)),
+                    ChangeScope::Staged | ChangeScope::Unstaged => None,
+                },
             )
         };
         if follow_latest && changes.len() > self.last_change_count {
@@ -162,6 +210,7 @@ impl AgentRightPane {
             resource.relative_path.clone(),
             revision,
             scope_tag,
+            chat.clone(),
         );
         if self.diff_cache.as_ref().is_some_and(|(k, _)| k == &key)
             || self.diff_requested_key.as_ref() == Some(&key)
@@ -183,9 +232,11 @@ impl AgentRightPane {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime
-                        .git_scoped_file_diff(&pid, &resource, git_scope)
-                        .map_err(|err| err.public_message())
+                    match &chat {
+                        Some(chat) => chat_diff(&runtime, &pid, &resource, chat),
+                        None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
+                    }
+                    .map_err(|err| err.public_message())
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {

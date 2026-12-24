@@ -9,7 +9,10 @@ use sage_ui_model::{
 
 use sage_workbench_store::{CommittedChange, EditorPlace};
 
-use super::{ChatTurnFilter, Comparison, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState};
+use super::{
+    ChatTurnFilter, Comparison, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState,
+    chat_edited_files_for_filter,
+};
 
 impl EditorTabKind {
     pub(crate) const fn exists_once(&self) -> bool {
@@ -242,6 +245,15 @@ impl WorkbenchState {
             .as_ref()
             .filter(|(pinned_cid, _)| pinned_cid == cid)
             .map(|(_, tid)| tid.as_str())
+    }
+
+    pub(crate) fn right_pane_turn_id(&self) -> Option<String> {
+        if let Some(pinned) = self.active_right_pane_pinned_turn() {
+            return Some(pinned.to_owned());
+        }
+        let loaded = self.chat_pages.get(self.active_chat_id.as_deref()?)?;
+        let turns = loaded.page.turns.as_slice();
+        chat_edited_files_for_filter(turns, ChatTurnFilter::LatestEditingTurn, &[], 0).0
     }
 
     /// Returns the active chat's right-pane `ThisTurn` files (honoring an older-turn pin, or
