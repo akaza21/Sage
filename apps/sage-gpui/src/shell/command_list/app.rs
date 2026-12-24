@@ -83,7 +83,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "chat-new-chat",
         "Chat: New Chat",
         &NewChat,
-        &[Surface, Agent],
+        EVERYWHERE,
         &[keys("cmd-n", "ctrl-n", OUTSIDE_PAGE)],
     ),
     command(

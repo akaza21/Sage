@@ -9,7 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
+- Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
 - Surface level beside Agent and Editor in the title bar, with a rail for Now, Threads, Projects, Recents, and Apps. `Ctrl/Cmd+1`, `2`, `3` now open Surface, Agent, and Editor.
 - Threads page in Surface: every thread across projects with its subagents, latest update, and status, plus search, filters, Done and Reopen, and a row menu. Mark all as done empties the Inbox of finished threads, with Undo.
 - Peek on the Threads page: `Space` opens a thread beside the list to answer its question, read its latest result and changed files, and reply without opening the chat.
@@ -43,7 +43,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
 - Output tab in the Editor's bottom panel (`Ctrl/Cmd+Shift+U`): the Git commands Sage runs, with their folder and time. Passwords and tokens in addresses and headers and commit messages are hidden, and nothing is saved to disk.
 - Menus in the Editor's title bar: File, Edit, Selection, View, Go, Terminal, and Help, opened with the mouse or `F10`, and buttons that show or hide the side bar and the panel. Narrow windows show one menu button.
-- New Untitled Text File in the Editor (`Ctrl/Cmd+N`): type first and choose the place later. The text stays without saving, also after you switch the project, quit Sage, or it crashes. Save As (`Ctrl/Cmd+Shift+S`) writes the open file to a new place in the project and asks before it replaces a file.
+- New Untitled Text File in the Editor (`Ctrl/Cmd+N`): type first and choose the place later. In Surface and Agent the keys still start a chat, and in the Editor New Chat is in the command list. The text stays without saving, also after you switch the project, quit Sage, or it crashes. Save As (`Ctrl/Cmd+Shift+S`) writes the open file to a new place in the project and asks before it replaces a file.
 - More commands in the Editor's menus and the command list: Save All, Reopen Closed Tab (`Ctrl/Cmd+Shift+T`), Close Other, Saved, or All Tabs, Auto Save, Replace in Files (`Ctrl/Cmd+Shift+H`), Word Wrap (`Alt+Z`), Breadcrumbs, larger and smaller code, and Run Selected Text, which sends the selected code to the terminal.
 - The first request of the chat a file came from, on a card over the code: the quote button beside the tabs shows and hides it. If the chat waits for you, the card shows the question and `Answer` leads there. It is the same pin as in the chat.
 - The chat a file came from can stand beside the code: `Ctrl/Cmd+Alt+B`, a button in the title bar, or View. It is the full chat with its messages, requests, and composer, docked at the right, floating, or a small pill, and it also replaces the short summary shown during a review.
