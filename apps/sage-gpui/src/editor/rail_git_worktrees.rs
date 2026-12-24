@@ -186,10 +186,10 @@ impl GitRailState {
             return;
         }
         let meta = GitWorkMeta {
-            success_toast: Some(format!("The worktree for “{branch}” is ready.")),
+            success_toast: None,
             err_prefix: "Create worktree failed",
         };
-        let shown_root = root_id.clone();
+        let (shown_root, created) = (root_id.clone(), PathBuf::from(&folder));
         self.spawn_git_work_then(
             meta,
             move || {
@@ -197,12 +197,14 @@ impl GitRailState {
                     .git_add_worktree(&pid, &root_id, &branch, &folder)
                     .map_err(|err| err.public_message())
             },
-            |rail, (), cx| {
+            move |rail, (), cx| {
                 rail.git.question = None;
                 rail.git
                     .open_parts
                     .insert((shown_root, RepositoryPart::Worktrees));
                 rail.git.load_worktrees(&rail.state, cx);
+                let state = &rail.state;
+                state.update(cx, |state, cx| state.offer_new_worktree(created, cx));
             },
             cx,
         );
