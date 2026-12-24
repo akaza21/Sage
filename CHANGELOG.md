@@ -47,6 +47,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The chat a file came from can stand beside the code: `Ctrl/Cmd+Alt+B`, a button in the title bar, or View. It is the full chat with its messages, requests, and composer, docked at the right, floating, or a small pill, and it also replaces the short summary shown during a review.
 - A line comment on a diff moves with its code when the file changes while it is written. If that code is gone, the comment says so and sends the lines it was about.
 - A file's changes in the Editor: unchanged lines fold into "N hidden lines", `Alt+F5` and `Shift+Alt+F5` step through the changes, and each change can be staged, unstaged, or undone on its own.
+- Side by side, "No newline at end of file" stands only on the side it is about, and the changed words beside it are marked. The Timeline of a file that was just renamed shows the commits under its old name.
 - The Diff tab shows code colors, a sign for each changed line side by side, and a button that discards the file's unstaged changes after a question. Its buttons moved to the right end of the tab strip, and the line below shows the file's path.
 - A click on the colored bar beside a changed line of an open file, or `Alt+F5` and `Shift+Alt+F5`, opens a small view of that change with its old and new lines. It can stage or undo the change and go to the next one.
 - An open file that is read again after it changed on disk keeps its cursor, its selection and its place instead of jumping to the top.
