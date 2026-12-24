@@ -47,6 +47,4 @@ windows-sys.workspace = true
 
 [features]
 diagnostics = []
-e2e = []
-fixture = ["sage-acp-protocol/fixture"]
 test-support = ["sage-project/test-support"]

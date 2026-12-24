@@ -129,12 +129,6 @@ impl HarnessCatalog {
     }
 
     pub fn harness_id_for_binding(&self, binding_id: &str) -> Option<String> {
-        #[cfg(all(windows, feature = "fixture"))]
-        if self.characterization_available
-            && binding_id == sage_acp_service::CHARACTERIZATION_BINDING_ID
-        {
-            return Some("sage-characterization".into());
-        }
         if let Some(id) = self.registry.pending_claude_harness(binding_id) {
             return Some(id.into());
         }

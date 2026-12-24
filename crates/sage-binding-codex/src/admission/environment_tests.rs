@@ -95,18 +95,6 @@ impl super::CodexBindingRegistration {
             Arc::new(TestLaunchInputs::default()),
         )
     }
-
-    #[cfg(windows)]
-    pub fn authenticate_observed_with_node_for_test(
-        &self,
-        executable: PathBuf,
-        version: String,
-        node_directory: PathBuf,
-    ) -> Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable> {
-        let inputs = Arc::new(TestLaunchInputs::default());
-        inputs.0.lock().unwrap().node = Some(node_directory);
-        self.authenticate_observed_with_inputs(executable, version, inputs)
-    }
 }
 
 #[cfg(all(test, windows))]

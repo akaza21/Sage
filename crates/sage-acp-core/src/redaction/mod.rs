@@ -249,11 +249,6 @@ impl StderrRing {
             })
             .unwrap_or_else(empty_stderr_diagnostic)
     }
-
-    #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-    pub fn retained_bytes(&self) -> usize {
-        self.bytes.len()
-    }
 }
 
 /// Admits only a JSON-RPC 2.0 error envelope: `"jsonrpc":"2.0"`, a response

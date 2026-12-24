@@ -7,7 +7,7 @@ mod coordinator;
 mod journal;
 mod journal_support;
 mod live_engine;
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
+#[cfg(any(test, feature = "test-support"))]
 mod mailbox;
 mod notifier;
 mod process_driver;
@@ -17,7 +17,7 @@ pub mod repository_mutation_guard;
 mod runtime_host;
 mod session_coordinator;
 pub mod shared_host;
-#[cfg(any(test, feature = "fixture", feature = "test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 mod test_support;
 pub mod turn_workspace;
 
@@ -28,7 +28,7 @@ pub use activation_pump::{
     CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
     IdleActivationParts, RecoveryActivationParts, TeardownActivationParts, intersect_capabilities,
 };
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(test)]
 pub use adapter_pump::normalized_payload_bytes;
 pub use adapter_pump::steer::steered_prompt_items;
 pub use adapter_pump::{
@@ -46,14 +46,14 @@ pub use journal::{
     JournalBatchBuilder, JournalError, JournalHandle, JournalLane, JournalRunner, JournalTicket,
 };
 pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
 pub use notifier::{
     NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
     ProjectionNotifier, PublishError, PublishOutcome,
 };
 pub(crate) use process_driver::ReaderTerminal;
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(test)]
 pub use process_driver::protocol_failure_requests_tree_exit;
 pub use process_driver::{
     ActivationDriverError, ActivationProcessDriver, ActivationProjectionRecoveryHandoff,
@@ -68,8 +68,6 @@ pub use process_driver::{
     RunnerStartSubstep, StdinTransport, SystemDriverClock, TeardownCause, TreeLeaseOwner,
     WorkerZeroProof, WriteFenceError, ZeroCloseState, ZeroProcessHandoff,
 };
-#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-pub use process_driver::{CancelDispatchObservation, observe_process_live_port_cancel_at_capacity};
 pub use projection_publisher::{
     ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, TurnNotice,
 };
@@ -86,11 +84,11 @@ pub use session_coordinator::{
     ActivationFailure, ActivationRecovery, SessionCoordinator, SessionCoordinatorError,
     SessionTreeLease, ZeroProcessProof,
 };
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(test)]
 pub use test_support::live_capacity::{
     CapacityScope, LiveCapacityError, LiveCapacityLease, LiveCapacityPool,
 };
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(test)]
 pub use test_support::normalizer::{NormalizerInput, normalize};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::stub_engine::{StubEngine, StubRuntimeEngine};

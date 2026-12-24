@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::contract::SageAgentSessionId;
-use sage_core::limits::LIMITS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapacityScope {
@@ -16,13 +15,6 @@ pub enum LiveCapacityError {
     State,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CapacityKind {
-    Rpc,
-    ServerRequest,
-    RuntimeTask,
-}
-
 struct State {
     owners: Vec<(SageAgentSessionId, u64)>,
     global: u64,
@@ -35,43 +27,6 @@ pub struct LiveCapacityPool {
 }
 
 impl LiveCapacityPool {
-    fn new(kind: CapacityKind) -> Arc<Self> {
-        let (per_session, global) = match kind {
-            CapacityKind::Rpc => (
-                LIMITS.queues.outstanding_rpc_per_session,
-                LIMITS.queues.outstanding_rpc_global,
-            ),
-            CapacityKind::ServerRequest => (
-                LIMITS.queues.server_requests_per_session,
-                LIMITS.queues.server_requests_global,
-            ),
-            CapacityKind::RuntimeTask => (
-                LIMITS.queues.runtime_tasks_per_session,
-                LIMITS.queues.runtime_tasks_global,
-            ),
-        };
-        Arc::new(Self {
-            per_session,
-            global,
-            state: Mutex::new(State {
-                owners: Vec::new(),
-                global: 0,
-            }),
-        })
-    }
-
-    pub fn isolated_rpc() -> Arc<Self> {
-        Self::new(CapacityKind::Rpc)
-    }
-
-    pub fn isolated_server_requests() -> Arc<Self> {
-        Self::new(CapacityKind::ServerRequest)
-    }
-
-    pub fn isolated_runtime_tasks() -> Arc<Self> {
-        Self::new(CapacityKind::RuntimeTask)
-    }
-
     pub fn try_reserve(
         self: &Arc<Self>,
         owner: SageAgentSessionId,

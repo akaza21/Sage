@@ -56,18 +56,13 @@ pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply};
 use write_fence::WriteFence;
 pub use write_fence::WriteFenceError;
 
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(test)]
 pub fn protocol_failure_requests_tree_exit() -> bool {
     matches!(
         types::tree_exit(TeardownCause::ProtocolFailure),
         sage_acp_core::TreeExit::ProtocolFailure
     )
 }
-
-#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-pub use test_support::cancel_dispatch_observation::{
-    CancelDispatchObservation, observe_process_live_port_cancel_at_capacity,
-};
 
 #[cfg(test)]
 mod tests;

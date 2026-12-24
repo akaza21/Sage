@@ -17,31 +17,7 @@ impl HarnessCatalog {
             rediscovery: Arc::default(),
             #[cfg(any(test, feature = "test-support"))]
             presence_override: None,
-            #[cfg(all(windows, feature = "fixture"))]
-            characterization_available: false,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_registry_and_codex_present(
-        registry: Arc<BindingRegistry>,
-        codex_present: bool,
-    ) -> Self {
-        Self {
-            registry,
-            discovered: DiscoveryState::default(),
-            published: PublishedReleases::default(),
-            rediscovery: Arc::default(),
-            presence_override: Some(codex_present),
-            #[cfg(all(windows, feature = "fixture"))]
-            characterization_available: false,
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn settled_for_test(self) -> Self {
-        self.discovered.replace(Vec::new());
-        self
     }
 
     pub fn refresh_codex_registration(&self) -> Result<(), CodexAdmissionRefusal> {
@@ -133,19 +109,6 @@ impl HarnessCatalog {
 
     pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
         self.registry.claude_auth_environment()
-    }
-
-    #[cfg(all(windows, feature = "fixture"))]
-    pub fn with_registry_and_characterization(registry: Arc<BindingRegistry>) -> Self {
-        Self {
-            registry,
-            discovered: DiscoveryState::default(),
-            published: PublishedReleases::default(),
-            rediscovery: Arc::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            presence_override: None,
-            characterization_available: true,
-        }
     }
 
     pub(crate) fn observed_codex_present(&self) -> bool {

@@ -269,10 +269,6 @@ impl ConfigChannel {
         *self.lock() = State::default();
         self.changed.notify_all();
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn take_notice(&self) -> Option<SessionConfigChangedV1> {
-        self.lock().pending.take()
-    }
     fn queue_notice(state: &mut State) {
         if let Some(entry) = &state.entry
             && entry.live

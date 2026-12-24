@@ -79,7 +79,7 @@ where
     T: StdinTransport + crate::ActivationTransport,
     C: ProcessTreeControl,
 {
-    #[cfg(any(test, all(windows, feature = "fixture")))]
+    #[cfg(test)]
     pub fn new(
         pump: ActivationPump<A, J, R>,
         transport: T,

@@ -16,11 +16,7 @@ use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 use super::launch::SessionLaunch;
 
 pub const CLAUDE_SDK_BINDING_ID: &str = "claude-code-sdk";
-#[cfg(any(
-    test,
-    feature = "test-support",
-    all(windows, feature = "fixture", debug_assertions)
-))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.319";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
@@ -68,10 +64,6 @@ impl From<ClaudeSdkAdmissionUnavailable> for HarnessUnavailableReason {
     }
 }
 
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-#[path = "fixture_admission.rs"]
-mod fixture;
-
 #[derive(Debug)]
 pub struct AdmittedClaudeSdkBinding {
     launcher: PathBuf,
@@ -83,8 +75,6 @@ pub struct AdmittedClaudeSdkBinding {
     binding_digest: [u8; 32],
     binding_digest_hex: String,
     config_dir: Option<String>,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    fixture: Option<sage_acp_core::FixtureSelection>,
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
@@ -155,8 +145,6 @@ impl AdmittedClaudeSdkBinding {
             binding_digest_hex: hex(&binding_digest),
             binding_digest,
             config_dir,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture: None,
         })
     }
 
@@ -172,8 +160,6 @@ impl AdmittedClaudeSdkBinding {
             binding_digest: [7; 32],
             binding_digest_hex: hex(&[7; 32]),
             config_dir: None,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture: None,
         }
     }
 
@@ -187,10 +173,6 @@ impl AdmittedClaudeSdkBinding {
         &self.sha256_hex
     }
     pub(super) fn probe_executable(&self) -> Option<&std::path::Path> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if self.fixture.is_some() {
-            return None;
-        }
         Some(&self.executable)
     }
     pub fn harness_version(&self) -> &str {
@@ -221,11 +203,6 @@ impl AdmittedClaudeSdkBinding {
             AdapterRuntimeError::LaunchUnavailable
         }
         self.revalidate().map_err(unavailable)?;
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(selection) = &self.fixture {
-            let session = session.session_args(Some(&selection.durable_dir))?;
-            return self.fixture_launch(selection, epoch, root, session);
-        }
         root.revalidate().map_err(unavailable)?;
         let identity = digest_identity(self.binding_digest);
         let artifact = ArtifactExpectation::new(
@@ -274,10 +251,6 @@ impl AdmittedClaudeSdkBinding {
     }
 
     pub fn config_directory(&self) -> Option<PathBuf> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(selection) = &self.fixture {
-            return Some(selection.durable_dir.clone());
-        }
         super::fork::config_directory(&self.effective_launch_environment())
     }
 }

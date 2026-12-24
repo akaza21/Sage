@@ -1,4 +1,4 @@
-#[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -11,14 +11,13 @@ use super::artifact::VerifiedArtifact;
 use super::artifact::process_image_path;
 use super::io::StderrDrain;
 use super::{observe_exit, try_observe_exit, wait_until};
-use crate::process::SpawnTimingReceipt;
 use crate::process::capacity::TreeCapacityLease;
 use crate::process::output_settle::settle_output_before;
 use crate::process::supervisor::{TerminationRecord, TreeExit, ZeroProcessToken};
 use sage_process::{error::LaunchError, handle::NativeHandle, job::JobBoundary};
 
 mod grace;
-#[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
 mod identity;
 
 pub struct RunningTree {
@@ -89,27 +88,6 @@ impl TreeControl {
         })
     }
 
-    #[cfg(any(test, feature = "fixture"))]
-    pub fn spawn_timing_receipt(&self) -> SpawnTimingReceipt {
-        self.0.spawn_timing
-    }
-
-    #[cfg(feature = "fixture")]
-    pub fn set_characterization_observation(
-        &self,
-        observation: crate::characterization_observation::CharacterizationObservation,
-    ) -> Result<(), LaunchError> {
-        if *locked(&self.0.convergence)? {
-            return Err(LaunchError::ContainmentFailure);
-        }
-        let mut state = locked(&self.0.characterization_observation)?;
-        if state.job_zero_observed || state.sink.is_some() {
-            return Err(LaunchError::ContainmentFailure);
-        }
-        state.sink = Some(observation);
-        Ok(())
-    }
-
     /// Dispatches termination without touching stdin/stdout or waiting for a
     /// blocked reader. Completion is observed separately through `wait`.
     pub fn request_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
@@ -166,11 +144,6 @@ impl TreeControl {
     #[cfg(test)]
     pub fn wait(&self) -> Result<TreeExit, LaunchError> {
         self.wait_until(self.native_wait_deadline()?)
-    }
-
-    #[cfg(feature = "fixture")]
-    pub fn wait_before(&self, deadline: Instant) -> Result<TreeExit, LaunchError> {
-        self.wait_until(deadline)
     }
 
     pub fn wait_zero(&self) -> Result<(TreeExit, ZeroProcessToken), LaunchError> {
@@ -310,26 +283,9 @@ pub(super) struct TreeAuthority {
     pub(super) absolute_cleanup_deadline: Option<Instant>,
     pub(super) termination: Mutex<TerminationRecord>,
     pub(super) convergence: Mutex<bool>,
-    #[cfg(feature = "fixture")]
-    pub(super) characterization_observation: Mutex<CharacterizationObservationState>,
     pub(super) runtime_epoch: u64,
-    #[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+    #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(super) identity_receipt: OnceLock<crate::process::ProcessIdentityReceipt>,
-    #[cfg_attr(
-        not(any(test, feature = "fixture")),
-        expect(
-            dead_code,
-            reason = "only the fixture characterization reads spawn timing"
-        )
-    )]
-    pub(super) spawn_timing: SpawnTimingReceipt,
-}
-
-#[cfg(feature = "fixture")]
-#[derive(Default)]
-pub(super) struct CharacterizationObservationState {
-    sink: Option<crate::characterization_observation::CharacterizationObservation>,
-    job_zero_observed: bool,
 }
 
 impl TreeAuthority {
@@ -349,23 +305,6 @@ impl TreeAuthority {
             self.job.terminate()?;
         }
         self.job.wait_for_zero(capacity, deadline)?;
-        #[cfg(feature = "fixture")]
-        {
-            let observation = {
-                let mut state = locked(&self.characterization_observation)?;
-                if state.job_zero_observed {
-                    None
-                } else {
-                    state.job_zero_observed = true;
-                    state.sink.clone()
-                }
-            };
-            if let Some(observation) = observation {
-                observation.record(
-                    crate::characterization_observation::CharacterizationObservationEvent::JobZero,
-                );
-            }
-        }
         settle_output_before(deadline, |settled| self.stderr.wait_until(settled))?;
         let lease = locked(&self.lease)?
             .take()

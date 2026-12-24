@@ -1,8 +1,7 @@
 use sage_acp_core::{ActiveTurnIntent, PumpIntent};
-use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
 use sage_db::database::Database;
 
-use crate::store::test_fixtures::{self, Fixture};
+use crate::store::test_fixtures::Fixture;
 
 pub fn database_from(connection: &rusqlite::Connection) -> Database {
     let database = crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
@@ -26,22 +25,4 @@ pub fn scheduled(fixture: Fixture) -> (Database, PumpIntent) {
         active_turn: ActiveTurnIntent::store_minted(owner.turn_id).unwrap(),
     };
     (database, intent)
-}
-
-pub fn title_fixture() -> (Database, PumpIntent) {
-    scheduled(test_fixtures::completed())
-}
-
-pub fn running_title_fixture() -> (Database, PumpIntent) {
-    scheduled(test_fixtures::running_turn())
-}
-
-pub fn activating_fixture() -> (
-    Database,
-    RuntimeOwner,
-    CapabilitySnapshotV1,
-    impl Fn(&mut rusqlite::Connection),
-) {
-    let (connection, owner, negotiated, complete) = test_fixtures::activating();
-    (database_from(&connection), owner, negotiated, complete)
 }

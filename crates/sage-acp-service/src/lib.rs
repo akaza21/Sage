@@ -132,11 +132,6 @@ pub use service::{
     PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
     UndoneRelaunchError, explicit_close_deadline,
 };
-#[cfg(all(windows, feature = "fixture"))]
-pub use service::{
-    CHARACTERIZATION_BINDING_DIGEST, CHARACTERIZATION_BINDING_ID, CharacterizationArtifact,
-    CharacterizationBinding, CharacterizationCase, CharacterizationError,
-};
 pub use transcript_quote::{
     QuoteKind, QuoteSourceMismatch, TranscriptQuoteContext, validate_quote_sources,
 };

@@ -284,7 +284,7 @@ pub(super) fn finalize_event_payload(
     Ok(Some(measured.bytes))
 }
 
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(test)]
 pub fn normalized_payload_bytes(payload: &NormalizedPayload) -> Result<usize, AdapterPumpError> {
     payload_measure(payload).map(|m| m.bytes)
 }

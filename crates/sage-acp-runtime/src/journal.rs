@@ -191,11 +191,6 @@ impl JournalHandle {
         let state = lock(&self.queue);
         (state.data_count, state.control_count)
     }
-
-    #[cfg(feature = "fixture")]
-    pub fn fixture_mutation_retained_bytes(mutation: &StoreMutation) -> usize {
-        mutation_retained_bytes(mutation)
-    }
 }
 
 impl JournalBatchBuilder {

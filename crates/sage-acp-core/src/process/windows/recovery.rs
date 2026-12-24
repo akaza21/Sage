@@ -6,13 +6,10 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::ResumeThread;
 
 use super::artifact::VerifiedArtifact;
-#[cfg(feature = "fixture")]
-use super::authority::CharacterizationObservationState;
 use super::authority::{RunningTree, TreeAuthority};
 use super::io::{StderrDrain, StdinEndpoint, StdoutEndpoint};
 use super::suspended::terminate_and_reap_exact;
 use super::{LaunchError, LaunchSpec, TreeCapacityLease};
-use crate::process::SpawnTimingReceipt;
 use crate::process::platform::LaunchFailure;
 use crate::process::supervisor::{LaunchFailureTracker, ZeroProcessToken};
 use sage_process::{handle::NativeHandle, job::JobBoundary};
@@ -42,7 +39,6 @@ struct StartedRecovery {
     absolute_cleanup_deadline: Option<Instant>,
     assigned_to_job: bool,
     tracker: LaunchFailureTracker,
-    spawn_timing: Option<SpawnTimingReceipt>,
 }
 
 impl LaunchRecovery {
@@ -61,7 +57,6 @@ impl LaunchRecovery {
         job: JobBoundary,
         artifact: VerifiedArtifact,
         lease: TreeCapacityLease,
-        spawn_timing: Option<SpawnTimingReceipt>,
         spec: &LaunchSpec,
     ) -> Self {
         Self {
@@ -77,7 +72,6 @@ impl LaunchRecovery {
                 absolute_cleanup_deadline: spec.absolute_cleanup_deadline,
                 assigned_to_job: false,
                 tracker: LaunchFailureTracker::child_created(spec.runtime_epoch),
-                spawn_timing,
             })),
         }
     }
@@ -191,7 +185,6 @@ impl LaunchRecovery {
             active_process_limit,
             deadline,
             tracker,
-            spawn_timing,
         ) = match started {
             StartedRecovery {
                 process: Some(process),
@@ -204,7 +197,6 @@ impl LaunchRecovery {
                 deadline,
                 assigned_to_job: true,
                 tracker,
-                spawn_timing: Some(spawn_timing),
                 ..
             } => (
                 process,
@@ -216,7 +208,6 @@ impl LaunchRecovery {
                 active_process_limit,
                 deadline,
                 tracker,
-                spawn_timing,
             ),
             started => {
                 return Err(LaunchFailure::convergence_unknown(
@@ -239,12 +230,9 @@ impl LaunchRecovery {
             absolute_cleanup_deadline,
             termination: Mutex::default(),
             convergence: Mutex::new(false),
-            #[cfg(feature = "fixture")]
-            characterization_observation: Mutex::new(CharacterizationObservationState::default()),
             runtime_epoch: tracker.runtime_epoch(),
-            #[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+            #[cfg(any(debug_assertions, feature = "diagnostics"))]
             identity_receipt: std::sync::OnceLock::new(),
-            spawn_timing,
         };
         Ok(RunningTree::new(
             StdinEndpoint::new(parent_stdin),

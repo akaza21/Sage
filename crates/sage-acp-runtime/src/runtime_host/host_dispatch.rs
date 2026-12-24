@@ -165,15 +165,9 @@ impl RuntimeHost {
         if self.timeout_override_suspended.load(Ordering::Acquire) {
             return Duration::from_millis(command.deadline_millis());
         }
-        #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(timeout) = self.timeout_override {
-            return match timeout {
-                #[cfg(any(test, feature = "test-support"))]
-                TimeoutOverride::Duration(duration) => duration,
-                TimeoutOverride::Deadline { operation, .. } => operation
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(command.deadline_millis())),
-            };
+            return timeout;
         }
         Duration::from_millis(command.deadline_millis())
     }
@@ -184,12 +178,7 @@ impl RuntimeHost {
     }
 
     pub(super) fn cleanup_timeout(&self) -> Duration {
-        let native = sage_acp_core::close_budget();
-        #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-        if let Some(TimeoutOverride::Deadline { cleanup, .. }) = self.timeout_override {
-            return native.min(cleanup.saturating_duration_since(Instant::now()));
-        }
-        native
+        sage_acp_core::close_budget()
     }
 
     pub(in crate::runtime_host) fn join_with_timeout(

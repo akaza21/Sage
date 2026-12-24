@@ -34,8 +34,6 @@ mod browser_attachment;
 mod browser_mcp;
 pub(crate) mod browser_permission;
 mod browser_shutdown;
-#[cfg(all(windows, feature = "fixture"))]
-mod characterization;
 mod codex_auth;
 mod codex_discovery;
 mod codex_launch_failure;
@@ -95,12 +93,6 @@ pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_hooks::PreparedActivationProbe;
 
-#[cfg(all(windows, feature = "fixture"))]
-pub use characterization::{
-    BINDING_DIGEST_HEX as CHARACTERIZATION_BINDING_DIGEST,
-    BINDING_ID as CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
-    CharacterizationCase, CharacterizationError,
-};
 pub use codex_auth::{CodexAuthAction, CodexAuthManager, PreparedCodexAuth};
 mod codex_boundary;
 pub use codex_boundary::{
@@ -162,8 +154,6 @@ pub struct AcpService {
     yield_lane_on_busy: AtomicBool,
     #[cfg(test)]
     codex_runtime_release_fail_always: AtomicBool,
-    #[cfg(all(windows, feature = "fixture"))]
-    characterization: Option<CharacterizationBinding>,
     #[cfg(all(test, windows))]
     last_shutdown_stage: Mutex<&'static str>,
     #[cfg(all(test, windows))]
@@ -229,23 +219,6 @@ impl AcpService {
 
     pub fn codex_discovery_manager(&self) -> Arc<CodexDiscoveryManager> {
         Arc::clone(&self.codex_discovery)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn hold_live_operation_for_test(&self) -> impl Sized {
-        let prepared = self
-            .codex_gate
-            .prepare_live()
-            .expect("a fresh gate admits one live operation");
-        self.codex_gate
-            .begin(&prepared)
-            .expect("a prepared live operation begins")
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn accepts_codex_binding(&self, requested: &BindingId) -> bool {
-        self.refresh_codex_binding()
-            .is_ok_and(|binding| binding.binding_id() == requested.as_str())
     }
 
     #[cfg(any(test, feature = "test-support"))]

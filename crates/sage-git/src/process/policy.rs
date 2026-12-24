@@ -39,8 +39,6 @@ pub struct GitProcessPolicy {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) spawned_hook: Option<GitSpawnHook>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) deadline_wait_gate: Option<Arc<test_support::DeadlineWaitGate>>,
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) trace2_event: Option<std::path::PathBuf>,
 }
 
@@ -77,8 +75,6 @@ impl GitProcessPolicy {
             after_process_hook: None,
             #[cfg(any(test, feature = "test-support"))]
             spawned_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            deadline_wait_gate: None,
             #[cfg(any(test, feature = "test-support"))]
             trace2_event: None,
         }

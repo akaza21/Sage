@@ -10,19 +10,7 @@ impl CodexRuntime {
     pub fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError> {
         self.launch_authority.revalidate()?;
         let binding = self.launch_authority.binding()?;
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(expected_root) = binding.desktop_fixture_project_root()
-            && self.launch_authority.project_root_path()? != expected_root
-        {
-            return Err(AdapterRuntimeError::LaunchUnavailable);
-        }
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if binding.is_desktop_fixture() && !self.mcp.is_empty() {
-            return Err(AdapterRuntimeError::LaunchUnavailable);
-        }
         let entrypoint = binding.entrypoint();
-        #[cfg(all(any(test, feature = "test-support"), windows))]
-        let entrypoint = binding.journey_test_entrypoint().unwrap_or(entrypoint);
         let mut environment: Vec<_> = binding
             .launch_environment()
             .iter()
@@ -71,47 +59,10 @@ impl CodexRuntime {
         let artifact = artifact.map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         #[cfg(windows)]
         let artifact = artifact.with_manifest(binding.package_manifest().cloned());
-        #[cfg(all(any(test, feature = "test-support"), windows))]
-        let fixed_args = if binding.journey_test_entrypoint().is_some() {
-            let case_id = binding
-                .next_journey_test_case()
-                .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
-            vec![
-                OsString::from("--case"),
-                OsString::from(case_id),
-                OsString::from("--seed"),
-                OsString::from("0"),
-            ]
-        } else {
-            vec![OsString::from("app-server")]
-        };
-        #[cfg(not(all(any(test, feature = "test-support"), windows)))]
-        let fixed_args = vec![OsString::from("app-server")];
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        let fixed_args = if binding.is_desktop_fixture() {
-            vec![
-                OsString::from("--case"),
-                OsString::from(
-                    binding
-                        .desktop_fixture_case()
-                        .ok_or(AdapterRuntimeError::LaunchUnavailable)?,
-                ),
-                OsString::from("--seed"),
-                OsString::from("0"),
-            ]
-        } else {
-            fixed_args
-        };
-        let fixed_args =
-            BoundedOsArgs::new(fixed_args).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let fixed_args = BoundedOsArgs::new(vec![OsString::from("app-server")])
+            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         let environment = BoundedEnvironment::new(environment)
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if binding.is_desktop_fixture() {
-            binding
-                .consume_desktop_fixture()
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        }
         let project_root = self.launch_authority.take_project_root()?;
         Ok(contained_launch_spec(
             binding_id,

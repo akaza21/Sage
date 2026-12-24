@@ -119,25 +119,6 @@ impl HarnessCatalog {
                 CuratedProtocol::legacy_simulator(),
             ));
         }
-        #[cfg(all(windows, feature = "fixture"))]
-        if self.characterization_available && simulator_in_catalog {
-            let simulator_position = definitions
-                .iter()
-                .position(|entry| entry.id == SIMULATOR_ID)
-                .expect("curated catalog contains the simulator");
-            definitions.insert(
-                simulator_position,
-                definition(
-                    "sage-characterization",
-                    "Sage Characterization Fixture",
-                    "Exact fixture binding for disposable acceptance campaigns only.",
-                    "available",
-                    "development",
-                    CuratedProtocol::acp(Some(sage_acp_service::CHARACTERIZATION_BINDING_ID)),
-                ),
-            );
-            return self.annotate_discovery(definitions);
-        }
         self.annotate_discovery(definitions)
     }
 

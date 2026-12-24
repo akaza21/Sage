@@ -72,7 +72,7 @@ fn spawn_probe_transport<'a>(
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
 ) -> Option<ProbeTransport<'a>> {
-    if !binding.is_observed() || binding.is_desktop_fixture() {
+    if !binding.is_observed() {
         return None;
     }
     let left = unresolved.load(Ordering::Acquire);
