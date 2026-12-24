@@ -16,6 +16,7 @@ use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
+use crate::ui::project_mark;
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],
@@ -88,15 +89,7 @@ pub(super) fn render_project_popover(
                         c.close_popover(win, cx);
                     });
                 })
-                .child(
-                    Icon::new(IconName::Folder)
-                        .size(px(14.0))
-                        .text_color(if on {
-                            palette.text_primary
-                        } else {
-                            palette.text_muted
-                        }),
-                )
+                .child(project_mark(&proj.name, px(20.0), palette))
                 .child(
                     v_flex()
                         .flex_1()
