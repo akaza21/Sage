@@ -6,7 +6,6 @@ use sage_domain::editor::BufferSnapshotRequest;
 
 use super::code_document::CodeDocument;
 use super::code_tab_bar::file_basename;
-use crate::ui::toast;
 
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
@@ -99,7 +98,7 @@ impl CodeDocument {
                         "Sage could not keep a copy of the unsaved text in {name}: {}. Save it, or it is lost if Sage stops.",
                         reason.trim_end_matches('.')
                     );
-                    toast(&document.state, words, true, cx);
+                    document.tell_failure(words, cx);
                 }
             });
         }));

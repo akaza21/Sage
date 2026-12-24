@@ -1,8 +1,9 @@
 //! Shared Linear-grade card, header, row, and search layout primitives for `SettingsView`.
 
 use gpui::{
-    App, ClickEvent, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    App, ClickEvent, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -168,7 +169,13 @@ pub(super) fn setting_row(
 
 /// Clean dark `Search...` input (`32px` height, subtle fill, single hairline).
 pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Div {
+    let field = input.clone();
     h_flex()
+        .cursor_text()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            field.update(cx, |field, cx| field.focus(window, cx));
+        })
         .h(px(32.0))
         .px(px(10.0))
         .gap(px(7.0))

@@ -45,7 +45,12 @@ impl WorkbenchState {
         self.add_message(message.into(), is_error, false);
     }
 
-    fn add_message(&mut self, message: String, is_error: bool, in_progress: bool) -> u64 {
+    pub(crate) fn add_message(
+        &mut self,
+        message: String,
+        is_error: bool,
+        in_progress: bool,
+    ) -> u64 {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         let toast = ToastMessage {

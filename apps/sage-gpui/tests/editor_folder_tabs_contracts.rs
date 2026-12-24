@@ -1217,6 +1217,15 @@ fn text_outlasts_a_deleted_file_and_a_save_during_a_save(cx: &mut TestAppContext
     vcx.executor().advance_clock(Duration::from_secs(1));
     settle(&mut vcx);
     assert_eq!(errors(&vcx), 1);
+
+    fs::remove_dir(api.path.join("one.txt")).unwrap();
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the way to write the file", |vcx| {
+        vcx.debug_bounds("code-overwrite-disk").is_some()
+    });
+    click("code-overwrite-disk", &mut vcx);
+    wait_until(&mut vcx, "the saved file", |vcx| !is_unsaved(vcx));
+    assert_eq!(errors(&vcx), 0, "a save that worked takes the failure away");
 }
 
 #[gpui::test]

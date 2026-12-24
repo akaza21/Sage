@@ -14,6 +14,7 @@ use super::pill::access_mode_icon;
 use crate::popover::popover_surface;
 use crate::state::{RightPaneLens, SettingsSection, WorkbenchState, access_mode_to_key};
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::switch_track;
 
 pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl IntoElement {
     div()
@@ -87,17 +88,6 @@ pub(super) fn render_plus_popover(
                     ),
             )
     };
-    let sw = h_flex()
-        .w(px(26.0))
-        .h(px(15.0))
-        .px(px(2.0))
-        .rounded_full()
-        .items_center()
-        .when(props.plan_mode, |d| d.justify_end().bg(palette.accent))
-        .when(!props.plan_mode, |d| {
-            d.justify_start().bg(palette.fill_soft)
-        })
-        .child(div().size(px(11.0)).rounded_full().bg(palette.text_primary));
     let footer = format!("{} · {}", props.harness_name, props.access_label);
 
     popover_surface(palette)
@@ -120,7 +110,11 @@ pub(super) fn render_plus_popover(
                 "Plan mode",
                 "Plan first, ask before editing",
             )
-            .child(sw)
+            .child(switch_track(
+                format!("plus-plan-switch-{slot_tag}"),
+                props.plan_mode,
+                *palette,
+            ))
             .on_click(move |_, win, cx| plan_c.update(cx, |c, cx| c.toggle_plan_mode(win, cx))),
         )
         .child(section_head("Tools", palette))
