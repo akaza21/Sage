@@ -9,6 +9,7 @@ use super::git_rules::{ExclusiveSequence, Transport, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
+use super::rail_git_menus::MORE_MENU;
 use super::rail_git_questions::Question;
 use super::rail_git_tree::ScmViewMode;
 
@@ -66,16 +67,12 @@ impl GitRailState {
         window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
-        let open = self.more_menu_root.as_deref() == Some(root_id.as_str());
-        let id = format!("scm-more-{root_id}");
-        if !PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
-            self.more_menu_root = None;
-            self.recent_commits_root = None;
-        } else {
-            self.more_menu_root = Some(root_id);
-            self.commit_menu_root = None;
-            self.recent_commits_root = None;
-        }
+        let shown = self.more_menu_root.as_ref();
+        let open = shown.or(self.recent_commits_root.as_ref()) == Some(&root_id);
+        let opens = PopoverDismissRegistry::should_open_on_toggle(MORE_MENU, open, window, cx);
+        self.more_menu_root = opens.then_some(root_id);
+        self.commit_menu_root = None;
+        self.recent_commits_root = None;
         cx.notify();
     }
 

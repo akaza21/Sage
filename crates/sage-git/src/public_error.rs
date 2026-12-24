@@ -35,12 +35,20 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
     bounded(message)
 }
 
+const REMOTE_IS_AHEAD: &str =
+    "The remote has commits that you don't have yet. Pull or sync first, then push again.";
+
 fn with_reason(what_failed: &str, words: &str) -> String {
-    let reason = words.lines().find_map(|line| {
+    let refused = words.lines().find(|line| line.contains("rejected] "));
+    let refusal = refused.and_then(|line| line.rsplit_once('(')?.1.strip_suffix(')'));
+    if let Some("fetch first" | "non-fast-forward") = refusal {
+        return REMOTE_IS_AHEAD.into();
+    }
+    let error = words.lines().find_map(|line| {
         line.strip_prefix("error: ")
             .or_else(|| line.strip_prefix("fatal: "))
     });
-    match reason {
+    match refusal.or(error) {
         Some(reason) => format!("{what_failed} Git says: {reason}"),
         None => what_failed.into(),
     }

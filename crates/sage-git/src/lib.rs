@@ -29,7 +29,7 @@ mod in_progress;
 pub mod last_commit;
 #[cfg(test)]
 mod leftover_lock_tests;
-mod merge_commit;
+pub mod merge_commit;
 pub mod mutation;
 mod oid;
 mod parse;

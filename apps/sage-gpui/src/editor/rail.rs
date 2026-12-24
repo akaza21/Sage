@@ -260,6 +260,7 @@ impl EditorRail {
             self.git.load_stashes(&self.state, cx);
             self.git.load_agent_marks(&self.state, cx);
             self.git.load_worktrees(&self.state, cx);
+            self.follow_merges(cx);
         }
         if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);

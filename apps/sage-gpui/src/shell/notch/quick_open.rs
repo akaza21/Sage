@@ -176,11 +176,12 @@ impl QuickOpen {
             self.files.clear();
             self.entries.clear();
         }
+        self.branches.name_repository(self.state.read(cx));
         let hint = match overlay {
             ActiveOverlay::Branches => self.branches.hint(),
-            ActiveOverlay::FileOption(option) => file_options::hint(option),
-            ActiveOverlay::CloneRepository => "Type the address of a Git repository",
-            _ => SEARCH_HINT,
+            ActiveOverlay::FileOption(option) => file_options::hint(option).into(),
+            ActiveOverlay::CloneRepository => "Type the address of a Git repository".into(),
+            _ => SEARCH_HINT.into(),
         };
         self.input
             .update(cx, |input, cx| input.set_placeholder(hint, window, cx));

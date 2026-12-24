@@ -67,7 +67,11 @@ impl GitRailState {
         let view_mode = resolve_scm_view_mode(self.view_mode_override.or(default_mode), &changes);
         let filter = self.filter_input.read(cx).value().trim().to_owned();
 
-        let mut body = v_flex().flex_grow(3.0).flex_basis(px(0.0)).min_h_0().pb_2();
+        let mut body = v_flex()
+            .flex_grow(3.0)
+            .flex_basis(px(0.0))
+            .min_h(px(92.0))
+            .pb_2();
         if roots.is_empty() {
             body = body.child(note(
                 "No Git repository detected in the active project.",
@@ -120,7 +124,9 @@ impl GitRailState {
                         .bg(palette.hairline),
                 )
             })
-            .child(render_changes_header(self, &roots, view_mode, palette, cx))
+            .child(render_changes_header(
+                self, &roots, view_mode, palette, window, cx,
+            ))
             .when(self.changes_open, |view| {
                 view.when(self.filter_open, |view| {
                     let input = field(&self.filter_input, false, palette, window, cx);
@@ -158,7 +164,7 @@ impl GitRailState {
                         .child(name.to_owned()),
                 )
                 .when(is_repository, |heading| {
-                    heading.child(render_more_button(self, root, p, cx))
+                    heading.child(render_more_button(self, root, p, window, cx))
                 })
         }));
         if !is_repository {

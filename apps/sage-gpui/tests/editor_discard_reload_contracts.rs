@@ -504,6 +504,19 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
             .unwrap()
             .contains("<<<")
     );
+
+    git(&repo, &["commit", "-qam", "resolved"]);
+    git(&repo, &["checkout", "-qb", "later", "HEAD~1"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    git(&repo, &["checkout", "-q", "-"]);
+    git(&repo, &["merge", "-q", "--no-ff", "--no-commit", "later"]);
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the merge is committed with its message", |vcx| {
+        click(vcx, "scm-commit");
+        state.read_with(vcx, |s, _| {
+            s.repositories.roots[0].recent_commits[0].subject == "Merge branch 'later'"
+        })
+    });
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1187,6 +1200,10 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
         }
     };
     wait_until(&mut vcx, "Git has answered", |vcx| branch_is(vcx, "main"));
+    pick(&mut vcx, &["new-idea"]);
+    wait_until(&mut vcx, "the typed branch is open", |vcx| {
+        branch_is(vcx, "new-idea")
+    });
     pick(&mut vcx, &["from", "main", "bad name"]);
     assert!(state.read_with(&vcx, |s, _| s.overlay.is_some()));
     vcx.simulate_keystrokes("escape");

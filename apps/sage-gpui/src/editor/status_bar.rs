@@ -283,7 +283,12 @@ pub(super) fn render_empty_state(
     let changed_files: Vec<_> = if has_folder {
         welcome_modified_files(&st.repositories.roots, 5)
             .into_iter()
-            .map(|c| (c.resource.clone(), c.resource.relative_path.clone()))
+            .map(|c| {
+                (
+                    c.resource.clone(),
+                    st.disambiguated_resource_path(&c.resource),
+                )
+            })
             .collect()
     } else {
         Vec::new()
