@@ -1,14 +1,15 @@
 //! Credential row and confirmation controls for the Settings -> Passwords section.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
-use super::ui::{card_section, divider, inline_pill, linear_card, status_badge};
+use super::rows::{muted_text, row_title, rows_card};
+use super::ui::{card_section, inline_pill, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -18,12 +19,8 @@ pub(super) fn render_provider_card(
     local_supported: bool,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let mut card = linear_card(palette);
-    for (idx, provider) in ExternalVaultProvider::ALL.into_iter().enumerate() {
-        if idx > 0 {
-            card = card.child(divider(palette));
-        }
+) -> Div {
+    let rows = ExternalVaultProvider::ALL.map(|provider| {
         let selected = view.vault_provider == provider;
         let (desc, badge, avail) = match provider {
             ExternalVaultProvider::LocalOnly => (
@@ -51,87 +48,72 @@ pub(super) fn render_provider_card(
                 (d, if ok { "Detected" } else { "Not installed" }, ok)
             }
         };
-        card = card.child(
-            h_flex()
-                .id(SharedString::from(format!(
-                    "vault-provider-{}",
-                    provider.id()
-                )))
-                .w_full()
-                .px(px(16.0))
-                .py(px(12.0))
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .cursor_pointer()
-                .when(selected, |el| el.bg(palette.row_selected))
-                .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)),
-                )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            Icon::new(if selected {
-                                IconName::CircleCheck
-                            } else {
-                                IconName::EyeOff
-                            })
-                            .size(px(16.0))
-                            .text_color(if selected {
-                                palette.accent_text
-                            } else {
-                                palette.text_muted
-                            }),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .child(provider.label()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(palette.text_muted)
-                                        .truncate()
-                                        .child(desc),
-                                ),
-                        ),
-                )
-                .child(status_badge(
-                    badge,
-                    if avail {
-                        palette.diff_add_bg
-                    } else {
-                        palette.card
-                    },
-                    if avail {
-                        palette.success
-                    } else {
-                        palette.text_muted
-                    },
-                )),
-        );
-    }
+        h_flex()
+            .id(SharedString::from(format!(
+                "vault-provider-{}",
+                provider.id()
+            )))
+            .w_full()
+            .px(px(16.0))
+            .py(px(12.0))
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .cursor_pointer()
+            .when(selected, |el| el.bg(palette.row_selected))
+            .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Icon::new(if selected {
+                            IconName::CircleCheck
+                        } else {
+                            IconName::EyeOff
+                        })
+                        .size(px(16.0))
+                        .text_color(if selected {
+                            palette.accent_text
+                        } else {
+                            palette.text_muted
+                        }),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(row_title(provider.label(), palette))
+                            .child(muted_text(px(12.0), desc, palette).truncate()),
+                    ),
+            )
+            .child(status_badge(
+                badge,
+                if avail {
+                    palette.diff_add_bg
+                } else {
+                    palette.card
+                },
+                if avail {
+                    palette.success
+                } else {
+                    palette.text_muted
+                },
+            ))
+    });
 
     card_section(
         "Autofill Provider",
-        Some("Injects credentials directly into Preview for exact matching origins. Passwords never enter chat transcripts or logs."),
-        card,
+        Some(
+            "Injects credentials directly into Preview for exact matching origins. Passwords never enter chat transcripts or logs.",
+        ),
+        rows_card(rows, palette),
         palette,
     )
-    .into_any_element()
 }
 
 pub(super) fn render_delete_all(
@@ -203,8 +185,13 @@ pub(super) fn render_credential_row(
     p: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let (id_copy, id_del, username) = (entry.id.clone(), entry.id.clone(), entry.username.clone());
+    let shown_name = if username.is_empty() {
+        "(no username)".to_owned()
+    } else {
+        username.clone()
+    };
     h_flex()
         .w_full()
         .px(px(16.0))
@@ -217,25 +204,11 @@ pub(super) fn render_credential_row(
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.0))
+                .child(row_title(entry.origin.clone(), p).truncate())
                 .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_medium()
-                        .text_color(p.text_primary)
-                        .truncate()
-                        .child(entry.origin.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
+                    muted_text(px(11.5), shown_name, p)
                         .font_family(mono.clone())
-                        .text_color(p.text_muted)
-                        .truncate()
-                        .child(if entry.username.is_empty() {
-                            "(no username)".to_owned()
-                        } else {
-                            entry.username.clone()
-                        }),
+                        .truncate(),
                 ),
         )
         .child(
@@ -269,7 +242,6 @@ pub(super) fn render_credential_row(
                 )
                 .child(render_row_delete(id_del, idx, confirming, p, cx)),
         )
-        .into_any_element()
 }
 
 fn render_row_delete(

@@ -1,14 +1,15 @@
 //! Persisted UI appearance mutations (curated themes, font size, density, chat layout,
 //! reduced motion) and per-harness enable/disable toggles for `SettingsView`.
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
+use sage_core::error::AppResult;
 use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
-use sage_workbench_store::{ConversationWidth, NewChatDefaults, UiAppearance, UiDensity};
+use sage_workbench_store::{NewChatDefaults, SettingsStore, UiAppearance, UiTheme};
 
 use super::SettingsView;
 use super::actions::harness_signature;
 use super::curated_themes::CuratedTheme;
-use crate::theme::{apply_sage_theme_preset, sync_appearance_tokens};
+use crate::theme::{DarkThemePreset, apply_sage_theme_preset, sync_appearance_tokens};
 use crate::ui::{apply_reduced_motion, toast};
 
 impl SettingsView {
@@ -18,37 +19,14 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let mut next = runtime
-            .settings()
-            .ui_appearance()
-            .unwrap_or_else(|_| self.ui_appearance.clone());
-        next.theme = curated.ui_theme;
-        next.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
-        next.dark_theme.accent = curated.dark_accent_hex.to_owned();
-        next.light_theme.accent = curated.light_accent_hex.to_owned();
-        match runtime.settings().set_ui_appearance(next) {
-            Ok(saved) => {
-                sync_appearance_tokens(&saved);
-                self.ui_appearance = saved;
-                self.state.update(cx, |s, cx| {
-                    s.theme = curated.ui_theme;
-                    s.dark_preset = curated.dark_preset;
-                    apply_sage_theme_preset(
-                        curated.ui_theme,
-                        curated.dark_preset,
-                        Some(window),
-                        cx,
-                    );
-                    cx.notify();
-                });
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save theme: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
+        let edit = |app: &mut UiAppearance| {
+            app.theme = curated.ui_theme;
+            app.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
+            app.dark_theme.accent = curated.dark_accent_hex.to_owned();
+            app.light_theme.accent = curated.light_accent_hex.to_owned();
+        };
+        let theme = (curated.ui_theme, curated.dark_preset);
+        self.save_appearance("theme", theme, window, cx, edit);
     }
 
     pub(super) fn save_local_device_name(&mut self, cx: &mut Context<Self>) {
@@ -72,77 +50,59 @@ impl SettingsView {
 
     pub(super) fn mutate_appearance(
         &mut self,
-        window: Option<&mut Window>,
+        window: &mut Window,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut UiAppearance),
     ) {
-        let (runtime, theme, preset) = {
-            let s = self.state.read(cx);
-            (s.runtime.clone(), s.theme, s.dark_preset)
-        };
-        let mut next = runtime
-            .settings()
-            .ui_appearance()
-            .unwrap_or_else(|_| self.ui_appearance.clone());
+        let state = self.state.read(cx);
+        let theme = (state.theme, state.dark_preset);
+        self.save_appearance("appearance", theme, window, cx, edit);
+    }
+
+    fn save_appearance(
+        &mut self,
+        what: &str,
+        (theme, preset): (UiTheme, DarkThemePreset),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut UiAppearance),
+    ) {
+        let mut next =
+            (self.settings(cx).ui_appearance()).unwrap_or_else(|_| self.ui_appearance.clone());
         edit(&mut next);
-        match runtime.settings().set_ui_appearance(next) {
-            Ok(saved) => {
-                sync_appearance_tokens(&saved);
-                apply_reduced_motion(saved.reduced_motion, cx);
-                self.ui_appearance = saved;
-                apply_sage_theme_preset(theme, preset, window, cx);
-                self.state.update(cx, |_, cx| cx.notify());
+        let saved = self.settings(cx).set_ui_appearance(next);
+        self.keep_saved(what, saved, cx, |this, saved, cx| {
+            sync_appearance_tokens(&saved);
+            apply_reduced_motion(saved.reduced_motion, cx);
+            this.ui_appearance = saved;
+            this.state.update(cx, |s, cx| {
+                s.theme = theme;
+                s.dark_preset = preset;
                 cx.notify();
-            }
+            });
+            apply_sage_theme_preset(theme, preset, Some(window), cx);
+        });
+    }
+
+    pub(super) fn settings<'a>(&self, cx: &'a App) -> &'a SettingsStore {
+        self.state.read(cx).runtime.settings()
+    }
+
+    pub(super) fn keep_saved<T>(
+        &mut self,
+        what: &str,
+        saved: AppResult<T>,
+        cx: &mut Context<Self>,
+        keep: impl FnOnce(&mut Self, T, &mut Context<Self>),
+    ) {
+        match saved {
+            Ok(saved) => keep(self, saved, cx),
             Err(err) => {
-                let msg = format!("Failed to save appearance: {err}");
-                toast(&self.state, msg, true, cx);
+                let message = format!("Failed to save {what}: {err}");
+                toast(&self.state, message, true, cx);
             }
         }
-    }
-
-    pub(super) fn set_ui_font_size(
-        &mut self,
-        size: u8,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(Some(window), cx, |app| {
-            app.font_size = size;
-        });
-    }
-
-    pub(super) fn set_ui_density(
-        &mut self,
-        density: UiDensity,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(Some(window), cx, |app| {
-            app.density = density;
-        });
-    }
-
-    pub(super) fn set_conversation_width(
-        &mut self,
-        width: ConversationWidth,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(None, cx, |app| {
-            app.conversation_width = width;
-        });
-    }
-
-    pub(super) fn set_show_context_usage(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.mutate_appearance(None, cx, |app| {
-            app.show_context_usage = show;
-        });
-    }
-
-    pub(super) fn set_reduced_motion(&mut self, reduced: bool, cx: &mut Context<Self>) {
-        self.mutate_appearance(None, cx, |app| {
-            app.reduced_motion = reduced;
-        });
+        cx.notify();
     }
 
     pub(super) fn toggle_harness_enabled(&mut self, harness_id: String, cx: &mut Context<Self>) {
@@ -170,24 +130,6 @@ impl SettingsView {
                     cx,
                 );
             }
-        }
-    }
-
-    pub(super) fn set_title_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let mut next = self.title_prefs.clone();
-        next.enabled = enabled;
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_title_preferences(next) {
-            Ok(saved) => {
-                self.title_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => toast(
-                &self.state,
-                format!("Failed to save title setting: {err}"),
-                true,
-                cx,
-            ),
         }
     }
 

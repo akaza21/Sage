@@ -3,17 +3,16 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::SettingsView;
 use super::browser_history_group::{day_section_label, group_same_day_visits, local_ymd_hm};
-use super::ui::{
-    card_row, divider, icon_action_button, linear_card, status_badge, subsection_header_with_right,
-};
+use super::rows::{count_badge, muted_text, note_row, rows_card, section_with_right};
+use super::ui::{card_row, icon_action_button};
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -25,9 +24,9 @@ pub(super) fn render_browser_history_section(
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let bd = &view.browser_data;
-    let mut card = linear_card(palette).child(
+    let mut rows = vec![
         card_row().child(
             h_flex()
                 .items_center()
@@ -48,29 +47,20 @@ pub(super) fn render_browser_history_section(
                     cx.listener(|this, _, _, cx| this.refresh_browser_history(cx)),
                 )),
         ),
-    );
+    ];
 
     if bd.history_loading && bd.history_rows.is_empty() {
         if bd.history_delay.phase() != crate::loading::DelayedPhase::Hidden {
-            card = card
-                .child(divider(palette))
-                .child(super::browser_ops::two_line_skeleton_row(
-                    "settings-history-sk",
-                    240.0,
-                    180.0,
-                    &palette,
-                    view.was_visible,
-                ));
+            rows.push(super::browser_ops::two_line_skeleton_row(
+                "settings-history-sk",
+                240.0,
+                180.0,
+                &palette,
+                view.was_visible,
+            ));
         }
     } else if bd.history_rows.is_empty() {
-        card = card.child(divider(palette)).child(
-            card_row().child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child("No matching browsing history."),
-            ),
-        );
+        rows.push(note_row("No matching browsing history.", palette));
     } else {
         let now_ms = sage_core::time::now_millis();
         let (ty, tm, td, _, _) = local_ymd_hm(now_ms);
@@ -82,7 +72,7 @@ pub(super) fn render_browser_history_section(
                 last_day = Some(group.day);
                 let header = day_section_label(group.day, today, yesterday);
                 let hdr_sel = format!("browser-history-day-{header}");
-                card = card.child(divider(palette)).child(
+                rows.push(
                     div()
                         .debug_selector(move || hdr_sel.clone())
                         .px(px(14.0))
@@ -99,7 +89,7 @@ pub(super) fn render_browser_history_section(
             let count = remove_ids.len();
             let open_url = group.url.clone();
             let hover_bg = palette.row_hover;
-            card = card.child(divider(palette)).child(
+            rows.push(
                 card_row().child(
                     h_flex()
                         .items_center()
@@ -163,23 +153,17 @@ pub(super) fn render_browser_history_section(
                                                 }),
                                         )
                                         .child(
-                                            div()
-                                                .text_size(px(11.0))
+                                            muted_text(px(11.0), group.url.clone(), palette)
                                                 .font_family(mono.clone())
-                                                .text_color(palette.text_muted)
-                                                .truncate()
-                                                .child(group.url.clone()),
+                                                .truncate(),
                                         ),
                                 ),
                         )
                         .child(
-                            div()
+                            muted_text(px(11.0), group.time_label.clone(), palette)
                                 .debug_selector(move || format!("browser-history-time-{first_id}"))
                                 .flex_shrink_0()
-                                .text_size(px(11.0))
-                                .font_family(mono.clone())
-                                .text_color(palette.text_muted)
-                                .child(group.time_label.clone()),
+                                .font_family(mono.clone()),
                         )
                         .child(
                             div()
@@ -205,22 +189,13 @@ pub(super) fn render_browser_history_section(
         }
     }
 
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(subsection_header_with_right(
-            "Browsing History",
-            Some("Search, reopen, or remove visited pages from Sage's in-app browser.".into()),
-            status_badge(
-                format!("{} shown", bd.history_rows.len()),
-                palette.row_selected,
-                palette.text_secondary,
-            ),
-            palette,
-        ))
-        .child(card)
-        .into_any_element()
+    section_with_right(
+        "Browsing History",
+        "Search, reopen, or remove visited pages from Sage's in-app browser.",
+        count_badge(format!("{} shown", bd.history_rows.len()), palette),
+        rows_card(rows, palette),
+        palette,
+    )
 }
 
 impl SettingsView {

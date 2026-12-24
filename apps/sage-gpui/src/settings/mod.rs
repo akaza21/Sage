@@ -36,6 +36,7 @@ mod passwords;
 mod passwords_rows;
 mod probes;
 mod resources;
+mod rows;
 mod sections;
 mod shortcuts;
 mod surface_page;

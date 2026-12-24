@@ -48,11 +48,6 @@ pub(crate) fn render_device_card(
     palette: SagePalette,
     on_reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let field_bg = if palette.is_dark {
-        palette.card
-    } else {
-        palette.window
-    };
     linear_card(palette)
         .child(
             card_row()
@@ -94,7 +89,7 @@ pub(crate) fn render_device_card(
                                 .px(px(10.0))
                                 .items_center()
                                 .rounded(px(7.0))
-                                .bg(field_bg)
+                                .bg(palette.well())
                                 .border_1()
                                 .border_color(palette.hairline_strong)
                                 .child(

@@ -1,17 +1,14 @@
 //! Archived chats card and off-UI-thread restore/delete actions for `settings/data_page.rs`.
 
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
-};
-use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui::{ClickEvent, Context, Div, ParentElement, Styled, prelude::FluentBuilder, px};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::error::AppResult;
 
 use super::SettingsView;
-use super::ui::{
-    SegmentSize, action_button, card_row, divider, linear_card, segment_pill, status_badge,
-    subsection_header_with_right,
+use super::rows::{
+    choice_pills, count_badge, muted_text, note_row, row_title, rows_card, section_with_right,
 };
+use super::ui::{action_button, card_row};
 use crate::agent::{archived_place, confirm_delete_label, deleted_message};
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -30,7 +27,7 @@ pub(super) fn render_archived_chats_card(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let (scopes, all_rows) = {
         let s = view.state.read(cx);
         let mut scopes: Vec<(Option<String>, String)> = vec![(None, "All".to_owned())];
@@ -90,108 +87,77 @@ pub(super) fn render_archived_chats_card(
         .collect();
     let busy = view.archived_busy;
 
-    let mut card = linear_card(palette)
-        .when(scopes.len() > 1, |card| {
-            card.child(card_row().child(h_flex().flex_wrap().gap(px(4.0)).children(
-                scopes.into_iter().enumerate().map(|(idx, (id, label))| {
-                    let active = view.archived_scope == id;
-                    segment_pill(
-                        format!("arch-scope-{idx}"),
-                        label,
-                        None,
-                        active,
-                        SegmentSize::Regular,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.archived_scope = id.clone();
-                            this.archived_page = 0;
-                            this.confirm_delete_archived = None;
-                            cx.notify();
-                        }),
-                    )
-                }),
-            )))
-            .child(divider(palette))
-        })
-        .when(slice.is_empty(), |card| {
-            card.child(
-                card_row().child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_muted)
-                        .child("No archived chats in this scope."),
-                ),
-            )
-        });
-
-    for (idx, row) in slice.into_iter().enumerate() {
-        if idx > 0 {
-            card = card.child(divider(palette));
-        }
-        card = card.child(render_archived_row(row, page, idx, view, busy, palette, cx));
+    let mut rows = Vec::new();
+    if scopes.len() > 1 {
+        let choices = (scopes.into_iter().enumerate())
+            .map(|(idx, (id, label))| (format!("arch-scope-{idx}"), label, id));
+        rows.push(
+            card_row().child(h_flex().flex_wrap().gap(px(4.0)).children(choice_pills(
+                choices,
+                &view.archived_scope,
+                palette,
+                cx,
+                |this, scope, _, cx| {
+                    this.archived_scope = scope;
+                    this.archived_page = 0;
+                    this.confirm_delete_archived = None;
+                    cx.notify();
+                },
+            ))),
+        );
     }
+    if slice.is_empty() {
+        rows.push(note_row("No archived chats in this scope.", palette));
+    }
+    rows.extend(
+        (slice.into_iter().enumerate())
+            .map(|(idx, row)| render_archived_row(row, page, idx, view, busy, palette, cx)),
+    );
 
     if total_pages > 1 {
-        card = card.child(divider(palette)).child(
+        let turn = |id, label, icon, disabled, to: usize| {
+            let on_click = cx.listener(move |this: &mut SettingsView, _: &ClickEvent, _, cx| {
+                this.archived_page = to;
+                cx.notify();
+            });
+            action_button(id, label, icon, disabled, palette, on_click)
+        };
+        let shown = format!("Page {} of {total_pages}", page + 1);
+        rows.push(
             card_row().child(
                 h_flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(format!("Page {} of {total_pages}", page + 1)),
-                    )
+                    .child(muted_text(px(12.0), shown, palette))
                     .child(
                         h_flex()
                             .gap(px(6.0))
-                            .child(action_button(
+                            .child(turn(
                                 "arch-prev",
                                 "Previous",
                                 IconName::ChevronLeft,
                                 page == 0,
-                                palette,
-                                cx.listener(|this, _, _, cx| {
-                                    this.archived_page = this.archived_page.saturating_sub(1);
-                                    cx.notify();
-                                }),
+                                page.saturating_sub(1),
                             ))
-                            .child(action_button(
+                            .child(turn(
                                 "arch-next",
                                 "Next",
                                 IconName::ChevronRight,
                                 page + 1 >= total_pages,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.archived_page =
-                                        (this.archived_page + 1).min(total_pages - 1);
-                                    cx.notify();
-                                }),
+                                page + 1,
                             )),
                     ),
             ),
         );
     }
 
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(subsection_header_with_right(
-            "Archived Chats",
-            Some(
-                "Restore archived conversations to your sidebar or delete them permanently.".into(),
-            ),
-            status_badge(
-                format!("{total} archived"),
-                palette.row_selected,
-                palette.text_secondary,
-            ),
-            palette,
-        ))
-        .child(card)
-        .into_any_element()
+    section_with_right(
+        "Archived Chats",
+        "Restore archived conversations to your sidebar or delete them permanently.",
+        count_badge(format!("{total} archived"), palette),
+        rows_card(rows, palette),
+        palette,
+    )
 }
 
 fn render_archived_row(
@@ -202,7 +168,7 @@ fn render_archived_row(
     busy: bool,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let pid_restore = row.project_id.clone();
     let cid_restore = row.chat_id.clone();
     let pid_del = row.project_id.clone();
@@ -210,8 +176,14 @@ fn render_archived_row(
     let confirming = view.confirm_delete_archived.as_ref()
         == Some(&(row.project_id.clone(), row.chat_id.clone()));
 
+    let title = if row.title.trim().is_empty() {
+        "Untitled chat".to_owned()
+    } else {
+        row.title
+    };
+    let place = archived_place(&row.project_name, row.other_chats);
+
     h_flex()
-        .id(SharedString::from(format!("arch-row-{page}-{idx}")))
         .w_full()
         .px(px(16.0))
         .py(px(11.0))
@@ -223,25 +195,8 @@ fn render_archived_row(
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .truncate()
-                        .child(if row.title.trim().is_empty() {
-                            "Untitled chat".to_owned()
-                        } else {
-                            row.title
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .truncate()
-                        .child(archived_place(&row.project_name, row.other_chats)),
-                ),
+                .child(row_title(title, palette).truncate())
+                .child(muted_text(px(12.0), place, palette).truncate()),
         )
         .child(
             h_flex()
@@ -305,7 +260,6 @@ fn render_archived_row(
                     ))
                 }),
         )
-        .into_any_element()
 }
 
 impl SettingsView {
