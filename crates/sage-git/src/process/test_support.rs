@@ -1,15 +1,12 @@
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use tokio::{
-    sync::{Notify, oneshot},
-    time::timeout,
-};
+use tokio::{sync::Notify, time::timeout};
 
 use sage_core::error::{AppError, AppResult};
 
@@ -22,7 +19,6 @@ use super::{
 pub(super) enum ForegroundObservation {
     Actual,
     KillSucceeded,
-    Unproven,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,87 +77,7 @@ pub struct GitContainmentTestObservation {
     pub available_reaper_permits: usize,
 }
 
-pub(crate) struct DeadlineWaitGate {
-    entered: Mutex<Option<oneshot::Sender<()>>>,
-    release: Mutex<Option<oneshot::Receiver<()>>>,
-}
-
-pub struct DeadlineWaitGateHandle {
-    entered: Option<oneshot::Receiver<()>>,
-    release: Option<oneshot::Sender<()>>,
-}
-
-impl DeadlineWaitGate {
-    fn new() -> (Arc<Self>, DeadlineWaitGateHandle) {
-        let (entered_sender, entered) = oneshot::channel();
-        let (release, release_receiver) = oneshot::channel();
-        (
-            Arc::new(Self {
-                entered: Mutex::new(Some(entered_sender)),
-                release: Mutex::new(Some(release_receiver)),
-            }),
-            DeadlineWaitGateHandle {
-                entered: Some(entered),
-                release: Some(release),
-            },
-        )
-    }
-
-    pub(super) async fn wait(&self) {
-        let entered = self
-            .entered
-            .lock()
-            .expect("deadline gate entry lock poisoned")
-            .take()
-            .expect("deadline gate entered more than once");
-        let release = self
-            .release
-            .lock()
-            .expect("deadline gate release lock poisoned")
-            .take()
-            .expect("deadline gate waited more than once");
-        let _ = entered.send(());
-        let _ = release.await;
-    }
-}
-
-impl DeadlineWaitGateHandle {
-    pub async fn wait_for_entry(&mut self) -> AppResult<()> {
-        let entered = self
-            .entered
-            .take()
-            .ok_or_else(|| AppError::Git("the Git deadline gate was awaited twice".into()))?;
-        entered
-            .await
-            .map_err(|_| AppError::Git("the Git deadline gate closed before entry".into()))
-    }
-
-    pub fn release(&mut self) {
-        if let Some(release) = self.release.take() {
-            let _ = release.send(());
-        }
-    }
-}
-
 impl GitProcessPolicy {
-    pub fn with_deadline_wait_gate(command_timeout: Duration) -> (Self, DeadlineWaitGateHandle) {
-        let (deadline_wait_gate, handle) = DeadlineWaitGate::new();
-        (
-            Self {
-                deadline_wait_gate: Some(deadline_wait_gate),
-                ..Self::mutation(command_timeout)
-            },
-            handle,
-        )
-    }
-
-    pub(crate) fn nonconvergent_reap(command_timeout: Duration) -> Self {
-        Self {
-            reap_timeout: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
     pub fn post_reap_failure(command_timeout: Duration) -> Self {
         Self {
             post_reap_failure: true,
@@ -184,19 +100,6 @@ impl GitProcessPolicy {
             containment_registry: None,
             ..Self::mutation(command_timeout)
         }
-    }
-
-    pub fn with_after_process_hook(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
-        self.after_process_hook = Some(Arc::new(hook));
-        self
-    }
-
-    pub fn potentially_running(command_timeout: Duration) -> (Self, GitReaperTestHandle) {
-        GitProcessTestHarness::new().controlled_policy(
-            command_timeout,
-            ForegroundObservation::Unproven,
-            ReaperWaitMode::ReleaseGate,
-        )
     }
 
     pub fn terminated_unreaped_withheld_wait(
@@ -246,13 +149,6 @@ impl GitProcessTestHarness {
             admission_timeout,
             containment_registry: Some(Arc::clone(&self.registry)),
             ..GitProcessPolicy::mutation(command_timeout)
-        }
-    }
-
-    pub fn nonconvergent_reap_policy(&self, command_timeout: Duration) -> GitProcessPolicy {
-        GitProcessPolicy {
-            containment_registry: Some(Arc::clone(&self.registry)),
-            ..GitProcessPolicy::nonconvergent_reap(command_timeout)
         }
     }
 

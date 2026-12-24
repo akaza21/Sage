@@ -6,14 +6,8 @@ use std::{
     },
     time::Duration,
 };
-#[cfg(feature = "fixture")]
-use std::{sync::mpsc, time::Instant};
 
-#[cfg(feature = "fixture")]
-use sage_acp_core::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken};
 use sage_acp_core::{EgressTransport, FrameWriteOutcome, IntentSnapshot, OutboundFrame, TreeExit};
-#[cfg(feature = "fixture")]
-use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{ClientIntentId, ProjectionRevision, RuntimeEpoch, SageChatId, SageProjectId},
@@ -27,8 +21,6 @@ use sage_acp_store::{
 use sage_db::{database::Database, error::SqliteResultExt};
 use sage_process::error::LaunchError;
 
-#[cfg(feature = "fixture")]
-use super::super::super::{DriverClock, DriverMailbox};
 use super::super::super::{ProcessTreeControl, StdinTransport};
 use crate::{
     ActivationJournal, BoundedThread, CoordinatorActivationJournal, JournalHandle,
@@ -49,27 +41,6 @@ impl ProjectIntentAuthority for Authority {
     fn harness_turn_access(&self, _: &RuntimeOwner) -> Option<SessionAccessMode> {
         Some(SessionAccessMode::ReadOnly)
     }
-}
-
-#[cfg(feature = "fixture")]
-pub(super) fn cancel_adapter(
-    cancel_count: Arc<AtomicUsize>,
-) -> sage_acp_core::test_support::ScriptedAdapter {
-    sage_acp_core::test_support::ScriptedAdapter::new()
-        .on_command(move |_, command| {
-            let token = match command {
-                AdapterCommand::Cancel => {
-                    cancel_count.fetch_add(1, Ordering::SeqCst);
-                    EgressToken::cancel_request(1)
-                }
-                _ => EgressToken::request(1),
-            };
-            Ok(AdapterEgress::new(
-                OutboundFrame::new(b"{}".to_vec()).unwrap(),
-                token,
-            ))
-        })
-        .on_ingest(|_, _| AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]))
 }
 
 pub(crate) use sage_acp_core::NoResources as Mapper;
@@ -139,102 +110,6 @@ impl Drop for JournalCleanup {
             ));
         }
     }
-}
-
-#[cfg(feature = "fixture")]
-pub(super) struct ThreadCleanup {
-    pub(super) thread: Option<BoundedThread>,
-    pub(super) release: Option<mpsc::SyncSender<()>>,
-    pub(super) mailbox: Arc<DriverMailbox>,
-}
-
-#[cfg(feature = "fixture")]
-impl ThreadCleanup {
-    pub(super) fn release(&mut self) {
-        if let Some(release) = self.release.take() {
-            let _ = release.send(());
-        }
-    }
-
-    pub(super) fn wait(&mut self) {
-        self.release();
-        let mut thread = self.thread.take().expect("test thread retained");
-        thread
-            .wait(Duration::from_millis(
-                sage_core::limits::LIMITS.deadlines_ms.tree_termination,
-            ))
-            .unwrap();
-    }
-}
-
-#[cfg(feature = "fixture")]
-impl Drop for ThreadCleanup {
-    fn drop(&mut self) {
-        self.mailbox.close();
-        self.release();
-        if let Some(thread) = &mut self.thread {
-            let _ = thread.wait(Duration::from_millis(
-                sage_core::limits::LIMITS.deadlines_ms.tree_termination,
-            ));
-        }
-    }
-}
-
-#[cfg(feature = "fixture")]
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct CancelSnapshot {
-    pub(super) state: String,
-    pub(super) delivery_state: String,
-    pub(super) turn_revision: i64,
-    pub(super) session_projection_revision: i64,
-    pub(super) chat_projection_revision: i64,
-    pub(super) cancelling_facts: i64,
-    pub(super) cancel_intent_facts: i64,
-}
-
-#[cfg(feature = "fixture")]
-pub(super) fn cancel_snapshot(database: &Database, turn_id: &SageTurnId) -> CancelSnapshot {
-    database
-        .connection()
-        .query_row(
-            "SELECT t.state,t.delivery_state,t.revision,s.projection_revision,c.projection_revision,
-                    (SELECT COUNT(*) FROM session_facts WHERE turn_id=t.id AND kind='turnCancelling'),
-                    (SELECT COUNT(*) FROM session_facts WHERE turn_id=t.id AND kind='turnCancelIntent')
-             FROM turns t
-             JOIN agent_sessions s ON s.id=t.session_id
-             JOIN chats c ON c.id=t.chat_id AND c.project_id=t.project_id
-             WHERE t.id=?1",
-            [turn_id.as_str()],
-            |row| {
-                Ok(CancelSnapshot {
-                    state: row.get(0)?,
-                    delivery_state: row.get(1)?,
-                    turn_revision: row.get(2)?,
-                    session_projection_revision: row.get(3)?,
-                    chat_projection_revision: row.get(4)?,
-                    cancelling_facts: row.get(5)?,
-                    cancel_intent_facts: row.get(6)?,
-                })
-            },
-        )
-        .unwrap()
-}
-
-#[cfg(feature = "fixture")]
-pub(super) fn wait_for_queued_control(mailbox: &DriverMailbox) {
-    let deadline = Instant::now()
-        + Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.cancel_dispatch);
-    while mailbox.retained_usage().1.0 == 0 {
-        assert!(Instant::now() < deadline);
-        std::thread::yield_now();
-    }
-}
-
-#[cfg(feature = "fixture")]
-pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> i64 {
-    clock
-        .now_millis()
-        .saturating_add(i64::try_from(timeout_millis).unwrap_or(i64::MAX))
 }
 
 pub(crate) struct SeededActivatedSession {

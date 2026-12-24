@@ -17,8 +17,6 @@ pub(crate) enum CodexRegistrationState {
 pub(crate) struct CodexRegistrationAuthority {
     pub(super) state: Mutex<CodexRegistrationState>,
     pub(super) models: CodexModelCatalog,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub(super) fixture_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -27,33 +25,6 @@ pub struct CodexBindingRegistration {
 }
 
 impl CodexBindingRegistration {
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn desktop_fixture(
-        selection: sage_acp_core::CodexFixtureSelection,
-    ) -> Result<Self, CodexAdmissionUnavailable> {
-        let binding = Arc::new(AdmittedCodexBinding::admit_desktop_fixture(selection)?);
-        Ok(Self {
-            authority: Arc::new(CodexRegistrationAuthority {
-                state: Mutex::new(CodexRegistrationState::Admitted(binding)),
-                models: Default::default(),
-                fixture_only: true,
-            }),
-        })
-    }
-
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn fixture_disabled() -> Self {
-        Self {
-            authority: Arc::new(CodexRegistrationAuthority {
-                state: Mutex::new(CodexRegistrationState::Unavailable(
-                    CodexAdmissionUnavailable::IndependentAdmission,
-                )),
-                models: Default::default(),
-                fixture_only: true,
-            }),
-        }
-    }
-
     pub fn authenticate_observed(
         &self,
         executable: PathBuf,
@@ -90,9 +61,6 @@ impl CodexBindingRegistration {
     }
 
     fn is_fixture_only(&self) -> bool {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        return self.authority.fixture_only;
-        #[cfg(not(all(windows, feature = "fixture", debug_assertions)))]
         false
     }
 

@@ -41,13 +41,6 @@ pub use ledger::{
 pub use terminal_capture::prepare_terminal;
 pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn capture_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Fingerprint {
     status: String,

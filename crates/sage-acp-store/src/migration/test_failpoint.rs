@@ -32,7 +32,7 @@ impl Drop for AvailableBytesGuard {
     }
 }
 
-#[cfg(any(test, all(windows, feature = "fixture")))]
+#[cfg(test)]
 pub(crate) fn arm(id: &'static str) {
     ARMED.with(|armed| {
         assert!(armed.get().is_none(), "migration failpoint already armed");
@@ -53,7 +53,7 @@ pub(crate) fn hit(id: &'static str) -> AppResult<()> {
     })
 }
 
-#[cfg(any(test, all(windows, feature = "fixture")))]
+#[cfg(all(test, windows))]
 pub(crate) fn is_armed() -> bool {
     ARMED.with(|armed| armed.get().is_some())
 }

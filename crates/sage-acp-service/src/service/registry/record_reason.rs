@@ -10,11 +10,6 @@ impl BindingRecord {
         };
         use sage_binding_codex::CodexAdmissionUnavailable as Codex;
         match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => binding
-                .revalidate()
-                .err()
-                .map(|_| HarnessUnavailableReason::DriftDetected),
             Admission::Codex(admission) => admission.unavailable().map(|reason| match reason {
                 Codex::IndependentAdmission => HarnessUnavailableReason::AdmissionIncomplete,
                 Codex::Drift => HarnessUnavailableReason::DriftDetected,

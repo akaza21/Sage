@@ -44,7 +44,7 @@ pub(crate) use auth::{CodexAuthMode, CodexAuthNotification};
 #[cfg(any(test, feature = "test-support"))]
 pub use child_transcript::ChildTranscriptError;
 pub(crate) use child_transcript::normalize_child_user_message;
-pub use degrade::{ProjectionUnavailable, is_desktop_fixture_protocol};
+pub use degrade::ProjectionUnavailable;
 pub use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,
     CodexDiscoveryError, CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelCatalog,

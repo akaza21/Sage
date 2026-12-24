@@ -5,21 +5,6 @@ use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use std::collections::{BTreeMap, VecDeque};
 
 impl PiRuntime {
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub(crate) fn from_fixture_binding(
-        binding: &super::super::fixture_admission::PiFixtureBinding,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Result<Self, AdapterRuntimeError> {
-        binding.revalidate()?;
-        Ok(Self::new(
-            PiTranslator::fixture_admitted(runtime_epoch.get()),
-            binding.binding_digest(),
-            runtime_epoch,
-            session_id,
-        ))
-    }
-
     pub fn from_native_binding(
         binding_digest: [u8; 32],
         runtime_epoch: RuntimeEpoch,

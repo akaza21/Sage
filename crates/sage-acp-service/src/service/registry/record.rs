@@ -54,8 +54,6 @@ pub(super) enum Admission {
     Antigravity(Arc<AntigravityBindingRegistration>),
     CustomAcp(Arc<CustomAcpRegistration>),
     PiNative(Arc<sage_binding_pi::native_admission::PiBindingRegistration>),
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    Pi(Arc<sage_binding_pi::fixture_admission::PiFixtureBinding>),
 }
 
 pub struct BoundBuild {
@@ -69,8 +67,6 @@ pub struct BoundBuild {
 pub(super) enum AdmittedBinding {
     Codex(Arc<AdmittedCodexBinding>),
     ClaudeSdk(Arc<sage_binding_claude::sdk::AdmittedClaudeSdkBinding>),
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    Pi(Arc<sage_binding_pi::fixture_admission::PiFixtureBinding>),
     PiNative(Arc<sage_binding_pi::native_admission::AdmittedPiBinding>),
     StandardAcp {
         source: Arc<dyn StandardAcpBindingSource>,
@@ -96,11 +92,7 @@ pub struct BindingRecord {
 }
 
 impl BindingRecord {
-    #[cfg(any(
-        test,
-        feature = "test-support",
-        all(windows, feature = "fixture", debug_assertions)
-    ))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn harness_id(&self) -> &'static str {
         self.harness_id
     }
@@ -176,13 +168,6 @@ impl AdmittedBindingRecord<'_> {
 
     pub fn identity(&self) -> BindingIdentity<'_> {
         match &self.binding {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            AdmittedBinding::Pi(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: sage_binding_pi::PI_VERSION,
-            },
             AdmittedBinding::Codex(binding) => BindingIdentity {
                 binding_digest: binding.binding_digest(),
                 binding_digest_hex: binding.binding_digest_hex(),

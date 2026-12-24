@@ -182,10 +182,7 @@ impl DiscoveryZeroProcess {
         self.runtime_epoch
     }
 
-    #[cfg(any(
-        any(test, feature = "test-support"),
-        all(windows, feature = "fixture", debug_assertions)
-    ))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(runtime_epoch: u64) -> Self {
         Self { runtime_epoch }
     }

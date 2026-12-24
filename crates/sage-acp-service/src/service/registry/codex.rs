@@ -39,7 +39,5 @@ pub(super) fn binding(binding: &AdmittedBinding) -> Option<&Arc<AdmittedCodexBin
         AdmittedBinding::ClaudeSdk(_)
         | AdmittedBinding::StandardAcp { .. }
         | AdmittedBinding::PiNative(_) => None,
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        AdmittedBinding::Pi(_) => None,
     }
 }

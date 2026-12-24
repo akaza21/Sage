@@ -6,19 +6,10 @@ use sage_acp_protocol::{
 use sage_domain::harness::HarnessCharacterisation;
 
 use super::manifest::CuratedCapabilityCeiling;
-#[cfg(any(test, all(windows, feature = "fixture")))]
+#[cfg(test)]
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
-use sage_acp_protocol::pinned_codex_version;
 
 const VERSION_TOKEN_BYTES_MAX: usize = 32;
-const DESKTOP_FIXTURE_PROTOCOL_IDENTITY: &str =
-    concat!("codex-app-server-desktop-fixture-", pinned_codex_version!());
-
-pub fn is_desktop_fixture_protocol(identity: &str) -> bool {
-    cfg!(all(windows, feature = "fixture", debug_assertions))
-        && identity == DESKTOP_FIXTURE_PROTOCOL_IDENTITY
-}
-
 #[derive(Debug, Clone, Copy, Default)]
 struct OptionalCapabilities {
     resume_session: bool,
@@ -185,23 +176,6 @@ pub(crate) fn projected_capabilities(
         config_count: 0,
     };
     Ok((snapshot, optional.model_list))
-}
-
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub(crate) fn projected_desktop_fixture_capabilities(
-    ceiling: &CuratedCapabilityCeiling,
-) -> Result<CapabilitySnapshotV1, ProjectionUnavailable> {
-    let (mut snapshot, _) = projected_capabilities(
-        ceiling,
-        Some(ObservedBuild {
-            reported_version: PINNED_CODEX_VERSION,
-            characterisation: HarnessCharacterisation::Characterised,
-        }),
-    )?;
-    snapshot.protocol_version =
-        RequiredText::new("protocolVersion", DESKTOP_FIXTURE_PROTOCOL_IDENTITY)
-            .map_err(|_| ProjectionUnavailable::Identity)?;
-    Ok(snapshot)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -420,18 +394,6 @@ mod tests {
         assert!(!snapshot.child_transcript_read);
         assert!(!snapshot.rewind.fork_at);
         assert!(!models);
-    }
-
-    #[test]
-    fn only_the_debug_desktop_fixture_identity_counts_as_the_fixture_protocol() {
-        assert!(!is_desktop_fixture_protocol(OBSERVED_PROTOCOL_IDENTITY));
-        assert!(!is_desktop_fixture_protocol(
-            "codex-app-server-desktop-fixture-0.147.0"
-        ));
-        assert_eq!(
-            is_desktop_fixture_protocol(DESKTOP_FIXTURE_PROTOCOL_IDENTITY),
-            cfg!(all(windows, feature = "fixture", debug_assertions))
-        );
     }
 
     #[test]

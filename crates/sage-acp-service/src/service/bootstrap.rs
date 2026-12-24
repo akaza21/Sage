@@ -121,8 +121,6 @@ impl AcpService {
             yield_lane_on_busy: Default::default(),
             #[cfg(test)]
             codex_runtime_release_fail_always: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(windows, feature = "fixture"))]
-            characterization: configuration.characterization,
             #[cfg(all(test, windows))]
             last_shutdown_stage: std::sync::Mutex::new("none"),
             #[cfg(all(test, windows))]

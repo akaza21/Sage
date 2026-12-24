@@ -157,13 +157,6 @@ where
                 FirstTurnBindError::Pump(AdapterPumpError::Intent),
             ));
         }
-        #[cfg(feature = "fixture")]
-        let characterization_observation = self
-            .parts
-            .parts
-            .journal()
-            .lease()
-            .characterization_observation();
         let session = self.parts.parts.session();
         let pump_intent = SessionPumpIntent {
             binding_digest: session.binding_digest,
@@ -266,11 +259,6 @@ where
             }
         };
         let adapter_journal = SqliteAdapterBatchJournal::new(journal, pump_intent.clone());
-        #[cfg(feature = "fixture")]
-        let adapter_journal = match characterization_observation {
-            Some(observation) => adapter_journal.with_characterization_observation(observation),
-            None => adapter_journal,
-        };
         let mut pump = AdapterPump::from_admission(
             adapter,
             adapter_journal,
@@ -299,8 +287,6 @@ where
 pub struct ActivationZeroProcessHandoff<A, J, R, P> {
     pub parts: TeardownActivationParts<A, J, R>,
     pub proof: P,
-    #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-    pub owner: RuntimeOwner,
     #[cfg(test)]
     pub(crate) _first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }

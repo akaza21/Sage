@@ -5,8 +5,6 @@ use crate::{
     },
     intent::ExternalId,
 };
-#[cfg(any(test, feature = "test-support"))]
-use sage_core::limits::LIMITS;
 
 /// This remains a runtime-level value so host and adapter routing never need
 /// to know which harness originated the request.
@@ -108,15 +106,6 @@ pub struct PermissionIntent {
     pub normalized_payload_json: String,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PermissionDisposition {
-    ResponseQueued,
-    ResolvedDeclined,
-    Duplicate,
-    TearDown,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclineCommit {
     Applied,
@@ -149,76 +138,6 @@ pub trait PermissionJournal {
 #[cfg(any(test, feature = "test-support"))]
 pub trait DeclineTransport {
     fn queue_decline(&mut self, intent: &PermissionIntent) -> Result<(), PermissionError>;
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn decline_permission<J: PermissionJournal, T: DeclineTransport>(
-    journal: &mut J,
-    transport: &mut T,
-    intent: &PermissionIntent,
-    received_millis: u64,
-    now_millis: u64,
-) -> Result<PermissionDisposition, PermissionError> {
-    validate_intent(intent)?;
-    if now_millis.saturating_sub(received_millis)
-        > LIMITS.deadlines_ms.permission_decline_commit_and_queue
-    {
-        return Err(PermissionError::Deadline);
-    }
-    // Durable denial always precedes any response byte.
-    match journal.commit_decline(intent) {
-        Ok(DeclineCommit::Applied) => {}
-        Ok(DeclineCommit::IdenticalDuplicate) => {
-            // The original response may already have crossed the process
-            // boundary. Never replay it from a duplicate or restart path.
-            return Ok(PermissionDisposition::Duplicate);
-        }
-        Err(_) => return Ok(PermissionDisposition::TearDown),
-    }
-    if transport.queue_decline(intent).is_err() {
-        return Ok(PermissionDisposition::TearDown);
-    }
-    if journal.response_queued(intent).is_err() {
-        return Ok(PermissionDisposition::TearDown);
-    }
-    Ok(PermissionDisposition::ResponseQueued)
-}
-
-/// Advances a decline only after the transport confirms that the response was
-/// written. Restart recovery never calls this function and never replays the
-/// response.
-#[cfg(any(test, feature = "test-support"))]
-pub fn decline_written<J: PermissionJournal>(
-    journal: &mut J,
-    intent: &PermissionIntent,
-) -> Result<PermissionDisposition, PermissionError> {
-    validate_intent(intent)?;
-    if journal.resolved_declined(intent).is_err() {
-        return Ok(PermissionDisposition::TearDown);
-    }
-    Ok(PermissionDisposition::ResolvedDeclined)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn validate_intent(intent: &PermissionIntent) -> Result<(), PermissionError> {
-    if intent.runtime_epoch == RuntimeEpoch::ZERO
-        || !valid_digest(&intent.binding_digest)
-        || !valid_digest(&intent.payload_digest)
-        || !valid_digest(&intent.normalized_payload_digest)
-        || intent.normalized_payload_json.len() > LIMITS.wire.permission_payload_bytes as usize
-        || serde_json::from_str::<serde_json::Value>(&intent.normalized_payload_json).is_err()
-    {
-        return Err(PermissionError::InvalidIntent);
-    }
-    Ok(())
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 #[cfg(test)]

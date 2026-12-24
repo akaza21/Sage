@@ -20,8 +20,6 @@ use super::{
 };
 
 mod reader;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-mod replay;
 use reader::{ReaderEvent, ReaderThread};
 
 const DISCOVERY_READER_SLOTS: usize = 4;
@@ -84,16 +82,6 @@ pub fn discover_admitted(
     deadline: CodexDiscoveryDeadline,
     on_launch: impl FnOnce(TreeControl) -> Result<(), CodexDiscoveryRunError>,
 ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError> {
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    if binding.is_desktop_fixture() {
-        return replay::discover(
-            binding,
-            project_root,
-            runtime_epoch,
-            deadline,
-            sage_test_fixtures::native_case_discovery_reply,
-        );
-    }
     let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(&binding, runtime_epoch);
     let spawn_timeout = deadline.operation_remaining(Duration::from_millis(
         sage_core::limits::LIMITS.deadlines_ms.spawn,
@@ -139,9 +127,6 @@ impl CodexProcessTransport {
         policy: ProcessLaunchPolicy,
         on_launch: impl FnOnce(TreeControl) -> Result<(), CodexDiscoveryRunError>,
     ) -> Result<Self, CodexDiscoveryRunError> {
-        if binding.is_desktop_fixture() {
-            return Err(CodexDiscoveryRunError::Drift);
-        }
         let session = SageAgentSessionId::parse(format!(
             "session-codex-{}-{}",
             policy.session_kind,

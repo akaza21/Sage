@@ -1,8 +1,6 @@
 use super::*;
 
 pub const HOME: &str = "2026-11-11T10-00-00-000Z_019a2b3c-4d5e-7f00-8a9b-0c1d2e3f4a5b";
-pub const COPY: &str = "2026-11-11T10-05-00-000Z_019a2b3c-0000-7f00-8a9b-0c1d2e3f4a5c";
-
 pub struct Chat<R: HarnessAdapter = PiRuntime> {
     pub runtime: R,
     pub dir: std::path::PathBuf,
@@ -64,20 +62,4 @@ pub fn cloned(chat: &mut Chat<impl HarnessAdapter>) -> Value {
     let state = answer(chat, &clone, json!({"cancelled":false})).unwrap();
     assert_eq!(state, json!({"type":"get_state","id":state["id"]}));
     state
-}
-
-pub fn read_copy(chat: &mut Chat<impl HarnessAdapter>, state: &Value) -> Value {
-    read_copy_named(chat, state, COPY)
-}
-
-pub fn read_copy_named(chat: &mut Chat<impl HarnessAdapter>, state: &Value, key: &str) -> Value {
-    let copy = chat.file(key);
-    std::fs::write(&copy, "{}\n").unwrap();
-    let back = answer(chat, state, json!({"sessionFile":copy})).unwrap();
-    assert_eq!(
-        back,
-        json!({"type":"switch_session","id":back["id"],
-            "sessionPath":chat.file(HOME).to_str().unwrap()})
-    );
-    back
 }
