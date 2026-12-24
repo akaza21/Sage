@@ -1,0 +1,154 @@
+use gpui::{AppContext as _, AsyncApp, Context, WeakEntity};
+use sage_core::error::AppResult;
+use sage_domain::editor::BufferRebaseRequest;
+use sage_domain::resource::ResourceRef;
+
+use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
+use super::code_tab_bar::file_basename;
+use super::rail::MovedFile;
+use crate::native_dialog::{
+    ALL_FILES_SAVE_FILTER, extract_win32_hwnd, prompt_save_path_with_filter,
+};
+use crate::state::editor_tab_id;
+use crate::ui::toast;
+
+impl CodeDocument {
+    pub(super) fn save_as(&mut self, reason: SaveReason, cx: &mut Context<Self>) {
+        if self.save_as_task.is_some() || self.loading || self.load_error.is_some() {
+            return;
+        }
+        self.save_as_task = Some(cx.spawn(async move |this, cx| {
+            let picked = Self::pick_new_file(&this, cx).await;
+            while let Ok(Some(running)) = this.update(cx, |document, _| document.save_task.take()) {
+                running.await;
+            }
+            let _ = this.update(cx, |document, cx| {
+                document.save_as_task = None;
+                match picked {
+                    Ok(Some(file)) => document.save_in(file, reason, cx),
+                    Ok(None) => {}
+                    Err(err) => toast(
+                        &document.state,
+                        format!("Save As failed: {}", err.public_message()),
+                        true,
+                        cx,
+                    ),
+                }
+            });
+        }));
+    }
+
+    async fn pick_new_file(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+    ) -> AppResult<Option<ResourceRef>> {
+        let Ok((file, (project_id, runtime))) = this.update(cx, |document, cx| {
+            (document.resource.clone(), document.project_and_runtime(cx))
+        }) else {
+            return Ok(None);
+        };
+        let window = cx.update(|cx| cx.active_window());
+        let owner = window.and_then(|window| {
+            let owner = window.update(cx, |_, window, _| extract_win32_hwnd(window));
+            owner.ok().flatten()
+        });
+        let place = cx.background_spawn({
+            let (project_id, runtime) = (project_id.clone(), runtime.clone());
+            async move {
+                runtime
+                    .project_root_path(&project_id, &file.root_id)
+                    .map(|root| (root, file))
+            }
+        });
+        let Some((root, file)) = place.await else {
+            return Ok(None);
+        };
+        let path = file.shown_path();
+        let mut name = file_basename(path).to_owned();
+        if file.is_untitled() {
+            name.push_str(".txt");
+        }
+        let folder = root.join(path).parent().map_or(root, Into::into);
+        let picked = prompt_save_path_with_filter(owner, folder, name, ALL_FILES_SAVE_FILTER, cx);
+        let Some(path) = picked.await else {
+            return Ok(None);
+        };
+        cx.background_spawn(async move { runtime.file_in_project(&project_id, &path).map(Some) })
+            .await
+    }
+
+    fn save_in(&mut self, file: ResourceRef, reason: SaveReason, cx: &mut Context<Self>) {
+        if file == self.resource {
+            return self.save(reason, cx);
+        }
+        let (project_id, runtime) = self.project_and_runtime(cx);
+        if self.state.read(cx).has_dirty_editor_tab(&project_id, &file) {
+            let name = &file.relative_path;
+            let words = format!("{name} is open with unsaved text. Save or close it first.");
+            return toast(&self.state, words, true, cx);
+        }
+        let Some(base) = self.doc_base.clone() else {
+            return;
+        };
+        let encoding = self.next_encoding.take().unwrap_or(self.encoding);
+        let request = BufferRebaseRequest {
+            resource: file.clone(),
+            expected_disk: base,
+            line_ending: self.doc_line_ending.clone(),
+            encoding,
+            content: self.text.to_string(),
+            revision: self.copy.next_revision(),
+        };
+        let saved_edit_seq = self.edit_seq;
+        self.saving = true;
+        self.disk_sync_task = None;
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_spawn(async move { runtime.save_editor_text_as(&project_id, request) })
+                .await;
+            let _ = this.update(cx, |document, cx| {
+                document.saving = false;
+                document.save_task = None;
+                let next_save = document.next_save.take();
+                document.keep_copy_soon(cx);
+                match saved {
+                    Ok(saved) if saved.outcome != "conflict" => {
+                        document.encoding = encoding;
+                        document.move_to(file, cx);
+                        document.apply_save_outcome(Ok(saved), saved_edit_seq, reason, cx);
+                        document.keep_copy_soon(cx);
+                        if let Some(next) = next_save.filter(|_| document.dirty) {
+                            document.save(next, cx);
+                        }
+                    }
+                    Ok(_) => {
+                        let words = "Save As failed: the file changed at the same time. Try again.";
+                        toast(&document.state, words, true, cx);
+                    }
+                    Err(err) => {
+                        let words = format!("Save As failed: {}", err.public_message());
+                        toast(&document.state, words, true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn move_to(&mut self, file: ResourceRef, cx: &mut Context<Self>) {
+        let (project_id, from) = (self.project_id.clone(), self.resource.clone());
+        cx.emit(DocumentEvent::SavedAs(MovedFile {
+            project_id: project_id.clone(),
+            from: from.clone(),
+            to: file.clone(),
+        }));
+        self.state.update(cx, |state, cx| {
+            state.move_file_tabs(&project_id, &from, &file, cx);
+        });
+        self.conflict_message = None;
+        self.is_deleted = false;
+        let tab_id = editor_tab_id("file", &project_id, &file).0;
+        self.follow_moved_file(tab_id, file, cx);
+    }
+}

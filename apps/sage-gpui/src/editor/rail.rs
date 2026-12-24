@@ -358,6 +358,9 @@ pub(super) fn project_and_runtime(
 
 pub(super) fn active_tab_project_resource(st: &WorkbenchState) -> Option<(String, ResourceRef)> {
     let (pid, resource) = st.active_editor_file()?;
+    if resource.is_untitled() {
+        return None;
+    }
     Some((pid.to_owned(), resource.clone()))
 }
 

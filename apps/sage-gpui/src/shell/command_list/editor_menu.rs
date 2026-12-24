@@ -1,15 +1,29 @@
 use sage_domain::chat::WorkbenchWindowMode::Editor;
 
-use super::{ANYWHERE, Command, OUTSIDE_TERMINAL, both, command, keys};
+use super::{ANYWHERE, Command, EDITOR_LEVEL, OUTSIDE_TERMINAL, both, command, keys};
 use crate::editor::EditorCommand;
 
 pub(super) const COMMANDS: &[Command] = &[
+    command(
+        "file-new-untitled-file",
+        "File: New Untitled Text File",
+        &EditorCommand::NewUntitledFile,
+        &[Editor],
+        &[keys("cmd-n", "ctrl-n", EDITOR_LEVEL)],
+    ),
     command(
         "file-new-file",
         "File: New File…",
         &EditorCommand::NewFile,
         &[Editor],
         &[],
+    ),
+    command(
+        "file-save-as",
+        "File: Save As…",
+        &EditorCommand::SaveAs,
+        &[Editor],
+        &[keys("cmd-shift-s", "ctrl-shift-s", ANYWHERE)],
     ),
     command(
         "file-save-all",

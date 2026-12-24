@@ -181,6 +181,7 @@ impl Contents<'_> {
             .collect();
         let unsaved = editor.has_unsaved_code(self.cx);
         Rc::new([
+            self.run("New Untitled Text File", EditorCommand::NewUntitledFile),
             self.run("New File…", EditorCommand::NewFile),
             MenuItem::Separator,
             self.action("Open Folder…", OpenProjectFolder),
@@ -189,6 +190,7 @@ impl Contents<'_> {
             self.run("Reopen Closed Tab", EditorCommand::ReopenClosedTab),
             MenuItem::Separator,
             self.action("Save", SaveFile).only_if(unsaved),
+            self.run("Save As…", EditorCommand::SaveAs),
             self.run("Save All", EditorCommand::SaveAll),
             self.setting("Auto Save", "files.autoSave", EditorCommand::ToggleAutoSave),
             MenuItem::Separator,

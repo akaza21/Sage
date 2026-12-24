@@ -182,7 +182,7 @@ pub(crate) fn remove_project_with_cleanup(
                 s.push_toast(
                     format!(
                         "{name} has unsaved changes in {}. Save or close that file first.",
-                        file.relative_path
+                        file.shown_path()
                     ),
                     true,
                 );

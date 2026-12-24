@@ -23,6 +23,7 @@ const NOT_IN_PALETTE: &[WorkbenchWindowMode] = &[];
 
 const ANYWHERE: &str = WORKBENCH_KEY_CONTEXT;
 const OUTSIDE_PAGE: &str = "Workbench && !BrowserPage";
+const EDITOR_LEVEL: &str = "Workbench && EditorLevel && !BrowserPage";
 const OUTSIDE_TERMINAL: &str = "Workbench && !BrowserPage && !Terminal";
 const OUTSIDE_FIELDS: &str = "Workbench && !Input && !Terminal && !CodeEditor && !BrowserPage";
 const OTHER_FIELDS: &str = "Workbench > (Input && !CodeEditor)";

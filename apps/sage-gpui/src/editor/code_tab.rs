@@ -133,6 +133,7 @@ impl CodeTabView {
             |this, _, event: &DocumentEvent, window, cx| match event {
                 DocumentEvent::Edited => this.follow_document(window, cx),
                 DocumentEvent::GutterChanged => this.apply_gutter_decorations(cx),
+                DocumentEvent::SavedAs(_) => {}
             },
         );
         let changed_sub = cx.observe(&document, |this, _, cx| {

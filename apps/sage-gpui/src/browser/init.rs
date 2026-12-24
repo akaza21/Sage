@@ -7,7 +7,9 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::native_dialog::{SaveFileFilter, extract_win32_hwnd, prompt_save_path_with_filter};
+use crate::native_dialog::{
+    ALL_FILES_SAVE_FILTER, extract_win32_hwnd, prompt_save_path_with_filter,
+};
 use crate::state::WorkbenchState;
 
 use super::downloads::{
@@ -336,11 +338,7 @@ impl BrowserPane {
                     .background_executor()
                     .spawn(async move { resolve_save_as_initial_dir(configured_dir.as_deref()) })
                     .await;
-                let filter = SaveFileFilter {
-                    description: "All files (*.*)",
-                    pattern: "*.*",
-                    default_ext: "",
-                };
+                let filter = ALL_FILES_SAVE_FILTER;
                 let picked =
                     prompt_save_path_with_filter(owner_hwnd, initial_dir, file_name, filter, cx)
                         .await;

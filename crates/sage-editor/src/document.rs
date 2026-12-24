@@ -9,7 +9,7 @@ use crate::{
     content::{encode_materialized, materialize_content, prepare_snapshot},
     filesystem::{cleanup_recorded_temp, read_disk_document, read_disk_document_if_present},
     persistence::{EditorPersistence, validate_stored_buffer},
-    projection::{buffered_document, deleted_document, disk_version},
+    projection::{ABSENT_FINGERPRINT, buffered_document, deleted_document, disk_version},
     resource::{admits_unbuffered_snapshot, normalized_resource, note_opened, opened_document},
 };
 
@@ -46,6 +46,17 @@ pub fn version_on_disk(
     let resource = normalized_resource(workspace, resource)?;
     let disk = read_disk_document_if_present(workspace, &resource.relative_path)?;
     Ok(disk_version(disk.as_ref()))
+}
+
+pub fn version_to_replace(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<DocumentVersion> {
+    let version = version_on_disk(workspace, resource)?;
+    if version.fingerprint == ABSENT_FINGERPRINT {
+        note_opened(workspace, resource, ABSENT_FINGERPRINT);
+    }
+    Ok(version)
 }
 
 pub fn snapshot_buffer(

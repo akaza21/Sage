@@ -151,7 +151,8 @@ impl EditorBufferStore for Database {
         self.write_connection()?
             .execute(
                 "DELETE FROM editor_buffers
-                 WHERE updated_at < ?1 AND pending_temp_path IS NULL",
+                 WHERE updated_at < ?1 AND pending_temp_path IS NULL
+                   AND relative_path NOT LIKE 'untitled://%'",
                 [cutoff],
             )
             .db()?;

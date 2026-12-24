@@ -43,8 +43,21 @@ impl WorkbenchState {
             .map(|(_, resource)| resource.clone())
     }
 
+    pub(crate) fn note_untitled_kept(&mut self, tab_id: &str, is_kept: bool) {
+        if is_kept {
+            self.editor_folders.lost_at_quit.remove(tab_id);
+        } else {
+            self.editor_folders.lost_at_quit.insert(tab_id.to_owned());
+        }
+    }
+
+    fn outlasts_quit(&self, tab: &EditorTab) -> bool {
+        tab.kind.is_untitled() && !self.editor_folders.lost_at_quit.contains(&tab.id)
+    }
+
     pub fn unsaved_files(&self) -> UnsavedFiles {
-        self.summarize_unsaved(self.every_editor_tab())
+        let tabs = self.every_editor_tab();
+        self.summarize_unsaved(tabs.filter(|tab| !self.outlasts_quit(tab)))
     }
 
     pub(crate) fn unsaved_file_in(&self, project_id: &str) -> AppResult<Option<ResourceRef>> {
@@ -64,7 +77,7 @@ impl WorkbenchState {
     pub(crate) fn quit_without_saving(&self) {
         let files: Vec<_> = self
             .every_editor_tab()
-            .filter(|tab| tab.is_unsaved())
+            .filter(|tab| tab.is_unsaved() && !tab.kind.is_untitled())
             .filter_map(|tab| tab.kind.project_resource())
             .map(|(id, resource)| (id.to_owned(), resource.clone()))
             .collect();

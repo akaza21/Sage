@@ -5,9 +5,10 @@ use sage_workbench_store::EditorValue;
 use serde_json::Value;
 
 use super::EditorView;
+use super::code_document::SaveReason;
 use super::file_menu::ClosedTabs;
 use crate::settings::CODE_SIZES;
-use crate::state::{EditorRailTab, EditorTab, EditorTabKind, WorkbenchState};
+use crate::state::{EditorRailTab, EditorTabKind, WorkbenchState};
 use crate::ui::toast;
 
 const AUTO_SAVE: &str = "files.autoSave";
@@ -16,7 +17,9 @@ const FONT_SIZE: &str = "editor.fontSize";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = sage_editor, no_json)]
 pub enum EditorCommand {
+    NewUntitledFile,
     NewFile,
+    SaveAs,
     SaveAll,
     RevertFile,
     ToggleAutoSave,
@@ -44,12 +47,15 @@ impl EditorCommand {
         let mut open = tabs.iter();
         let active = open.find(|tab| Some(&tab.id) == state.active_editor_tab_id.as_ref());
         match self {
-            Self::NewFile | Self::CollapseFolders | Self::ReplaceInFiles => {
-                state.active_project.is_some()
-            }
+            Self::NewUntitledFile
+            | Self::NewFile
+            | Self::CollapseFolders
+            | Self::ReplaceInFiles => state.active_project.is_some(),
             Self::SaveAll => state.unsaved_files().count > 0,
-            Self::RevertFile => active.is_some_and(EditorTab::is_unsaved),
-            Self::RunSelectedText => {
+            Self::RevertFile => {
+                active.is_some_and(|tab| tab.is_unsaved() && !tab.kind.is_untitled())
+            }
+            Self::SaveAs | Self::RunSelectedText => {
                 active.is_some_and(|tab| matches!(tab.kind, EditorTabKind::File { .. }))
             }
             Self::ReopenClosedTab => state.has_closed_tab(),
@@ -96,10 +102,19 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         match command {
+            EditorCommand::NewUntitledFile => {
+                self.state
+                    .update(cx, |state, cx| state.new_untitled_file(cx));
+            }
             EditorCommand::NewFile => {
                 self.show_side_bar(EditorRailTab::Explorer, cx);
                 self.rail
                     .update(cx, |rail, cx| rail.explorer.start_new_file(&rail.state, cx));
+            }
+            EditorCommand::SaveAs => {
+                if let Some(document) = self.active_document(cx) {
+                    document.update(cx, |document, cx| document.save_as(SaveReason::Asked, cx));
+                }
             }
             EditorCommand::SaveAll => self.save_all(cx),
             EditorCommand::RevertFile => self.revert_active_file(cx),
@@ -168,6 +183,9 @@ impl EditorView {
         let mut loaded = 0;
         for document in documents {
             document.update(cx, |document, cx| {
+                if document.resource.is_untitled() {
+                    return;
+                }
                 loaded += usize::from(document.dirty);
                 if document.can_save() {
                     document.save_now(cx);

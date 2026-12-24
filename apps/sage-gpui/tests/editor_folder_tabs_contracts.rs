@@ -1438,3 +1438,64 @@ fn recent_folders_with_one_name_can_be_told_apart_and_a_gone_folder_says_so(
     pick(&format!("web ({})", base.0.display()), &mut vcx);
     wait_until(&mut vcx, "the older folder", |vcx| active(vcx) == again);
 }
+
+#[gpui::test]
+fn an_untitled_file_outlasts_quitting_and_is_saved_where_you_choose(cx: &mut TestAppContext) {
+    let (base, rt, api, web, state, mut vcx) = two_folders(cx);
+    let on_disk = |path: &str| fs::read_to_string(api.path.join(path)).unwrap_or_default();
+    let choose = |path: PathBuf, vcx: &mut VisualTestContext| {
+        wait_until(vcx, "the save dialog", |vcx| vcx.did_prompt_for_new_path());
+        vcx.simulate_new_path_selection(|_| Some(path));
+        settle(vcx);
+    };
+    press("n", &mut vcx);
+    press("n", &mut vcx);
+    let both = ["Untitled-1", "Untitled-2"];
+    assert_eq!(shown(&state, &vcx), tabs(&both, "Untitled-2"));
+    type_text("a", &mut vcx);
+    switch(&state, &web, &mut vcx);
+    switch(&state, &api, &mut vcx);
+    type_text("end b", &mut vcx);
+    let unsaved = |vcx: &VisualTestContext| state.read_with(vcx, |s, _| s.unsaved_files().count);
+    assert_eq!(unsaved(&vcx), 0);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    vcx.quit();
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    assert_eq!(shown(&state, &vcx), tabs(&both, "Untitled-2"));
+    assert_eq!(copied_text(&mut vcx), "ab");
+    press("s", &mut vcx);
+    choose(base.0.join("outside.txt"), &mut vcx);
+    wait_until(&mut vcx, "the refusal", |vcx| {
+        state.read_with(vcx, |s, _| s.toasts.iter().any(|toast| toast.is_error))
+    });
+    assert!(!base.0.join("outside.txt").exists());
+    press("shift-s", &mut vcx);
+    choose(api.path.join("two.txt"), &mut vcx);
+    wait_until(&mut vcx, "the replaced file", |_| {
+        on_disk("two.txt") == "ab"
+    });
+    settle(&mut vcx);
+    assert_eq!(
+        shown(&state, &vcx),
+        tabs(&["Untitled-1", "two.txt"], "two.txt")
+    );
+
+    vcx.simulate_keystrokes("end c");
+    press("shift-s", &mut vcx);
+    choose(api.path.join("new.rs"), &mut vcx);
+    wait_until(&mut vcx, "the new file", |_| on_disk("new.rs") == "abc");
+    assert_eq!(on_disk("two.txt"), "ab");
+    click("editor-tab-left-0", &mut vcx);
+    type_text("d", &mut vcx);
+    press("w", &mut vcx);
+    click("editor-close-save", &mut vcx);
+    choose(api.path.join("last.txt"), &mut vcx);
+    wait_until(&mut vcx, "the closed tab", |vcx| {
+        shown(&state, vcx) == tabs(&["new.rs"], "new.rs")
+    });
+    assert_eq!(on_disk("last.txt"), "d");
+    let kept = rt.database().unsaved_editor_files(&api.project_id);
+    assert_eq!(kept.unwrap(), []);
+}

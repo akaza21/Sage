@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{BufferSnapshotRequest, EditorDocument};
 use sage_domain::resource::ResourceRef;
-use sage_editor::{discard_document, revert_document, snapshot_buffer};
+use sage_editor::{discard_document, keep_untitled, revert_document, snapshot_buffer};
 use sage_workbench_store::EditorBufferStore as _;
 
 use super::DbEditorStore;
@@ -22,9 +22,14 @@ impl BackendRuntime {
         latest_revision: &AtomicU64,
     ) -> AppResult<()> {
         let _turn = self.one_save_or_move();
-        if latest_revision.load(Ordering::Acquire) != request.revision
-            || self.inner.is_quitting.load(Ordering::Acquire)
-        {
+        if latest_revision.load(Ordering::Acquire) != request.revision {
+            return Ok(());
+        }
+        let store = DbEditorStore(&self.inner.database);
+        if request.resource.is_untitled() {
+            return keep_untitled(&store, project_id, request).map(drop);
+        }
+        if self.inner.is_quitting.load(Ordering::Acquire) {
             return Ok(());
         }
         let refuse = |why: String| Err(AppError::ResourceLimit(why));
@@ -41,7 +46,6 @@ impl BackendRuntime {
         if std::fs::metadata(path).is_ok_and(|file| file.permissions().readonly()) {
             return Ok(());
         }
-        let store = DbEditorStore(&self.inner.database);
         snapshot_buffer(&store, &workspace, request).map(drop)
     }
 
@@ -89,7 +93,9 @@ impl BackendRuntime {
 
     pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
         let _turn = self.one_save_or_move();
-        if let Ok(workspace) = self.workspace_for_root(project_id, &resource.root_id) {
+        if !resource.is_untitled()
+            && let Ok(workspace) = self.workspace_for_root(project_id, &resource.root_id)
+        {
             let store = DbEditorStore(&self.inner.database);
             discard_document(&store, &workspace, resource).map(drop)
         } else {
