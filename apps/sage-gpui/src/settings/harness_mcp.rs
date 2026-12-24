@@ -40,6 +40,7 @@ impl McpServers {
     fn ask(&mut self, control: SessionControl, cx: &mut Context<Self>) {
         let runtime = self.state.read(cx).runtime.clone();
         let harness_id = self.harness_id.clone();
+        let reconnects = matches!(control, SessionControl::ReconnectMcpServer { .. });
         let answer = cx
             .background_executor()
             .spawn(async move { runtime.control_mcp_servers(&harness_id, control) });
@@ -48,6 +49,7 @@ impl McpServers {
             let _ = this.update(cx, |this, cx| {
                 this.asking = None;
                 match answer {
+                    _ if reconnects => this.ask(SessionControl::ReadMcpServers, cx),
                     Ok(NativeRpcReply::McpServers(listed)) => {
                         this.note = listed
                             .servers
@@ -59,7 +61,7 @@ impl McpServers {
                         this.note = Some("Finish signing in in your browser, then refresh.".into());
                         cx.open_url(url.as_str());
                     }
-                    Ok(_) => this.ask(SessionControl::ReadMcpServers, cx),
+                    Ok(_) => {}
                     Err(problem) => this.note = Some(problem),
                 }
                 cx.notify();
@@ -95,7 +97,12 @@ impl McpServers {
                             .text_color(palette.text_primary)
                             .child(server.name.clone()),
                     )
-                    .child(div().text_color(palette.text_muted).child(detail)),
+                    .child(
+                        div()
+                            .line_clamp(3)
+                            .text_color(palette.text_muted)
+                            .child(detail),
+                    ),
             )
             .child(div().text_size(px(12.0)).text_color(color).child(status))
             .when_some(action, |row, (label, icon, control)| {
@@ -146,7 +153,7 @@ fn action(
     );
     (lost && actions.reconnect).then_some((
         "Reconnect",
-        IconName::Redo2,
+        IconName::RefreshCw,
         SessionControl::ReconnectMcpServer { name },
     ))
 }
@@ -159,7 +166,7 @@ impl Render for McpServers {
         let refresh = action_button(
             "mcp-refresh",
             if asking { "Checking…" } else { "Refresh" },
-            IconName::Redo2,
+            IconName::RefreshCw,
             asking,
             palette,
             cx.listener(|this, _, _, cx| this.ask(SessionControl::ReadMcpServers, cx)),

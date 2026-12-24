@@ -34,7 +34,7 @@
 | `turn/start`, `turn/steer`, `turn/interrupt` | Prompt submit, active-turn steer, Stop | Live turn streaming & clean cancellation |
 | `review/start` | `/review` slash command | Native Codex review flow |
 | `thread/goal/{get,set,clear}` | Goal controls | Session goal tracking |
-| `mcpServerStatus/list` | `/mcp` panel | MCP server health & tools |
+| `mcpServerStatus/list` | Settings > Harnesses > Configure | MCP servers of the running chat: state, tools, error, sign-in |
 | `thread/backgroundTerminals/{list,terminate,clean}` | Background terminals (`AcpService::background_terminals`) | Overview `Background Tasks` list & Stop actions |
 
 ### 2.2 Server -> Client Notifications & Server Requests
