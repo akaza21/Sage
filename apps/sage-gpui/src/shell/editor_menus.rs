@@ -1,9 +1,9 @@
 mod items;
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
@@ -23,6 +23,7 @@ struct OpenMenu {
     title: Option<usize>,
     groups: Vec<Vec<ContextMenuItem>>,
     picks_first: bool,
+    focus_before: Option<FocusHandle>,
 }
 
 pub(super) struct EditorMenus {
@@ -49,7 +50,7 @@ impl EditorMenus {
     }
 
     pub(super) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.close(cx) {
+        if !self.close(window, cx) {
             let title = shows_all_titles(window).then_some(0);
             self.open(title, true, window, cx);
         }
@@ -62,13 +63,14 @@ impl EditorMenus {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close(cx);
+        self.close(window, cx);
+        let focus_before = window.focused(cx);
         let contents = Contents {
             state: &self.state,
             editor: &self.editor,
             terminal: &self.terminal,
             targets: [
-                window.focused(cx),
+                focus_before.clone(),
                 self.editor.read(cx).code_focus(cx),
                 self.state.read(cx).root_focus_handle.clone(),
             ],
@@ -87,15 +89,18 @@ impl EditorMenus {
             title,
             groups,
             picks_first,
+            focus_before,
         });
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) -> bool {
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(open) = self.open.take() else {
             return false;
         };
-        PopoverDismissRegistry::unregister(&popover_id(open.title), cx);
+        if let Some(before) = open.focus_before {
+            window.focus(&before, cx);
+        }
         cx.notify();
         true
     }
@@ -156,7 +161,7 @@ impl EditorMenus {
                     ) {
                         this.open(title, event.is_keyboard(), window, cx);
                     } else {
-                        this.close(cx);
+                        this.close(window, cx);
                     }
                 }),
             );
@@ -188,7 +193,10 @@ impl EditorMenus {
                 let _ = menus.update(cx, |menus, cx| menus.open(next, true, window, cx));
             });
         let close = move |cx: &mut App| {
-            let _ = closing.update(cx, Self::close);
+            let _ = closing.update(cx, |menus, cx| {
+                menus.open = None;
+                cx.notify();
+            });
         };
         Some(menu.render(palette, window, close, cx))
     }

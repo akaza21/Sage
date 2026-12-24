@@ -2,8 +2,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, Keystroke, MouseButton,
-    Role, SharedString, Stateful, Subscription, Window, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, FocusHandle, Keystroke,
+    MouseButton, Role, SharedString, Stateful, Subscription, Window, prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
 
@@ -94,22 +94,48 @@ struct OpenLevels {
     menu: ContextMenu,
     close: Close,
     highlighted: Vec<Option<usize>>,
-    _pressed: Subscription,
+    focus: FocusHandle,
+    focus_before: Option<FocusHandle>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl OpenLevels {
-    fn new(menu: ContextMenu, close: Close, cx: &mut Context<Self>) -> Self {
+    fn new(menu: ContextMenu, close: Close, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
+        let id = menu.id.clone();
+        let (focus, focus_before) = (cx.focus_handle(), window.focused(cx));
+        window.focus(&focus, cx);
         let first = enabled_rows(&menu.groups).next();
         Self {
             highlighted: vec![first.filter(|_| menu.picks_first)],
             menu,
             close,
-            _pressed: cx.intercept_keystrokes(move |event, window, cx| {
-                if let Some(this) = this.upgrade() {
-                    Self::press(&this, &event.keystroke, window, cx);
-                }
-            }),
+            focus,
+            focus_before,
+            _subscriptions: [
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    if let Some(this) = this.upgrade() {
+                        Self::press(&this, &event.keystroke, window, cx);
+                    }
+                }),
+                cx.on_release(move |_, cx| PopoverDismissRegistry::unregister(&id, cx)),
+            ],
+        }
+    }
+
+    fn close(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let close = this.read(cx).close.clone();
+        close(cx);
+        Self::give_focus_back(this, window, cx);
+    }
+
+    fn give_focus_back(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let open = this.read(cx);
+        if open.focus.is_focused(window) {
+            match open.focus_before.clone() {
+                Some(before) => window.focus(&before, cx),
+                None => window.blur(cx),
+            }
         }
     }
 
@@ -143,14 +169,12 @@ impl OpenLevels {
     }
 
     fn pick(this: &Entity<Self>, depth: usize, index: usize, window: &mut Window, cx: &mut App) {
-        let (levels, close) = this.read_with(cx, |this, _| (this.levels(), this.close.clone()));
+        let levels = this.read(cx).levels();
         let item = levels.get(depth).and_then(|groups| row(groups, index));
-        match item
-            .filter(|item| !item.row.is_disabled())
-            .map(|it| &it.run)
-        {
+        let enabled = item.filter(|item| !item.row.is_disabled());
+        match enabled.map(|item| &item.run) {
             Some(Run::Command(run)) => {
-                close(cx);
+                Self::close(this, window, cx);
                 run(window, cx);
             }
             Some(Run::Submenu(groups)) => this.update(cx, |this, cx| {
@@ -175,7 +199,7 @@ impl OpenLevels {
         let levels = open.levels();
         let depth = levels.len() - 1;
         let at = open.highlighted[depth];
-        let (close, beside) = (open.close.clone(), open.menu.beside.clone());
+        let beside = open.menu.beside.clone();
         let submenu = at.and_then(|at| row(&levels[depth], at)?.open_submenu());
         let rows: Vec<usize> = enabled_rows(&levels[depth]).collect();
         let next = match (key, at) {
@@ -198,7 +222,7 @@ impl OpenLevels {
                     .into_iter()
                     .for_each(|it| it(key == "right", window, cx));
             }
-            ("escape" | "tab", _) => return close(cx),
+            ("escape" | "tab", _) => return Self::close(this, window, cx),
             _ => return,
         };
         this.update(cx, |this, cx| {
@@ -265,15 +289,9 @@ impl ContextMenu {
         cx: &mut App,
     ) -> AnyElement {
         let (id, at) = (self.id.clone(), self.at);
-        let close: Close = Rc::new({
-            let id = id.clone();
-            move |cx| {
-                PopoverDismissRegistry::unregister(&id, cx);
-                on_close(cx);
-            }
-        });
-        let open = window.use_keyed_state(id.clone(), cx, |_, cx| {
-            OpenLevels::new(self.clone(), close.clone(), cx)
+        let close: Close = Rc::new(on_close);
+        let open = window.use_keyed_state(id.clone(), cx, |window, cx| {
+            OpenLevels::new(self.clone(), close.clone(), window, cx)
         });
         let (levels, highlighted) = open.update(cx, |open, _| {
             open.menu = self;
@@ -281,18 +299,18 @@ impl ContextMenu {
             (open.levels(), open.highlighted.clone())
         });
         let (fixed, fades_in) = (open.read(cx).menu.width, open.read(cx).menu.fades_in);
-        let widths = levels.iter().map(fitting_width);
-        let mut widths: Vec<f32> = widths.collect();
+        let mut widths: Vec<f32> = levels.iter().map(fitting_width).collect();
         widths[0] = fixed.unwrap_or(widths[0]);
         let all: f32 = widths.iter().sum();
         let submenus = (levels.len() - 1) as f32;
         let too_wide = all + WINDOW_MARGIN - f32::from(window.viewport_size().width);
         let overlap = SUBMENU_OVERLAP.max(too_wide / submenus.max(1.0));
         let mut top = 0.0;
+        let focused_level = highlighted.iter().rposition(Option::is_some);
         let cards = levels.iter().zip(highlighted).enumerate();
         let cards: Vec<_> = cards
             .map(|(depth, (groups, at))| {
-                let card = render_level(&open, depth, groups, at, &palette)
+                let card = render_level(&open, depth, groups, at, &palette, focused_level)
                     .w(px(widths[depth]))
                     .mt(px(top))
                     .when(depth > 0, |card| card.ml(px(-overlap)));
@@ -300,10 +318,16 @@ impl ContextMenu {
                 card
             })
             .collect();
-        let dismiss = close.clone();
+        let closing = open.clone();
         let content = h_flex()
+            .id("context-menu-levels")
+            .role(Role::Menu)
+            .track_focus(&open.read(cx).focus)
             .items_start()
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| close(cx))
+            .on_key_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                OpenLevels::close(&closing, window, cx);
+            })
             .children(cards);
         let content = if fades_in {
             let fade = Animation::new(Duration::from_millis(100));
@@ -313,13 +337,22 @@ impl ContextMenu {
         } else {
             content.into_any_element()
         };
+        let (open, handle) = (open.downgrade(), window.window_handle());
         render_popover_at(
             id,
             at,
             (overlap.mul_add(-submenus, all), 2.0),
             content,
             move |cx| {
-                dismiss(cx);
+                close(cx);
+                let open = open.clone();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        if let Some(open) = open.upgrade() {
+                            OpenLevels::give_focus_back(&open, window, cx);
+                        }
+                    });
+                });
                 true
             },
             window,
@@ -338,6 +371,7 @@ fn render_level(
     groups: &Groups,
     highlighted: Option<usize>,
     palette: &SagePalette,
+    focused_level: Option<usize>,
 ) -> Stateful<Div> {
     let mut index = 0;
     let mut card = context_menu_surface(palette)
@@ -356,6 +390,9 @@ fn render_level(
                     .build_compact(palette)
                     .when(enabled && highlighted == Some(row), |row| {
                         row.bg(palette.row_pressed)
+                            .when(focused_level == Some(depth), |row| {
+                                row.aria_active_descendant()
+                            })
                     })
                     .on_hover(move |hovered, _, cx| {
                         pointed.update(cx, |open, cx| open.point_at(depth, row, *hovered, cx));

@@ -942,6 +942,10 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     assert!(vcx.debug_bounds("editor-menu-New File…").is_none());
     vcx.simulate_input("two ");
     settle(vcx);
+    vcx.simulate_keystrokes("f10");
+    settle(vcx);
+    vcx.simulate_keystrokes("ctrl-z ctrl-a ctrl-x ctrl-backspace f10");
+    settle(vcx);
     click(vcx, "editor-menu-file");
     click(vcx, "editor-menu-Save");
     wait_until(vcx, "the file is saved", |_| on_disk().contains("two "));
