@@ -50,6 +50,10 @@ fn has_conflict_marks(file: &Path) -> AppResult<bool> {
     Ok(false)
 }
 
+pub(crate) fn no_conflict_any_more() -> AppError {
+    AppError::InvalidRequest("This file has no conflict any more".into())
+}
+
 pub(crate) async fn resolve_conflicted_file(
     workspace: &Workspace,
     change: &FileChange,
@@ -60,9 +64,7 @@ pub(crate) async fn resolve_conflicted_file(
     let sides = change.blob_hash.as_deref().unwrap_or_default();
     let (flag, side) = match action {
         _ if change.index_status != "conflicted" => {
-            return Err(AppError::InvalidRequest(
-                "This file has no conflict any more".into(),
-            ));
+            return Err(no_conflict_any_more());
         }
         GitFileMutationAction::KeepOurs => ("--ours", sides.split(':').nth(1)),
         GitFileMutationAction::KeepTheirs => ("--theirs", sides.split(':').nth(2)),

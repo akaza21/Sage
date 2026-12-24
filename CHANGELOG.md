@@ -88,6 +88,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Stage, Unstage, and Discard in Source Control, also for all files at once, no longer fail when a file in the list was put back or staged a moment before.
 - The commit box no longer offers the message of an older merge when that merge was finished outside Sage and another one started. Text you typed stays.
 - Undo after Replace in files can be pressed again for files that could not be put back the first time.
 - Source Control can commit again after a rebase that stopped at a conflict and was then finished.
