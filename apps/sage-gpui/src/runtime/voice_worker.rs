@@ -1,0 +1,179 @@
+use std::process::{Child, ChildStdin, ChildStdout};
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use sage_voice::{OrtRuntimeSpec, VoicePaths, WorkerCommand, write_frame};
+
+use super::{VoiceManager, launch_worker_process, lock_or_recover};
+
+pub(super) struct Worker {
+    child: Child,
+    pub(super) stdin: ChildStdin,
+}
+
+#[derive(Default)]
+pub(super) struct IdleWorker {
+    free_after: Option<Duration>,
+    kept: Option<KeptWorker>,
+}
+
+struct KeptWorker {
+    last_session: String,
+    worker: Worker,
+    stdout: ChildStdout,
+    since: Instant,
+}
+
+impl Worker {
+    fn launch() -> Result<(Self, ChildStdout), String> {
+        let mut child = launch_worker_process()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "sage-voice worker stdin unavailable.".to_owned())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "sage-voice worker stdout unavailable.".to_owned())?;
+        Ok((Self { child, stdin }, stdout))
+    }
+
+    fn start_session(
+        &mut self,
+        paths: &VoicePaths,
+        ort: OrtRuntimeSpec,
+        session_id: &str,
+        device_id: Option<String>,
+    ) -> Result<(), String> {
+        let start = WorkerCommand::StartSession {
+            session_id: session_id.to_owned(),
+            device_id,
+        };
+        write_frame(&mut self.stdin, &start)
+            .map_err(|err| format!("Failed to start voice capture: {err}"))?;
+        let load = WorkerCommand::Load {
+            model_dir: paths.model_dir(),
+            ort_lib_path: paths.ort_library_path(ort),
+        };
+        write_frame(&mut self.stdin, &load)
+            .map_err(|err| format!("Failed to load voice model: {err}"))
+    }
+
+    pub(super) fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl VoiceManager {
+    pub(super) fn start_worker(
+        &self,
+        paths: &VoicePaths,
+        ort: OrtRuntimeSpec,
+        session_id: &str,
+        device_id: Option<String>,
+    ) -> Result<(Worker, ChildStdout), String> {
+        if let Some(KeptWorker {
+            mut worker, stdout, ..
+        }) = self.take_idle_worker()
+        {
+            let still_runs = matches!(worker.child.try_wait(), Ok(None));
+            let device_id = device_id.clone();
+            if still_runs
+                && worker
+                    .start_session(paths, ort, session_id, device_id)
+                    .is_ok()
+            {
+                return Ok((worker, stdout));
+            }
+            worker.kill();
+        }
+        let (mut worker, stdout) = Worker::launch()?;
+        if let Err(error) = worker.start_session(paths, ort, session_id, device_id) {
+            worker.kill();
+            return Err(error);
+        }
+        Ok((worker, stdout))
+    }
+
+    pub(super) fn take_worker_of(&self, session_id: &str) -> Option<Worker> {
+        let mut dictation = lock_or_recover(&self.dictation);
+        if dictation
+            .as_ref()
+            .is_some_and(|d| d.session_id == session_id)
+        {
+            return dictation.take()?.worker;
+        }
+        drop(dictation);
+        lock_or_recover(&self.ending).remove(session_id)
+    }
+
+    pub(super) fn keep_idle(&self, last_session: String, worker: Worker, stdout: ChildStdout) {
+        let kept = KeptWorker {
+            last_session,
+            worker,
+            stdout,
+            since: Instant::now(),
+        };
+        let older = lock_or_recover(&self.idle).kept.replace(kept);
+        self.idle_changed.notify_all();
+        if let Some(mut older) = older {
+            older.worker.kill();
+        }
+    }
+
+    pub(super) fn free_after_idle_time(&self, last_session: &str) {
+        let mut idle = lock_or_recover(&self.idle);
+        loop {
+            let kept = idle.kept.as_ref();
+            let Some(kept) = kept.filter(|kept| kept.last_session == last_session) else {
+                return;
+            };
+            let idle_for = kept.since.elapsed();
+            idle = match idle.free_after {
+                None => self
+                    .idle_changed
+                    .wait(idle)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(limit) if idle_for < limit => {
+                    let left = limit - idle_for;
+                    let woken = self.idle_changed.wait_timeout(idle, left);
+                    woken.unwrap_or_else(PoisonError::into_inner).0
+                }
+                Some(_) => break,
+            };
+        }
+        let kept = idle.kept.take();
+        drop(idle);
+        if let Some(mut kept) = kept {
+            kept.worker.kill();
+        }
+    }
+
+    pub(super) fn set_idle_time(&self, seconds: Option<u32>) {
+        let limit = seconds.map(|seconds| Duration::from_secs(seconds.into()));
+        lock_or_recover(&self.idle).free_after = limit;
+        self.idle_changed.notify_all();
+    }
+
+    fn take_idle_worker(&self) -> Option<KeptWorker> {
+        let kept = lock_or_recover(&self.idle).kept.take();
+        self.idle_changed.notify_all();
+        kept
+    }
+
+    pub(super) fn free_idle_worker(&self) {
+        if let Some(mut kept) = self.take_idle_worker() {
+            kept.worker.kill();
+        }
+    }
+
+    pub(super) fn free_all_workers(self: &Arc<Self>) {
+        self.stop_dictation(false);
+        let ending = std::mem::take(&mut *lock_or_recover(&self.ending));
+        for mut worker in ending.into_values() {
+            worker.kill();
+        }
+        self.free_idle_worker();
+    }
+}

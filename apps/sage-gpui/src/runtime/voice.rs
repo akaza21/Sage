@@ -1,23 +1,27 @@
 //! Out-of-process `sage-voice` model downloader and `--voice-worker` dictation controller.
 //!
-//! Zero RAM / zero child processes at startup; spawns `--voice-worker` only while dictating.
+//! Zero RAM / zero child processes at startup; spawns `--voice-worker` for the first dictation and
+//! keeps it, with its model loaded, for the idle time chosen in Settings.
 //! Opens microphone capture at 0 ms before ONNX load finishes, streams 30 Hz perceptual waveform
 //! telemetry, and gives `Stop` (`flush = true`) a bounded window to drain and decode trailing speech.
 
 #[path = "voice_telemetry.rs"]
 mod telemetry;
+#[path = "voice_worker.rs"]
+mod worker;
 #[path = "voice_worker_events.rs"]
 mod worker_events;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    MicrophonePermissionStatus, OrtRuntimeSpec, VOICE_WORKER_ARG, VoiceDownloadProgress,
-    VoiceInputDevice, VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_all_artifacts,
+    MicrophonePermissionStatus, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice,
+    VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_all_artifacts,
     download_all_artifacts, list_input_devices, preflight_microphone_permission,
     query_microphone_permission, request_microphone_permission, write_frame,
 };
@@ -25,6 +29,7 @@ use tokio::sync::broadcast;
 
 use self::telemetry::LiveVoiceTelemetry;
 pub(crate) use self::telemetry::VoiceLiveSnapshot;
+use self::worker::{IdleWorker, Worker};
 use super::BackendEvent;
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
@@ -34,9 +39,8 @@ const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
 pub(crate) fn shutdown_limit() -> Duration {
     sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
 }
-const REAP_POLL_INTERVAL: Duration = Duration::from_millis(25);
-const REAP_POLLS_FLUSH: usize = 72; // 1.8 s budget for lossless Stop final decode
-const REAP_POLLS_CANCEL: usize = 12; // 300 ms fast exit on Cancel
+const FLUSH_LIMIT: Duration = Duration::from_millis(1_800);
+const CANCEL_LIMIT: Duration = Duration::from_millis(300);
 
 pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -64,61 +68,16 @@ struct ActiveDictation {
     worker: Option<Worker>,
 }
 
-struct Worker {
-    child: Child,
-    stdin: ChildStdin,
-}
-
-impl Worker {
-    fn launch(
-        paths: &VoicePaths,
-        ort: OrtRuntimeSpec,
-        session_id: &str,
-        device_id: Option<String>,
-    ) -> Result<(Self, ChildStdout), String> {
-        let exe = std::env::current_exe()
-            .map_err(|err| format!("Failed to resolve Sage executable: {err}"))?;
-        let mut cmd = Command::new(exe);
-        cmd.arg(VOICE_WORKER_ARG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = sage_process::spawn::spawn_std(&mut cmd)
-            .map_err(|err| format!("Failed to launch sage-voice worker: {err}"))?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "sage-voice worker stdin unavailable.".to_owned())?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "sage-voice worker stdout unavailable.".to_owned())?;
-
-        // Send StartSession FIRST so the worker opens cpal capture at 0 ms while Load runs
-        // asynchronously on a background thread and replays buffered audio once ready.
-        write_frame(
-            &mut stdin,
-            &WorkerCommand::StartSession {
-                session_id: session_id.to_owned(),
-                device_id,
-            },
-        )
-        .map_err(|err| format!("Failed to start voice capture: {err}"))?;
-        write_frame(
-            &mut stdin,
-            &WorkerCommand::Load {
-                model_dir: paths.model_dir(),
-                ort_lib_path: paths.ort_library_path(ort),
-            },
-        )
-        .map_err(|err| format!("Failed to load voice model: {err}"))?;
-        Ok((Self { child, stdin }, stdout))
-    }
-
-    fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+fn launch_worker_process() -> Result<Child, String> {
+    let exe = std::env::current_exe()
+        .map_err(|err| format!("Failed to resolve Sage executable: {err}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.arg(VOICE_WORKER_ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    sage_process::spawn::spawn_std(&mut cmd)
+        .map_err(|err| format!("Failed to launch sage-voice worker: {err}"))
 }
 
 pub(super) struct VoiceManager {
@@ -126,6 +85,9 @@ pub(super) struct VoiceManager {
     events: broadcast::Sender<BackendEvent>,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     dictation: Mutex<Option<ActiveDictation>>,
+    ending: Mutex<HashMap<String, Worker>>,
+    idle: Mutex<IdleWorker>,
+    idle_changed: Condvar,
     telemetry: Mutex<LiveVoiceTelemetry>,
     pre_dictation_draft: Mutex<Option<(String, String)>>,
 }
@@ -140,6 +102,9 @@ impl VoiceManager {
             events,
             download_cancel: Mutex::new(None),
             dictation: Mutex::new(None),
+            ending: Mutex::default(),
+            idle: Mutex::default(),
+            idle_changed: Condvar::new(),
             telemetry: Mutex::new(LiveVoiceTelemetry::default()),
             pre_dictation_draft: Mutex::new(None),
         }
@@ -169,6 +134,7 @@ impl VoiceManager {
             *slot = Some(Arc::clone(&cancel));
         }
 
+        self.free_idle_worker();
         let mgr = Arc::clone(self);
         std::thread::Builder::new()
             .name("sage-voice-download".into())
@@ -220,7 +186,7 @@ impl VoiceManager {
         std::thread::Builder::new()
             .name("sage-voice-reader".into())
             .spawn(move || {
-                let launched = Worker::launch(&paths, ort, &session_id, device_id);
+                let launched = mgr.start_worker(&paths, ort, &session_id, device_id);
                 let mut stdout = match mgr.admit_worker(&session_id, launched) {
                     Ok(Some(stdout)) => stdout,
                     Ok(None) => return,
@@ -229,16 +195,17 @@ impl VoiceManager {
                         return;
                     }
                 };
-                let error = mgr.forward_worker_events(&mut stdout, &session_id, &wire_key);
-                let mut slot = lock_or_recover(&mgr.dictation);
-                if slot.as_ref().is_some_and(|d| d.session_id == session_id)
-                    && let Some(mut worker) = slot.take().and_then(|active| active.worker)
-                {
-                    let _ = write_frame(&mut worker.stdin, &WorkerCommand::Shutdown);
-                    worker.kill();
+                let (error, ended) = mgr.forward_worker_events(&mut stdout, &session_id, &wire_key);
+                let is_reusable = ended && error.is_none();
+                if let Some(mut worker) = mgr.take_worker_of(&session_id) {
+                    if is_reusable {
+                        mgr.keep_idle(session_id.clone(), worker, stdout);
+                    } else {
+                        worker.kill();
+                    }
                 }
-                drop(slot);
-                mgr.send_ended(session_id, error);
+                mgr.send_ended(session_id.clone(), error);
+                mgr.free_after_idle_time(&session_id);
             })
             .map_err(|err| {
                 self.stop_dictation(false);
@@ -279,48 +246,37 @@ impl VoiceManager {
         }
     }
 
-    pub(super) fn stop_dictation(&self, flush: bool) {
+    pub(super) fn stop_dictation(self: &Arc<Self>, flush: bool) {
         if !flush {
             *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
         }
-        let Some(active) = lock_or_recover(&self.dictation).take() else {
+        let Some(ActiveDictation { session_id, worker }) = lock_or_recover(&self.dictation).take()
+        else {
             return;
         };
-        if let Some(Worker {
-            mut child,
-            mut stdin,
-        }) = active.worker
-        {
-            let _ = write_frame(
-                &mut stdin,
-                &WorkerCommand::StopSession {
-                    session_id: active.session_id,
-                    flush,
-                },
-            );
-            let _ = write_frame(&mut stdin, &WorkerCommand::Shutdown);
-            drop(stdin);
-            let polls = if flush {
-                REAP_POLLS_FLUSH
-            } else {
-                REAP_POLLS_CANCEL
-            };
-            let _ = std::thread::Builder::new()
-                .name("sage-voice-reap".into())
-                .spawn(move || {
-                    for _ in 0..polls {
-                        if child.try_wait().ok().flatten().is_some() {
-                            return;
-                        }
-                        std::thread::sleep(REAP_POLL_INTERVAL);
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                });
-        } else {
+        let Some(worker) = worker else {
             *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
-            self.send_ended(active.session_id, None);
-        }
+            self.send_ended(session_id, None);
+            return;
+        };
+        let stop = WorkerCommand::StopSession {
+            session_id: session_id.clone(),
+            flush,
+        };
+        let mut ending = lock_or_recover(&self.ending);
+        let worker = ending.entry(session_id.clone()).or_insert(worker);
+        let _ = write_frame(&mut worker.stdin, &stop);
+        drop(ending);
+        let manager = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("sage-voice-reap".into())
+            .spawn(move || {
+                std::thread::sleep(if flush { FLUSH_LIMIT } else { CANCEL_LIMIT });
+                let late = lock_or_recover(&manager.ending).remove(&session_id);
+                if let Some(mut late) = late {
+                    late.kill();
+                }
+            });
     }
 }
 
@@ -387,19 +343,21 @@ impl super::BackendRuntime {
 
     pub fn delete_voice_models(&self) -> Result<(), String> {
         self.cancel_voice_download();
-        self.inner.voice.stop_dictation(false);
+        self.inner.voice.free_all_workers();
         delete_all_artifacts(&self.inner.voice.paths())
             .map_err(|err| format!("Failed to remove voice models: {err}"))
     }
 
     fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<String, String> {
-        let device_id = self
-            .inner
-            .settings
-            .voice_preferences()
-            .ok()
-            .and_then(|p| p.input_device_id);
-        self.inner.voice.start_dictation(target, device_id)
+        let preferences = self.inner.settings.voice_preferences().unwrap_or_default();
+        self.set_voice_idle_unload(preferences.idle_unload_secs);
+        self.inner
+            .voice
+            .start_dictation(target, preferences.input_device_id)
+    }
+
+    pub fn set_voice_idle_unload(&self, seconds: Option<u32>) {
+        self.inner.voice.set_idle_time(seconds);
     }
 
     pub fn start_voice_dictation(&self, target_chat_id: String) -> Result<String, String> {
@@ -417,7 +375,7 @@ impl super::BackendRuntime {
     pub fn shutdown_background_workers(&self) {
         self.cancel_clones();
         self.cancel_voice_download();
-        self.inner.voice.stop_dictation(false);
+        self.inner.voice.free_all_workers();
         let _ = self.inner.acp.shutdown_blocking();
         let database = self.inner.database.clone();
         let closing = self
