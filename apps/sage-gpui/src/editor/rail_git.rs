@@ -15,7 +15,6 @@ use sage_repo_state::RefreshReason;
 use sage_workbench_store::EditorValue;
 
 use crate::state::WorkbenchState;
-use crate::ui::toast;
 
 use super::git_rules::{Transport, message_placeholder, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
@@ -278,40 +277,16 @@ impl GitRailState {
         cx.notify();
     }
 
-    pub(super) fn start_commit(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: &str,
-        then: Option<Transport>,
-        window: &mut Window,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let Some(commit_box) = self.commit_boxes.get(root_id) else {
-            return;
-        };
-        if commit_box.message.read(cx).value().trim().is_empty() {
-            commit_box
-                .message
-                .update(cx, |message, cx| message.focus(window, cx));
-            toast(state, "Write a commit message first.", true, cx);
-            return;
-        }
-        self.commit_root(state, root_id.to_owned(), then, false, cx);
-    }
-
     pub(super) fn commit_root(
         &mut self,
         state: &Entity<WorkbenchState>,
         root_id: String,
+        message: String,
         then: Option<Transport>,
         stage_all_first: bool,
         cx: &mut Context<EditorRail>,
     ) {
-        if self.busy {
-            return;
-        }
-        let message = self.message(&root_id, cx);
-        if message.is_empty() {
+        if self.busy || message.is_empty() {
             return;
         }
         let (has_staged, merge_active, stageable_resources, remote, is_smart) = {
