@@ -341,6 +341,11 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     global.tokens = (&global.colors).into();
     let code_style = &mut Arc::make_mut(&mut global.highlight_theme).style;
     code_style.editor_background = Some(palette.card);
+    if !palette.is_dark {
+        let gray = code_style.syntax.link_uri;
+        code_style.syntax.comment = gray;
+        code_style.syntax.comment_doc = gray;
+    }
     if !HIGHLIGHT_ACTIVE_LINE.load(Ordering::Relaxed) {
         code_style.editor_active_line = None;
     }

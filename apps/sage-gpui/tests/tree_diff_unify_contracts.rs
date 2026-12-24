@@ -30,7 +30,7 @@ use sage_gpui::editor::diff_surface::{CommentDestination, attach_line_comment};
 use sage_gpui::editor::dir_tree::{DirTreeCache, RootErrorPolicy};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{EditorTabKind, RightPaneLens, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, RightPaneLens, SideCommand, WorkbenchState};
 use uuid::Uuid;
 
 struct Fixture {
@@ -413,6 +413,25 @@ fn artifact_comment_targets_and_unified_inline_comment_submission(cx: &mut TestA
         "the shared inline comment box must attach the commented diff line"
     );
     assert!(vcx.debug_bounds("diff-comment-submit").is_none());
+
+    let run = |vcx: &mut VisualTestContext, command| {
+        fx.state
+            .update(vcx, |state, cx| state.run_side_command(command, cx));
+        draw_settle(vcx);
+    };
+    for (left, sent) in [("", "right"), ("left", "left Line 2: right")] {
+        if !left.is_empty() {
+            click(vcx, "diff-cmt-1");
+            vcx.simulate_input(left);
+        }
+        run(vcx, SideCommand::SplitRight);
+        click(vcx, "diff-cmt-1");
+        vcx.simulate_input("right");
+        run(vcx, SideCommand::Join);
+        click(vcx, "diff-comment-submit");
+        let kept = chips(vcx).last().map(|(_, text)| text.clone());
+        assert_eq!(kept, Some(format!("src/lib.rs:2\n{sent}")));
+    }
     let _ = fs::remove_dir_all(&fx.base);
 }
 
@@ -563,6 +582,13 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
 
     refresh_repo(&fx, vcx);
     click(vcx, "diff-side-by-side");
+    for (command, can_switch) in [(SideCommand::SplitRight, false), (SideCommand::Join, true)] {
+        fx.state
+            .update(vcx, |s, cx| s.run_side_command(command, cx));
+        draw_settle(vcx);
+        let button = vcx.debug_bounds("diff-side-by-side");
+        assert_eq!(button.is_some(), can_switch);
+    }
     click(vcx, "diff-next-change");
     click(vcx, "diff-discard");
     vcx.simulate_keystrokes("escape");

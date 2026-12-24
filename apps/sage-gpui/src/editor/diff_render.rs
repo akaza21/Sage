@@ -100,6 +100,8 @@ fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyEle
         .into_any_element()
 }
 
+const GUTTER_PX: f32 = 18.0;
+
 pub(crate) fn render_diff_list(
     surface: &DiffSurface,
     chrome: DiffListChrome,
@@ -108,7 +110,7 @@ pub(crate) fn render_diff_list(
     let char_px = chrome.code_px * MONO_CHAR_WIDTH;
     let min_content_w = surface.prepared.as_ref().map_or(0.0, |p| {
         if p.split {
-            p.max_chars as f32 * char_px * 2.0 + 180.0
+            0.0
         } else {
             p.max_chars as f32 * char_px + 140.0
         }
@@ -239,6 +241,7 @@ pub(crate) fn render_diff_row<V: DiffHost>(
         .font_family(mono.clone())
         .text_size(px(code_px))
         .line_height(px(20.0))
+        .when(!prepared.split, |this| this.whitespace_nowrap())
         .when_some(bg, |this, color| this.bg(color))
         .when(selected, |this| this.bg(palette.row_selected))
         .hover(move |s| s.bg(hover))
@@ -248,9 +251,11 @@ pub(crate) fn render_diff_row<V: DiffHost>(
                 cx.notify();
             });
         })
-        .child(comment_gutter_btn(
-            row_key, row_idx, commented, row_grp, ent, palette,
-        ))
+        .child(if row.comment_target().is_some() {
+            comment_gutter_btn(row_key, row_idx, commented, row_grp, ent, palette)
+        } else {
+            div().w(px(GUTTER_PX)).flex_shrink_0().into_any_element()
+        })
         .children(body)
         .when_some(copy, |row, chip| row.child(chip))
         .children(change_parts)
@@ -353,6 +358,7 @@ fn render_split_cell(
     h_flex()
         .flex_1()
         .min_w_0()
+        .items_start()
         .when(cell.kind != DiffLineKind::Context, |this| this.bg(bg))
         .child(line_num(cell.line_no, 40.0, false, palette))
         .child(change_sign(cell.kind, palette))
@@ -380,7 +386,7 @@ fn comment_gutter_btn<V: DiffHost>(
     h_flex()
         .id(("diff-cmt", row_key))
         .debug_selector(move || format!("diff-cmt-{row_key}"))
-        .w(px(18.0))
+        .w(px(GUTTER_PX))
         .h_full()
         .flex_shrink_0()
         .items_center()

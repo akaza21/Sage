@@ -16,7 +16,7 @@ use crate::shell::keybindings::{
     OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane,
     ToggleSidebar, ToggleTerminal, ToggleTheme, keys_of,
 };
-use crate::state::{SettingsSection, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
@@ -195,9 +195,7 @@ impl Contents<'_> {
             self.setting("Auto Save", "files.autoSave", EditorCommand::ToggleAutoSave),
             MenuItem::Separator,
             self.action("Settings", OpenSettings),
-            self.change_state("Keyboard Shortcuts", |state, cx| {
-                state.open_settings_section(SettingsSection::Shortcuts, cx);
-            }),
+            self.run("Keyboard Shortcuts", EditorCommand::KeyboardShortcuts),
             MenuItem::Separator,
             self.run("Revert File", EditorCommand::RevertFile),
             self.action("Close Tab", CloseEditorTab)

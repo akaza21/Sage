@@ -81,6 +81,7 @@ impl EditorView {
             return;
         };
         if closing.loses_comment {
+            self.diff_tabs.remove(&(closing.at, closing.asked.clone()));
             self.use_side(closing.at, cx);
             self.state.update(cx, |state, cx| {
                 state.close_tab_on_active_side(&closing.asked, cx);

@@ -43,7 +43,7 @@ impl CodeOptions {
             _ => "",
         };
         let font_size = number("editor.fontSize", 13) as f32;
-        let line_height: f32 = text("editor.lineHeight").parse().unwrap_or(1.65);
+        let line_height: f32 = text("editor.lineHeight").parse().unwrap_or(1.5);
         Self {
             font_family: installed_font(text("editor.fontFamily"), cx)
                 .map_or_else(|| cx.theme().mono_font_family.clone(), Into::into),
