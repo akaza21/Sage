@@ -1054,7 +1054,9 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     let files = [("src/old.txt", "one\n"), ("keep.txt", "one\n")];
     let (base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "scm", &files);
     fs::write(repo.join("src/old.txt"), "two\n").unwrap();
-    fs::write(repo.join("src/new.txt"), "new\n").unwrap();
+    for new in ["src/gone.txt", "src/new.txt"] {
+        fs::write(repo.join(new), "new\n").unwrap();
+    }
     fs::write(repo.join("keep.txt"), "two\n").unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
     let new_file = ResourceRef {
@@ -1063,12 +1065,17 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
     };
     state.update(&mut vcx, |s, cx| s.open_file_tab(new_file, cx));
     settle(&mut vcx);
+    fs::remove_file(repo.join("src/gone.txt")).unwrap();
     click_discard_row(&mut vcx, &root_id, "src/");
     let folder: &str = format!("scm-changes-{root_id}:src/").leak();
     wait_until(&mut vcx, "the folder is as before", |vcx| {
         !repo.join("src/new.txt").exists() && vcx.debug_bounds(folder).is_none()
     });
-    assert!(state.read_with(&vcx, |s, _| s.editor_tabs.is_empty()));
+    state.read_with(&vcx, |s, _| {
+        assert!(s.editor_tabs.is_empty());
+        let mut said = s.toasts.iter().map(|toast| &toast.message);
+        assert!(said.any(|message| message.starts_with("Moved src/new.txt")));
+    });
     assert_eq!(
         fs::read_to_string(repo.join("src/old.txt")).unwrap(),
         "one\n"

@@ -205,6 +205,9 @@ impl CodeDocument {
                     view.next_encoding = None;
                 }
                 view.copy.exists = !is_saved;
+                if is_saved || outcome.is_err() {
+                    view.copy.told_failure = outcome.as_ref().err().cloned();
+                }
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
                 view.keep_copy_soon(cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
