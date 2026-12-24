@@ -1,5 +1,7 @@
 //! Default active-turn steering, queued prompt draining, and non-blocking turn cancellation.
 
+mod message_box;
+
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent};
@@ -347,49 +349,16 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub(super) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {
-        if restore_text.trim().is_empty() {
-            return;
-        }
-        if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
-            if !existing.trim().is_empty() {
-                existing.push_str("\n\n");
-            }
-            existing.push_str(&restore_text);
-        } else {
-            if self.restored_drafts.len() >= 16
-                && let Some(evict) = self.restored_drafts.keys().next().cloned()
-            {
-                self.restored_drafts.remove(&evict);
-            }
-            self.restored_drafts.insert(chat_id, restore_text);
-        }
-    }
-
     pub(super) fn record_failed_send_draft(
         &mut self,
         chat_id: String,
         prompt: String,
         error: String,
     ) {
-        let restore_text = if let Some(snap) = self.pending_sends.remove(&chat_id) {
-            if !snap.attachments.is_empty() {
-                self.composer_attachments
-                    .entry(chat_id.clone())
-                    .or_default()
-                    .extend(snap.attachments);
-            }
-            if !snap.chips.is_empty() {
-                self.composer_context_chips
-                    .entry(chat_id.clone())
-                    .or_default()
-                    .extend(snap.chips);
-            }
-            snap.raw_draft
-        } else {
-            prompt
-        };
-        self.merge_restored_draft(chat_id.clone(), restore_text);
+        match self.pending_sends.remove(&chat_id) {
+            Some(message) => self.put_in_message_box(&chat_id, message),
+            None => self.merge_restored_draft(chat_id.clone(), prompt),
+        }
         if !self.last_send_errors.contains_key(&chat_id)
             && self.last_send_errors.len() >= 16
             && let Some(evict) = self.last_send_errors.keys().next().cloned()
