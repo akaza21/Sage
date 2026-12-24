@@ -25,9 +25,10 @@ pub fn switch_control(
 
 pub fn switch_track(id: impl Into<SharedString>, on: bool, palette: SagePalette) -> Stateful<Div> {
     let id = id.into();
-    let knob_selector = format!("{id}-knob");
+    let (selector, knob_selector) = (id.to_string(), format!("{id}-knob"));
     div()
         .id(id)
+        .debug_selector(move || selector)
         .w(px(32.0))
         .h(px(18.0))
         .flex_shrink_0()
@@ -88,11 +89,7 @@ pub fn segmented_bar(palette: SagePalette) -> Div {
         .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(7.0))
-        .bg(if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        })
+        .bg(palette.well())
         .border_1()
         .border_color(palette.hairline)
 }
