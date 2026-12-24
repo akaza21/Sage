@@ -273,6 +273,7 @@ impl CodeDocument {
                 self.conflict_message = None;
                 self.confirm_revert = false;
                 self.auto_save_failed = false;
+                self.copy.told_failure = None;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
@@ -300,6 +301,7 @@ impl CodeDocument {
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
                     toast(&self.state, format!("Save failed: {err}"), true, cx);
+                    self.copy.told_failure = Some(err);
                 }
             }
         }

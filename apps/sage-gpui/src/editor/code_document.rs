@@ -94,7 +94,7 @@ pub(super) struct UnsavedCopy {
     pub(super) waiting_since: Option<Instant>,
     pub(super) task: Option<Task<()>>,
     pub(super) exists: bool,
-    pub(super) told_failure: bool,
+    pub(super) told_failure: Option<String>,
 }
 
 impl UnsavedCopy {

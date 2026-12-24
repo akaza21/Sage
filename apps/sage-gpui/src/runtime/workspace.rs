@@ -283,7 +283,8 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
         if let Err(err) = snapshot_buffer(&store, &workspace, request) {
-            if let Ok(fresh) = open_document(&store, &workspace, resource)
+            if !err.is_file_in_use()
+                && let Ok(fresh) = open_document(&store, &workspace, resource)
                 && fresh.base.fingerprint != base_fingerprint
             {
                 return Ok(EditorSaveResult {

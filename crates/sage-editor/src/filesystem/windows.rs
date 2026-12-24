@@ -17,9 +17,7 @@ use windows_sys::Win32::{
     },
 };
 
-use sage_workspace::{
-    RootIdentity, Workspace, open_held_parent, open_workspace_text_file, root_identity_file,
-};
+use sage_workspace::{RootIdentity, Workspace, open_held_parent, root_identity_file};
 
 pub(crate) struct HeldParent {
     guards: Vec<File>,
@@ -77,7 +75,7 @@ impl HeldParent {
         } else {
             format!("{}/{name}", self.relative)
         };
-        open_workspace_text_file(&self.root, self.root_identity, &relative, None)
+        super::open_when_free(&self.root, self.root_identity, &relative, None)
     }
 
     pub(super) fn create_new(&self, name: &str) -> AppResult<File> {
