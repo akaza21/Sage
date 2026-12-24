@@ -293,8 +293,7 @@ fn embedded_absolute_paths_hide_the_whole_permission_command() {
         "file:///C:/secret",
         "note:/home/secret",
         "mysql -p'unbalanced",
-        "cat <<EOF\nhunter2\nEOF",
-        "cat <<'EOF'\nhunter2\nEOF",
+        "cat <<EOF\nhunter2",
         "@'hunter2'@",
     ] {
         assert_eq!(
@@ -302,6 +301,10 @@ fn embedded_absolute_paths_hide_the_whole_permission_command() {
             "command hidden: contains content Sage will not display; review before approving"
         );
     }
+    assert_eq!(
+        shell_summary("PowerShell", Value::from("cat <<'EOF'\nhunter2\nEOF")),
+        "cat <<'EOF'\n[redacted]\nEOF"
+    );
 }
 
 #[test]
@@ -333,4 +336,15 @@ fn shell_permission_includes_sanitized_cwd_when_provided() {
         summary_of(&events),
         r"git -C D:\OtherRepo status (cwd: crates/sage-db)"
     );
+}
+
+#[test]
+fn an_edit_permission_shows_the_lines_that_change() {
+    let mut translator = started(curated(), json!({"title":"File a.txt","kind":"edit"}));
+    let events = permission_events(
+        &mut translator,
+        json!({"title":"File a.txt","kind":"edit","content":[
+            {"type":"diff","path":"/w/a.txt","oldText":"one\ntwo\n","newText":"one\nTOKEN=hunter2hunter2\n"}]}),
+    );
+    assert_eq!(summary_of(&events), "File a.txt\n one\n-two\n+[redacted]");
 }

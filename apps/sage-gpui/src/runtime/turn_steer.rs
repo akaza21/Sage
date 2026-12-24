@@ -48,6 +48,11 @@ impl BackendRuntime {
         req: &SteerTurnRequest,
         explicit_message_id: Option<&str>,
     ) -> AppResult<()> {
+        if req.plans_under.is_some()
+            && self.turn_access(&req.session_id, &req.turn_id)? != req.plans_under
+        {
+            return Err(bad_req("the running Turn is not planning"));
+        }
         let project_id = SageProjectId::parse(&req.project_id).map_err(bad_req)?;
         let chat_id = SageChatId::parse(&req.chat_id).map_err(bad_req)?;
         let session_id = SageAgentSessionId::parse(&req.session_id).map_err(bad_req)?;

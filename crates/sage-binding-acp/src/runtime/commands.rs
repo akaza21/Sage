@@ -248,11 +248,11 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn cancel_permission(
         &mut self,
         request_id: &sage_acp_protocol::contract::SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         if let Some(result) = self.cancel_elicitation(request_id.as_str()) {
-            return result;
+            return result.map(Some);
         }
-        self.cancel_pending_permission(request_id)
+        self.cancel_pending_permission(request_id).map(Some)
     }
 
     fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {

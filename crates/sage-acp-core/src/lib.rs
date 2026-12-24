@@ -31,6 +31,7 @@ mod native_probe;
 mod node_engine;
 mod package_manifest;
 mod payload;
+mod pending_change;
 mod process;
 mod projection_events;
 mod prompt;
@@ -116,8 +117,9 @@ pub use command_list::{
     MAX_COMMAND_BYTES, MAX_COMMANDS, wire_text,
 };
 pub use command_summary::{
-    CommandSummaryError, collapse_windows_path_backslashes, escape_hidden_format, is_hidden_format,
-    rewrite_workspace_command_paths, sanitize_command_summary, sanitize_command_summary_with_roots,
+    CommandSummaryError, collapse_windows_path_backslashes, command_with_note,
+    escape_hidden_format, is_hidden_format, rewrite_workspace_command_paths,
+    sanitize_command_summary, sanitize_command_summary_with_roots,
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
     sanitize_permission_cwd,
 };
@@ -202,6 +204,7 @@ pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
 pub use payload::{PayloadMeasurement, PayloadWriter, hex, permission_payload_fits};
+pub use pending_change::{push_pending_change, push_pending_patch};
 pub use process::EntryPointKind;
 #[cfg(any(
     debug_assertions,

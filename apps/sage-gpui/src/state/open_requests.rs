@@ -17,6 +17,7 @@ use sage_ui_model::RailAttention;
 pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
 use super::WorkbenchState;
 use crate::requests::NumberKeys;
+use crate::requests::is_file_change;
 
 #[derive(Default)]
 pub struct OpenRequests {
@@ -39,9 +40,18 @@ impl OpenRequests {
             let mut ids = chat_ids.iter().map(AsRef::as_ref);
             ids.any(|id| id == chat.as_str() || id == thread.as_str())
         })?;
-        let ItemContent::PermissionRequest { label, summary, .. } = &request.item.content else {
+        let ItemContent::PermissionRequest {
+            label,
+            summary,
+            category,
+            ..
+        } = &request.item.content
+        else {
             return None;
         };
+        if is_file_change(*category) {
+            return summary.as_str().lines().next();
+        }
         let mut texts = [summary.as_str(), label.as_str()].into_iter();
         texts.find(|text| !text.trim().is_empty())
     }

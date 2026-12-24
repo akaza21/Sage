@@ -26,6 +26,7 @@ mod child;
 mod client_fs;
 mod client_fs_read;
 mod created_file;
+mod own_files;
 mod path;
 pub(super) mod path_norm;
 pub(super) mod permission;
@@ -205,6 +206,7 @@ impl StandardAcpRuntime {
         });
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(drained);
+        all.extend(self.finished_plan(&events));
         all.extend(events);
         self.translate(all)
     }

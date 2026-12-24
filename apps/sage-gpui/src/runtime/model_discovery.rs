@@ -58,6 +58,7 @@ pub struct SteerTurnRequest {
     pub queue_id: u64,
     pub prompt_text: String,
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    pub plans_under: Option<SessionAccessMode>,
 }
 
 pub(super) fn resolve_launch_effort_choice(

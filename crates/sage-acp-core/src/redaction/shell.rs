@@ -16,25 +16,42 @@ pub(crate) enum ShellTokenError {
 }
 
 pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenError> {
+    scan_tokens(input, false)
+}
+
+pub(crate) fn card_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenError> {
+    scan_tokens(input, true)
+}
+
+fn scan_tokens(input: &str, for_card: bool) -> Result<Vec<ShellToken>, ShellTokenError> {
     let mut tokens = Vec::new();
     let mut start = None;
     let mut cooked = String::new();
     let mut quote = None;
     let mut escaped = false;
+    let mut in_comment = false;
+    let mut had_single_quotes = false;
     for (index, ch) in input.char_indices() {
+        in_comment = ch != '\n'
+            && (in_comment || (for_card && ch == '#' && quote.is_none() && start.is_none()));
         if escaped {
             cooked.push(ch);
             escaped = false;
             continue;
         }
-        if quote.is_none()
-            && (input[index..].starts_with("<<")
-                || input[index..].starts_with("@'")
-                || input[index..].starts_with("@\""))
-        {
+        let rest = &input[index..];
+        let opens_here_text = (!for_card && rest.starts_with("<<"))
+            || ["@'", "@\""].into_iter().any(|open| {
+                rest.strip_prefix(open).is_some_and(|text| {
+                    !for_card || !text.trim_start_matches(' ').starts_with('\n')
+                })
+            });
+        if quote.is_none() && !in_comment && opens_here_text {
             return Err(ShellTokenError::UnsupportedHeredoc);
         }
-        let escapes = if ch == '\\' {
+        let escapes = if in_comment {
+            false
+        } else if ch == '\\' {
             let next_after = input[index + ch.len_utf8()..].chars().next();
             let is_win_path_sep = quote.is_none()
                 && !matches!(next_after, Some('"' | '\'' | '`' | '\n' | '\r'))
@@ -59,7 +76,15 @@ pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenErr
             }
             continue;
         }
-        if ch == '\'' || ch == '"' {
+        let is_lone_apostrophe = for_card
+            && ch == '\''
+            && !had_single_quotes
+            && input[..index].ends_with(char::is_alphabetic)
+            && input[index + 1..].starts_with(char::is_alphabetic)
+            && !input[index + 1..].contains('\'')
+            && !start.is_some_and(|begin| input[begin..index].contains(['-', '=', ':']));
+        if matches!(ch, '\'' | '"') && !in_comment && !is_lone_apostrophe {
+            had_single_quotes |= ch == '\'';
             start.get_or_insert(index);
             quote = Some(ch);
         } else if ch.is_whitespace() {
