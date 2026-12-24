@@ -10,8 +10,8 @@ impl VoiceManager {
         stdout: &mut ChildStdout,
         session_id: &str,
         wire_key: &str,
-    ) -> Option<String> {
-        let mut last_error = None;
+    ) -> (Option<String>, bool) {
+        let (mut last_error, mut ended) = (None, false);
         while let Ok(Some(event)) = read_frame::<WorkerEvent>(stdout) {
             let (text, stable_text, unstable_tail, is_final) = match event {
                 WorkerEvent::Loaded { .. } => {
@@ -26,7 +26,10 @@ impl VoiceManager {
                     last_error = Some(message);
                     continue;
                 }
-                WorkerEvent::SessionEnded { .. } => break,
+                WorkerEvent::SessionEnded { .. } => {
+                    ended = true;
+                    break;
+                }
                 WorkerEvent::Partial {
                     text,
                     stable_text,
@@ -46,7 +49,7 @@ impl VoiceManager {
             });
         }
         self.update_telemetry(session_id, |t| *t = LiveVoiceTelemetry::default());
-        last_error
+        (last_error, ended)
     }
 
     fn update_telemetry(&self, session_id: &str, update: impl FnOnce(&mut LiveVoiceTelemetry)) {
