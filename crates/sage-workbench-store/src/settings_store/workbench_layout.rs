@@ -50,13 +50,18 @@ pub(super) fn migrate(connection: &Connection, two_level_backed_up: bool) -> App
     } else {
         connection.execute_batch(CREATE_TABLE).db()?;
     }
-    if !table_has_column(connection, "workbench_layout", "agent_pane_width")? {
-        connection
-            .execute_batch(
-                "ALTER TABLE workbench_layout ADD COLUMN agent_pane_width INTEGER
-                   CHECK (agent_pane_width IS NULL OR agent_pane_width BETWEEN 280 AND 1200);",
-            )
-            .db()?;
+    for (column, min, max) in [
+        ("agent_pane_width", 280, 1200),
+        ("editor_panel_height", 77, 3000),
+    ] {
+        if !table_has_column(connection, "workbench_layout", column)? {
+            connection
+                .execute_batch(&format!(
+                    "ALTER TABLE workbench_layout ADD COLUMN {column} INTEGER
+                       CHECK ({column} IS NULL OR {column} BETWEEN {min} AND {max});"
+                ))
+                .db()?;
+        }
     }
     Ok(())
 }
@@ -86,7 +91,8 @@ impl SettingsStore {
         let stored = connection
             .query_row(
                 "SELECT editor_tool_rail_width, window_mode, agent_sidebar_width,
-                        agent_pane_open, agent_pane_maximized, agent_pane_width
+                        agent_pane_open, agent_pane_maximized, agent_pane_width,
+                        editor_panel_height
                  FROM workbench_layout WHERE singleton = 1",
                 [],
                 |row| {
@@ -97,25 +103,27 @@ impl SettingsStore {
                         row.get::<_, bool>(3)?,
                         row.get::<_, bool>(4)?,
                         row.get::<_, Option<u16>>(5)?,
+                        row.get::<_, Option<u16>>(6)?,
                     ))
                 },
             )
             .optional()
             .db()?;
         Ok(stored.map(
-            |(rail, mode, sidebar, open, maximized, pane)| WorkbenchLayout {
+            |(rail, mode, sidebar, open, maximized, pane, panel)| WorkbenchLayout {
                 editor_tool_rail_width: f64::from(rail),
                 window_mode: mode_from_str(&mode),
                 agent_sidebar_width: sidebar.map(f64::from),
                 agent_pane_open: open,
                 agent_pane_maximized: open && maximized,
                 agent_pane_width: pane.map(f64::from),
+                editor_panel_height: panel.map(f64::from),
             },
         ))
     }
 
     pub fn set_workbench_layout(&self, layout: WorkbenchLayout) -> AppResult<WorkbenchLayout> {
-        let (rail, sidebar, pane, maximized) = layout.normalized_widths();
+        let (rail, sidebar, pane, panel, maximized) = layout.normalized_sizes();
         let connection = self
             .0
             .lock()
@@ -124,22 +132,25 @@ impl SettingsStore {
             .execute(
                 "INSERT INTO workbench_layout
                    (singleton, editor_tool_rail_width, window_mode, agent_sidebar_width,
-                    agent_pane_open, agent_pane_maximized, agent_pane_width)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+                    agent_pane_open, agent_pane_maximized, agent_pane_width,
+                    editor_panel_height)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(singleton) DO UPDATE SET
                    editor_tool_rail_width=excluded.editor_tool_rail_width,
                    window_mode=excluded.window_mode,
                    agent_sidebar_width=excluded.agent_sidebar_width,
                    agent_pane_open=excluded.agent_pane_open,
                    agent_pane_maximized=excluded.agent_pane_maximized,
-                   agent_pane_width=excluded.agent_pane_width",
+                   agent_pane_width=excluded.agent_pane_width,
+                   editor_panel_height=excluded.editor_panel_height",
                 params![
                     rail,
                     mode_as_str(layout.window_mode),
                     sidebar,
                     layout.agent_pane_open,
                     maximized,
-                    pane
+                    pane,
+                    panel
                 ],
             )
             .db()?;
@@ -150,6 +161,7 @@ impl SettingsStore {
             agent_pane_open: layout.agent_pane_open,
             agent_pane_maximized: maximized,
             agent_pane_width: pane.map(f64::from),
+            editor_panel_height: panel.map(f64::from),
         })
     }
 }

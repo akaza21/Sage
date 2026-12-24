@@ -91,6 +91,7 @@ impl ExplorerState {
     ) -> AnyElement {
         let st = rail.state.read(cx);
         let active_res = active_tab_resource(st);
+        let has_recent = !st.recent_folders().is_empty();
         let has_user_project = st.active_project.is_some() && !st.is_active_project_private();
         let rows = self.rows(st);
         let is_empty = !rows.iter().any(|row| matches!(row, ExplorerRow::Entry(_)));
@@ -168,7 +169,7 @@ impl ExplorerState {
                 ))
                 .into_any_element()
         } else if !has_user_project {
-            render_no_folder_empty_state(rail.state.clone(), palette)
+            render_no_folder_empty_state(rail.state.clone(), has_recent, palette)
         } else if is_empty {
             notice_text("This folder is empty.".into(), palette.text_muted)
         } else {

@@ -5,7 +5,7 @@ use sage_core::{
 };
 use sage_db::error::SqliteResultExt;
 
-use super::{limits::preflight_dirty_recovery, set_matching_tab_dirty};
+use super::{limits::preflight_dirty_recovery, set_matching_tab_dirty, stored_line_ending};
 use sage_db::database::Database;
 use sage_domain::editor::{PersistedEditorBuffer, ReplaceRecord};
 
@@ -56,7 +56,7 @@ impl ReplaceRecordStore for Database {
                     buffer.base_fingerprint,
                     buffer.base_byte_len as i64,
                     buffer.base_modified_at.map(|value| value as i64),
-                    buffer.line_ending,
+                    stored_line_ending(&buffer.line_ending),
                     buffer.content,
                     buffer.content.len() as i64,
                     buffer.buffer_fingerprint,

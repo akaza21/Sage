@@ -711,6 +711,7 @@ fn a_changed_file_opens_in_place_between_the_other_files(cx: &mut TestAppContext
     for n in 10..70 {
         fs::write(fx.repo_a.join(format!("z{n}.rs")), "z\n").unwrap();
     }
+    fs::write(fx.repo_a.join("z69.rs"), &long).unwrap();
     let resource = ResourceRef {
         root_id: fx.proj_a.roots[0].id.clone(),
         relative_path: "README.md".into(),
