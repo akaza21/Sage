@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{Mapper, frame};
 pub use crate::opencode::OPENCODE_OBSERVED_VERSION;
-use crate::{OpenCodeBindingRegistration, StandardAcpRuntimeFactory, opencode::OPENCODE_SHIM};
+use crate::{OpenCodeBindingRegistration, StandardAcpRuntimeFactory};
 
 pub fn egress_value(egress: &sage_acp_core::AdapterEgress) -> Value {
     serde_json::from_slice(egress.frame().payload()).expect("egress json")
@@ -166,25 +166,15 @@ pub fn admitted_factory(
     version: &str,
     project_root: ProjectRootAuthority,
 ) -> StandardAcpRuntimeFactory {
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    std::fs::create_dir_all(runtime.parent().expect("runtime parent")).expect("create layout");
-    std::fs::write(&runtime, b"synthetic-opencode").expect("write runtime");
-    std::fs::write(
-        npm.join("node_modules").join("opencode-ai").join("package.json"),
-        format!(
-            r#"{{"name":"opencode-ai","version":"{version}","bin":{{"opencode":"./bin/opencode.exe"}}}}"#
-        ),
-    )
-    .expect("write manifest");
-    let shim = npm.join(OPENCODE_SHIM);
-    std::fs::write(&shim, b"synthetic-shim").expect("write shim");
+    std::fs::create_dir_all(root).expect("create root");
+    let program = root.join(if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    });
+    std::fs::write(&program, b"synthetic-opencode").expect("write runtime");
     let registration = Arc::new(OpenCodeBindingRegistration::admitted_for_test(
-        &shim, version,
+        &program, version,
     ));
     let binding = registration.admitted().expect("admitted binding");
     StandardAcpRuntimeFactory::from_admitted_binding(registration, binding, project_root)

@@ -8,6 +8,7 @@ use super::{
         cached_sha256_file, discover_node_matching, node_candidates, npm_global_roots, read_json,
         required_package_text,
     },
+    npm_package::shim_target,
     validation::authentic_descendant_file,
 };
 
@@ -50,7 +51,7 @@ pub fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
         if let Some(prefix) = parent.parent() {
             roots.push(prefix.join("lib"));
         }
-        if let Ok(target) = executable.canonicalize() {
+        if let Some(target) = shim_target(executable).or_else(|| executable.canonicalize().ok()) {
             roots.extend(
                 target
                     .ancestors()

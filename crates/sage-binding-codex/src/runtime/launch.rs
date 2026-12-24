@@ -1,6 +1,8 @@
 use std::ffi::OsString;
 
 use super::CodexRuntime;
+#[cfg(windows)]
+use crate::admission::is_batch_launcher;
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
     contained_launch_spec, digest_identity, set_variable,
@@ -34,20 +36,16 @@ impl CodexRuntime {
         let binding_id = digest_identity(binding.binding_digest());
         let runtime_epoch = self.inner.runtime_epoch().get();
         #[cfg(windows)]
-        let artifact = if is_batch_launcher(&entrypoint.path) {
+        let artifact = if let Some(npm) = binding
+            .npm_launch()
+            .filter(|_| is_batch_launcher(&entrypoint.path))
+        {
             ArtifactExpectation::windows_batch_launcher(
                 digest_identity(entrypoint.sha256),
                 entrypoint.path.clone(),
                 entrypoint.sha256,
                 entrypoint.byte_len,
-                |directory, manifest| {
-                    sage_acp_core::npm_package_bin_from_manifest(
-                        directory,
-                        "@openai/codex",
-                        "codex",
-                        manifest,
-                    )
-                },
+                npm.script.clone(),
             )
         } else {
             ArtifactExpectation::new(
@@ -66,7 +64,7 @@ impl CodexRuntime {
         );
         let artifact = artifact.map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         #[cfg(windows)]
-        let artifact = artifact.with_manifest(binding.package_manifest().cloned());
+        let artifact = artifact.with_manifest(binding.npm_launch().map(|npm| npm.manifest.clone()));
         #[cfg(all(any(test, feature = "test-support"), windows))]
         let fixed_args = if binding.journey_test_entrypoint().is_some() {
             let case_id = binding
@@ -118,15 +116,4 @@ impl CodexRuntime {
             project_root,
         ))
     }
-}
-
-#[cfg(windows)]
-fn is_batch_launcher(path: &std::path::Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("cmd" | "bat")
-    )
 }

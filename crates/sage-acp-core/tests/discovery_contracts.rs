@@ -346,3 +346,37 @@ fn a_desktop_start_searches_the_missing_folders_after_its_own() {
     assert_eq!(search_path_with(&completed, [added, own]), None);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn launchers_of_every_package_manager_lead_to_what_they_start() {
+    let root = temp_dir("shim-target");
+    let script = root.join("global/node_modules/@openai/codex/bin/codex.js");
+    let program = root.join("node_modules/claude-code/bin/claude.exe");
+    let write = |path: &Path, contents: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+    write(&script, "");
+    write(&program, "");
+    write(&root.join("node.exe"), "");
+    let pnpm = "@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n)";
+    let yarn = "@\"%~dp0\\..\\global\\node_modules\\.bin\\codex.cmd\"   %*\r\n";
+    let yarn_inner = "@node  \"%~dp0\\..\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+    let npm = "SET dp0=%~dp0\r\n\"%dp0%\\node_modules\\claude-code\\bin\\claude.exe\"   %*\r\n";
+    let missing = "@\"%~dp0\\gone\\codex.js\" %*\r\n";
+    write(&root.join("global/node_modules/.bin/codex.cmd"), yarn_inner);
+    for (launcher, contents, target) in [
+        ("codex.cmd", pnpm, Some(&script)),
+        ("bin/codex.cmd", yarn, Some(&script)),
+        ("claude.cmd", npm, Some(&program)),
+        ("gone.cmd", missing, None),
+    ] {
+        write(&root.join(launcher), contents);
+        assert_eq!(
+            sage_acp_core::shim_target(&root.join(launcher)),
+            target.map(|target| target.canonicalize().unwrap()),
+            "{launcher}"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

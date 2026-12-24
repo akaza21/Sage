@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use uuid::Uuid;
 
@@ -10,11 +10,6 @@ use sage_project::ProjectRootAuthority;
 
 use super::supervisor::LaunchFailureTracker;
 use super::*;
-
-fn codex_batch_script(directory: &Path, manifest: &serde_json::Value) -> Option<PathBuf> {
-    let bin = manifest.get("bin")?.get("codex")?.as_str()?;
-    Some(directory.join(Path::new("node_modules").join("@openai/codex").join(bin)))
-}
 
 #[cfg(not(windows))]
 fn launch_spec(path: PathBuf) -> LaunchSpec {
@@ -94,7 +89,7 @@ fn batch_launch_contract_accepts_only_cmd_and_bat_launchers() {
             root.join(format!("codex.{extension}")),
             [7; 32],
             10,
-            codex_batch_script,
+            root.join("codex.js"),
         )
         .expect("npm launcher extension");
         assert_eq!(
@@ -108,7 +103,7 @@ fn batch_launch_contract_accepts_only_cmd_and_bat_launchers() {
             root.join("codex.exe"),
             [7; 32],
             10,
-            codex_batch_script,
+            root.join("codex.js"),
         )
         .err(),
         Some(LaunchError::InvalidAbsolutePath)
@@ -246,60 +241,6 @@ fn verified_fixture_spec_at(case: &str, seed: u32, path: PathBuf) -> LaunchSpec 
 
 #[cfg(windows)]
 #[test]
-fn windows_batch_launcher_rejects_a_non_npm_script_before_execution() {
-    use sha2::{Digest, Sha256};
-
-    let directory = std::env::temp_dir().join(format!("sage-batch-launcher-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let launcher = directory.join("codex.cmd");
-    let contents = b"@echo off\r\necho batch-launcher-should-not-run\r\n";
-    std::fs::write(&launcher, contents).unwrap();
-    let spec = LaunchSpec::new(
-        Uuid::nil(),
-        71,
-        ArtifactExpectation::windows_batch_launcher(
-            Uuid::nil(),
-            launcher.canonicalize().unwrap(),
-            Sha256::digest(contents).into(),
-            u64::try_from(contents.len()).unwrap(),
-            codex_batch_script,
-        )
-        .unwrap(),
-        BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
-        BoundedEnvironment::new(
-            [
-                "APPDATA",
-                "HOME",
-                "LOCALAPPDATA",
-                "PATH",
-                "SystemRoot",
-                "TEMP",
-                "TMP",
-                "USERPROFILE",
-                "WINDIR",
-            ]
-            .into_iter()
-            .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
-            .collect(),
-        )
-        .unwrap(),
-        test_project_root(),
-        RequiredContainment::EnforcedTree,
-    );
-    let pool = TreeCapacityPool::live();
-    let failure =
-        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
-            .err()
-            .expect("only the observed npm Codex launcher shape may derive node execution");
-    assert_eq!(failure.error(), LaunchError::IdentityMismatch);
-    assert!(failure.into_zero_process().is_ok());
-    assert_eq!(pool.usage(), (0, 0));
-    std::fs::remove_file(launcher).unwrap();
-    std::fs::remove_dir(directory).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
 fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
     use sha2::{Digest, Sha256};
 
@@ -317,7 +258,7 @@ fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
             launcher.canonicalize().unwrap(),
             Sha256::digest(original).into(),
             u64::try_from(original.len()).unwrap(),
-            codex_batch_script,
+            directory.join("codex.js"),
         )
         .unwrap(),
         BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
@@ -407,7 +348,7 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
             canonical.clone(),
             Sha256::digest(contents).into(),
             u64::try_from(contents.len()).unwrap(),
-            codex_batch_script,
+            crate::shim_target(&canonical).unwrap(),
         )
         .unwrap()
         .with_manifest(Some(

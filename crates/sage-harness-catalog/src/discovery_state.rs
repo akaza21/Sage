@@ -45,18 +45,7 @@ const DISCOVERED_HARNESSES: [&str; 5] = ["codex", "claude-code", "opencode", "an
 fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarness>) {
     match id {
         "codex" => registry.admit_discovered_codex(discovered),
-        "claude-code" => registry.claude_sdk_admission().apply_discovery(
-            discovered
-                .and_then(|candidate| {
-                    Some(InstalledHarness {
-                        executable: crate::claude_auth::native_claude_executable(
-                            &candidate.executable,
-                        )?,
-                        ..candidate.clone()
-                    })
-                })
-                .as_ref(),
-        ),
+        "claude-code" => registry.claude_sdk_admission().apply_discovery(discovered),
         "opencode" => registry.opencode_admission().apply_discovery(discovered),
         "antigravity" => registry.antigravity_admission().apply_discovery(discovered),
         "pi" => registry

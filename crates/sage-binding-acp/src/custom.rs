@@ -7,8 +7,8 @@ use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_number};
 use sage_domain::harness::HarnessUnavailableReason;
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpArtifactProvenance,
-    StandardAcpBindingSource, StandardAcpCandidate,
+    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpBindingSource,
+    StandardAcpCandidate,
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
     profile::{
@@ -31,7 +31,6 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
             read_text_file: false,
             write_text_file: true,
         },
-        package_manifest: None,
         other_tool_label: "Agent tool",
         task_tool_lifecycle: false,
         vendor_updates: &[],
@@ -263,9 +262,7 @@ fn admit_agent(
                 .ok_or(CustomAcpUnavailable::ExecutableInvalid)?,
             byte_len: metadata.len(),
             path,
-            provenance: StandardAcpArtifactProvenance::Direct,
         },
-        package_manifest: None,
         reported_version: String::new(),
     };
     let extension = StandardAcpLaunchExtension {

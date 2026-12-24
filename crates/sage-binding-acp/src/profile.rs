@@ -66,14 +66,6 @@ impl StandardAcpCapabilityCeiling {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NpmPackageManifestRequirement {
-    pub package_dir: &'static str,
-    pub name: &'static str,
-    pub bin_name: &'static str,
-    pub bin_path: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandardAcpProfile {
     pub harness_id: &'static str,
     pub binding_id: &'static str,
@@ -81,7 +73,6 @@ pub struct StandardAcpProfile {
     pub version_probe_args: &'static [&'static str],
     pub version_shape: StandardAcpVersionShape,
     pub client_capabilities: StandardAcpClientCapabilities,
-    pub package_manifest: Option<NpmPackageManifestRequirement>,
     pub other_tool_label: &'static str,
     pub task_tool_lifecycle: bool,
     pub vendor_updates: &'static [(&'static str, UnmappedUpdate)],
@@ -121,12 +112,6 @@ pub const PROFILES: &[StandardAcpProfile] = &[
             read_text_file: false,
             write_text_file: true,
         },
-        package_manifest: Some(NpmPackageManifestRequirement {
-            package_dir: "opencode-ai",
-            name: "opencode-ai",
-            bin_name: "opencode",
-            bin_path: "./bin/opencode.exe",
-        }),
         other_tool_label: "OpenCode tool",
         task_tool_lifecycle: false,
         vendor_updates: OPENCODE_VENDOR_UPDATES,
@@ -161,7 +146,6 @@ pub const PROFILES: &[StandardAcpProfile] = &[
             read_text_file: false,
             write_text_file: false,
         },
-        package_manifest: None,
         other_tool_label: "Tool",
         task_tool_lifecycle: true,
         vendor_updates: &[],

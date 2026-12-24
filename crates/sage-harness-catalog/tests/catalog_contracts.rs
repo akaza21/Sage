@@ -337,13 +337,13 @@ fn native_claude_executable_resolution() {
     let (_, cat) = new_catalog();
     #[cfg(windows)]
     {
-        let native = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        let native = dir.join("claude.exe");
         let shim = dir.join("claude.cmd");
         write_file(&native, b"fixture");
         write_file(&shim, b"fixture");
+        cat.apply_presence(vec![item("claude-code", native.clone(), None)]);
+        assert_eq!(cat.claude_cli_path(), native.canonicalize().ok());
         cat.apply_presence(vec![item("claude-code", shim, None)]);
-        assert_eq!(cat.claude_cli_path(), Some(native.clone()));
-        fs::remove_file(&native).unwrap();
         assert_eq!(cat.claude_cli_path(), None);
     }
     #[cfg(unix)]
@@ -412,28 +412,8 @@ fn phase_one_presence_stays_detecting_and_version_cache_persists_valid_entries()
 }
 
 #[test]
-fn claude_npm_js_shim_and_opencode_native_binary_admission_contracts() {
+fn opencode_native_binary_admission_contract() {
     let dir = TestTempDir::new("sage-cat-shims");
-
-    #[cfg(windows)]
-    {
-        let pkg = dir.join("node_modules/@anthropic-ai/claude-code");
-        write_file(
-            &pkg.join("package.json"),
-            br#"{"name":"@anthropic-ai/claude-code","version":"2.1.320","bin":{"claude":"./cli.js"}}"#,
-        );
-        write_file(
-            &pkg.join("cli.js"),
-            b"console.log('2.1.320 (Claude Code)');",
-        );
-        let shim = dir.join("CLAUDE.CMD");
-        write_file(&shim, b"@echo off\r\n");
-        assert_eq!(
-            sage_harness_catalog::native_claude_executable(&shim),
-            Some(shim)
-        );
-    }
-
     let opencode_bin = dir.join(if cfg!(windows) {
         "opencode.exe"
     } else {

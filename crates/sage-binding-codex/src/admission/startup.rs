@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+use sage_acp_core::InstalledHarness;
+
 use super::{
     CodexAdmissionUnavailable, CodexBindingRegistration, CodexRegistrationAuthority,
     CodexRegistrationState,
@@ -20,7 +22,7 @@ pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
 
 pub fn admit_discovered_codex_with_config_dir(
     registration: &CodexBindingRegistration,
-    candidate: Option<sage_acp_core::InstalledHarness>,
+    candidate: Option<InstalledHarness>,
     config_dir: Option<&str>,
 ) -> bool {
     let Some(candidate) = candidate else {
@@ -51,141 +53,87 @@ pub fn admit_discovered_codex_with_config_dir(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::fs;
 
     use super::*;
     use crate::test_identity::version_line;
     use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    use sage_test_support::TestTempDir;
 
-    #[cfg(windows)]
-    fn write_package_manifest(directory: &std::path::Path) {
-        let package = directory.join("node_modules/@openai/codex");
-        fs::create_dir_all(&package).unwrap();
-        fs::write(package.join("package.json"), br#"{"name":"@openai/codex"}"#).unwrap();
-    }
-
-    #[test]
-    fn startup_promotes_a_runnable_discovered_codex_cli() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!("sage-discovered-codex-{nonce}"));
-        fs::create_dir_all(&directory).unwrap();
+    fn install(directory: &TestTempDir, line: &str) -> InstalledHarness {
         #[cfg(windows)]
-        write_package_manifest(&directory);
-        #[cfg(windows)]
-        let executable = directory.join("codex.cmd");
+        let (name, script) = {
+            let package = directory.join("node_modules/@openai/codex");
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("codex.js"), b"").unwrap();
+            fs::write(package.join("package.json"), br#"{"name":"@openai/codex"}"#).unwrap();
+            let target = r#""%~dp0\node_modules\@openai\codex\codex.js""#;
+            (
+                "codex.cmd",
+                format!("@echo off\r\necho {line}\r\nrem {target}\r\n"),
+            )
+        };
         #[cfg(not(windows))]
-        let executable = directory.join("codex");
-        #[cfg(windows)]
-        sage_test_support::test_executable::write(
-            &executable,
-            format!("@echo off\r\necho {}\r\n", version_line("codex-cli")),
-        )
-        .unwrap();
-        #[cfg(not(windows))]
+        let (name, script) = ("codex", format!("#!/bin/sh\necho {line}\n"));
+        let executable = directory.join(name);
+        sage_test_support::test_executable::write(&executable, script).unwrap();
+        #[cfg(unix)]
         {
-            sage_test_support::test_executable::write(
-                &executable,
-                format!("#!/bin/sh\necho {}\n", version_line("codex-cli")),
-            )
-            .unwrap();
             use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&executable).unwrap().permissions();
-            permissions.set_mode(0o700);
-            fs::set_permissions(&executable, permissions).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let registration = CodexBindingRegistration::unavailable_for_test();
+        InstalledHarness {
+            id: "codex",
+            executable,
+            version: Some(PINNED_CODEX_VERSION.into()),
+        }
+    }
 
-        assert!(admit_discovered_codex_with_config_dir(
-            &registration,
-            Some(sage_acp_core::InstalledHarness {
-                id: "codex",
-                executable: executable.clone(),
-                version: Some(PINNED_CODEX_VERSION.into()),
-            }),
-            None,
-        ));
-        let binding = registration.refresh().unwrap();
-        assert!(binding.is_observed());
-        assert_eq!(
-            binding.entrypoint().path,
-            executable.canonicalize().unwrap()
-        );
-        fs::remove_dir_all(directory).unwrap();
+    fn discover(registration: &CodexBindingRegistration, found: &InstalledHarness) -> bool {
+        admit_discovered_codex_with_config_dir(registration, Some(found.clone()), None)
     }
 
     #[test]
-    fn rediscovery_admits_a_codex_cli_updated_in_place() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!("sage-updated-codex-{nonce}"));
-        fs::create_dir_all(&directory).unwrap();
-        #[cfg(windows)]
-        write_package_manifest(&directory);
-        #[cfg(windows)]
-        let executable = directory.join("codex.cmd");
-        #[cfg(not(windows))]
-        let executable = directory.join("codex");
-        let install = |version: &str| {
-            #[cfg(windows)]
-            sage_test_support::test_executable::write(
-                &executable,
-                format!("@echo off\r\necho codex-cli {version}\r\n"),
-            )
-            .unwrap();
-            #[cfg(not(windows))]
-            {
-                sage_test_support::test_executable::write(
-                    &executable,
-                    format!("#!/bin/sh\necho codex-cli {version}\n"),
-                )
-                .unwrap();
-                use std::os::unix::fs::PermissionsExt;
-                let mut permissions = fs::metadata(&executable).unwrap().permissions();
-                permissions.set_mode(0o700);
-                fs::set_permissions(&executable, permissions).unwrap();
-            }
-        };
-        let discover = |registration: &CodexBindingRegistration| {
-            admit_discovered_codex_with_config_dir(
-                registration,
-                Some(sage_acp_core::InstalledHarness {
-                    id: "codex",
-                    executable: executable.clone(),
-                    version: None,
-                }),
-                None,
-            )
-        };
+    fn a_runnable_codex_is_admitted_until_it_is_gone() {
+        let directory = TestTempDir::new("sage-discovered-codex");
+        let found = install(&directory, &version_line("codex-cli"));
         let registration = CodexBindingRegistration::unavailable_for_test();
-        install("0.167.1");
-        assert!(discover(&registration));
-        let earlier = registration.refresh().unwrap();
-        assert_eq!(earlier.harness_version(), "0.167.1");
+        assert!(discover(&registration, &found));
+        assert_eq!(
+            registration.refresh().unwrap().entrypoint().path,
+            found.executable.canonicalize().unwrap()
+        );
+        assert!(!admit_discovered_codex_with_config_dir(
+            &registration,
+            None,
+            None
+        ));
+        assert!(!registration.is_available());
+    }
 
-        install("0.168.0");
+    #[test]
+    fn rediscovery_admits_an_updated_codex_and_a_changed_config_folder() {
+        let directory = TestTempDir::new("sage-updated-codex");
+        let registration = CodexBindingRegistration::unavailable_for_test();
+        let mut found = install(&directory, "codex-cli 0.167.1");
+        found.version = None;
+        assert!(discover(&registration, &found));
+        assert_eq!(registration.refresh().unwrap().harness_version(), "0.167.1");
+
+        install(&directory, "codex-cli 0.168.0");
         assert_eq!(
             registration.refresh().err(),
             Some(CodexAdmissionUnavailable::Drift)
         );
-        assert!(discover(&registration));
+        assert!(discover(&registration, &found));
         assert_eq!(registration.refresh().unwrap().harness_version(), "0.168.0");
 
+        found.version = Some("0.168.0".into());
+        let other_home = Some("/other/codex-home");
         assert!(admit_discovered_codex_with_config_dir(
             &registration,
-            Some(sage_acp_core::InstalledHarness {
-                id: "codex",
-                executable: executable.clone(),
-                version: Some("0.168.0".into()),
-            }),
-            Some("/other/codex-home"),
+            Some(found.clone()),
+            other_home
         ));
         assert!(
             registration
@@ -194,109 +142,14 @@ mod tests {
                 .launch_environment()
                 .contains(&("CODEX_HOME".into(), "/other/codex-home".into()))
         );
-
-        install("0.169.0");
-        assert!(discover(&registration));
-        assert_eq!(registration.refresh().unwrap().harness_version(), "0.169.0");
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn display_version_cannot_admit_a_cli_that_fails_an_authoritative_version_probe() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!("sage-cached-codex-{nonce}"));
-        fs::create_dir_all(&directory).unwrap();
-        #[cfg(windows)]
-        let executable = directory.join("codex.cmd");
-        #[cfg(not(windows))]
-        let executable = directory.join("codex");
-        #[cfg(windows)]
-        sage_test_support::test_executable::write(
-            &executable,
-            b"@echo off\r\necho codex-cli not-a-version\r\n",
-        )
-        .unwrap();
-        #[cfg(not(windows))]
-        {
-            sage_test_support::test_executable::write(
-                &executable,
-                b"#!/bin/sh\necho codex-cli not-a-version\n",
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&executable).unwrap().permissions();
-            permissions.set_mode(0o700);
-            fs::set_permissions(&executable, permissions).unwrap();
-        }
+        let directory = TestTempDir::new("sage-cached-codex");
+        let found = install(&directory, "codex-cli not-a-version");
         let registration = CodexBindingRegistration::unavailable_for_test();
-
-        assert!(!admit_discovered_codex_with_config_dir(
-            &registration,
-            Some(sage_acp_core::InstalledHarness {
-                id: "codex",
-                executable,
-                version: Some(PINNED_CODEX_VERSION.into()),
-            }),
-            None,
-        ));
+        assert!(!discover(&registration, &found));
         assert!(!registration.is_available());
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn absent_candidate_clears_admitted_state_and_shim_without_sibling_node_modules_admits() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!("sage-codex-clear-{nonce}"));
-        fs::create_dir_all(&directory).unwrap();
-        #[cfg(windows)]
-        let executable = directory.join("codex.cmd");
-        #[cfg(not(windows))]
-        let executable = directory.join("codex");
-        #[cfg(windows)]
-        sage_test_support::test_executable::write(
-            &executable,
-            format!("@echo off\r\necho {}\r\n", version_line("codex-cli")),
-        )
-        .unwrap();
-        #[cfg(not(windows))]
-        {
-            sage_test_support::test_executable::write(
-                &executable,
-                format!("#!/bin/sh\necho {}\n", version_line("codex-cli")),
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&executable).unwrap().permissions();
-            permissions.set_mode(0o700);
-            fs::set_permissions(&executable, permissions).unwrap();
-        }
-        let registration = CodexBindingRegistration::unavailable_for_test();
-        assert!(admit_discovered_codex_with_config_dir(
-            &registration,
-            Some(sage_acp_core::InstalledHarness {
-                id: "codex",
-                executable,
-                version: Some(PINNED_CODEX_VERSION.into()),
-            }),
-            None,
-        ));
-        assert!(registration.is_available());
-
-        assert!(!admit_discovered_codex_with_config_dir(
-            &registration,
-            None,
-            None,
-        ));
-        assert!(
-            !registration.is_available(),
-            "uninstalling Codex or removing override must clear Admitted state"
-        );
-        fs::remove_dir_all(directory).unwrap();
     }
 }

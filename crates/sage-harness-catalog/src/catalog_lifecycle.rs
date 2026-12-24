@@ -120,15 +120,7 @@ impl HarnessCatalog {
     }
 
     pub fn claude_cli_path(&self) -> Option<PathBuf> {
-        let discovered = self.discovered("claude-code")?;
-        #[cfg(unix)]
-        {
-            sage_acp_core::claude_sdk_executable(&discovered.executable)
-        }
-        #[cfg(not(unix))]
-        {
-            crate::claude_auth::native_claude_executable(&discovered.executable)
-        }
+        sage_acp_core::claude_sdk_executable(&self.discovered("claude-code")?.executable)
     }
 
     pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {

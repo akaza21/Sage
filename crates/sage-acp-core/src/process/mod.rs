@@ -11,8 +11,6 @@ mod supervisor;
 mod unix;
 #[cfg(windows)]
 mod windows;
-#[cfg(all(windows, feature = "test-support"))]
-pub use windows::batch_launch_plan_for_test;
 #[cfg(windows)]
 pub use windows::monotonic_tick;
 #[cfg(windows)]
