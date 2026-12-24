@@ -1,5 +1,6 @@
 //! The merge, rebase, cherry-pick or revert that is in progress. One Git program names all the
 //! marker paths, because each program takes long to start on Windows.
+//! `REBASE_HEAD` is no marker: Git can leave it behind after a finished rebase.
 
 use std::path::PathBuf;
 
@@ -8,11 +9,10 @@ use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
 
 const MAX_GIT_ADMIN_PATH_BYTES: usize = 32 * 1024;
-const MARKERS: [&str; 6] = [
+const MARKERS: [&str; 5] = [
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
-    "REBASE_HEAD",
     "rebase-merge",
     "rebase-apply",
 ];
@@ -73,20 +73,19 @@ pub(crate) async fn admin_paths<const N: usize>(
 
 /// An operation counts
 /// only when no other operation's marker is present too.
-fn classify(present: [bool; 6]) -> InProgress {
+fn classify(present: [bool; MARKERS.len()]) -> InProgress {
     let [
         merge_head,
         cherry_pick_head,
         revert_head,
-        rebase_head,
         rebase_merge,
         rebase_apply,
     ] = present;
     let rebase_dir = rebase_merge || rebase_apply;
     InProgress {
-        merge: merge_head && !cherry_pick_head && !revert_head && !rebase_head && !rebase_dir,
+        merge: merge_head && !cherry_pick_head && !revert_head && !rebase_dir,
         rebase: rebase_dir && !merge_head && !cherry_pick_head && !revert_head,
-        cherry_pick: cherry_pick_head && !merge_head && !revert_head && !rebase_head && !rebase_dir,
-        revert: revert_head && !merge_head && !cherry_pick_head && !rebase_head && !rebase_dir,
+        cherry_pick: cherry_pick_head && !merge_head && !revert_head && !rebase_dir,
+        revert: revert_head && !merge_head && !cherry_pick_head && !rebase_dir,
     }
 }

@@ -230,3 +230,35 @@ fn a_merge_is_committed_with_few_git_programs() {
     assert!(!root.join(".git/MERGE_HEAD").exists());
     assert!(!root.join(".git/MERGE_MSG").exists());
 }
+
+#[test]
+fn a_commit_works_after_a_rebase_with_a_conflict_is_finished() {
+    let repository = TestRepository::new();
+    let root = &repository.root;
+    let file = root.join("a.txt");
+    let commit = |text: &str| {
+        fs::write(&file, text).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", text]);
+    };
+    commit("base");
+    git(root, &["checkout", "-qb", "work"]);
+    commit("work");
+    git(root, &["checkout", "-q", "-"]);
+    commit("main");
+    git(root, &["checkout", "-q", "work"]);
+    let rebase = crate::process::fixture_git()
+        .args(["rebase", "-q", "@{-1}"])
+        .current_dir(root)
+        .output();
+    assert!(!rebase.unwrap().status.success());
+    fs::write(&file, "both").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["-c", "core.editor=true", "rebase", "--continue"]);
+    fs::write(&file, "next").unwrap();
+    git(root, &["add", "."]);
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(commit_staged(&repository.workspace(), "next"))
+        .unwrap();
+}
