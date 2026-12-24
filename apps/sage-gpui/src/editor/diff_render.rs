@@ -3,7 +3,8 @@
 //! (line-number columns, hover `+` comment gutter, selected-row Copy chip, inline comment box).
 
 use gpui::{
-    AnyElement, Div, Entity, Hsla, SharedString, canvas, div, list, pattern_slash, prelude::*, px,
+    AnyElement, App, Div, Entity, Hsla, SharedString, Window, canvas, div, list, pattern_slash,
+    prelude::*, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_domain::editor::FileDiff;
@@ -15,7 +16,7 @@ use super::diff_blocks::{
 };
 use super::diff_inline::{change_sign, copy_line_chip, render_prepared_spans};
 use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
-use super::diff_surface::{DiffHost, render_inline_comment_box, with_open_comment};
+use super::diff_surface::{DiffHost, DiffSurface, render_inline_comment_box, with_open_comment};
 use super::diff_syntax::DiffSyntax;
 
 pub(super) const MONO_CHAR_WIDTH: f32 = 0.617;
@@ -39,34 +40,35 @@ pub(crate) fn render_diff_body<V: DiffHost>(
     palette: SagePalette,
     mono: SharedString,
 ) -> AnyElement {
-    let msg = match diff {
+    render_diff_notice(host, &ent, diff, empty_msg, palette).unwrap_or_else(|| {
+        let code_px = chrome.code_px;
+        render_diff_list(host.diff_surface(), chrome, move |ix, _, cx| {
+            render_diff_row(ent.read(cx), &ent, ix, code_px, palette, &mono)
+        })
+    })
+}
+
+pub(crate) fn render_diff_notice<V: DiffHost>(
+    host: &V,
+    ent: &Entity<V>,
+    diff: Option<&Result<FileDiff, String>>,
+    empty_msg: &'static str,
+    palette: SagePalette,
+) -> Option<AnyElement> {
+    let (message, is_error) = match diff {
         None => {
-            return div()
-                .flex_1()
-                .size_full()
-                .p(px(16.0))
-                .child(crate::loading::render_list_skeleton(
-                    format!("{}-sk", chrome.hscroll_id),
-                    6,
-                    palette,
-                    true,
-                ))
-                .into_any_element();
+            let id = format!("diff-skeleton-{}", ent.entity_id());
+            let skeleton = crate::loading::render_list_skeleton(id, 6, palette, true);
+            let loading = div().flex_1().size_full().p(px(16.0)).child(skeleton);
+            return Some(loading.into_any_element());
         }
-        Some(Err(err)) => {
-            let notice = empty_notice(format!("Unable to load diff: {err}"), palette, true);
-            return with_open_comment(host, &ent, notice, palette);
-        }
-        Some(Ok(d)) if d.binary => "Binary file — inline diff unavailable.",
-        Some(Ok(d)) if d.hunks.is_empty() => empty_msg,
-        Some(Ok(_)) => return render_diff_list(host, ent, chrome, palette, mono),
+        Some(Err(err)) => (format!("Unable to load diff: {err}"), true),
+        Some(Ok(d)) if d.binary => ("Binary file — inline diff unavailable.".to_owned(), false),
+        Some(Ok(d)) if d.hunks.is_empty() => (empty_msg.to_owned(), false),
+        Some(Ok(_)) => return None,
     };
-    with_open_comment(
-        host,
-        &ent,
-        empty_notice(msg.into(), palette, false),
-        palette,
-    )
+    let notice = empty_notice(message, palette, is_error);
+    Some(with_open_comment(host, ent, notice, palette))
 }
 
 fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyElement {
@@ -98,16 +100,12 @@ fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyEle
         .into_any_element()
 }
 
-fn render_diff_list<V: DiffHost>(
-    host: &V,
-    ent: Entity<V>,
+pub(crate) fn render_diff_list(
+    surface: &DiffSurface,
     chrome: DiffListChrome,
-    palette: SagePalette,
-    mono: SharedString,
+    render_row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> AnyElement {
-    let surface = host.diff_surface();
-    let code_px = chrome.code_px;
-    let char_px = code_px * MONO_CHAR_WIDTH;
+    let char_px = chrome.code_px * MONO_CHAR_WIDTH;
     let min_content_w = surface.prepared.as_ref().map_or(0.0, |p| {
         if p.split {
             p.max_chars as f32 * char_px * 2.0 + 180.0
@@ -115,10 +113,7 @@ fn render_diff_list<V: DiffHost>(
             p.max_chars as f32 * char_px + 140.0
         }
     });
-    let virtual_list = list(surface.list_state.clone(), move |ix, _, cx| {
-        render_diff_row(ent.read(cx), &ent, ix, code_px, palette, &mono)
-    })
-    .size_full();
+    let virtual_list = list(surface.list_state.clone(), render_row).size_full();
     let viewport_w = surface.viewport_w.clone();
     let visible_right = surface.visible_right.clone();
     let measure_visible_right = canvas(
@@ -161,7 +156,7 @@ fn render_diff_list<V: DiffHost>(
         .into_any_element()
 }
 
-fn render_diff_row<V: DiffHost>(
+pub(crate) fn render_diff_row<V: DiffHost>(
     host: &V,
     ent: &Entity<V>,
     virtual_idx: usize,
