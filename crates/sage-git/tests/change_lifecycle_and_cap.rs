@@ -11,7 +11,9 @@ use sage_git::last_commit::{amend_last_commit, undo_last_commit};
 use sage_git::public_error::{pull, remote_transport};
 use sage_git::pull::pull_fast_forward;
 use sage_git::remote_transport::{push_listed_remote, sync_listed_remote};
-use sage_git::{MAX_STATUS_CHANGES, commit::commit_staged, mutation::mutate_file};
+use sage_git::{
+    MAX_STATUS_CHANGES, batch::mutate_paths, commit::commit_staged, mutation::mutate_file,
+};
 use sage_test_support::{
     factories::{TestFolders, fixture_git_stdout, init_fixture_git_repo, run_fixture_git},
     temp_dir::TestTempDir as TempDir,
@@ -87,6 +89,42 @@ fn stage_unstage_discard_and_commit_round_trip() {
     runtime.block_on(mutate_file(&ws, &res, Stage)).unwrap();
     runtime.block_on(commit_staged(&ws, "Update a")).unwrap();
     assert!(statuses().is_empty(), "the commit holds the staged edit");
+}
+
+#[test]
+fn files_that_are_no_longer_changed_do_not_stop_the_others() {
+    let folder = TempDir::new("sage-git-older-list");
+    let root = folder.path();
+    init_fixture_git_repo(root);
+    fs::write(root.join("a.txt"), "one\n").unwrap();
+    fs::write(root.join("put back.txt"), "one\n").unwrap();
+    run_fixture_git(root, &["add", "."]);
+    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+    fs::write(root.join("a.txt"), "two\n").unwrap();
+    let workspace = Workspace::open("p", "r", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let [changed, put_back] = ["a.txt", "put back.txt"].map(|path| ResourceRef {
+        root_id: "r".into(),
+        relative_path: path.into(),
+    });
+    let shown = [changed, put_back.clone()];
+    let change = |files: &[ResourceRef], action| {
+        runtime
+            .block_on(mutate_paths(&workspace, files, action))
+            .unwrap();
+        fixture_git_stdout(root, &["status", "--porcelain"])
+    };
+    assert_eq!(change(&shown, Stage), "M  a.txt\n");
+    assert_eq!(change(&shown, Stage), "M  a.txt\n");
+    for action in [Stage, Unstage, Discard] {
+        let only_put_back = change(std::slice::from_ref(&put_back), action);
+        assert_eq!(only_put_back, "M  a.txt\n", "{action:?}");
+        runtime
+            .block_on(mutate_file(&workspace, &put_back, action))
+            .unwrap();
+    }
+    assert_eq!(change(&shown, Unstage), " M a.txt\n");
+    assert_eq!(change(&shown, Discard), "");
 }
 
 #[test]

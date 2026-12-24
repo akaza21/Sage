@@ -50,18 +50,28 @@ pub async fn mutate_file_with_process_policy(
     let change = projected
         .changes
         .iter()
-        .find(|change| change.resource == *resource)
-        .ok_or_else(|| AppError::InvalidRequest("resource is not a current Git change".into()))?;
+        .find(|change| change.resource == *resource);
     if matches!(
         action,
         GitFileMutationAction::KeepOurs
             | GitFileMutationAction::KeepTheirs
             | GitFileMutationAction::MarkResolved
     ) {
+        let change = change.ok_or_else(crate::conflict::no_conflict_any_more)?;
         return crate::conflict::resolve_conflicted_file(workspace, change, action, process_policy)
             .await;
     }
-    let paths = mutation_paths(workspace, change, action)?;
+    if change.is_none() && (projected.truncated || projected.changes_overflowed) {
+        return Err(AppError::InvalidRequest(
+            "there are too many changes to find this file among them".into(),
+        ));
+    }
+    let paths = change.map_or(Ok(Vec::new()), |change| {
+        mutation_paths(workspace, change, action)
+    })?;
+    if paths.is_empty() {
+        return Ok(());
+    }
     if action == GitFileMutationAction::Stage {
         crate::filters::refuse_filtered_files(workspace, &paths).await?;
     }
@@ -76,6 +86,8 @@ pub async fn mutate_file_with_process_policy(
     crate::ensure_success(&output)
 }
 
+/// Empty when the file already is as `action` would leave it, because the list that a person sees
+/// can be older than the folder.
 pub(crate) fn mutation_paths(
     workspace: &Workspace,
     change: &FileChange,
@@ -93,20 +105,29 @@ pub(crate) fn mutation_paths(
     }
     match action {
         GitFileMutationAction::Stage => {
-            if change.worktree_status == "unchanged" || change.worktree_status == "unknown" {
+            if change.worktree_status == "unchanged" {
+                return Ok(Vec::new());
+            }
+            if change.worktree_status == "unknown" {
                 return Err(AppError::InvalidRequest(
                     "resource has no worktree change to stage".into(),
                 ));
             }
         }
         GitFileMutationAction::Unstage => {
-            if change.index_status == "unchanged" || change.index_status == "unknown" {
+            if change.index_status == "unchanged" {
+                return Ok(Vec::new());
+            }
+            if change.index_status == "unknown" {
                 return Err(AppError::InvalidRequest(
                     "resource has no index change to unstage".into(),
                 ));
             }
         }
         GitFileMutationAction::Discard => {
+            if change.worktree_status == "unchanged" {
+                return Ok(Vec::new());
+            }
             if !matches!(
                 change.worktree_status.as_str(),
                 "modified" | "typeChanged" | "deleted"

@@ -57,14 +57,11 @@ pub async fn mutate_paths(
         ));
     }
     let mut paths = BTreeSet::new();
-    for resource in &resources {
-        let change = projected
-            .changes
-            .iter()
-            .find(|change| change.resource == **resource)
-            .ok_or_else(|| {
-                AppError::InvalidRequest("resource is not a current Git change".into())
-            })?;
+    let still_changed = projected
+        .changes
+        .iter()
+        .filter(|change| resources.contains(&&change.resource));
+    for change in still_changed {
         for path in mutation_paths(workspace, change, action)? {
             if paths.len() == MAX_BATCH_PATHS && !paths.contains(&path) {
                 return Err(AppError::InvalidRequest(
@@ -73,6 +70,9 @@ pub async fn mutate_paths(
             }
             paths.insert(path);
         }
+    }
+    if paths.is_empty() {
+        return Ok(left_out.len());
     }
     if action == GitFileMutationAction::Stage {
         crate::filters::refuse_filtered_files(workspace, &paths).await?;
