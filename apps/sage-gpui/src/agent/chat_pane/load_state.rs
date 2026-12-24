@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::v_flex;
 
 use super::ChatPane;
+use crate::agent::widgets::conversation_column;
 use crate::loading::{
     DelayedPhase, RetryCallback, render_delayed_loading_box_with_key, render_load_error_box,
 };
@@ -109,16 +110,14 @@ fn wrap_with_composer(
         .min_h_0()
         .size_full()
         .child(
-            v_flex()
+            conversation_column()
+                .flex()
+                .flex_col()
                 .when(attach_selector, |el| {
                     el.debug_selector(move || selector.to_owned())
                 })
                 .flex_1()
                 .min_h_0()
-                .w_full()
-                .max_w(px(744.0))
-                .mx_auto()
-                .px(px(24.0))
                 .py(px(28.0))
                 .child(inner),
         )

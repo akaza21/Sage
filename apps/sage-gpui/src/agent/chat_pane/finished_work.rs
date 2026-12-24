@@ -14,6 +14,7 @@ use sage_ui_model::transcript_subagents;
 
 use super::format::collect_turn_file_changes;
 use super::items::subcard_box;
+use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
 use crate::state::{LoadedChat, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
@@ -72,13 +73,7 @@ impl TurnReview {
 }
 
 pub(super) fn centered_turn_slot(child: impl IntoElement) -> Div {
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
-        .child(child)
+    conversation_column().flex_shrink_0().child(child)
 }
 
 pub(super) fn render_finished_work(

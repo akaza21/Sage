@@ -5,8 +5,11 @@ use std::ops::Range;
 
 use gpui::{Div, FontWeight, HighlightStyle, ParentElement as _, Styled as _, StyledText, div, px};
 use gpui_component::h_flex;
+use sage_core::text::clip_utf8;
 
 use crate::theme::SagePalette;
+
+const MAX_LINE_BYTES: usize = 240;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSearchHitRow {
@@ -17,6 +20,13 @@ pub struct ChatSearchHitRow {
     pub snippet: Option<String>,
     pub updated_at: i64,
     pub matched_title: bool,
+}
+
+pub(crate) fn first_line(text: &str) -> String {
+    let start = clip_utf8(text.trim_start(), MAX_LINE_BYTES * 4);
+    let line = start.lines().find(|line| !line.trim().is_empty());
+    let clean = clean_search_snippet_markdown(line.unwrap_or_default());
+    clip_utf8(&clean, MAX_LINE_BYTES).to_owned()
 }
 
 /// Strips raw markdown syntax (fenced code headers like ```` ```rust ````, ATX `# ` headings,

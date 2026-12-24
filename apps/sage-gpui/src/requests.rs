@@ -16,7 +16,7 @@ use crate::agent::chat_pane::approval::{
     deny_with_instruction, extract_plan_markdown_body, is_hidden_command_summary,
     is_plan_approval_card,
 };
-use crate::shell::display_chat_title;
+use crate::shell::{display_chat_title, first_line};
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
 
 pub(crate) use self::choices::{
@@ -49,6 +49,19 @@ pub struct RequestCard {
 }
 
 impl RequestCard {
+    pub fn line(&self) -> String {
+        let asked = if self.context_is_code {
+            let command = self.context.trim_start().lines().next();
+            command.unwrap_or_default().to_owned()
+        } else {
+            first_line(&self.context)
+        };
+        if !self.takes_reply || asked.is_empty() {
+            return self.question.clone();
+        }
+        format!("{}: {asked}", self.question)
+    }
+
     pub fn new(state: &WorkbenchState, request: &OpenRequest) -> Option<Self> {
         let ItemContent::PermissionRequest {
             label,
