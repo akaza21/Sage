@@ -16,16 +16,24 @@ pub(super) struct CommandPlaces {
 }
 
 impl CommandPlaces {
-    pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
+    fn places_of(
+        &self,
+        action: &dyn Action,
+        window: &Window,
+    ) -> impl Iterator<Item = &FocusHandle> {
         let others = self.open_file.iter().chain([&self.window]);
         let others = others.take(if is_text_action(action) { 0 } else { 2 });
-        let mut places = self.field_in_use.iter().chain(others);
-        places.find(|place| window.is_action_available_in(action, place))
+        let places = self.field_in_use.iter().chain(others);
+        places.filter(|place| window.is_action_available_in(action, place))
+    }
+
+    pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
+        self.places_of(action, window).next()
     }
 
     pub(super) fn shortcut_of(&self, action: &dyn Action, window: &Window) -> String {
-        self.place_of(action, window)
-            .and_then(|place| window.highest_precedence_binding_for_action_in(action, place))
+        self.places_of(action, window)
+            .find_map(|place| window.highest_precedence_binding_for_action_in(action, place))
             .and_then(|binding| binding_text(&binding))
             .unwrap_or_default()
     }

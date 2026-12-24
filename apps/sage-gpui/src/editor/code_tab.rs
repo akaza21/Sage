@@ -27,8 +27,8 @@ use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_options::CodeOptions;
 use super::code_tab_bar::{
-    infer_language, render_code_body, render_conflict_banner, render_revert_confirm_banner,
-    sync_editor_settings_and_line,
+    infer_language, render_code_body, render_conflict_banner, render_deleted_banner,
+    render_revert_confirm_banner, sync_editor_settings_and_line,
 };
 use super::code_tab_find::FindWidget;
 use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile};
@@ -262,7 +262,13 @@ impl Render for CodeTabView {
             !document.loading && document.load_error.is_none()
         };
         if ready && let Some(target) = self.pending_jump.take() {
-            self.apply_jump_to_match(target, window, cx);
+            if self.editor.read(cx).line_height().is_some() {
+                self.apply_jump_to_match(target, window, cx);
+            } else {
+                cx.defer_in(window, move |view, window, cx| {
+                    view.apply_jump_to_match(target, window, cx);
+                });
+            }
         }
 
         if ready && std::mem::take(&mut self.focus_editor_pending) {
@@ -277,10 +283,12 @@ impl Render for CodeTabView {
             .as_ref()
             .is_some_and(|diff| !diff.hunks.is_empty());
         let asks_to_revert = document.confirm_revert;
+        let is_deleted = document.is_deleted && document.conflict_message.is_none();
         let conflict = document
             .conflict_message
             .clone()
             .map(|msg| render_conflict_banner(msg, can_overwrite, saving, palette, cx));
+        let deleted = is_deleted.then(|| render_deleted_banner(palette, cx));
         let revert_confirm = asks_to_revert.then(|| render_revert_confirm_banner(palette, cx));
         let body = render_code_body(self, palette, cx);
         let (line, column) = self.last_cursor;
@@ -330,8 +338,9 @@ impl Render for CodeTabView {
                     .debug_selector(move || format!("code-tab-cursor-{line}-{column}"))
                     .child(self.path_bar.clone()),
             )
-            .when_some(conflict, |this, banner| this.child(banner))
-            .when_some(revert_confirm, |this, banner| this.child(banner))
+            .children(conflict)
+            .children(deleted)
+            .children(revert_confirm)
             .child(
                 div()
                     .flex_1()
