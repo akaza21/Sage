@@ -157,14 +157,6 @@ impl ArtifactViewerOptions {
             inline_in_chat: false,
         }
     }
-
-    pub fn inline_chat(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            title: title.into(),
-            inline_in_chat: true,
-        }
-    }
 }
 
 struct ReleaseViewportRastersOnRender(AnyElement);

@@ -6,10 +6,6 @@ impl AcpService {
     pub fn shutdown_blocking(&self) -> Result<(), sage_acp_runtime::HostError> {
         self.delegation.shutdown();
         self.idle_release.stop();
-        self.file_stages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
         let started = Instant::now();
         let budget = sage_acp_core::close_budget();
         self.close_agent_tabs_for_shutdown(started + budget);

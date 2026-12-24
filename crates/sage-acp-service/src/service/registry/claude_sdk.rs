@@ -26,7 +26,6 @@ pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> Binding
         supported_capabilities: capabilities,
         turn_dispatch: crate::service::AcpService::send_session_turn,
         cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
         launch_effort: Some(sage_binding_claude::sdk::launch_effort_option),
         model_provider: ModelProvider::ClaudeAdapter,
         auth_provider: AuthProvider::Claude,

@@ -15,22 +15,6 @@ pub struct FileRenameCommit {
     pub warning: Option<String>,
 }
 
-impl FileRenameCommit {
-    pub fn unconfirmed(
-        source: ResourceRef,
-        target: ResourceRef,
-        warning: impl Into<String>,
-    ) -> Self {
-        Self {
-            source,
-            target,
-            resource_confirmed: false,
-            parent_listing: None,
-            warning: Some(warning.into()),
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct FileRenameMarker {
     authority: Mutex<Option<Arc<platform::FileRenameAuthority>>>,

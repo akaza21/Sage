@@ -103,7 +103,6 @@ pub(super) fn custom_record(registration: Arc<CustomAcpRegistration>) -> Binding
         supported_capabilities: capabilities,
         turn_dispatch: crate::service::AcpService::send_session_turn,
         cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
         launch_effort: None,
         model_provider: ModelProvider::NoAccountModels,
         auth_provider: AuthProvider::StandardAcp,

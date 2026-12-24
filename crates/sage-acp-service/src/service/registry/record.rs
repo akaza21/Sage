@@ -41,11 +41,6 @@ type CancelDispatch =
     ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 type LaunchEffort =
     fn(&ModelOption, &str) -> Option<sage_acp_protocol::session_config::ConfigOption>;
-type CloseDispatch = fn(
-    &crate::service::AcpService,
-    sage_acp_store::CloseSessionCommand,
-)
-    -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 
 pub(super) enum Admission {
     Codex(CodexBindingRegistration),
@@ -89,7 +84,6 @@ pub struct BindingRecord {
     pub(super) supported_capabilities: SupportedCapabilities,
     pub(super) turn_dispatch: TurnDispatch,
     pub(super) cancel_dispatch: CancelDispatch,
-    pub(super) close_dispatch: CloseDispatch,
     pub(super) launch_effort: Option<LaunchEffort>,
     pub model_provider: ModelProvider,
     pub auth_provider: AuthProvider,
@@ -143,14 +137,6 @@ impl BindingRecord {
         intent: sage_acp_runtime::HostCancelIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
         (self.cancel_dispatch)(service, intent)
-    }
-
-    pub(crate) fn dispatch_close(
-        &self,
-        service: &crate::service::AcpService,
-        command: sage_acp_store::CloseSessionCommand,
-    ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
-        (self.close_dispatch)(service, command)
     }
 }
 

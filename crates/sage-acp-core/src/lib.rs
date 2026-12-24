@@ -78,15 +78,14 @@ pub use adapter::{
     compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
-pub use artifacts::mcp_tools::{ArtifactMutationEvent, execute_artifact_tool};
+pub use artifacts::mcp_tools::ArtifactMutationEvent;
 pub use artifacts::{
-    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactAnnotationDto,
-    ArtifactRecordDto, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactSummaryDto,
-    ArtifactUpdatedEventV1, artifact_mcp_tools, canonical_artifact_tool_name, is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
+    ArtifactStreamTracker, ArtifactSummaryDto, ArtifactUpdatedEventV1, artifact_mcp_tools,
+    canonical_artifact_tool_name, is_artifact_tool,
 };
 pub use background_output::{
-    FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
-    read_file, read_text, remember, source,
+    FileIdentity, OutputChunk, OutputSource, file_identity, forget_session, remember, source,
 };
 pub use background_terminals::{
     BackgroundTerminal, MAX_BACKGROUND_TERMINALS, TERMINAL_COMMAND_BYTES, TerminalAction,
@@ -277,9 +276,7 @@ pub use session_action::{
 };
 pub use session_title::{harness_title_cleared, harness_title_event};
 pub use shell_classify::shell_command_may_mutate;
-pub use system_browser::{
-    BrowserError, available, open_dev_bridge, open_https, open_local_file, reveal_local_path,
-};
+pub use system_browser::{BrowserError, available, open_https, open_local_file, reveal_local_path};
 pub use terminal_detail::{
     auth_required, harness_exited_with_error, observed_exit, protocol_error, refused_version,
     remediation, runtime_lost, runtime_stopped, sage_closed,

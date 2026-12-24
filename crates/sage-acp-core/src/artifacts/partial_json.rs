@@ -65,21 +65,6 @@ pub(crate) fn extract_active_block_excerpt(content: &str, offset: usize) -> Opti
     (!clipped.is_empty()).then_some(clipped)
 }
 
-pub(crate) fn compute_diff_focus(previous: &str, next: &str) -> (usize, Option<String>) {
-    let mut first_diff = 0;
-    for (prev_ch, next_ch) in previous.chars().zip(next.chars()) {
-        if prev_ch != next_ch {
-            break;
-        }
-        first_diff += next_ch.len_utf8();
-    }
-    if first_diff >= next.len() {
-        let tail = next.len().saturating_sub(1);
-        return (next.len(), extract_active_block_excerpt(next, tail));
-    }
-    (first_diff, extract_active_block_excerpt(next, first_diff))
-}
-
 fn decode_json_string_prefix(bytes: &[u8], start: usize) -> Option<(String, usize)> {
     let mut out = String::new();
     let mut idx = start;

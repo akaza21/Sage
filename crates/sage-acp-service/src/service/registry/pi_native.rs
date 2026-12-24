@@ -27,7 +27,6 @@ pub(super) fn record(registration: Arc<PiBindingRegistration>) -> BindingRecord 
         supported_capabilities: capabilities,
         turn_dispatch: crate::service::AcpService::send_session_turn,
         cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
         launch_effort: Some(sage_binding_pi::launch_effort_option),
         model_provider: ModelProvider::NoAccountModels,
         auth_provider: AuthProvider::None,

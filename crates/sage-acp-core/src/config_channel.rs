@@ -52,12 +52,6 @@ pub struct ConfigChannel {
     changed: std::sync::Condvar,
 }
 impl ConfigChannel {
-    pub fn set_sink(&self, sink: NoticeSink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
-    }
     pub fn set_recorder(&self, recorder: ChoiceRecorder) {
         *self
             .recorder

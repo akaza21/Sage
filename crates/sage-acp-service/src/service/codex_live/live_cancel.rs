@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
@@ -9,53 +7,6 @@ use super::{
 };
 
 impl Lane<'_> {
-    pub(crate) fn dispose_temporary_runtime(
-        &self,
-        project: &sage_acp_protocol::contract::SageProjectId,
-        chat: &sage_acp_protocol::contract::SageChatId,
-    ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::chat_is_temporary(&self.database, chat.as_str())
-            .map_err(|_| CodexSessionError::Recovery)?
-        {
-            return Err(CodexSessionError::Intent);
-        }
-        self.revoke_browser_chat(project, chat);
-        let Some(allocation) = self.scheduler.active() else {
-            return Ok(());
-        };
-        let owner = allocation.tree;
-        if &owner.project_id != project || &owner.chat_id != chat {
-            return Ok(());
-        }
-        let deadline = Instant::now() + sage_acp_core::close_budget();
-        if self.has_runtime_recovery_for(&owner) {
-            return self
-                .shutdown_codex_recovery(deadline)
-                .map(|_| ())
-                .map_err(|_| CodexSessionError::Recovery);
-        }
-        let host = match self.runtime.for_owner(&owner) {
-            Ok(host) => host,
-            Err(crate::service::runtime_slot::RuntimeSlotError::Recovery) => {
-                return self
-                    .shutdown_codex_recovery(deadline)
-                    .map(|_| ())
-                    .map_err(|_| CodexSessionError::Recovery);
-            }
-            Err(error) => return Err(map_slot_error(error)),
-        };
-        if !host.has_shutdown_recovery() {
-            return Err(CodexSessionError::Recovery);
-        }
-        self.runtime.mark_recovery(&owner).map_err(map_slot_error)?;
-        self.retain_codex_recovery(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-            owner: owner.clone(),
-            host,
-            phase: LiveHostRecoveryPhase::NativeEnd,
-        }));
-        self.end_session_natively(owner)
-    }
-
     pub(crate) fn park_idle_runtime_for_replacement(
         &self,
         deadline: std::time::Instant,

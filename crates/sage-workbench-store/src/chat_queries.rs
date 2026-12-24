@@ -182,22 +182,6 @@ pub fn chat_title(
         .db()
 }
 
-pub fn chat_tab_attached_at(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-) -> AppResult<Option<i64>> {
-    database
-        .connection()
-        .query_row(
-            "SELECT attached_at FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()
-}
-
 /// Returns distinct chat IDs that currently have a non-terminal turn across all projects
 /// (including inactive projects and private chats), bounded to 128 entries.
 pub fn active_turn_chat_ids(database: &Database) -> AppResult<Vec<String>> {

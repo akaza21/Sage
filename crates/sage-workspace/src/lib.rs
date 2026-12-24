@@ -345,18 +345,6 @@ pub fn validate_contract_path(relative_path: &str, allow_root: bool) -> AppResul
     validate_relative_path(relative_path, allow_root)
 }
 
-pub fn development_workspace_root() -> Option<PathBuf> {
-    if cfg!(debug_assertions) {
-        return std::env::current_dir().ok().and_then(|current| {
-            current
-                .ancestors()
-                .find(|path| path.join(".git").exists())
-                .map(Path::to_path_buf)
-        });
-    }
-    None
-}
-
 pub(crate) fn entry_rank(kind: &str) -> u8 {
     match kind {
         "directory" => 0,

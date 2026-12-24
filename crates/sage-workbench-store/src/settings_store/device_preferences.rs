@@ -58,16 +58,6 @@ impl DevicePreferences {
             remote_devices: Vec::new(),
         }
     }
-
-    pub fn local_entry(&self) -> DeviceEntry {
-        DeviceEntry {
-            id: LOCAL_DEVICE_ID.to_owned(),
-            name: self.local_device_name.clone(),
-            kind: DeviceKind::Local,
-            address: None,
-            last_seen_ms: None,
-        }
-    }
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
