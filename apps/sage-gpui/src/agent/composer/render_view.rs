@@ -337,7 +337,7 @@ impl Render for ComposerView {
             .clone()
             .filter(|notice| s.is_access_stepped_down(&chat_key, self.plan_mode, notice));
         let waiting = render_waiting_messages(s, &self.state, &chat_key, slot_tag, &palette);
-        let target_gone = s.new_thread_target_gone().filter(|_| starts_thread);
+        let notice = s.composer_notice(&chat_key, starts_thread);
 
         conversation_column()
             .when(starts_thread, |col| col.max_w(px(728.0)))
@@ -369,8 +369,8 @@ impl Render for ComposerView {
                     &palette,
                 ))
             })
-            .children(target_gone.map(|message| {
-                render_notice(message, &palette).debug_selector(|| "target-gone".to_owned())
+            .children(notice.map(|message| {
+                render_notice(message, &palette).debug_selector(|| "composer-notice".to_owned())
             }))
             .when_some(access_notice, |col, msg| {
                 col.child(render_access_notice_banner(

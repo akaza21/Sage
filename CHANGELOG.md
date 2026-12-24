@@ -104,6 +104,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
+- When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
+- The agent menu can also pick an agent that lists no models.
 - Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.

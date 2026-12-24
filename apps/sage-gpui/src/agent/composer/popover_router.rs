@@ -112,7 +112,7 @@ impl ComposerView {
         self.set_model_flyout(ModelFlyout::None, false, cx);
     }
 
-    fn commit_browsed_harness(&mut self, chat_key: &str, cx: &mut Context<Self>) {
+    pub(super) fn commit_browsed_harness(&mut self, chat_key: &str, cx: &mut Context<Self>) {
         if let Some(target_hid) = self.browsing_harness_id.take() {
             let current_hid = self
                 .state

@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
 use super::model_flyouts::{cap_effort, menu_row_hover};
+use super::model_menu::ModelMenuProps;
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
 use crate::state::{SettingsSection, WorkbenchState};
@@ -18,17 +19,17 @@ use crate::ui::copy_and_toast;
 
 pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,
-    models_loading: bool,
-    slot_tag: &str,
+    props: &ModelMenuProps<'_>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
+    let slot_tag = props.slot_tag;
     let hover = menu_row_hover(palette);
     let harness_full = selected_harness.map_or("Harness", |h| h.name.as_str());
     let hid_cur = selected_harness.map_or("", |h| h.id.as_str());
     let empty_state =
-        crate::settings::ModelMenuEmptyState::classify(selected_harness, models_loading);
+        crate::settings::ModelMenuEmptyState::classify(selected_harness, props.models_loading);
     let is_checking = empty_state == crate::settings::ModelMenuEmptyState::Checking;
     let empty_msg = empty_state.message(harness_full);
 
@@ -120,28 +121,53 @@ pub(super) fn render_model_empty_state(
     } else if empty_state == crate::settings::ModelMenuEmptyState::NeedsSignIn {
         let (sign_st, sign_c, sign_hid) = (state.clone(), composer.clone(), hid_cur.to_owned());
         box_el = box_el.child(
-            h_flex().px(px(8.0)).pb(px(4.0)).child(
-                div()
-                    .id(SharedString::from(format!("m-signin-{slot_tag}")))
-                    .px(px(9.0))
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .bg(palette.accent)
-                    .text_size(px(11.5))
-                    .text_color(palette.text_inverse)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.accent_hover))
-                    .on_click(move |_, _, cx| {
-                        sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                        sign_st.update(cx, |s, cx| {
-                            s.start_harness_sign_in_async(sign_hid.clone(), cx);
-                        });
-                    })
-                    .child("Sign in"),
+            empty_state_button(
+                format!("m-signin-{slot_tag}"),
+                "Sign in".to_owned(),
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
+                sign_st.update(cx, |s, cx| {
+                    s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                });
+            }),
+        );
+    } else if empty_state == crate::settings::ModelMenuEmptyState::DefaultModel
+        && !props.is_chosen_harness
+    {
+        let (composer, chat_key) = (composer.clone(), props.chat_key.to_owned());
+        let label = format!("Use {harness_full}");
+        box_el = box_el.child(
+            empty_state_button(format!("m-use-{slot_tag}"), label, palette).on_click(
+                move |_, window, cx| {
+                    composer.update(cx, |c, cx| {
+                        c.commit_browsed_harness(&chat_key, cx);
+                        c.close_popover(window, cx);
+                    });
+                },
             ),
         );
     }
     box_el.into_any_element()
+}
+
+fn empty_state_button(id: String, label: String, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.accent_hover;
+    div()
+        .id(SharedString::from(id))
+        .mx(px(8.0))
+        .mb(px(4.0))
+        .self_start()
+        .px(px(9.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(palette.accent)
+        .text_size(px(11.5))
+        .text_color(palette.text_inverse)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label)
 }
 
 pub(super) fn render_effort_bar(

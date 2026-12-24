@@ -110,12 +110,6 @@ pub fn compose_prompt(
     if slash_first && !body.is_empty() {
         parts.push(body.to_owned());
     }
-    parts.extend(
-        attachments
-            .iter()
-            .filter(|a| a.image_bytes.is_none())
-            .map(|a| format!("[Attachment: {} ({})]\n{}", a.label, a.kind, a.content)),
-    );
     let context = |c: &ComposerContextChip| {
         if let Some(meta) = &c.citation {
             let formatted = format_citation_payload(meta);
@@ -136,5 +130,48 @@ pub fn compose_prompt(
         parts.push(body.to_owned());
     }
     parts.extend(carried.into_iter().filter_map(context));
+    let files = attachments.iter().filter(|a| a.image_bytes.is_none());
+    parts.extend(files.map(attached_file_part));
     parts.join("\n\n")
+}
+
+const ATTACHED_FILE: &str = "[Attachment: ";
+
+fn attached_file_part(file: &ComposerAttachment) -> String {
+    let ticks = file.content.split(|c| c != '`').map(str::len).max();
+    let fence = "`".repeat(ticks.unwrap_or_default().max(2) + 1);
+    let content = file.content.trim_end_matches('\n');
+    format!(
+        "{ATTACHED_FILE}{} ({})]\n{fence}\n{content}\n{fence}",
+        file.label, file.kind
+    )
+}
+
+/// Takes the files that `compose_prompt` wrote into a message out of it again.
+pub(crate) fn split_attached_files(text: &str) -> (String, Vec<String>) {
+    let (mut own, mut files) = (Vec::new(), Vec::new());
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let mut rest = lines.clone();
+        let file = line
+            .strip_prefix(ATTACHED_FILE)
+            .and_then(|line| line.rsplit_once(" ("))
+            .filter(|_| {
+                rest.next().is_some_and(|fence| {
+                    fence.len() > 2
+                        && fence.bytes().all(|byte| byte == b'`')
+                        && rest.any(|line| line == fence)
+                })
+            });
+        if let Some((label, _)) = file {
+            files.push(label.to_owned());
+            lines = rest;
+        } else {
+            own.push(line);
+        }
+    }
+    if files.is_empty() {
+        return (text.to_owned(), files);
+    }
+    (own.join("\n").trim_end().to_owned(), files)
 }

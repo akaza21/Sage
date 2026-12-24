@@ -206,6 +206,32 @@ pub fn read_file_snapshot(
     crate::read_snapshot(&connection, diff_ref, &parsed)
 }
 
+pub fn load_texts_missed_by_agent(
+    database: &Database,
+    session: &SageAgentSessionId,
+) -> Result<Vec<String>, StoreError> {
+    let connection = database.connection();
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT i.payload_json FROM agent_sessions current
+         JOIN agent_sessions known ON known.id=current.resumes_session_id
+         JOIN agent_sessions s ON s.project_id=current.project_id AND s.chat_id=current.chat_id
+           AND s.ordinal>known.ordinal AND s.ordinal<current.ordinal
+         JOIN turns t ON t.session_id=s.id AND t.delivery_state='correlated'
+         JOIN items i ON i.session_id=s.id AND i.turn_id=t.id
+         WHERE current.id=?1 AND i.origin='primary' AND i.kind='text'
+           AND i.payload_bytes<=262144
+           AND NOT EXISTS(SELECT 1 FROM turns own
+             WHERE own.session_id=current.id AND own.delivery_state='correlated')
+           AND ",
+        crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+        " ORDER BY s.ordinal DESC,t.ordinal DESC,i.ordinal DESC LIMIT 24"
+    ))?;
+    let rows = statement
+        .query_map([session.as_str()], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 pub fn load_cut_off_turn_texts(
     database: &Database,
     session: &SageAgentSessionId,
@@ -228,6 +254,7 @@ pub fn load_cut_off_turn_texts(
            AND i.origin='primary' AND i.kind='text'
            AND i.payload_bytes<=262144
            AND (i.lifecycle='cancelled' OR json_extract(i.payload_json,'$.kind')<>'userPrompt')
+           AND json_extract(i.payload_json,'$.payload.role') IS NOT 'user'
          ORDER BY i.ordinal DESC LIMIT 24"
     ))?;
     let rows = statement

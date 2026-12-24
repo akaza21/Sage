@@ -292,6 +292,28 @@ impl WorkbenchState {
         }
     }
 
+    pub fn composer_notice(&self, chat_key: &str, starts_thread: bool) -> Option<String> {
+        if starts_thread {
+            self.new_thread_target_gone().map(str::to_owned)
+        } else {
+            self.notice_of_new_agent(chat_key)
+        }
+    }
+
+    fn notice_of_new_agent(&self, chat_key: &str) -> Option<String> {
+        let page = &self.chat_pages.get(chat_key)?.page;
+        let agent = self.harness_for_chat(chat_key)?;
+        let binding = agent.binding_id.as_deref()?;
+        let mut sessions = page.sessions.as_slice().iter();
+        let was_here = sessions.any(|session| session.binding_id.as_str() == binding);
+        (!was_here && !page.turns.as_slice().is_empty()).then(|| {
+            format!(
+                "{} starts a new conversation in this chat and will not know the messages before it.",
+                agent.name
+            )
+        })
+    }
+
     /// Canonical harness switch preserving `SessionAccessMode` whenever supported by the target
     /// harness; returns a calm fallback notice only when the mode had to step down.
     pub fn select_harness_for_chat_with_notice(
