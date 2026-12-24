@@ -420,6 +420,14 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
         never_chosen.notice.as_deref(),
         Some("Switched access to Workspace edits (choose Auto again for Codex)")
     );
+
+    let mut unsandboxed = asking_codex;
+    unsandboxed.access_modes[1].description = sage_acp_core::CODEX_REFUSES_EDITS.into();
+    (unsandboxed.access_modes).push(cap(M::AcceptEdits, "Auto-accept edits", false));
+    for chosen in [M::Auto, M::WorkspaceWrite] {
+        let works = resolve_harness_switch_access_mode(chosen, Some(&unsandboxed));
+        assert_eq!(works.resolved_mode, M::AcceptEdits);
+    }
 }
 
 #[gpui::test]
@@ -3197,7 +3205,7 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'account/read') {{
     send({{ id: msg.id, result: {{ account: {{ type: 'chatgpt', email: 'test@example.com', planType: 'plus' }}, requiresOpenaiAuth: false }} }});
   }} else if (msg.method === 'model/list') {{
-    const models = {{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}, ...(mode === 'own_model' ? [{{ id: 'gpt-own', model: 'gpt-own', displayName: 'Own', supportedReasoningEfforts: [] }}] : [])], nextCursor: null }} }};
+    const models = {{ id: msg.id, result: {{ data: [{{ id: 'gpt-5.4', model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, defaultReasoningEffort: mode === 'no_levels' ? 'unlisted' : 'medium', supportedReasoningEfforts: [{{ reasoningEffort: 'medium', description: 'Medium' }}, {{ reasoningEffort: 'high', description: 'High' }}] }}, ...(mode === 'own_model' || mode === 'two_models' ? [{{ id: 'gpt-own', model: 'gpt-own', displayName: 'Own', supportedReasoningEfforts: [] }}] : [])], nextCursor: null }} }};
     if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
@@ -3251,6 +3259,12 @@ rl.on('line', (line) => {{
       const asked = {{ threadId: tid, turnId, itemId: 'ls' }};
       send({{ method: 'item/started', params: {{ threadId: tid, turnId, item: {{ id: 'ls', type: 'commandExecution', command: 'ls', status: 'inProgress' }} }} }});
       send({{ id: 900, method: 'item/commandExecution/requestApproval', params: {{ ...asked, command: 'ls', cwd: process.cwd() }} }});
+      return;
+    }}
+    if (mode === 'asks_while_working') {{
+      const questions = [{{ title: 'Which database?', options: ['Postgres', 'SQLite'] }}];
+      const item = {{ id: 'ask', type: 'agentMessage', text: 'Which database?', phase: 'final_answer', delivery: 'async', questions }};
+      for (const method of ['item/started', 'item/completed']) send({{ method, params: {{ threadId: tid, turnId, item }} }});
       return;
     }}
     if (mode.startsWith('asks_')) {{
@@ -3397,6 +3411,24 @@ rl.on('line', (line) => {{
         (project, chat)
     }
 
+    fn wait_half_an_answer(
+        &self,
+        rt: &BackendRuntime,
+        project: &str,
+        chat: &str,
+    ) -> sage_acp_store::AcpChatPage {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let page = rt.load_chat_page(project, chat).unwrap();
+            let turn = &page.turns.as_slice()[0];
+            if !turn.state.is_terminal() && turn.items.as_slice().len() == 2 {
+                return page;
+            }
+            assert!(Instant::now() < deadline, "{}", self.rpc_log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn stop_agent(&self, rt: &BackendRuntime, project: &str, chat: &str) {
         std::fs::write(self.mode_file(), "stopped").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -3445,6 +3477,7 @@ rl.on('line', (line) => {{
                 queue_id: 1,
                 prompt_text: text.into(),
                 images: Vec::new(),
+                plans_under: None,
             },
             Box::new(|| ()),
         );
@@ -4883,6 +4916,123 @@ fn a_typed_message_answers_an_open_question_and_reaches_the_agent_once(cx: &mut 
         assert_eq!(codex.count_rpc("turn/steer"), usize::from(!is_answer));
         let _ = std::fs::remove_dir_all(&codex.base);
     }
+}
+
+#[test]
+fn a_question_codex_asks_while_it_works_is_answered_during_the_turn() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let (project, chat) = codex.chat_that_is_asked(&rt, "asks_while_working");
+    let turn = || rt.load_chat_page(&project, &chat).unwrap().turns.as_slice()[0].clone();
+    let targets = || -> Vec<_> {
+        let turn = turn();
+        (turn.items.as_slice().iter())
+            .filter_map(PermissionTarget::from_item)
+            .collect()
+    };
+    let [target] = targets().try_into().ok().expect("one card");
+    let answers = serde_json::json!([{"questionId": "0", "selectedOption": "SQLite"}]);
+    rt.resolve_permission(sage_acp_service::PermissionDecisionIntent {
+        project_id: target.project_id,
+        chat_id: target.chat_id,
+        session_id: target.session_id,
+        turn_id: target.turn_id,
+        runtime_epoch: target.runtime_epoch,
+        request_id: target.request_id,
+        decision: sage_acp_protocol::permissions::PermissionDecision::Answer(
+            serde_json::from_value(answers).unwrap(),
+        ),
+    })
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while codex.count_rpc("turn/steer") == 0 {
+        assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let log = codex.rpc_log();
+    let steer = log
+        .lines()
+        .find(|line| line.contains("turn/steer"))
+        .unwrap();
+    let steer: serde_json::Value = serde_json::from_str(steer).unwrap();
+    let text = steer["params"]["input"][0]["text"].as_str().unwrap();
+    let reply = text
+        .strip_prefix("<send_user_message_question_reply>")
+        .and_then(|text| text.strip_suffix("</send_user_message_question_reply>"))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(reply).unwrap(),
+        serde_json::json!([{
+            "questionItemId": r#"["request_user_input_async","ask",0]"#,
+            "question": "Which database?",
+            "answer": "SQLite",
+        }])
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(targets().is_empty());
+    assert!(!turn().state.is_terminal(), "Codex works on");
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
+fn a_plan_message_reaches_a_running_turn_only_while_that_turn_plans(cx: &mut TestAppContext) {
+    for (running, reaches_it) in [(M::Plan, true), (M::Ask, false)] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        std::fs::write(codex.mode_file(), "busy").unwrap();
+        let mut prompt = codex_prompt(&project, &chat, Some("high"), "look around");
+        prompt.access_mode = running;
+        rt.send_prompt_async(prompt, Box::new(|| ()));
+        let page = codex.wait_half_an_answer(&rt, &project, &chat);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = rt.subscribe();
+        let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+        state.update(vcx, |s, cx| {
+            assert!(s.queue_prompt_with_plan(&chat, "tests too".into(), true, cx));
+        });
+        let answered = loop {
+            assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+            match events.try_recv() {
+                Ok(BackendEvent::SteerAccepted { .. }) => break true,
+                Ok(BackendEvent::SteerFallback { .. }) => break false,
+                _ => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        assert_eq!(answered, reaches_it, "{running:?}: {}", codex.rpc_log());
+        assert_eq!(codex.count_rpc("turn/steer"), usize::from(reaches_it));
+        let _ = std::fs::remove_dir_all(&codex.base);
+    }
+}
+
+#[gpui::test]
+fn a_message_reaches_the_turn_after_the_chat_changed_its_model(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    std::fs::write(codex.mode_file(), "two_models").unwrap();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    std::fs::write(codex.mode_file(), "busy").unwrap();
+    let mut prompt = codex_prompt(&project, &chat, None, "look around");
+    prompt.model_id = Some("gpt-own".into());
+    rt.send_prompt_async(prompt, Box::new(|| ()));
+    let page = codex.wait_half_an_answer(&rt, &project, &chat);
+    let (state, vcx) = show_chat(cx, rt.clone(), page, false);
+    state.update(vcx, |s, cx| {
+        assert_eq!(
+            s.selection_for_chat(&chat).model_id.as_deref(),
+            Some("gpt-own")
+        );
+        assert!(s.queue_prompt(&chat, "tests too".into(), cx));
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while codex.count_rpc("turn/steer") == 0 {
+        assert!(Instant::now() < deadline, "{}", codex.rpc_log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(&codex.base);
 }
 
 #[gpui::test]
