@@ -4989,6 +4989,12 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             if mode == "asks_question" {
                 click(vcx, "q-submit-primary");
                 assert!(asks_for_answer(vcx), "an empty answer is not sent");
+                state.update(vcx, |s, _| s.active_chat_id = None);
+                settle(vcx);
+                assert!(!asks_for_answer(vcx), "the message stays with its chat");
+                state.update(vcx, |s, _| s.active_chat_id = Some(chat.clone()));
+                settle(vcx);
+                vcx.executor().advance_clock(Duration::from_secs(1));
             }
             click(vcx, "q-reply");
             vcx.simulate_input("postgres");
