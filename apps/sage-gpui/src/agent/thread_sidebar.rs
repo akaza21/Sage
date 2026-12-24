@@ -12,7 +12,6 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::UiTheme;
 
-use self::hover_overview::build_hover_overview;
 use super::binding_brand;
 use crate::loading::{
     DelayedLoadTracker, RetryCallback, render_delayed_loading_box, render_load_error_box,
@@ -20,7 +19,7 @@ use crate::loading::{
 use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
 use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::{DarkThemePreset, SagePalette};
-use crate::ui::{Labeled as _, Status, quiet_button, unread_dot};
+use crate::ui::{Status, quiet_button, unread_dot};
 
 mod heading;
 mod hover_overview;
@@ -199,11 +198,6 @@ impl ThreadSidebar {
             unread,
             thread,
         } = chat.clone();
-        let is_main = chat.chat_id == self.shown.main_chat.chat_id;
-        let main_thread = self.shown.thread.as_ref().filter(|_| is_main);
-        let overview = (thread.as_ref().or(main_thread))
-            .filter(|_| self.shown.hover_overview)
-            .cloned();
         let group = SharedString::from(format!("row-{selector}"));
         let more = thread.as_ref().map(|thread| {
             let id = format!("thread-more-{}", thread.thread_id).into();
@@ -224,20 +218,7 @@ impl ThreadSidebar {
                 palette.text_secondary
             })
             .when(selected, |row| row.bg(palette.row_selected))
-            .map(|row| match &chat.chat_id {
-                Some(chat_id) if self.has_menu(chat_id) => {
-                    row.role(Role::Button).aria_label(title.clone())
-                }
-                _ => match overview {
-                    Some(thread) => {
-                        let state = self.state.clone();
-                        row.role(Role::Button).aria_label(title.clone()).tooltip(
-                            move |window, cx| build_hover_overview(&state, &thread, window, cx),
-                        )
-                    }
-                    None => row.labeled(title.clone()),
-                },
-            })
+            .map(|row| self.describe_row(row, chat))
             .aria_selected(selected)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let (Some(project_id), Some(chat_id)) = (&project_id, &chat_id) {

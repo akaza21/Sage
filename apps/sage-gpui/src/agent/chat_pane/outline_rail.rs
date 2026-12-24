@@ -8,17 +8,19 @@ use sage_acp_store::ItemContent;
 
 use super::ChatPane;
 use crate::shell::chat_search_text::first_line;
-use crate::state::LoadedChat;
+use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
 const MIN_TURNS: usize = 5;
 
 pub(super) fn render_outline_rail(
     pane_ref: &ChatPane,
-    chat: &LoadedChat,
+    s: &WorkbenchState,
+    chat: Option<&LoadedChat>,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> Option<impl IntoElement + use<>> {
+    let chat = chat.filter(|_| s.transcript_display.show_chat_outline)?;
     let turns = pane_ref.earlier_turns.chronological_turns(chat);
     if turns.len() < MIN_TURNS {
         return None;

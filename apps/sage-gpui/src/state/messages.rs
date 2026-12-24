@@ -1,3 +1,5 @@
+mod turn_notifications;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,12 +45,7 @@ impl WorkbenchState {
         self.add_message(message.into(), is_error, false);
     }
 
-    pub(super) fn add_message(
-        &mut self,
-        message: String,
-        is_error: bool,
-        in_progress: bool,
-    ) -> u64 {
+    fn add_message(&mut self, message: String, is_error: bool, in_progress: bool) -> u64 {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         let toast = ToastMessage {

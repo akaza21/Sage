@@ -18,6 +18,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Threads page: sort by date created and show only threads with a pull request. Peek shows the branch, the agent, the age, and the linked pull requests.
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
 - Saved views on the Threads page: name the current filters and layout, and bring them back later.
+- Turn Notifications work: when they are on, Sage says when an agent finishes a turn in a chat that is not on screen, with a button that opens it. When Sage is not the window in front, Windows shows it too. They are off unless you turn them on.
+- Outline beside long chats in Agent: one mark for each loaded request once there are five. The tooltip shows the request, a click goes there, and Settings can turn it off.
+- Hover Overview works again: resting on a chat in Agent's sidebar shows its title, status, agent and latest result.
 - Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
 - Subagents under the reply that started them: one group with how many are done, and a row for each. A subagent opened in the chat's place shows its name, computer, and result, with `Message parent` and `Open as chat`.
 - Find and replace in the Editor: `Ctrl/Cmd+F` finds and `Ctrl+H` replaces, with Match Case, Match Whole Word, and Use Regular Expression, where `$1` stands for the first group. `F3` and `Shift+F3` go to the next and previous match.

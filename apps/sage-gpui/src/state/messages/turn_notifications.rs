@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 
-use super::WorkbenchState;
-use super::messages::{MessageAction, ToastMessage};
+use super::{MessageAction, ToastMessage};
 use crate::shell::tray::TrayController;
+use crate::state::WorkbenchState;
 
 impl WorkbenchState {
-    pub(super) fn notify_finished_turns(
+    pub(in crate::state) fn notify_finished_turns(
         &mut self,
         snapshot: &BootstrapSnapshot,
         cx: &mut Context<Self>,
@@ -56,7 +56,7 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn drop_turn_notice(&mut self, chat_id: &str) {
+    pub(in crate::state) fn drop_turn_notice(&mut self, chat_id: &str) {
         let is_other = |message: &ToastMessage| !matches!(&message.action, Some(MessageAction::OpenChat { chat_id: id, .. }) if id == chat_id);
         self.message_list.messages.retain(is_other);
         self.toasts.retain(is_other);

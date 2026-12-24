@@ -318,10 +318,9 @@ pub(super) fn render_loaded_chat_body(
         .relative()
         .size_full()
         .child(scroll)
-        .children(
-            chat.filter(|_| state_snap.transcript_display.show_chat_outline)
-                .and_then(|chat| render_outline_rail(pane_ref, chat, pane, palette)),
-        )
+        .children(render_outline_rail(
+            pane_ref, state_snap, chat, pane, palette,
+        ))
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
     v_flex()

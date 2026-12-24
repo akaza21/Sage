@@ -1,15 +1,16 @@
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    AnyView, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
 use sage_acp_store::ListedThread;
 
-use super::thread_agent;
+use super::{ChatRow, ThreadSidebar, thread_agent};
 use crate::shell::chat_search_text::first_line;
 use crate::state::WorkbenchState;
-use crate::ui::{Status, status_label};
+use crate::ui::{Labeled as _, Status, status_label};
 
 struct HoverOverview {
     state: Entity<WorkbenchState>,
@@ -44,7 +45,26 @@ impl Shown {
     }
 }
 
-pub(super) fn build_hover_overview(
+impl ThreadSidebar {
+    pub(super) fn describe_row(&self, row: Stateful<Div>, chat: &ChatRow) -> Stateful<Div> {
+        let title = chat.title.clone();
+        if chat.chat_id.as_ref().is_some_and(|id| self.has_menu(id)) {
+            return row.role(Role::Button).aria_label(title);
+        }
+        let is_main = chat.chat_id == self.shown.main_chat.chat_id;
+        let main_thread = self.shown.thread.as_ref().filter(|_| is_main);
+        let thread = chat.thread.as_ref().or(main_thread);
+        let Some(thread) = thread.filter(|_| self.shown.hover_overview).cloned() else {
+            return row.labeled(title);
+        };
+        let state = self.state.clone();
+        row.role(Role::Button)
+            .aria_label(title)
+            .tooltip(move |window, cx| build_hover_overview(&state, &thread, window, cx))
+    }
+}
+
+fn build_hover_overview(
     state: &Entity<WorkbenchState>,
     thread: &ListedThread,
     window: &mut Window,
