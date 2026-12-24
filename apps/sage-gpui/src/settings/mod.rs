@@ -116,7 +116,7 @@ pub struct SettingsView {
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
     pub(super) expanded_harness_id: Option<String>,
-    pub(super) harness_mcp: Option<Entity<harness_mcp::McpServers>>,
+    harness_mcp: Option<Entity<harness_mcp::McpServers>>,
     pub(super) harness_draft_for: Option<String>,
     pub(super) harness_bin_input: Entity<InputState>,
     pub(super) harness_cfg_input: Entity<InputState>,
