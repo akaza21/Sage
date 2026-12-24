@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
+use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -19,13 +19,12 @@ use crate::state::WorkbenchState;
 use super::git_rules::{Transport, message_placeholder, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
-use super::rail_git_discard::is_list_cut;
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_groups::say_when_work_takes_long;
 use super::rail_git_keys::ChangeList;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
-use super::rail_git_tree::ScmViewMode;
+use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
 
@@ -399,4 +398,9 @@ impl EditorRail {
         });
         self.git.refill_messages.push(root_id.to_owned());
     }
+}
+
+pub(super) fn is_list_cut(state: &Entity<WorkbenchState>, root_id: &str, cx: &App) -> bool {
+    let mut roots = state.read(cx).repositories.roots.iter();
+    roots.any(|root| root.root_id == root_id && is_root_truncated(root))
 }

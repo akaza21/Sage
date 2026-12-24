@@ -8,7 +8,6 @@ use gpui::{
 use crate::popover::{BoundsCell, bounds_tracker};
 
 use super::rail::EditorRail;
-use super::rail_git::GitRailState;
 
 pub(super) struct ChangeList {
     pub(super) scroll: ScrollHandle,
@@ -123,15 +122,15 @@ impl ChangeList {
     }
 }
 
-impl GitRailState {
+impl EditorRail {
     pub(super) fn focus_changes(&mut self, cx: &mut Context<EditorRail>) {
-        self.changes_open = true;
-        self.list.takes_keyboard.set(true);
+        self.git.changes_open = true;
+        self.git.list.takes_keyboard.set(true);
         cx.notify();
     }
 
     pub(super) fn settle_list(&self, window: &mut Window, cx: &mut Context<EditorRail>) {
-        let list = &self.list;
+        let list = &self.git.list;
         let lost_row = list.focus.is_focused(window)
             && !(list.selected.as_ref()).is_some_and(|id| list.shown.borrow().contains(id));
         let takes_keyboard = list.takes_keyboard.take() || lost_row;
@@ -141,7 +140,7 @@ impl GitRailState {
         }
         cx.defer_in(window, move |rail, window, cx| {
             if takes_keyboard {
-                rail.git.give_list_keyboard(window, cx);
+                rail.give_list_keyboard(window, cx);
             } else if rail.git.list.scroll_to_selected() {
                 cx.notify();
             }
@@ -149,7 +148,7 @@ impl GitRailState {
     }
 
     fn give_list_keyboard(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
-        let list = &mut self.list;
+        let list = &mut self.git.list;
         let (shown, before) = (list.shown.get_mut(), list.shown_before.get_mut());
         let at = before
             .iter()
@@ -163,7 +162,7 @@ impl GitRailState {
             list.scrolls_to_selected.set(true);
             window.focus(&list.focus, cx);
         } else if let Some(commit_box) = (list.first_repository.get_mut().as_ref())
-            .and_then(|root_id| self.commit_boxes.get(root_id))
+            .and_then(|root_id| self.git.commit_boxes.get(root_id))
         {
             window.focus(&commit_box.message.focus_handle(cx), cx);
         }

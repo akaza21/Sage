@@ -310,7 +310,7 @@ impl Render for EditorRail {
             }
             EditorRailTab::Git => {
                 let view = self.git.render(self, palette, window, cx);
-                self.git.settle_list(window, cx);
+                self.settle_list(window, cx);
                 view
             }
             EditorRailTab::PullRequest => {

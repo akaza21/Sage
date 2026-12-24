@@ -2,7 +2,7 @@
 
 use std::io::{Error, ErrorKind};
 
-use gpui::{App, Context, Entity};
+use gpui::{Context, Entity};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -14,9 +14,8 @@ use crate::ui::toast;
 use super::git_rules::is_safe_discard;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer_crud::refuse_if_dirty;
-use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail_git::{GitRailState, GitWorkMeta, is_list_cut};
 use super::rail_git_questions::{Question, Resolution};
-use super::rail_git_tree::is_root_truncated;
 
 impl GitRailState {
     pub(super) fn change_files(
@@ -221,11 +220,6 @@ impl GitRailState {
             .unwrap_or_default();
         self.change_files(state, root_id, safe, GitFileMutationAction::Discard, cx);
     }
-}
-
-pub(super) fn is_list_cut(state: &Entity<WorkbenchState>, root_id: &str, cx: &App) -> bool {
-    let mut roots = state.read(cx).repositories.roots.iter();
-    roots.any(|root| root.root_id == root_id && is_root_truncated(root))
 }
 
 fn refuse_cut_list(

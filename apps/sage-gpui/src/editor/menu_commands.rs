@@ -166,7 +166,7 @@ impl EditorView {
             }
             EditorCommand::ShowSourceControl => {
                 self.show_side_bar(EditorRailTab::Git, cx);
-                self.rail.update(cx, |rail, cx| rail.git.focus_changes(cx));
+                self.rail.update(cx, |rail, cx| rail.focus_changes(cx));
             }
             EditorCommand::ShowPullRequest => self.show_side_bar(EditorRailTab::PullRequest, cx),
             EditorCommand::ReopenClosedTab => {

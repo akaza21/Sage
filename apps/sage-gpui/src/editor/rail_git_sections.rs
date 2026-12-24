@@ -141,7 +141,7 @@ fn group_actions(
             .on_click(first_click(cx.listener(move |rail, event, _, cx| {
                 cx.stop_propagation();
                 if ClickEvent::is_keyboard(event) {
-                    rail.git.focus_changes(cx);
+                    rail.focus_changes(cx);
                 }
                 let (root_id, resources) = (root_id.clone(), resources.clone());
                 let git = &mut rail.git;
