@@ -60,7 +60,13 @@ pub async fn commit_staged_with_policy(
     }
     let pre_ref_policy = process_policy.pre_ref_mutation(budget::MUTATION);
     let head_ref = symbolic_head_ref(workspace).await?;
-    reject_unfinished_history(workspace).await?;
+    let [is_merging, others @ ..] = crate::in_progress::markers_present(workspace).await?;
+    if others.contains(&true) {
+        return Err(AppError::InvalidRequest(
+            "unfinished merge, cherry-pick, revert, or rebase requires the later Git workflow"
+                .into(),
+        ));
+    }
     let unmerged =
         crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
     crate::ensure_success(&unmerged)?;
@@ -69,10 +75,12 @@ pub async fn commit_staged_with_policy(
             "conflicted changes require the later conflict workflow".into(),
         ));
     }
-    let merge_parent = crate::merge_commit::admit_merge_parent_oid(workspace).await?;
-    if merge_parent.is_none() {
+    let merge_parent = if is_merging {
+        Some(crate::merge_commit::merge_parent_oid(workspace).await?)
+    } else {
         crate::filters::refuse_staged_without_lfs(workspace).await?;
-    }
+        None
+    };
     let identity = crate::identity::required(workspace.root()).await?;
     let prepared = prepare_index(
         workspace,
@@ -263,24 +271,6 @@ pub fn normalize_message(message: &str) -> AppResult<String> {
         )));
     }
     Ok(normalized.into())
-}
-
-async fn reject_unfinished_history(workspace: &Workspace) -> AppResult<()> {
-    for marker in [
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "REBASE_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-    ] {
-        if crate::conflict::admin_marker_exists(workspace, marker).await? {
-            return Err(AppError::InvalidRequest(
-                "unfinished merge, cherry-pick, revert, or rebase requires the later Git workflow"
-                    .into(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

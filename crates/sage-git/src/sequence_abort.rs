@@ -1,6 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::budget;
+use crate::{budget, in_progress::InProgress};
 use sage_workspace::Workspace;
 
 const MAX_GIT_ABORT_OUTPUT_BYTES: usize = 64 * 1024;
@@ -14,10 +14,12 @@ pub(crate) enum ExclusiveSequence {
 }
 
 pub(crate) fn admit_exclusive_sequence(
-    merge: bool,
-    rebase: bool,
-    cherry_pick: bool,
-    revert: bool,
+    InProgress {
+        merge,
+        rebase,
+        cherry_pick,
+        revert,
+    }: InProgress,
 ) -> AppResult<ExclusiveSequence> {
     let kinds = [
         merge.then_some(ExclusiveSequence::Merge),
@@ -69,12 +71,7 @@ pub(crate) async fn abort_in_progress_with_policy(
             "Git abort requires a Project root that equals the repository top level".into(),
         ));
     }
-    let kind = admit_exclusive_sequence(
-        crate::conflict::merge_in_progress(workspace).await?,
-        crate::conflict::rebase_in_progress(workspace).await?,
-        crate::conflict::cherry_pick_in_progress(workspace).await?,
-        crate::conflict::revert_in_progress(workspace).await?,
-    )?;
+    let kind = admit_exclusive_sequence(crate::in_progress::in_progress(workspace).await?)?;
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
         abort_args(kind),

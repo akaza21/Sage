@@ -1,16 +1,17 @@
-use std::io::Read as _;
+use std::{io::Read as _, path::Path};
 
 use sage_core::error::{AppError, AppResult};
 
 use sage_workspace::Workspace;
 
+use crate::in_progress::admin_paths;
 use crate::oid::{MAX_GIT_OID_BYTES, bounded_oid};
 
 const MAX_MERGE_MESSAGE_BYTES: u64 = 64 * 1024;
 
 /// The message Git wrote for the merge that is in progress.
 pub async fn prepared_message(workspace: &Workspace) -> AppResult<String> {
-    let path = crate::conflict::admin_path(workspace, "MERGE_MSG").await?;
+    let [path] = admin_paths(workspace, ["MERGE_MSG"]).await?;
     let mut written = Vec::new();
     std::fs::File::open(path)?
         .take(MAX_MERGE_MESSAGE_BYTES)
@@ -20,24 +21,7 @@ pub async fn prepared_message(workspace: &Workspace) -> AppResult<String> {
     Ok(lines.collect::<Vec<_>>().join("\n").trim().to_owned())
 }
 
-pub(crate) async fn admit_merge_parent_oid(workspace: &Workspace) -> AppResult<Option<String>> {
-    if !crate::conflict::admin_marker_exists(workspace, "MERGE_HEAD").await? {
-        return Ok(None);
-    }
-    for marker in [
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "REBASE_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-    ] {
-        if crate::conflict::admin_marker_exists(workspace, marker).await? {
-            return Err(AppError::InvalidRequest(
-                "unfinished merge, cherry-pick, revert, or rebase requires the later Git workflow"
-                    .into(),
-            ));
-        }
-    }
+pub(crate) async fn merge_parent_oid(workspace: &Workspace) -> AppResult<String> {
     let merge = crate::workspace::run_git(
         workspace,
         &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
@@ -69,24 +53,21 @@ pub(crate) async fn admit_merge_parent_oid(workspace: &Workspace) -> AppResult<O
             "in-progress merge parent is not distinct".into(),
         ));
     }
-    Ok(Some(merge_oid))
+    Ok(merge_oid)
 }
 
+const MERGE_FILES: [&str; 4] = ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"];
+
 pub(crate) async fn clear_merge_state(workspace: &Workspace) -> AppResult<()> {
-    remove_admin_regular_file(workspace, "MERGE_HEAD", true).await?;
-    for marker in ["MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"] {
-        remove_admin_regular_file(workspace, marker, false).await?;
+    let paths = admin_paths(workspace, MERGE_FILES).await?;
+    for (name, path) in MERGE_FILES.into_iter().zip(paths) {
+        remove_admin_regular_file(name, &path, name == "MERGE_HEAD")?;
     }
     Ok(())
 }
 
-async fn remove_admin_regular_file(
-    workspace: &Workspace,
-    marker: &str,
-    required: bool,
-) -> AppResult<()> {
-    let path = crate::conflict::admin_path(workspace, marker).await?;
-    match std::fs::symlink_metadata(&path) {
+fn remove_admin_regular_file(marker: &str, path: &Path, required: bool) -> AppResult<()> {
+    match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => std::fs::remove_file(path).map_err(Into::into),
         Ok(_) => Err(AppError::Git(format!(
             "Git administrative path {marker} is not a regular file"
