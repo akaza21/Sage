@@ -500,13 +500,18 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     );
     cx.update(|cx| sage_gpui::editor::image_tab::drop_render_image(hi_res, cx));
 
+    let off_screen = |index: usize| {
+        let mut diagram = rendered[index].clone();
+        diagram.render_image = std::sync::Arc::new(gpui::RenderImage::new(Vec::new()));
+        diagram
+    };
     // 2. Scrolling through 6 large diagrams renders all 6 while staying strictly under MAX_CACHE_BYTES.
     let mut full_cache = DiagramCache::with_budget(MAX_CACHE_BYTES);
-    for (idx, (src, diag)) in sources.iter().zip(rendered.iter()).enumerate() {
+    for (idx, src) in sources.iter().enumerate() {
         let key = make_diagram_cache_key(src, true, false, spec.scale_factor);
         let (_, st, spawn, _) = full_cache.lookup_or_pend(key);
         assert!(spawn && matches!(st, DiagramEntryState::Pending));
-        let _ = full_cache.finish(key, Ok(diag.clone()));
+        let _ = full_cache.finish(key, Ok(off_screen(idx)));
         let (_, ready, _, _) = full_cache.lookup_or_pend(key);
         assert!(
             matches!(ready, DiagramEntryState::Ready(Ok(_))),
@@ -538,12 +543,12 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         .map(|s| make_diagram_cache_key(s, true, false, spec.scale_factor))
         .collect();
     // Frame 1: diagrams 0 and 1 occupy budget; diagram 2 exceeds budget in the same frame.
-    for i in 0..2 {
-        assert!(tight.lookup_or_pend(keys[i]).2);
-        let _ = tight.finish(keys[i], Ok(rendered[i].clone()));
+    for (i, key) in keys[..2].iter().enumerate() {
+        assert!(tight.lookup_or_pend(*key).2);
+        let _ = tight.finish(*key, Ok(off_screen(i)));
     }
     assert!(tight.lookup_or_pend(keys[2]).2);
-    let dropped = tight.finish(keys[2], Ok(rendered[2].clone()));
+    let dropped = tight.finish(keys[2], Ok(off_screen(2)));
     assert_eq!(
         dropped.len(),
         1,
@@ -564,7 +569,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         spawn2 && matches!(st2, DiagramEntryState::Pending),
         "refused diagram must retry once off-screen entries can be evicted"
     );
-    let evicted = tight.finish(keys[2], Ok(rendered[2].clone()));
+    let evicted = tight.finish(keys[2], Ok(off_screen(2)));
     assert!(
         !evicted.is_empty(),
         "off-screen diagrams must evict to make room"
@@ -583,9 +588,9 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     let one_diagram_budget = rendered[0].byte_size + rendered[1].byte_size - 1;
     let mut no_loop = DiagramCache::with_budget(one_diagram_budget);
     assert!(no_loop.lookup_or_pend(keys[0]).2);
-    let _ = no_loop.finish(keys[0], Ok(rendered[0].clone()));
+    let _ = no_loop.finish(keys[0], Ok(off_screen(0)));
     assert!(no_loop.lookup_or_pend(keys[1]).2);
-    let _ = no_loop.finish(keys[1], Ok(rendered[1].clone()));
+    let _ = no_loop.finish(keys[1], Ok(off_screen(1)));
     // Next frame with BOTH diagrams still visible: key 0 stays Ready, key 1 stays Deferred (no loop).
     let _ = no_loop.advance_frame();
     assert!(matches!(

@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use gpui::{Context, Entity, FocusHandle, ScrollHandle, Task, Window, actions, prelude::*};
+use gpui::{
+    Context, Entity, FocusHandle, Task, UniformListScrollHandle, Window, actions, prelude::*,
+};
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
@@ -49,7 +51,7 @@ pub(super) struct FolderLanding {
 pub(super) struct ExplorerState {
     pub(super) focus: FocusHandle,
     pub(super) question_focus: FocusHandle,
-    pub(super) scroll: ScrollHandle,
+    pub(super) scroll: UniformListScrollHandle,
     pub(super) landing: Option<FolderLanding>,
     pub(super) held_file: Option<HeldFile>,
     pub(super) file_to_compare: Option<ResourceRef>,
@@ -76,7 +78,7 @@ impl ExplorerState {
         Self {
             focus: cx.focus_handle(),
             question_focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             landing: None,
             held_file: None,
             file_to_compare: None,
