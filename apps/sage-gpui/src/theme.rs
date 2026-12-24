@@ -128,7 +128,7 @@ pub fn register_bundled_fonts(cx: &App) -> bool {
 const PROJECT_MARKS_ON_DARK: [u32; 6] =
     [0x91b6e9, 0x92c7ba, 0xc2ace8, 0xe0b48f, 0xe3a3b8, 0xc3c587];
 const PROJECT_MARKS_ON_LIGHT: [u32; 6] =
-    [0x2f5f9e, 0x26705f, 0x6b4fa3, 0x8a5524, 0x9c3f60, 0x62651c];
+    [0x28548f, 0x1f6152, 0x5f4496, 0x774819, 0x8a3553, 0x545717];
 
 /// Semantic palette for Sage Linear Charcoal, Obsidian Dark, and Light themes.
 #[derive(Debug, Clone, Copy)]

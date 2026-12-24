@@ -251,7 +251,8 @@ fn a_project_mark_comes_from_the_name_and_is_readable_in_every_theme() {
     assert_ne!(mark("Relay").1, mark("Atlas").1);
     for palette in [dark, SagePalette::original_dark(), SagePalette::light()] {
         for color in palette.project_marks {
-            assert!(contrast_ratio(color, palette.row_selected) >= 4.5);
+            let tile = palette.row_selected.blend(palette.fill_soft);
+            assert!(contrast_ratio(color, tile) >= 4.5);
         }
     }
 }
