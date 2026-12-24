@@ -7,8 +7,8 @@ use sage_workbench_store::EditorValue;
 
 use crate::file_icons::render_file_icon;
 use crate::popover::{
-    BoundsCell, PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds,
-    bounds_tracker, clamp_popover_rect, render_anchored_popover,
+    BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
+    render_popover_at,
 };
 use crate::shell::with_keys;
 use crate::state::{ActiveOverlay, WorkbenchState};
@@ -34,7 +34,6 @@ pub(super) struct PathBar {
     resource: ResourceRef,
     symbol: Option<Option<DocumentSymbol>>,
     menu: Option<PathMenu>,
-    bar_bounds: BoundsCell,
     part_bounds: Vec<BoundsCell>,
 }
 
@@ -51,7 +50,6 @@ impl PathBar {
             resource,
             symbol: None,
             menu: None,
-            bar_bounds: BoundsCell::default(),
             part_bounds: (0..parts).map(|_| BoundsCell::default()).collect(),
         }
     }
@@ -166,21 +164,7 @@ impl PathBar {
         let menu = self.menu.as_ref()?;
         let palette = self.state.read(cx).palette();
         let part = menu.part;
-        let bar = self.bar_bounds.get().unwrap_or_default();
-        let viewport = window.viewport_size();
-        let position = clamp_popover_rect(PopoverPlacement {
-            anchor: anchor_from_button_bounds(self.part_bounds.get(part)?, bar.origin),
-            width: MENU_WIDTH,
-            height: MENU_HEIGHT,
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(bar.origin.x), f32::from(bar.origin.y)),
-            min_left: 0.0,
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 2.0,
-            gap_below: 2.0,
-        });
+        let button = self.part_bounds.get(part)?;
         let up = (!menu.folder.is_empty()).then(|| {
             let parent = menu
                 .folder
@@ -218,14 +202,13 @@ impl PathBar {
                 .overflow_y_scrollbar(),
         );
         let this = cx.weak_entity();
-        Some(render_anchored_popover(
+        Some(render_popover_at(
             Self::menu_id(cx),
-            div()
-                .absolute()
-                .left(px(position.left))
-                .top(px(position.top)),
+            anchor_from_button_bounds(button, window.mouse_position()),
+            (MENU_WIDTH, 2.0),
             card.into_any_element(),
             move |cx| this.update(cx, Self::close_menu).unwrap_or(false),
+            window,
             cx,
         ))
     }
@@ -322,7 +305,6 @@ impl Render for PathBar {
             .bg(palette.card)
             .text_size(px(12.0))
             .text_color(palette.text_muted)
-            .child(bounds_tracker(self.bar_bounds.clone()))
             .child(
                 h_flex()
                     .min_w_0()

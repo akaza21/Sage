@@ -13,7 +13,7 @@ use sage_core::time::now_millis;
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
 use super::row_details::RowDetails;
 use super::row_list::{ListPage, RowList, selectable_row};
-use super::thread_menu::{THREAD_MENU_SIZE, open_in_agent, thread_menu, toggle_pin};
+use super::thread_menu::{MENU_W, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::ThreadDetails;
 use super::threads::table::{TableThread, thread_title};
@@ -388,7 +388,7 @@ impl Render for RecentsPage {
             None
         };
         let menu = self.render_menu(
-            THREAD_MENU_SIZE,
+            MENU_W,
             |id, _, cx| {
                 let thread = &self.thread(id)?.row.thread;
                 Some(thread_menu(

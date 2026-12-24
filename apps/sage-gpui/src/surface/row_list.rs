@@ -14,7 +14,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use super::page::page_column;
 use super::page_menu::{PageMenu, anchor_under_row, asks_for_menu};
 use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
+    BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
 };
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::SagePalette;
@@ -26,7 +26,6 @@ pub(super) struct RowList {
     pub(super) focus: FocusHandle,
     menu: Option<RowMenu>,
     pub(super) menu_focus: FocusHandle,
-    bounds: BoundsCell,
     scroll: VirtualListScrollHandle,
     sizes: Rc<Vec<Size<Pixels>>>,
     keys: Vec<Option<String>>,
@@ -172,7 +171,7 @@ pub(super) trait ListPage: Render + Sized {
 
     fn render_menu(
         &self,
-        (width, height): (f32, f32),
+        width: f32,
         content: impl FnOnce(&str, bool, &mut Context<Self>) -> Option<Div>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -180,16 +179,14 @@ pub(super) trait ListPage: Render + Sized {
         let list = self.list();
         let menu = list.menu.as_ref()?;
         let content = content(&menu.key, menu.confirming, cx)?;
-        PageMenu {
+        let menu = PageMenu {
             id: menu_id(&menu.key),
             anchor: menu.anchor,
             width,
-            height,
-            page: &list.bounds,
             focus: &list.menu_focus,
             close: Self::close_menu,
-        }
-        .render(content, window, cx)
+        };
+        Some(menu.render(content, window, cx))
     }
 
     fn row(&self, key: &str, height: f32, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -290,7 +287,6 @@ pub(super) trait ListPage: Render + Sized {
             .track_focus(&list.focus)
             .tab_index(0)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(bounds_tracker(list.bounds.clone()))
             .child(
                 v_virtual_list(
                     cx.entity(),
@@ -319,7 +315,6 @@ impl RowList {
             focus: cx.focus_handle(),
             menu: None,
             menu_focus: cx.focus_handle(),
-            bounds: BoundsCell::default(),
             scroll: VirtualListScrollHandle::new(),
             sizes: Rc::default(),
             keys: Vec::new(),

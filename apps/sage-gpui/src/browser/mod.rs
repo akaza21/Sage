@@ -169,7 +169,6 @@ pub struct BrowserPane {
     pub(super) downloads_open: bool,
     nav_history_menu: Option<context_menu::NavHistoryMenu>,
     page_context_menu: Option<context_menu::PageContextMenuState>,
-    pub(super) page_context_seq: u64,
     pub(super) last_downloads_rev: u64,
     pub(super) downloads_watch_task: Option<Task<()>>,
     pub(super) find_open: bool,
@@ -367,7 +366,7 @@ impl Render for BrowserPane {
                 el.child(console_drawer::render_console_drawer(self, palette, cx))
             })
             .when(!sandbox, |el| {
-                el.children(site_info::render_pane_popovers(self, palette, cx))
+                el.children(site_info::render_pane_popovers(self, palette, window, cx))
             })
     }
 }

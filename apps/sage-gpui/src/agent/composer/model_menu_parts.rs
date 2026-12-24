@@ -1,8 +1,8 @@
 //! Empty-state readiness actions and effort/manage footer bars for the cascading model menu.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -144,6 +144,65 @@ pub(super) fn render_model_empty_state(
     box_el.into_any_element()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RowMark {
+    None,
+    Dot,
+    Check,
+}
+
+impl RowMark {
+    pub(super) const fn when(self, shown: bool) -> Self {
+        if shown { self } else { Self::None }
+    }
+}
+
+pub(super) fn model_menu_row(
+    id: String,
+    mark: RowMark,
+    label: impl Into<SharedString>,
+    color: Hsla,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let (selector, check_selector) = (id.clone(), format!("{id}-check"));
+    let accent = palette.accent;
+    popover_menu_row_shell(SharedString::from(id), palette)
+        .debug_selector(move || selector.clone())
+        .rounded(px(8.0))
+        .child(
+            h_flex()
+                .w(px(14.0))
+                .justify_center()
+                .flex_shrink_0()
+                .when(mark == RowMark::Dot, |slot| {
+                    slot.child(div().size(px(5.0)).rounded_full().bg(accent))
+                })
+                .when(mark == RowMark::Check, |slot| {
+                    let check = Icon::new(IconName::Check).size(px(13.0));
+                    slot.debug_selector(move || check_selector.clone())
+                        .child(check.text_color(palette.text_primary))
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .when(mark == RowMark::Check, |label| {
+                    label.font_weight(FontWeight::MEDIUM)
+                })
+                .text_color(color)
+                .child(label.into()),
+        )
+}
+
+pub(super) fn opens_more(palette: &SagePalette) -> Icon {
+    Icon::new(IconName::ChevronRight)
+        .size(px(12.0))
+        .text_color(palette.text_dim)
+}
+
 pub(super) fn render_effort_bar(
     supports_effort: bool,
     hover_opens: bool,
@@ -154,20 +213,24 @@ pub(super) fn render_effort_bar(
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let (eff_hover_c, eff_click_c) = (composer.clone(), composer.clone());
-    let dbg_row = format!("m-effort-row-{slot_tag}");
     div()
         .p(px(6.0))
         .border_t_1()
         .border_color(palette.hairline)
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("m-effort-row-{slot_tag}")),
+            model_menu_row(
+                format!("m-effort-row-{slot_tag}"),
+                RowMark::None,
+                "Effort",
+                if supports_effort {
+                    palette.text_primary
+                } else {
+                    palette.text_dim
+                },
                 palette,
             )
-            .rounded(px(8.0))
             .when(effort_open, |d| d.bg(palette.row_selected))
             .when(!supports_effort, |d| d.cursor_default())
-            .debug_selector(move || dbg_row.clone())
             .when(supports_effort && hover_opens, |d| {
                 d.on_hover(move |&entered, _, cx| {
                     if entered {
@@ -190,31 +253,13 @@ pub(super) fn render_effort_bar(
                     });
                 })
             })
-            .child(div().w(px(14.0)).flex_shrink_0())
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.5))
-                    .text_color(if supports_effort {
-                        palette.text_primary
-                    } else {
-                        palette.text_dim
-                    })
-                    .child("Effort"),
-            )
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(palette.text_muted)
                     .child(effort_label),
             )
-            .when(supports_effort, |d| {
-                d.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(12.0))
-                        .text_color(palette.text_dim),
-                )
-            }),
+            .when(supports_effort, |d| d.child(opens_more(palette))),
         )
         .into_any_element()
 }
@@ -318,39 +363,18 @@ pub(super) fn render_effort_rows(
         );
         let label = opt.map_or_else(|| "Default".to_owned(), |lv| cap_effort(lv));
         let (comp, next_eff, ckey) = (composer.clone(), opt.cloned(), chat_key.to_owned());
-        let dbg = id.clone();
+        let color = if on {
+            palette.text_primary
+        } else {
+            palette.text_body
+        };
         rows.push(
-            popover_menu_row_shell(SharedString::from(id), palette)
-                .debug_selector(move || dbg.clone())
+            model_menu_row(id, RowMark::Check.when(on), label, color, palette)
                 .on_click(move |_, _, cx| {
                     comp.update(cx, |c, cx| {
                         c.commit_effort_selection(&ckey, next_eff.clone(), cx)
                     });
                 })
-                .child(
-                    h_flex()
-                        .w(px(14.0))
-                        .justify_center()
-                        .flex_shrink_0()
-                        .when(on, |d| {
-                            d.child(
-                                Icon::new(IconName::Check)
-                                    .size(px(13.0))
-                                    .text_color(palette.text_primary),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                        .text_color(if on {
-                            palette.text_primary
-                        } else {
-                            palette.text_body
-                        })
-                        .child(label),
-                )
                 .into_any_element(),
         );
     }

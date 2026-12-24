@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, Image, IntoElement, ParentElement as _, RenderImage, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, prelude::FluentBuilder as _, px,
 };
 use gpui_component::IconName;
 
@@ -16,10 +16,7 @@ use super::card::DiagramEntryState;
 use super::export::{
     export_diagram_png, export_diagram_png_from_source, export_diagram_svg, export_raw_bytes,
 };
-use crate::popover::{
-    BoundsCell, PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_surface,
-    render_anchored_popover,
-};
+use crate::popover::{BoundsCell, anchor_from_button_bounds, popover_surface, render_popover_at};
 use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, copy_and_toast, menu_separator};
@@ -60,7 +57,6 @@ type WindowAction = Rc<dyn Fn(&Window, &mut App)>;
 pub(crate) struct DiagramActionsMenuSpec {
     pub menu_id: SharedString,
     pub id_prefix: String,
-    pub container_bounds: BoundsCell,
     pub button_bounds: BoundsCell,
     pub copy_label: &'static str,
     pub copy_payload: String,
@@ -145,38 +141,8 @@ pub(crate) fn render_diagram_actions_menu(
     cx: &mut App,
 ) -> AnyElement {
     let p = spec.palette;
-    let container_origin = spec
-        .container_bounds
-        .get()
-        .map(|b| (f32::from(b.origin.x), f32::from(b.origin.y)))
-        .unwrap_or((0.0, 0.0));
     let anchor = anchor_from_button_bounds(&spec.button_bounds, window.mouse_position());
-    let mut rows = 1usize;
-    if !matches!(spec.download, DiagramDownloadKind::None) {
-        rows += 1;
-    }
     let has_lower = spec.mode_toggle.is_some() || spec.artifacts_source.is_some();
-    if spec.mode_toggle.is_some() {
-        rows += 1;
-    }
-    if spec.artifacts_source.is_some() {
-        rows += 1;
-    }
-    let est_h = (rows as f32) * 32.0 + if has_lower { 18.0 } else { 10.0 };
-    let vp = window.viewport_size();
-    let pos = clamp_popover_rect(PopoverPlacement {
-        anchor,
-        width: MENU_WIDTH_PX,
-        height: est_h,
-        viewport_w: f32::from(vp.width),
-        viewport_h: f32::from(vp.height),
-        container_origin,
-        min_left: 4.0,
-        prefer_below: true,
-        center_horizontally: false,
-        gap_above: 4.0,
-        gap_below: 4.0,
-    });
 
     let (copy_payload, copy_msg, copy_wb, copy_close) = (
         spec.copy_payload,
@@ -281,11 +247,13 @@ pub(crate) fn render_diagram_actions_menu(
         .into_any_element();
 
     let on_dismiss = spec.on_dismiss;
-    render_anchored_popover(
+    render_popover_at(
         spec.menu_id,
-        div().absolute().left(px(pos.left)).top(px(pos.top)),
+        anchor,
+        (MENU_WIDTH_PX, 4.0),
         card,
         move |cx| on_dismiss(cx),
+        window,
         cx,
     )
 }
@@ -306,10 +274,7 @@ pub(super) fn render_diagram_more_popover(
     );
     let id = &opts.id;
     let raw = opts.is_raw_svg;
-    let (container_bounds, button_bounds) = {
-        let st = cs.read(cx);
-        (st.bounds.clone(), st.more_btn_bounds.clone())
-    };
+    let button_bounds = cs.read(cx).more_btn_bounds.clone();
     let png_image = match rendered {
         DiagramEntryState::Ready(Ok(e)) if e.text_overlay.is_none() => Some(e.render_image.clone()),
         _ => None,
@@ -329,7 +294,6 @@ pub(super) fn render_diagram_more_popover(
         DiagramActionsMenuSpec {
             menu_id: SharedString::from(format!("diag-more-menu-{id}")),
             id_prefix: format!("{id}-m"),
-            container_bounds,
             button_bounds,
             copy_label: "Copy as code",
             copy_payload: opts.source.clone(),

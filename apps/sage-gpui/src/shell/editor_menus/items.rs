@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
 use gpui_base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -18,6 +16,7 @@ use crate::shell::keybindings::{
 };
 use crate::state::WorkbenchState;
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
+use crate::ui::ContextMenuItem;
 
 pub(super) const TITLES: [&str; 7] = [
     "File",
@@ -29,66 +28,7 @@ pub(super) const TITLES: [&str; 7] = [
     "Help",
 ];
 
-type Command = Rc<dyn Fn(&mut Window, &mut App)>;
-
-#[derive(Clone)]
-pub(super) enum Run {
-    Command(Command),
-    Submenu(Rc<[MenuItem]>),
-}
-
-#[derive(Clone)]
-pub(super) enum MenuItem {
-    Separator,
-    Row {
-        label: SharedString,
-        keys: Option<String>,
-        enabled: bool,
-        checked: Option<bool>,
-        run: Run,
-    },
-}
-
-impl MenuItem {
-    fn command(
-        label: impl Into<SharedString>,
-        run: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self::row(label, true, Run::Command(Rc::new(run)))
-    }
-
-    pub(super) fn submenu(label: impl Into<SharedString>, items: Rc<[Self]>) -> Self {
-        Self::row(label, !items.is_empty(), Run::Submenu(items))
-    }
-
-    fn row(label: impl Into<SharedString>, enabled: bool, run: Run) -> Self {
-        Self::Row {
-            label: label.into(),
-            keys: None,
-            enabled,
-            checked: None,
-            run,
-        }
-    }
-
-    pub(super) const fn is_enabled(&self) -> bool {
-        matches!(self, Self::Row { enabled: true, .. })
-    }
-
-    fn only_if(mut self, possible: bool) -> Self {
-        if let Self::Row { enabled, .. } = &mut self {
-            *enabled &= possible;
-        }
-        self
-    }
-
-    fn check(mut self, on: bool) -> Self {
-        if let Self::Row { checked, .. } = &mut self {
-            *checked = Some(on);
-        }
-        self
-    }
-}
+type Groups = Vec<Vec<ContextMenuItem>>;
 
 pub(super) struct Contents<'a> {
     pub state: &'a Entity<WorkbenchState>,
@@ -100,7 +40,7 @@ pub(super) struct Contents<'a> {
 }
 
 impl Contents<'_> {
-    pub(super) fn of(&self, title: usize) -> Rc<[MenuItem]> {
+    pub(super) fn of(&self, title: usize) -> Groups {
         match title {
             0 => self.file(),
             1 => self.edit(),
@@ -112,56 +52,50 @@ impl Contents<'_> {
         }
     }
 
-    fn action(&self, label: impl Into<SharedString>, action: impl Action) -> MenuItem {
+    fn action(&self, label: impl Into<SharedString>, action: impl Action) -> ContextMenuItem {
         let mut targets = self.targets.iter().flatten();
         let target = targets
             .find(|target| self.window.is_action_available_in(&action, target))
             .cloned();
-        let keys = Some(keys_of(&action, self.cx)).filter(|keys| !keys.is_empty());
-        let enabled = target.is_some();
-        let run = move |window: &mut Window, cx: &mut App| {
+        let (keys, enabled) = (keys_of(&action, self.cx), target.is_some());
+        item(label, move |window, cx| {
             if let Some(target) = &target {
                 window.focus(target, cx);
                 window.dispatch_action(action.boxed_clone(), cx);
             }
-        };
-        MenuItem::Row {
-            label: label.into(),
-            keys,
-            enabled,
-            checked: None,
-            run: Run::Command(Rc::new(run)),
-        }
+        })
+        .keys(keys)
+        .only_if(enabled)
     }
 
     fn change_state(
         &self,
         label: impl Into<SharedString>,
         change: impl Fn(&mut WorkbenchState, &mut gpui::Context<WorkbenchState>) + 'static,
-    ) -> MenuItem {
+    ) -> ContextMenuItem {
         let state = self.state.clone();
-        MenuItem::command(label, move |_, cx| state.update(cx, &change))
+        item(label, move |_, cx| state.update(cx, &change))
     }
 
-    fn run(&self, label: &'static str, command: EditorCommand) -> MenuItem {
+    fn run(&self, label: &'static str, command: EditorCommand) -> ContextMenuItem {
         self.action(label, command)
             .only_if(command.can_run(self.state.read(self.cx)))
     }
 
-    fn option(&self, label: &'static str, key: &'static str) -> MenuItem {
+    fn option(&self, label: &'static str, key: &'static str) -> ContextMenuItem {
         let on = self.state.read(self.cx).is_editor_option_on(key);
         self.change_state(label, move |state, cx| state.toggle_editor_option(key, cx))
-            .check(on)
+            .checked(on)
     }
 
-    fn setting(&self, label: &'static str, key: &str, command: EditorCommand) -> MenuItem {
+    fn setting(&self, label: &'static str, key: &str, command: EditorCommand) -> ContextMenuItem {
         let value = self.state.read(self.cx).editor_settings.get(key);
         let off = [EditorValue::Bool(false), EditorValue::Text("off")];
         self.run(label, command)
-            .check(value.is_some_and(|value| !off.contains(value)))
+            .checked(value.is_some_and(|value| !off.contains(value)))
     }
 
-    fn file(&self) -> Rc<[MenuItem]> {
+    fn file(&self) -> Groups {
         let state = self.state.read(self.cx);
         let editor = self.editor.read(self.cx);
         let folders = state.recent_folders();
@@ -180,158 +114,189 @@ impl Contents<'_> {
             })
             .collect();
         let unsaved = editor.has_unsaved_code(self.cx);
-        Rc::new([
-            self.run("New Untitled Text File", EditorCommand::NewUntitledFile),
-            self.run("New File…", EditorCommand::NewFile),
-            MenuItem::Separator,
-            self.action("Open Folder…", OpenProjectFolder),
-            self.action("Clone Repository…", CloneRepository),
-            MenuItem::submenu("Open Recent", recent),
-            self.run("Reopen Closed Tab", EditorCommand::ReopenClosedTab),
-            MenuItem::Separator,
-            self.action("Save", SaveFile).only_if(unsaved),
-            self.run("Save As…", EditorCommand::SaveAs),
-            self.run("Save All", EditorCommand::SaveAll),
-            self.setting("Auto Save", "files.autoSave", EditorCommand::ToggleAutoSave),
-            MenuItem::Separator,
-            self.action("Settings", OpenSettings),
-            self.run("Keyboard Shortcuts", EditorCommand::KeyboardShortcuts),
-            MenuItem::Separator,
-            self.run("Revert File", EditorCommand::RevertFile),
-            self.action("Close Tab", CloseEditorTab)
-                .only_if(state.active_editor_tab_id.is_some()),
-            self.run("Close Other Tabs", EditorCommand::CloseOtherTabs),
-            self.run("Close Saved Tabs", EditorCommand::CloseSavedTabs),
-            self.run("Close All Tabs", EditorCommand::CloseAllTabs),
-        ])
+        vec![
+            vec![
+                self.run("New Untitled Text File", EditorCommand::NewUntitledFile),
+                self.run("New File…", EditorCommand::NewFile),
+            ],
+            vec![
+                self.action("Open Folder…", OpenProjectFolder),
+                self.action("Clone Repository…", CloneRepository),
+                submenu("Open Recent", vec![recent]),
+                self.run("Reopen Closed Tab", EditorCommand::ReopenClosedTab),
+            ],
+            vec![
+                self.action("Save", SaveFile).only_if(unsaved),
+                self.run("Save As…", EditorCommand::SaveAs),
+                self.run("Save All", EditorCommand::SaveAll),
+                self.setting("Auto Save", "files.autoSave", EditorCommand::ToggleAutoSave),
+            ],
+            vec![
+                self.action("Settings", OpenSettings),
+                self.run("Keyboard Shortcuts", EditorCommand::KeyboardShortcuts),
+            ],
+            vec![
+                self.run("Revert File", EditorCommand::RevertFile),
+                self.action("Close Tab", CloseEditorTab)
+                    .only_if(state.active_editor_tab_id.is_some()),
+                self.run("Close Other Tabs", EditorCommand::CloseOtherTabs),
+                self.run("Close Saved Tabs", EditorCommand::CloseSavedTabs),
+                self.run("Close All Tabs", EditorCommand::CloseAllTabs),
+            ],
+        ]
     }
 
-    fn edit(&self) -> Rc<[MenuItem]> {
-        Rc::new([
-            self.action("Undo", Undo),
-            self.action("Redo", Redo),
-            MenuItem::Separator,
-            self.action("Cut", Cut),
-            self.action("Copy", Copy),
-            self.action("Paste", Paste),
-            MenuItem::Separator,
-            self.action("Find", FindInFile),
-            self.action("Replace", ReplaceInFile),
-            self.action("Find in Files", SearchInFiles),
-            self.run("Replace in Files", EditorCommand::ReplaceInFiles),
-        ])
+    fn edit(&self) -> Groups {
+        vec![
+            vec![self.action("Undo", Undo), self.action("Redo", Redo)],
+            vec![
+                self.action("Cut", Cut),
+                self.action("Copy", Copy),
+                self.action("Paste", Paste),
+            ],
+            vec![
+                self.action("Find", FindInFile),
+                self.action("Replace", ReplaceInFile),
+                self.action("Find in Files", SearchInFiles),
+                self.run("Replace in Files", EditorCommand::ReplaceInFiles),
+            ],
+        ]
     }
 
-    fn selection(&self) -> Rc<[MenuItem]> {
-        Rc::new([
-            self.action("Select All", SelectAll),
-            MenuItem::Separator,
-            self.action("Add Cursor Above", AddCursorAbove),
-            self.action("Add Cursor Below", AddCursorBelow),
-        ])
+    fn selection(&self) -> Groups {
+        vec![
+            vec![self.action("Select All", SelectAll)],
+            vec![
+                self.action("Add Cursor Above", AddCursorAbove),
+                self.action("Add Cursor Below", AddCursorBelow),
+            ],
+        ]
     }
 
-    fn view(&self) -> Rc<[MenuItem]> {
+    fn view(&self) -> Groups {
         let state = self.state.read(self.cx);
         let theme = match state.theme {
             UiTheme::Light => "Dark Theme",
             UiTheme::Dark | UiTheme::System => "Light Theme",
         };
-        let appearance = Rc::new([
-            self.action("Side Bar", ToggleSidebar)
-                .check(state.sidebar_open()),
-            self.action("Panel", ToggleTerminal)
-                .check(state.terminal_open),
-            self.action("Chat", ToggleRightPane)
-                .check(state.shows_editor_chat())
-                .only_if(state.editor_chat().is_some()),
-            self.option("Status Bar", "editor.statusBar"),
-            self.option("Compact Activity Bar", "workbench.activityBar.compact"),
-            MenuItem::Separator,
-            self.change_state(move_side_bar_label(state), |state, cx| {
+        let appearance = vec![
+            vec![
+                self.action("Side Bar", ToggleSidebar)
+                    .checked(state.sidebar_open()),
+                self.action("Panel", ToggleTerminal)
+                    .checked(state.terminal_open),
+                self.action("Chat", ToggleRightPane)
+                    .checked(state.shows_editor_chat())
+                    .only_if(state.editor_chat().is_some()),
+                self.option("Status Bar", "editor.statusBar"),
+                self.option("Compact Activity Bar", "workbench.activityBar.compact"),
+            ],
+            vec![self.change_state(move_side_bar_label(state), |state, cx| {
                 state.move_editor_side_bar(cx);
-            }),
-            MenuItem::Separator,
-            self.run("Larger Code", EditorCommand::LargerCode),
-            self.run("Smaller Code", EditorCommand::SmallerCode),
-            MenuItem::Separator,
-            self.action(theme, ToggleTheme),
-            MenuItem::Separator,
-            self.run("Customize Layout…", EditorCommand::CustomizeLayout),
-        ]);
+            })],
+            vec![
+                self.run("Larger Code", EditorCommand::LargerCode),
+                self.run("Smaller Code", EditorCommand::SmallerCode),
+            ],
+            vec![self.action(theme, ToggleTheme)],
+            vec![self.run("Customize Layout…", EditorCommand::CustomizeLayout)],
+        ];
         let layout = side_commands().map(|(command, label)| {
             self.action(label, RunSideCommand(command))
                 .only_if(state.can_run_side_command(command))
         });
-        Rc::new([
-            self.action("Command Palette…", OpenCommandPalette),
-            MenuItem::Separator,
-            MenuItem::submenu("Appearance", appearance),
-            MenuItem::submenu("Editor Layout", layout.collect()),
-            MenuItem::Separator,
-            self.run("Explorer", EditorCommand::ShowExplorer),
-            self.action("Search", SearchInFiles),
-            self.run("Source Control", EditorCommand::ShowSourceControl),
-            self.run("Pull Request", EditorCommand::ShowPullRequest),
-            self.action("Output", OutputCommand::Toggle),
-            MenuItem::Separator,
-            self.setting(
-                "Word Wrap",
-                "editor.wordWrap",
-                EditorCommand::ToggleWordWrap,
-            ),
-            self.setting(
-                "Line Numbers",
-                "editor.lineNumbers",
-                EditorCommand::ToggleLineNumbers,
-            ),
-            self.setting(
-                "Breadcrumbs",
-                "breadcrumbs.enabled",
-                EditorCommand::ToggleBreadcrumbs,
-            ),
-        ])
+        vec![
+            vec![self.action("Command Palette…", OpenCommandPalette)],
+            vec![
+                submenu("Appearance", appearance),
+                submenu("Editor Layout", vec![layout.collect()]),
+            ],
+            vec![
+                self.run("Explorer", EditorCommand::ShowExplorer),
+                self.action("Search", SearchInFiles),
+                self.run("Source Control", EditorCommand::ShowSourceControl),
+                self.run("Pull Request", EditorCommand::ShowPullRequest),
+                self.action("Output", OutputCommand::Toggle),
+            ],
+            vec![
+                self.setting(
+                    "Word Wrap",
+                    "editor.wordWrap",
+                    EditorCommand::ToggleWordWrap,
+                ),
+                self.setting(
+                    "Line Numbers",
+                    "editor.lineNumbers",
+                    EditorCommand::ToggleLineNumbers,
+                ),
+                self.setting(
+                    "Breadcrumbs",
+                    "breadcrumbs.enabled",
+                    EditorCommand::ToggleBreadcrumbs,
+                ),
+            ],
+        ]
     }
 
-    fn go(&self) -> Rc<[MenuItem]> {
+    fn go(&self) -> Groups {
         let state = self.state.read(self.cx);
-        Rc::new([
-            self.action("Back", NavigateBack)
-                .only_if(state.can_navigate_back()),
-            self.action("Forward", NavigateForward)
-                .only_if(state.can_navigate_forward()),
-            MenuItem::Separator,
-            self.action("Go to File…", OpenQuickOpen),
-            self.action("Go to Line…", GoToLine),
-            self.action("Go to Symbol…", GoToSymbol),
-            MenuItem::Separator,
-            self.action("Next Change", NextChange),
-            self.action("Previous Change", PreviousChange),
-        ])
+        vec![
+            vec![
+                self.action("Back", NavigateBack)
+                    .only_if(state.can_navigate_back()),
+                self.action("Forward", NavigateForward)
+                    .only_if(state.can_navigate_forward()),
+            ],
+            vec![
+                self.action("Go to File…", OpenQuickOpen),
+                self.action("Go to Line…", GoToLine),
+                self.action("Go to Symbol…", GoToSymbol),
+            ],
+            vec![
+                self.action("Next Change", NextChange),
+                self.action("Previous Change", PreviousChange),
+            ],
+        ]
     }
 
-    fn terminal(&self) -> Rc<[MenuItem]> {
+    fn terminal(&self) -> Groups {
         let state = self.state.read(self.cx);
         let running = state.terminal_open && self.terminal.read(self.cx).active_tab_id().is_some();
-        Rc::new([
-            self.action("New Terminal", TerminalCommand::New)
-                .only_if(state.active_project.is_some()),
-            MenuItem::Separator,
-            self.action("Clear Terminal", TerminalCommand::Clear)
-                .only_if(running),
-            self.action("Kill Terminal", TerminalCommand::Kill)
-                .only_if(running),
-            MenuItem::Separator,
-            self.run("Run Selected Text", EditorCommand::RunSelectedText)
-                .only_if(self.editor.read(self.cx).has_selected_text(self.cx)),
-        ])
+        vec![
+            vec![
+                self.action("New Terminal", TerminalCommand::New)
+                    .only_if(state.active_project.is_some()),
+            ],
+            vec![
+                self.action("Clear Terminal", TerminalCommand::Clear)
+                    .only_if(running),
+                self.action("Kill Terminal", TerminalCommand::Kill)
+                    .only_if(running),
+            ],
+            vec![
+                self.run("Run Selected Text", EditorCommand::RunSelectedText)
+                    .only_if(self.editor.read(self.cx).has_selected_text(self.cx)),
+            ],
+        ]
     }
 
-    fn help(&self) -> Rc<[MenuItem]> {
-        Rc::new([
+    fn help(&self) -> Groups {
+        vec![vec![
             self.action("Welcome", ShowWelcome),
             self.change_state("Set Up Sage…", |state, cx| state.open_onboarding(cx)),
             self.action("Command Palette…", OpenCommandPalette),
-        ])
+        ]]
     }
+}
+
+fn item(
+    label: impl Into<SharedString>,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> ContextMenuItem {
+    let label = label.into();
+    ContextMenuItem::new(format!("editor-menu-{label}"), label, run)
+}
+
+pub(super) fn submenu(label: &'static str, groups: Groups) -> ContextMenuItem {
+    ContextMenuItem::submenu(format!("editor-menu-{label}"), label, groups)
 }

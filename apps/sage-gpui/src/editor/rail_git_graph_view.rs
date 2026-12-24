@@ -9,7 +9,6 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
 use crate::loading::render_list_skeleton;
-use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
 use crate::ui::{
     ContextMenu, ContextMenuItem, Labeled as _, copy_and_toast, first_click, panel_icon_button,
@@ -230,13 +229,7 @@ impl CommitGraph {
                     .collect()
             }
         };
-        let menu = ContextMenu {
-            id: MENU_ID,
-            width: 200.0,
-            groups: vec![rows],
-            at: (*at).into(),
-            host_bounds: &self.bounds,
-        };
+        let menu = ContextMenu::new(MENU_ID, (*at).into(), vec![rows]).width(200.0);
         let graph = cx.weak_entity();
         let close = move |cx: &mut App| {
             let _ = graph.update(cx, |this, cx| {
@@ -254,7 +247,6 @@ impl Render for CommitGraph {
         pane_below_tree(self.open, palette)
             .relative()
             .group(PANE)
-            .child(bounds_tracker(self.bounds.clone()))
             .child(self.render_header(palette, cx))
             .when(self.open, |pane| {
                 pane.flex_grow(2.0)

@@ -21,11 +21,8 @@ use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, copy_and_toast, menu_caption, menu_separator};
 
-pub(super) const MENU_W: f32 = 212.0;
-pub(super) const MENU_ROW_H: f32 = 30.0;
-pub(super) const MENU_EDGE: f32 = 12.0;
-pub(crate) const THREAD_MENU_SIZE: (f32, f32) = (MENU_W, 9.0 * MENU_ROW_H + MENU_EDGE);
-const PROJECTS_H: f32 = 7.0 * MENU_ROW_H;
+pub(crate) const MENU_W: f32 = 212.0;
+const PROJECTS_H: f32 = 210.0;
 const MAX_PROJECTS: usize = 64;
 
 #[derive(Default)]

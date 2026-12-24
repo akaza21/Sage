@@ -19,7 +19,7 @@ use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
 use crate::ui::{action_button, project_mark};
 
 const ROW_PX: f32 = 77.0;
-const MENU_SIZE: (f32, f32) = (232.0, 150.0);
+const MENU_WIDTH: f32 = 232.0;
 const COUNTED: [ThreadFilter; 3] = [
     ThreadFilter::All,
     ThreadFilter::Inbox,
@@ -95,7 +95,7 @@ impl ProjectsPage {
 
     fn render_project_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_menu(
-            MENU_SIZE,
+            MENU_WIDTH,
             |id, confirming, cx| {
                 let project = self.projects.iter().find(|project| project.id == id)?;
                 let (page, ask) = (cx.weak_entity(), cx.weak_entity());
