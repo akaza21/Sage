@@ -30,27 +30,12 @@ pub struct RuntimeHost {
     pub lifecycle: AtomicU8,
     shutdown_recovery: Option<Arc<dyn RuntimeShutdownRecovery>>,
     controls: host_control_gate::ControlGate,
-    #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-    timeout_override: Option<TimeoutOverride>,
+    #[cfg(any(test, feature = "test-support"))]
+    timeout_override: Option<Duration>,
     #[cfg(any(test, feature = "test-support"))]
     timeout_override_suspended: std::sync::atomic::AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
     pub last_shutdown_phase: Mutex<&'static str>,
-}
-
-#[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-#[derive(Clone, Copy)]
-enum TimeoutOverride {
-    #[cfg(any(test, feature = "test-support"))]
-    Duration(Duration),
-    #[cfg_attr(
-        not(all(windows, feature = "fixture")),
-        expect(dead_code, reason = "only the Windows fixture lane sets a deadline")
-    )]
-    Deadline {
-        operation: Instant,
-        cleanup: Instant,
-    },
 }
 
 #[path = "host_session_config.rs"]
@@ -86,65 +71,13 @@ impl RuntimeHost {
         engine: E,
         timeout: Duration,
     ) -> Result<Self, HostError> {
-        Self::start_inner(engine, Some(TimeoutOverride::Duration(timeout)), None)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn start_with_timeout_and_shutdown_recovery<E, R>(
-        engine: E,
-        timeout: Duration,
-        shutdown_recovery: Arc<R>,
-    ) -> Result<Self, HostError>
-    where
-        E: RuntimeEngine,
-        R: RuntimeShutdownRecovery + 'static,
-    {
-        let shutdown_recovery: Arc<dyn RuntimeShutdownRecovery> = shutdown_recovery;
-        Self::start_inner(
-            engine,
-            Some(TimeoutOverride::Duration(timeout)),
-            Some(shutdown_recovery),
-        )
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-    pub fn start_with_deadline<E: RuntimeEngine>(
-        engine: E,
-        operation: Instant,
-        cleanup: Instant,
-    ) -> Result<Self, HostError> {
-        Self::start_inner(
-            engine,
-            Some(TimeoutOverride::Deadline { operation, cleanup }),
-            None,
-        )
-    }
-
-    #[cfg(all(windows, feature = "fixture"))]
-    pub fn start_with_deadline_and_shutdown_recovery<E, R>(
-        engine: E,
-        operation: Instant,
-        cleanup: Instant,
-        shutdown_recovery: Arc<R>,
-    ) -> Result<Self, HostError>
-    where
-        E: RuntimeEngine,
-        R: RuntimeShutdownRecovery + 'static,
-    {
-        let shutdown_recovery: Arc<dyn RuntimeShutdownRecovery> = shutdown_recovery;
-        Self::start_inner(
-            engine,
-            Some(TimeoutOverride::Deadline { operation, cleanup }),
-            Some(shutdown_recovery),
-        )
+        Self::start_inner(engine, Some(timeout), None)
     }
 
     fn start_inner<E: RuntimeEngine>(
         engine: E,
-        #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-        timeout_override: Option<TimeoutOverride>,
-        #[cfg(not(any(test, feature = "test-support", all(windows, feature = "fixture"))))]
-        _timeout_override: Option<Duration>,
+        #[cfg(any(test, feature = "test-support"))] timeout_override: Option<Duration>,
+        #[cfg(not(any(test, feature = "test-support")))] _timeout_override: Option<Duration>,
         shutdown_recovery: Option<Arc<dyn RuntimeShutdownRecovery>>,
     ) -> Result<Self, HostError> {
         let mailbox = Arc::new(HostMailbox::new()?);
@@ -159,7 +92,7 @@ impl RuntimeHost {
             lifecycle: AtomicU8::new(HOST_RUNNING),
             shutdown_recovery,
             controls: host_control_gate::ControlGate::default(),
-            #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
+            #[cfg(any(test, feature = "test-support"))]
             timeout_override,
             #[cfg(any(test, feature = "test-support"))]
             timeout_override_suspended: std::sync::atomic::AtomicBool::new(false),
@@ -338,11 +271,6 @@ impl RuntimeHost {
 
     pub fn has_shutdown_recovery(&self) -> bool {
         self.shutdown_recovery.is_some()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_awaiting_exit(&self) -> bool {
-        self.lifecycle.load(Ordering::Acquire) == HOST_AWAITING_EXIT
     }
 
     pub fn abandon_startup(&self) -> Result<(), HostError> {

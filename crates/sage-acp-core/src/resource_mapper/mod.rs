@@ -230,11 +230,6 @@ fn validate_path_bytes(path: &str, root: bool) -> Result<(), ResourceMapError> {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-pub fn validate_native_path_bytes(path: &str) -> Result<(), ResourceMapError> {
-    validate_path_bytes(path, false)
-}
-
 fn canonical_relative_path(relative: &Path) -> Result<String, ResourceMapError> {
     let limit = LIMITS.wire.relative_path_bytes_native_only as usize;
     let mut result = String::new();

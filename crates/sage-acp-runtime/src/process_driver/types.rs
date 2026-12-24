@@ -203,7 +203,7 @@ impl CoordinatorZeroToken for ZeroProcessToken {
     }
 }
 
-#[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
+#[cfg(test)]
 impl CoordinatorZeroToken for () {
     fn try_into_coordinator_proof(
         self,

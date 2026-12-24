@@ -44,5 +44,4 @@ libc.workspace = true
 windows-sys.workspace = true
 
 [features]
-fixture = []
 test-support = ["sage-acp-core/test-support", "sage-acp-protocol/test-support"]

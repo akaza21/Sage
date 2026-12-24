@@ -16,12 +16,8 @@ pub mod command_output;
 pub mod contract;
 pub mod declared_test;
 pub mod file_diff;
-#[cfg(all(feature = "fixture", feature = "test-support"))]
-pub mod fixture_protocol;
 pub mod intent;
 pub mod lifecycle;
-#[cfg(feature = "fixture")]
-pub mod native_cases;
 pub mod page_admission;
 pub mod permissions;
 pub mod release_version;

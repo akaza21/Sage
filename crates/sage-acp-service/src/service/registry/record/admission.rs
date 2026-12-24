@@ -104,8 +104,6 @@ impl BindingRecord {
             Admission::Antigravity(_) => sage_binding_acp::ANTIGRAVITY_BINDING_ID,
             Admission::CustomAcp(_) => CUSTOM_ACP_POLICY_ID,
             Admission::PiNative(_) => sage_binding_pi::native_admission::PI_BINDING_ID,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(_) => sage_binding_pi::fixture_admission::PI_FIXTURE_BINDING_ID,
         }
     }
 
@@ -119,13 +117,6 @@ impl BindingRecord {
 
     pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
         let binding = match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => {
-                binding
-                    .revalidate()
-                    .map_err(|_| RegistryAdmissionUnavailable::Drift)?;
-                AdmittedBinding::Pi(binding.clone())
-            }
             Admission::Codex(admission) => admission
                 .refresh()
                 .map(AdmittedBinding::Codex)
@@ -171,8 +162,6 @@ impl BindingRecord {
 
     pub fn admission_available(&self) -> bool {
         match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => binding.revalidate().is_ok(),
             Admission::Codex(admission) => admission.is_available(),
             Admission::ClaudeSdk(admission) => admission.is_available(),
             Admission::OpenCode(admission) => admission.is_available(),
@@ -189,14 +178,6 @@ impl BindingRecord {
 
     pub fn bound_build(&self) -> Option<BoundBuild> {
         match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => binding.revalidate().ok().map(|()| BoundBuild {
-                reported_version: sage_binding_pi::PI_VERSION.into(),
-                characterisation: HarnessCharacterisation::Characterised,
-                account_model_discovery: false,
-                start_mode: None,
-                forbidden_modes: Vec::new(),
-            }),
             Admission::Codex(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),

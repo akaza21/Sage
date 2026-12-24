@@ -21,7 +21,6 @@ sage-domain.workspace = true
 sage-images.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
-sage-test-fixtures = { workspace = true, optional = true }
 sage-test-support = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -52,10 +51,4 @@ path = "tests/malformed_triage_tests.rs"
 required-features = ["test-support"]
 
 [features]
-fixture = [
-    "dep:sage-test-fixtures",
-    "sage-acp-core/fixture",
-    "sage-acp-protocol/fixture",
-    "sage-test-fixtures/fixture",
-]
 test-support = ["dep:sage-test-support", "sage-acp-core/test-support"]

@@ -24,11 +24,6 @@ pub use db::{
 pub use migration::complete_v4_upgrade_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::fingerprint::CURRENT_SCHEMA_VERSION;
-#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-pub use migration::fixture_observation::{
-    FIXTURE_RETIREMENT_FAILPOINTS, FixtureBackupFailpointObservation, FixtureRetirementObservation,
-    fixture_backup_failpoint_observation, fixture_retirement_observation,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::fixture_observation::{
     FixtureInsufficientSpaceObservation, fixture_insufficient_space_observation,

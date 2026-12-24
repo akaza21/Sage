@@ -1,9 +1,4 @@
 use std::sync::Arc;
-#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-use std::time::Duration;
-
-#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-use sage_acp_core::ZeroProcessToken;
 
 use crate::{
     ActiveDispatch, AdapterBatchJournal, CompletedPumpParts, PrepareDispatch, PrepareRecovery,
@@ -17,8 +12,6 @@ use sage_process::error::LaunchError;
 
 mod harness_turn;
 
-#[cfg(feature = "fixture")]
-use super::TeardownCause;
 use super::{
     CoordinatorZeroToken, DriverClock, DriverError, DriverMailbox, ProcessAdapterDriver,
     ProcessTreeControl, StdinTransport, TreeLeaseOwner, driver::DriverState,
@@ -115,33 +108,8 @@ where
         }
         let (exit, proof) = wait_zero(&self.control).map_err(|_| DriverError::Tree)?;
         let lease = self.lease.take().ok_or(DriverError::Tree)?;
-        #[cfg(not(feature = "fixture"))]
         let _ = (exit, cause);
-        Ok(ZeroProcessHandoff {
-            lease,
-            proof,
-            #[cfg(feature = "fixture")]
-            exit,
-            #[cfg(feature = "fixture")]
-            cause,
-        })
-    }
-}
-
-#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-impl<A, J, R, T, L> ProcessAdapterDriver<A, J, R, T, sage_acp_core::TreeControl, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    L: TreeLeaseOwner,
-{
-    pub fn take_zero_process_handoff_within(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<ZeroProcessHandoff<L, ZeroProcessToken>, DriverError> {
-        self.take_zero_process_handoff_after(|control| control.wait_zero_within(timeout))
+        Ok(ZeroProcessHandoff { lease, proof })
     }
 }
 
@@ -387,8 +355,4 @@ where
 pub struct ZeroProcessHandoff<L, P> {
     pub lease: L,
     pub proof: P,
-    #[cfg(feature = "fixture")]
-    pub exit: TreeExit,
-    #[cfg(feature = "fixture")]
-    pub cause: TeardownCause,
 }

@@ -15,10 +15,6 @@ use sage_binding_codex::{
 pub(crate) mod access;
 mod claude_sdk;
 mod codex;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-mod fixtures;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-mod pi;
 mod pi_native;
 mod record;
 mod record_reason;
@@ -107,8 +103,6 @@ pub struct BindingRegistry {
     pi_native: BindingRecord,
     custom: Vec<BindingRecord>,
     config_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pi: Option<BindingRecord>,
     #[cfg(any(test, feature = "test-support"))]
     test_binding: Option<BindingRecord>,
 }
@@ -198,8 +192,6 @@ impl BindingRegistry {
             config_dirs: std::sync::RwLock::new(std::collections::BTreeMap::new()),
             #[cfg(any(test, feature = "test-support"))]
             test_binding: None,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            pi: None,
         }
     }
 
@@ -304,10 +296,6 @@ impl BindingRegistry {
     }
 
     pub fn for_harness(&self, id: &str) -> Option<&BindingRecord> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(record) = self.pi.as_ref().filter(|record| record.harness_id() == id) {
-            return Some(record);
-        }
         if let Some(r) = self
             .builtin_records()
             .into_iter()
@@ -333,10 +321,6 @@ impl BindingRegistry {
     }
 
     pub fn route(&self, binding_id: &str) -> Result<&BindingRecord, RegistryUnavailable> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(r) = self.pi.as_ref().filter(|r| r.binding_id() == binding_id) {
-            return Ok(r);
-        }
         if let Some(r) = self
             .builtin_records()
             .into_iter()

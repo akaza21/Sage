@@ -7,7 +7,7 @@ use sage_acp_protocol::{
     lifecycle::TurnTerminalOutcome,
     scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
 };
-#[cfg(any(test, all(windows, feature = "fixture")))]
+#[cfg(test)]
 use sage_acp_store::FailActivationCommand;
 use sage_acp_store::{
     ActivateSessionCommand, CloseSessionCommand, CompleteActivationCommand, FinalizeCloseCommand,
@@ -71,8 +71,6 @@ pub struct SessionTreeLease {
     coordinator: SessionCoordinator,
     owner: RuntimeOwner,
     tree: Option<TreeLease>,
-    #[cfg(feature = "fixture")]
-    characterization_observation: Option<sage_acp_core::CharacterizationObservation>,
 }
 
 pub struct ActivationFailure {
@@ -124,8 +122,6 @@ impl ActivationRecovery {
             coordinator: self.coordinator,
             owner: self.owner,
             tree: Some(self.tree),
-            #[cfg(feature = "fixture")]
-            characterization_observation: None,
         })
     }
 
@@ -206,8 +202,6 @@ impl ActivationRecovery {
             coordinator,
             owner,
             tree: Some(tree),
-            #[cfg(feature = "fixture")]
-            characterization_observation: None,
         })
     }
 

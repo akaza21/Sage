@@ -1,5 +1,3 @@
-#[cfg(all(any(test, feature = "test-support"), windows))]
-use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 use std::{path::PathBuf, sync::Arc};
@@ -22,26 +20,13 @@ pub struct EntrypointIdentity {
 pub struct AdmittedCodexBinding {
     entrypoint: EntrypointIdentity,
     observed: Option<ObservedEntrypoint>,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    desktop_fixture: Option<DesktopCodexFixture>,
     binding_digest: [u8; 32],
     binding_digest_hex: String,
     artifact_digest: String,
     harness_version: String,
     characterisation: HarnessCharacterisation,
     #[cfg(all(any(test, feature = "test-support"), windows))]
-    journey_test_entrypoint: Option<EntrypointIdentity>,
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    journey_test_cases: Option<Mutex<VecDeque<&'static str>>>,
-    #[cfg(all(any(test, feature = "test-support"), windows))]
     _cleanup: Option<authenticate_tests::TestCleanup>,
-}
-
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-#[derive(Debug)]
-struct DesktopCodexFixture {
-    selection: sage_acp_core::CodexFixtureSelection,
-    environment: Vec<(String, String)>,
 }
 
 #[derive(Debug)]

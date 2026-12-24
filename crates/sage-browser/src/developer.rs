@@ -4,8 +4,6 @@ use super::BrowserFailure;
 pub(crate) mod screenshot;
 pub(crate) use screenshot::ScreenshotCapture;
 pub(crate) mod switch;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use switch::switch_generation;
 pub(crate) use switch::switch_is_current;
 
 const EVALUATE: &[&str] = &[

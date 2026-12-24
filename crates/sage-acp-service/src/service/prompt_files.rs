@@ -196,11 +196,6 @@ impl FileStages {
         }
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn has_handed_for_test(&self) -> bool {
-        self.handed.is_some()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn get(&self, project: &str, chat: &str) -> Resources {
         self.batches
             .get(&(project.to_owned(), chat.to_owned()))

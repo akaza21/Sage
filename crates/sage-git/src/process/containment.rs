@@ -226,7 +226,6 @@ pub(super) async fn cleanup_failure(
     let kill_succeeded = match foreground {
         ForegroundObservation::Actual => actual_kill_succeeded,
         ForegroundObservation::KillSucceeded => true,
-        ForegroundObservation::Unproven => false,
     };
     #[cfg(not(any(test, feature = "test-support")))]
     let kill_succeeded = actual_kill_succeeded;

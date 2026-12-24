@@ -8,13 +8,6 @@ use super::{
 
 impl AdmittedCodexBinding {
     pub fn revalidate(&self) -> Result<(), CodexAdmissionUnavailable> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(fixture) = &self.desktop_fixture {
-            return fixture
-                .selection
-                .revalidate()
-                .map_err(|_| CodexAdmissionUnavailable::Drift);
-        }
         if let Some(observed) = &self.observed {
             #[cfg(windows)]
             let _manifest_guard = observed

@@ -11,7 +11,7 @@ use sage_core::limits::LIMITS;
 
 use crate::error::SqliteResultExt;
 
-#[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
+#[cfg(feature = "test-support")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WalConvergenceReceipt {
     wal_bytes: u64,
@@ -19,7 +19,7 @@ pub struct WalConvergenceReceipt {
     checkpointed: bool,
 }
 
-#[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
+#[cfg(feature = "test-support")]
 impl WalConvergenceReceipt {
     pub fn wal_bytes(self) -> u64 {
         self.wal_bytes
@@ -31,15 +31,6 @@ impl WalConvergenceReceipt {
 
     pub fn checkpointed(self) -> bool {
         self.checkpointed
-    }
-
-    #[cfg(all(feature = "test-support", feature = "fixture", windows))]
-    pub fn test_only(wal_bytes: u64, checkpoint_target_bytes: u64, checkpointed: bool) -> Self {
-        Self {
-            wal_bytes,
-            checkpoint_target_bytes,
-            checkpointed,
-        }
     }
 }
 
@@ -154,35 +145,6 @@ impl PhysicalStorage {
                 lock(&self.state).recovery_required = true;
             }
         }
-    }
-
-    #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
-    pub(crate) fn converge_for_observation(
-        &self,
-        connection: &Connection,
-    ) -> AppResult<WalConvergenceReceipt> {
-        let path = self.path.as_ref().ok_or_else(|| {
-            AppError::InvalidRequest("WAL observation requires a disk database".into())
-        })?;
-        let initial = sidecar_len(path, "-wal")?;
-        let checkpointed = initial >= self.limits.checkpoint_bytes;
-        if checkpointed && checkpoint(connection, "TRUNCATE")? {
-            return storage_limit("SQLite WAL checkpoint remained busy during observation");
-        }
-        let wal_bytes = sidecar_len(path, "-wal")?;
-        if wal_bytes >= self.limits.checkpoint_bytes {
-            return storage_limit("SQLite WAL did not converge below its observation target");
-        }
-        Ok(WalConvergenceReceipt {
-            wal_bytes,
-            checkpoint_target_bytes: self.limits.checkpoint_bytes,
-            checkpointed,
-        })
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn recovery_required(&self) -> bool {
-        lock(&self.state).recovery_required
     }
 }
 

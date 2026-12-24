@@ -136,8 +136,5 @@ fn observed_protocol(encoded: Option<String>) -> Result<bool, ChildTranscriptRea
     Ok(value
         .get("protocolVersion")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|identity| {
-            sage_acp_protocol::codex_protocol::speaks_pinned_protocol(identity)
-                || sage_binding_codex::is_desktop_fixture_protocol(identity)
-        }))
+        .is_some_and(sage_acp_protocol::codex_protocol::speaks_pinned_protocol))
 }

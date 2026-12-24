@@ -24,5 +24,5 @@ pub mod physical_storage;
 pub mod provider_usage;
 mod read_pool;
 
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use rusqlite;

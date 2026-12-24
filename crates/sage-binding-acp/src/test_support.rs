@@ -148,14 +148,6 @@ pub fn ready(fixture: &mut Fixture, id: u64) {
     ));
 }
 
-pub fn running_in(label: &str, root: &Path) -> Fixture {
-    let mut fixture = custom_runtime_in(label, root);
-    initialize(&mut fixture, json!({}), json!([]));
-    open_session(&mut fixture);
-    ready(&mut fixture, 2);
-    fixture
-}
-
 #[cfg(test)]
 pub fn running(label: &str) -> Fixture {
     let mut fixture = custom_runtime(label);
