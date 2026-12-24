@@ -14,8 +14,11 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
-use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, EditorOriginChat, SettingsSection, SurfacePage, WorkbenchState,
+};
 use sage_gpui::ui::Status;
+use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::{
     EditorValue, NotificationPreference, PullRequestRecord, SavedThreadView, SideChatStore as _,
     WorkbenchStore as _,
@@ -1490,8 +1493,22 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     });
     assert_eq!(turn_8, Some(8));
     bench.press(label("cmd-3", "ctrl-3"));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.editor_origin = Some(EditorOriginChat {
+            project_id: project_id.clone(),
+            chat_id: "t-1".into(),
+            chat_title: "t 1".into(),
+            scroll_y: None,
+            following: true,
+        });
+        s.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+    });
     finish(&mut bench, "t-1", 9..=9);
-    assert_eq!(notices(&mut bench).len(), 1, "its chat is closed there");
+    assert_eq!(
+        notices(&mut bench).len(),
+        1,
+        "a pill does not show the turn"
+    );
     bench.press(label("cmd-2", "ctrl-2"));
     assert!(notices(&mut bench).is_empty(), "opened");
 

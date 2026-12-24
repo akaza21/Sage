@@ -144,7 +144,7 @@ impl ThreadsPage {
                                 .name
                                 .update(cx, |name, cx| name.set_value("", window, cx));
                         }
-                        if taken.is_some() {
+                        if taken.is_some() && matches!(page.menu, Some(OpenMenu::SavedViews)) {
                             known.replace = taken;
                             window.focus(&known.keep_focus, cx);
                         }

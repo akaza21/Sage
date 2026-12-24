@@ -6,7 +6,6 @@ use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
-use sage_ui_model::EditorChatPopoverMode;
 
 use super::WorkbenchState;
 
@@ -37,7 +36,7 @@ impl WorkbenchState {
             (WorkbenchWindowMode::Surface, _) => Vec::new(),
             (WorkbenchWindowMode::Agent, _) => self.visible_chat_ids(),
             (WorkbenchWindowMode::Editor, chat) => chat
-                .filter(|(_, mode)| *mode != EditorChatPopoverMode::Closed)
+                .filter(|_| self.shows_editor_chat())
                 .map(|(chat_id, _)| chat_id.to_owned())
                 .into_iter()
                 .collect(),
