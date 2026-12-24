@@ -7,7 +7,8 @@ use sage_workspace::Workspace;
 
 pub(crate) struct GitRootAuthority {
     directory: fs::File,
-    /// An open file inside `.git`, which stops Windows renaming the root.
+    /// Something open inside `.git`, which stops Windows renaming the root. Not `HEAD` or another
+    /// file that Git replaces, because Windows refuses that as well.
     /// `None` when the root holds no `.git`: admission then classifies it
     /// (nested or not a repository) and no admitted call spawns unanchored.
     #[cfg(windows)]
@@ -116,18 +117,19 @@ fn open_directory(root: &Path) -> AppResult<fs::File> {
 fn open_anchor(root: &Path) -> AppResult<Option<fs::File>> {
     use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
 
     let dot_git = root.join(".git");
     let anchor = if dot_git.is_file() {
         dot_git
     } else {
-        dot_git.join("HEAD")
+        dot_git.join("objects")
     };
     match OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(anchor)
     {
         Ok(file) => Ok(Some(file)),

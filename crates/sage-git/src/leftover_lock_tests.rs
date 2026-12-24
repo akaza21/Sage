@@ -13,7 +13,7 @@ use sage_workspace::Workspace;
 use crate::{
     GitProcessPolicy,
     cli::run_git_with_policy,
-    process::{run_cancellable, trust_repository_config_for_test},
+    process::{GitRootAuthority, run_cancellable, trust_repository_config_for_test},
     test_fixture::{git, git_stdout},
 };
 
@@ -138,5 +138,23 @@ fn a_read_waits_for_the_lock_of_a_working_git_but_not_for_an_old_one() {
             .unwrap();
         let waited = read();
         assert!(waited < Duration::from_secs(2), "{waited:?}");
+    }
+}
+
+#[test]
+fn another_git_can_replace_head_while_sage_keeps_the_folder_from_being_renamed() {
+    let (base, main, linked) = repository_with_a_slow_filter();
+    for root in [linked, main] {
+        let workspace = Workspace::open("project", "root", &root).unwrap();
+        let reading = GitRootAuthority::acquire(&workspace).unwrap();
+        for round in 0..3 {
+            git(&root, &["switch", "-q", "--detach"]);
+            git(&root, &["switch", "-q", "-C", &format!("round-{round}")]);
+        }
+        #[cfg(windows)]
+        assert!(fs::rename(&root, base.join("renamed")).is_err());
+        drop(reading);
+        fs::rename(&root, base.join("renamed")).unwrap();
+        fs::rename(base.join("renamed"), &root).unwrap();
     }
 }
