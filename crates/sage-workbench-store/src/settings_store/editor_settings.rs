@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::SettingsStore;
+use super::notifications::TURN_EVENTS;
 use sage_workspace::path_glob::{MAX_GLOBS, valid_path_glob};
 
 mod specs;
@@ -221,8 +222,8 @@ fn upsert(connection: &Connection, key: &str, value: &Value) -> AppResult<()> {
 
 fn read(connection: &Connection) -> AppResult<EditorSettings> {
     let mut settings = default_editor_settings();
-    let rows = "SELECT key, value FROM editor_settings";
-    read_rows(connection, rows, [], &mut settings)?;
+    let rows = "SELECT key, value FROM editor_settings WHERE key <> ?1";
+    read_rows(connection, rows, [TURN_EVENTS], &mut settings)?;
     Ok(settings)
 }
 
