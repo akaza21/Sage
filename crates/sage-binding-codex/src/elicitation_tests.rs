@@ -293,9 +293,13 @@ fn an_elicitation_with_an_unusable_server_name_is_declined_without_ending_the_se
 fn cancelling_a_pending_elicitation_replies_cancel_while_deny_stays_decline() {
     let mut adapter = live();
     asked(&mut adapter, &fixture(FORM_FIXTURE));
-    let cancelled: Value =
-        serde_json::from_slice(&adapter.cancelled_permission_response("number:31").unwrap())
-            .unwrap();
+    let cancelled: Value = serde_json::from_slice(
+        &adapter
+            .cancelled_permission_response("number:31")
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(cancelled, json!({"id": 31, "result": {"action": "cancel"}}));
     assert_eq!(
         decide(&mut adapter, 31, &PermissionDecision::DENY),

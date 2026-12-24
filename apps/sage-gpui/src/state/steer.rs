@@ -34,15 +34,15 @@ impl WorkbenchState {
             if !session.capabilities.active_turn_steer {
                 return None;
             }
-            let session_model = session.model_id.as_ref().map(|m| m.as_str().to_owned());
+            let running_model = self.selection_from_page(&loaded.page, false)?.model_id;
             Some((
                 sid.as_str().to_owned(),
                 turn_id,
                 session.binding_id.as_str().to_owned(),
-                session_model,
+                running_model,
             ))
         });
-        let Some((session_id, turn_id, binding_id, session_model)) = steer_meta else {
+        let Some((session_id, turn_id, binding_id, running_model)) = steer_meta else {
             return;
         };
         let item_snapshot = self
@@ -53,9 +53,7 @@ impl WorkbenchState {
         let Some(item) = item_snapshot else {
             return;
         };
-        // Only steer directly into the running turn if the queued entry did not override
-        // harness, model, or Plan mode; otherwise keep it queued for turn-end dispatch.
-        if item.plan_mode {
+        if item.plan_mode && self.started_coding(chat_id, &turn_id) {
             return;
         }
         if let Some(req_hid) = item.harness_id.as_deref() {
@@ -70,7 +68,7 @@ impl WorkbenchState {
                 return;
             }
         }
-        if let (Some(req_mid), Some(cur_mid)) = (item.model_id.as_deref(), session_model.as_deref())
+        if let (Some(req_mid), Some(cur_mid)) = (item.model_id.as_deref(), running_model.as_deref())
             && req_mid != cur_mid
         {
             return;
@@ -93,9 +91,30 @@ impl WorkbenchState {
                 queue_id,
                 prompt_text: item.text,
                 images: item.images,
+                plans_under: item.plan_mode.then_some(item.access_mode),
             },
             forget_first,
         );
+    }
+
+    fn started_coding(&self, chat_id: &str, turn_id: &str) -> bool {
+        (self.chat_pages.get(chat_id).into_iter())
+            .flat_map(|loaded| loaded.page.turns.as_slice())
+            .filter(|turn| turn.id.as_str() == turn_id)
+            .flat_map(|turn| turn.items.as_slice())
+            .any(|item| {
+                matches!(
+                    item.content,
+                    ItemContent::PermissionRequest {
+                        is_plan_approval: true,
+                        state: ServerRequestState::AllowPending
+                            | ServerRequestState::AllowCommitted
+                            | ServerRequestState::ResponseQueued
+                            | ServerRequestState::ResolvedAllowed,
+                        ..
+                    }
+                )
+            })
     }
 
     pub(super) fn steer_when_declined(

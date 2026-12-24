@@ -266,7 +266,7 @@ impl<A: HarnessAdapter> HarnessAdapter for InterceptingAdapter<A> {
     fn cancel_permission(
         &mut self,
         request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.inner.cancel_permission(request_id)
     }
     fn frame_rejection_note(&self) -> Option<&'static str> {
