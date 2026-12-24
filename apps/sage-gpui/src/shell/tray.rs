@@ -22,6 +22,7 @@ mod win_impl;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     RestoreWindow,
+    OpenNotifiedChat,
     RequestQuit,
 }
 
@@ -42,6 +43,7 @@ pub struct SystemTray {
 #[cfg(windows)]
 struct WindowsTrayInner {
     tray_hwnd: AtomicIsize,
+    notice: Arc<Mutex<String>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -76,26 +78,26 @@ impl SystemTray {
     /// Updates the live tray hover tooltip and right-click menu status count.
     pub fn update_active_turns(&self, active_turns: usize) {
         #[cfg(windows)]
+        self.inner
+            .post(win_impl::WM_SAGE_UPDATE_STATUS, active_turns);
+        #[cfg(not(windows))]
+        let _ = active_turns;
+    }
+
+    /// Shows a Windows notification; clicking it sends `TrayCommand::OpenNotifiedChat`.
+    pub fn notify(&self, notice: &str) {
+        #[cfg(windows)]
         {
-            let raw = self.inner.tray_hwnd.load(Ordering::Acquire);
-            if raw != 0 {
-                use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-                use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-                // SAFETY: `raw` is the live hidden tray HWND created by this module.
-                unsafe {
-                    let _ = PostMessageW(
-                        Some(HWND(raw as _)),
-                        win_impl::WM_SAGE_UPDATE_STATUS,
-                        WPARAM(active_turns),
-                        LPARAM(0),
-                    );
-                }
-            }
+            let mut shown = self
+                .inner
+                .notice
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            notice.clone_into(&mut shown);
+            self.inner.post(win_impl::WM_SAGE_NOTIFY, 0);
         }
         #[cfg(not(windows))]
-        {
-            let _ = active_turns;
-        }
+        let _ = notice;
     }
 
     /// Removes the tray icon (`NIM_DELETE`) and exits the tray message-pump thread cleanly.
@@ -254,21 +256,21 @@ pub(crate) fn ensure_native_window_visible_on_launch(hwnd: isize, want_maximized
 
 #[cfg(windows)]
 impl WindowsTrayInner {
-    fn shutdown_inner(&self) {
-        let raw = self.tray_hwnd.swap(0, Ordering::AcqRel);
+    fn post(&self, message: u32, value: usize) {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+        let raw = self.tray_hwnd.load(Ordering::Acquire);
         if raw != 0 {
-            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-            use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
             // SAFETY: `raw` is the live hidden tray HWND owned by this instance.
             unsafe {
-                let _ = PostMessageW(
-                    Some(HWND(raw as _)),
-                    win_impl::WM_SAGE_SHUTDOWN,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
+                let _ = PostMessageW(Some(HWND(raw as _)), message, WPARAM(value), LPARAM(0));
             }
         }
+    }
+
+    fn shutdown_inner(&self) {
+        self.post(win_impl::WM_SAGE_SHUTDOWN, 0);
+        self.tray_hwnd.store(0, Ordering::Release);
         let handle = self
             .thread
             .lock()
@@ -291,10 +293,19 @@ fn start_windows_tray(
 ) -> SystemTray {
     let title = super::single_instance::tray_window_title(profile_dir);
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<isize>(1);
+    let notice = Arc::new(Mutex::new(String::new()));
+    let shown_notice = Arc::clone(&notice);
     let join = std::thread::Builder::new()
         .name("sage-win-tray".into())
         .spawn(move || {
-            win_impl::run_tray_thread(title, main_hwnd, initial_active_turns, tx, ready_tx);
+            win_impl::run_tray_thread(
+                title,
+                main_hwnd,
+                initial_active_turns,
+                shown_notice,
+                tx,
+                ready_tx,
+            );
         })
         .ok();
     let tray_hwnd = ready_rx
@@ -303,6 +314,7 @@ fn start_windows_tray(
     SystemTray {
         inner: Arc::new(WindowsTrayInner {
             tray_hwnd: AtomicIsize::new(tray_hwnd),
+            notice,
             thread: Mutex::new(join),
         }),
     }

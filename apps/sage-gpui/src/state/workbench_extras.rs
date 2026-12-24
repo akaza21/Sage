@@ -250,6 +250,7 @@ impl WorkbenchState {
             self.runtime.settings(),
             &mark,
         );
+        self.drop_turn_notice(chat_id);
         self.async_refresh.threads.list.chat_changed(chat_id);
         self.rail_revision = self.rail_revision.wrapping_add(1);
     }

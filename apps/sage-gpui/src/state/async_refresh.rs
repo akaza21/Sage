@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
+use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
 
@@ -50,6 +51,7 @@ pub(super) struct AsyncRefreshState {
     pub pruned_removed_project_tabs: bool,
     pub unsent: super::unsent_work::UnsentWork,
     pub chat_of_draft: Option<String>,
+    pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
     pub quota_toast_id: Option<u64>,
 }
@@ -99,7 +101,11 @@ impl WorkbenchState {
         self.async_refresh.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
             let snap = cx
                 .background_executor()
-                .spawn(async move { rt.bootstrap().ok() })
+                .spawn(async move {
+                    let notifies = rt.settings().notification_preference();
+                    let notifies = matches!(notifies, Ok(NotificationPreference::BackgroundTurns));
+                    Some((rt.bootstrap().ok()?, notifies))
+                })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 state.async_refresh.rail_refresh_task = None;
@@ -107,7 +113,10 @@ impl WorkbenchState {
                 if state.async_refresh.rail_refresh_gen != refresh_gen {
                     return;
                 }
-                if let Some(snap) = snap {
+                if let Some((snap, notifies)) = snap {
+                    if notifies {
+                        state.notify_finished_turns(&snap, cx);
+                    }
                     state.projects = snap.projects;
                     state.unscoped_chats = snap.unscoped_chats;
                     state.async_refresh.last_rail_refresh = Some(Instant::now());
