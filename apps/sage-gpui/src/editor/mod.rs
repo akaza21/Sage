@@ -59,6 +59,7 @@ mod rail_git_graph_rows;
 mod rail_git_graph_view;
 mod rail_git_groups;
 mod rail_git_menus;
+mod rail_git_merge_message;
 mod rail_git_ops;
 mod rail_git_questions;
 mod rail_git_repositories;

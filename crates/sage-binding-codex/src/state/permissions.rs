@@ -17,7 +17,6 @@ pub(super) struct PermissionRequestEntry {
     pub(super) id: String,
     pub(super) fingerprint: u64,
     pub(super) method: String,
-    pub(super) always: Vec<always::CodexAlways>,
     pub(super) turn_id: String,
     pub(super) item_id: String,
     pub(super) response: Vec<u8>,
@@ -30,7 +29,6 @@ pub(crate) struct PermissionRequestParams<'a> {
     pub request_id: &'a str,
     pub fingerprint: u64,
     pub method: &'a str,
-    pub always: Vec<always::CodexAlways>,
     pub turn_id: &'a str,
     pub item_id: &'a str,
     pub response: &'a [u8],
@@ -91,7 +89,6 @@ impl CodexAdapter {
             request_id,
             fingerprint,
             method,
-            always,
             turn_id,
             item_id,
             response,
@@ -108,7 +105,6 @@ impl CodexAdapter {
                 && existing.response.is_empty();
             if existing.fingerprint != fingerprint
                 || existing.method != method
-                || existing.always != always
                 || existing.turn_id != turn_id
                 || existing.item_id != item_id
                 || (!allow_response_queued
@@ -158,7 +154,6 @@ impl CodexAdapter {
             id: request_id.to_owned(),
             fingerprint,
             method: method.to_owned(),
-            always,
             turn_id: turn_id.to_owned(),
             item_id: item_id.to_owned(),
             response: response.to_vec(),
@@ -246,11 +241,15 @@ impl CodexAdapter {
             | PermissionDecision::Answer(_) => {
                 let accepted_decision = match decision {
                     PermissionDecision::AllowAlways(scope) => {
-                        always::chosen(&entry.always, scope.as_ref().map(|scope| scope.as_str()))
-                            .ok_or(AdapterError::PermissionTeardownRequired)?
-                            .decision()
+                        let offered = always::session_scope(&entry.method);
+                        if !(offered.as_slice().iter())
+                            .any(|offer| scope.as_ref().is_none_or(|scope| *scope == offer.id))
+                        {
+                            return Err(AdapterError::PermissionTeardownRequired);
+                        }
+                        "acceptForSession"
                     }
-                    _ => "accept".into(),
+                    _ => "accept",
                 };
                 if asks_user != matches!(decision, PermissionDecision::Answer(_)) {
                     return Err(AdapterError::PermissionTeardownRequired);

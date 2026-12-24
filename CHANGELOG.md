@@ -30,9 +30,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Branches and stashes under each repository in Source Control: switch the branch, stash all changes with a message, and apply, pop or drop a stash. Dropping one asks first.
 - Mark as Resolved for a conflict solved by hand in Source Control. Taking one side of a conflict also works after a stash and asks before it replaces text written by hand, which goes to the Trash or Recycle Bin.
 - Graph in the Editor's Source Control: the commits of all branches with their lines, branches, and tags, also in long histories. A click on a commit lists its files, and a click on a file shows what the commit changed in it. A right-click copies the commit's ID or title. Fetch, Pull, Push, and Refresh are in its heading.
-- The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first. During a merge the commit box holds the message Git prepared.
+- The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first. During a merge the commit box holds the message Git prepared, and Commit Merge uses it also when you click before it is shown.
 - Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it, and names changes that are not committed in the question before.
 - Settings in the Editor as one searchable list with a sign on changed options and a reset. New options: Auto Save, side by side diffs, a side bar on the left or right, a compact activity bar, relative line numbers, commit all changes when nothing is staged, and ask before a sync. A project can have its own values.
+- Customize Layout in the Editor: a button in the title bar, a row in View > Appearance and a command open one list that shows and hides the side bar, the panel, the chat, the breadcrumbs and the status bar, and moves the side bar. It stays open while you change things.
 - Choose the line ending, the indentation, the encoding and the language of the open file in the Editor's status bar or from the Command Palette.
 - Open and save files in UTF-8 with BOM, UTF-16 LE and Western (Windows 1252). Text that an encoding cannot hold is never written.
 - Clone a Git repository from the Welcome page, the File menu or the Command Palette, with its progress and Cancel. Git signs in by itself, Sage keeps no password, and an existing folder is never touched.
@@ -70,6 +71,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Source Control starts fewer Git programs for a commit, a fetch, pull or push, a new branch, and Continue or Abort. Committing a merge starts about half as many.
 - Each project has its own letter and color in Projects and in the project menu, worked out from its name.
 - Changes in Agent is one list: a file opens its changes under its own row, and a second click folds it. In the wide view the list stays beside the changes, which now fill the full height. The shown file stays open when other files join the list, except while Following latest opens the newest one.
 - On Now, in the notch, and in Peek, a typed number only selects a lasting answer to a request, such as "Allow similar actions". `Enter` confirms it. Answers that count once still go out on the number alone.
@@ -86,6 +88,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Source Control can commit again after a rebase that stopped at a conflict and was then finished.
 - The model menu ticks only the chosen model, and its tabs stay in place when another agent is picked. The message box keeps a gray frame while an agent works. In Agent's Changes, the file names and line counts are right after the wide view closes.
 - Several very large diagrams or SVG pictures in view at once no longer make a chat redraw without end.
 - Source Control: More Actions looks and works like the other menus, also with the arrow keys. A refused push says that the remote has newer commits, and Pull looks for them itself. `Escape` closes the question after a worktree could not be deleted, and the commit box stays in view in a low window.

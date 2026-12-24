@@ -8,7 +8,7 @@ use super::EditorView;
 use super::code_document::SaveReason;
 use super::file_menu::ClosedTabs;
 use crate::settings::CODE_SIZES;
-use crate::state::{EditorRailTab, EditorTabKind, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorRailTab, EditorTabKind, WorkbenchState};
 use crate::ui::toast;
 
 const AUTO_SAVE: &str = "files.autoSave";
@@ -37,6 +37,7 @@ pub enum EditorCommand {
     ToggleBreadcrumbs,
     ToggleLineNumbers,
     ToggleOriginalRequest,
+    CustomizeLayout,
     LargerCode,
     SmallerCode,
 }
@@ -165,6 +166,10 @@ impl EditorView {
                 }
             }),
             EditorCommand::ToggleBreadcrumbs => self.flip_setting("breadcrumbs.enabled", cx),
+            EditorCommand::CustomizeLayout => self.state.update(cx, |state, cx| {
+                state.overlay = Some(ActiveOverlay::CustomizeLayout);
+                cx.notify();
+            }),
             EditorCommand::LargerCode => self.change_font_size(true, cx),
             EditorCommand::SmallerCode => self.change_font_size(false, cx),
         }

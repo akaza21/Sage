@@ -526,9 +526,16 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "later"]);
     git(&repo, &["checkout", "-q", "-"]);
     git(&repo, &["merge", "-q", "--no-ff", "--no-commit", "later"]);
+    let message = repo.join(".git/MERGE_MSG");
+    let late = message.with_extension("late");
+    fs::rename(&message, &late).unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the merge", |vcx| {
+        state.read_with(vcx, |s, _| s.repositories.roots[0].merge_in_progress)
+    });
+    fs::rename(&late, &message).unwrap();
+    click(&mut vcx, "scm-commit");
     wait_until(&mut vcx, "the merge is committed with its message", |vcx| {
-        click(vcx, "scm-commit");
         state.read_with(vcx, |s, _| {
             s.repositories.roots[0].recent_commits[0].subject == "Merge branch 'later'"
         })
@@ -1034,6 +1041,14 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     wait_until(&mut vcx, "the change is staged", |vcx| {
+        assert!(vcx.debug_bounds("scm-question-ok").is_none());
+        state.read_with(vcx, |s, _| {
+            assert!(
+                !s.toasts.iter().any(|toast| toast.is_error),
+                "{:?}",
+                s.toasts
+            );
+        });
         vcx.debug_bounds("scm-group-staged").is_some()
     });
     click(&mut vcx, "scm-commit");
@@ -1482,6 +1497,39 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
             "a double click replaces one"
         );
     }
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_layout_list_stays_open_while_parts_come_and_go(cx: &mut TestAppContext) {
+    let (base, _repo, _rt, _pid, _root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "layout", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    let shown = |vcx: &mut VisualTestContext| {
+        settle(vcx);
+        state.read_with(vcx, |s, _| {
+            assert_eq!(s.overlay, Some(ActiveOverlay::CustomizeLayout));
+            let is_right = s.is_editor_side_bar_right();
+            [!s.sidebar_collapsed, s.terminal_open, is_right]
+        })
+    };
+    click(vcx, "titlebar-layout");
+    assert_eq!(shown(vcx), [true, false, false]);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(shown(vcx), [false, false, false]);
+    vcx.simulate_keystrokes("down enter");
+    assert_eq!(shown(vcx), [false, true, false]);
+    vcx.simulate_input("right");
+    for _ in ["moves it", "leaves it there"] {
+        vcx.simulate_keystrokes("down enter");
+        assert_eq!(shown(vcx), [false, true, true]);
+    }
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.overlay.is_none()));
+    vcx.simulate_resize(gpui::size(gpui::px(1239.0), gpui::px(800.0)));
+    settle(vcx);
+    assert!(vcx.debug_bounds("titlebar-layout").is_none());
     let _ = fs::remove_dir_all(&base);
 }
 

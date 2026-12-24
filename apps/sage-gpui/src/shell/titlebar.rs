@@ -20,8 +20,9 @@ use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
 use super::notch::{Notch, NotchRoom, notch_room};
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    SHRINKS_BEFORE_THE_PROJECT, chat_button, chrome_icon_btn, history_buttons, render_mode_toggle,
-    render_recording_sign, render_window_controls, right_side_icon, sidebar_button, svg_chrome_btn,
+    SHRINKS_BEFORE_THE_PROJECT, chat_button, chrome_icon_btn, history_buttons, layout_button,
+    render_mode_toggle, render_recording_sign, render_window_controls, right_side_icon,
+    sidebar_button, svg_chrome_btn,
 };
 
 const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
@@ -263,7 +264,8 @@ fn render_right(
             )
         })
         .when(shows_layout_buttons, |this| {
-            this.child(sidebar_button(state, snap, palette, cx))
+            this.children((viewport >= ALL_TITLES_VIEWPORT).then(|| layout_button(state, palette)))
+                .child(sidebar_button(state, snap, palette, cx))
                 .child(
                     svg_chrome_btn(
                         "titlebar-toggle-bottom-panel",
