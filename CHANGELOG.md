@@ -104,6 +104,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
+- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.

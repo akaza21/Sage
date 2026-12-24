@@ -5,7 +5,7 @@ use sage_acp_store::{ItemContent, TextRole};
 use sage_core::time::now_millis;
 
 use super::pending_send::image_previews_from_attachments;
-use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
+use super::{MAX_ATTACHMENTS, PendingSendSnapshot, WorkbenchState, compose_prompt};
 use crate::runtime::Picture;
 
 const IGNORE_RETRY_MS: i64 = 1000;
@@ -163,7 +163,10 @@ impl WorkbenchState {
                                 }
                             });
                         } else {
-                            let lost_pictures = pictures.is_err();
+                            let room =
+                                MAX_ATTACHMENTS.saturating_sub(s.pending_image_count(&chat_id));
+                            let pictures = pictures.ok().filter(|sent| sent.len() <= room);
+                            let lost_pictures = pictures.is_none();
                             if let Some(prompt) = rewound_prompt {
                                 let message = PendingSendSnapshot {
                                     raw_draft: prompt.text,

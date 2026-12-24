@@ -1,10 +1,13 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use sage_acp_core::{AdapterRuntimeError, McpAdmission, NativeRuntime, RuntimeFactory};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_project::ProjectRootAuthority;
 
-use super::{super::AdmittedStandardAcpBinding, StandardAcpRuntime};
+use super::{
+    super::{AdmittedStandardAcpBinding, binding_environment, profile_directory},
+    StandardAcpRuntime,
+};
 
 pub trait StandardAcpBindingSource: Send + Sync {
     fn refresh_binding(&self) -> Option<Arc<AdmittedStandardAcpBinding>>;
@@ -27,6 +30,7 @@ pub struct StandardAcpRuntimeFactory {
     additional_roots: Vec<ProjectRootAuthority>,
     mcp: McpAdmission,
     full_access: bool,
+    agent_home: Option<PathBuf>,
 }
 
 impl StandardAcpRuntimeFactory {
@@ -56,6 +60,8 @@ impl StandardAcpRuntimeFactory {
         additional_roots: Vec<ProjectRootAuthority>,
         mcp: McpAdmission,
     ) -> Self {
+        let agent_home =
+            binding_environment(&binding).and_then(|environment| profile_directory(&environment));
         Self {
             source,
             binding,
@@ -63,6 +69,7 @@ impl StandardAcpRuntimeFactory {
             additional_roots,
             mcp,
             full_access: false,
+            agent_home,
         }
     }
 
@@ -85,6 +92,7 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
             additional_roots,
             mcp,
             full_access,
+            agent_home,
         } = *self;
         Ok(NativeRuntime::new(
             StandardAcpRuntime::new(
@@ -96,13 +104,19 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
                 (project_root, additional_roots),
                 mcp,
             )
-            .with_full_access(full_access),
+            .with_full_access(full_access)
+            .with_agent_home(agent_home),
         ))
     }
 }
 
 #[cfg(test)]
 impl StandardAcpRuntimeFactory {
+    pub(crate) fn with_agent_home(mut self, home: PathBuf) -> Self {
+        self.agent_home = Some(home);
+        self
+    }
+
     pub(crate) fn construct_with_profile(
         self,
         profile: &'static super::super::StandardAcpProfile,
@@ -116,6 +130,7 @@ impl StandardAcpRuntimeFactory {
             additional_roots,
             mcp,
             full_access,
+            agent_home,
         } = self;
         NativeRuntime::new(
             StandardAcpRuntime::new(
@@ -127,7 +142,8 @@ impl StandardAcpRuntimeFactory {
                 (project_root, additional_roots),
                 mcp,
             )
-            .with_full_access(full_access),
+            .with_full_access(full_access)
+            .with_agent_home(agent_home),
         )
     }
 }
