@@ -22,33 +22,46 @@ use super::{
 const PLAN_FILE: &str = "implementation_plan.md";
 const PLAN_BYTES_MAX: usize = 262_144;
 
+const TOOL_PATHS_MAX: usize = 64;
+
 impl StandardAcpRuntime {
-    pub(super) fn files_named_by_tool(&self, value: &Value) -> Option<NamedFiles> {
+    pub(super) fn paths_named_by_tool(&self, value: &Value) -> Option<(String, Vec<String>)> {
         self.own_files_root.as_ref()?;
         let update = value.pointer("/params/update")?;
         let tool = update.get("toolCallId")?.as_str()?;
         let mut paths = Vec::new();
         named_paths(update, &mut paths);
-        let last = paths.len().checked_sub(1)?;
-        let own: Option<Vec<_>> = paths
-            .into_iter()
-            .map(|path| self.own_file(path.as_str()?))
-            .collect();
-        Some((
-            tool.to_owned(),
-            own.map(|mut files| files.swap_remove(last)),
-        ))
+        Some((tool.to_owned(), paths))
     }
 
-    fn own_file(&self, raw: &str) -> Option<PathBuf> {
-        let session = Path::new(self.active.as_ref()?.external_id.as_str());
-        let mut parts = session.components();
-        if !matches!(parts.next(), Some(Component::Normal(_))) || parts.next().is_some() {
-            return None;
+    pub(super) fn remember_plan(&mut self, events: &[StandardEvent]) {
+        let root = self.own_files_root.as_deref();
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
+        let session = active.external_id.as_str();
+        let turn = active.turn.as_mut();
+        let Some(turn) = turn.filter(|turn| turn.access_mode == SessionAccessMode::Plan) else {
+            return;
+        };
+        let plan = events.iter().find_map(|event| match event {
+            StandardEvent::Item {
+                external_key,
+                tool_state: Some(ToolState::Completed),
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category: ToolCategory::Edit | ToolCategory::Create,
+                        ..
+                    },
+                ..
+            } => turn
+                .own_file_of(root, session, external_key.as_str())
+                .filter(|file| file.file_name().is_some_and(|name| name == PLAN_FILE)),
+            _ => None,
+        });
+        if plan.is_some() {
+            turn.plan_file = plan;
         }
-        let root = self.own_files_root.as_ref()?.canonicalize().ok()?;
-        let file = normalize_acp_path_lexical(raw)?;
-        path_inside(&root.join(session), file.to_str()?).then_some(file)
     }
 
     pub(super) fn finished_plan(&self, ending: &[StandardEvent]) -> Option<StandardEvent> {
@@ -61,8 +74,10 @@ impl StandardAcpRuntime {
                 )
             })
             .then_some(())?;
-        let turn = self.active.as_ref()?.turn.as_ref()?;
-        let file = self.own_file(turn.plan_file.as_ref()?.to_str()?)?;
+        let active = self.active.as_ref()?;
+        let turn = active.turn.as_ref()?;
+        let own_files = own_folder(self.own_files_root.as_deref(), active.external_id.as_str())?;
+        let file = own_file(&own_files, turn.plan_file.as_ref()?.to_str()?)?;
         let bytes = read_capped(File::open(file).ok()?, PLAN_BYTES_MAX as u64).ok()??;
         let plan = String::from_utf8(bytes).ok()?;
         Some(StandardEvent::Item {
@@ -80,48 +95,48 @@ impl StandardAcpRuntime {
     }
 }
 
-pub(super) type NamedFiles = (String, Option<PathBuf>);
+fn own_folder(root: Option<&Path>, session: &str) -> Option<PathBuf> {
+    let session = Path::new(session);
+    let mut parts = session.components();
+    if !matches!(parts.next(), Some(Component::Normal(_))) || parts.next().is_some() {
+        return None;
+    }
+    Some(root?.canonicalize().ok()?.join(session))
+}
+
+fn own_file(folder: &Path, raw: &str) -> Option<PathBuf> {
+    let file = normalize_acp_path_lexical(raw)?;
+    path_inside(folder, file.to_str()?).then_some(file)
+}
 
 impl TurnIntent {
-    pub(super) fn remember_files(&mut self, (tool, own): NamedFiles) {
-        self.tool_files
-            .entry(tool)
-            .and_modify(|known| *known = known.take().and(own.clone()))
-            .or_insert(own);
-    }
-
-    pub(super) fn own_file_of(&self, tool: &str) -> Option<&PathBuf> {
-        self.tool_files.get(tool)?.as_ref()
-    }
-
-    pub(super) fn remember_plan(&mut self, events: &[StandardEvent]) {
-        let plan = events.iter().find_map(|event| match event {
-            StandardEvent::Item {
-                external_key,
-                tool_state: Some(ToolState::Completed),
-                payload:
-                    NormalizedPayload::ToolCall {
-                        category: ToolCategory::Edit | ToolCategory::Create,
-                        ..
-                    },
-                ..
-            } => self
-                .own_file_of(external_key.as_str())
-                .filter(|file| file.file_name().is_some_and(|name| name == PLAN_FILE)),
-            _ => None,
-        });
-        if self.access_mode == SessionAccessMode::Plan && plan.is_some() {
-            self.plan_file = plan.cloned();
+    pub(super) fn remember_paths(&mut self, (tool, paths): (String, Vec<String>)) {
+        let known = self.tool_paths.entry(tool).or_default();
+        known.extend(paths);
+        if known.len() > TOOL_PATHS_MAX {
+            *known = [String::new()].into();
         }
+    }
+
+    pub(super) fn own_file_of(
+        &self,
+        root: Option<&Path>,
+        session: &str,
+        tool: &str,
+    ) -> Option<PathBuf> {
+        let paths = self.tool_paths.get(tool)?;
+        let folder = own_folder(root, session)?;
+        let files: Option<Vec<_>> = paths.iter().map(|path| own_file(&folder, path)).collect();
+        files?.pop()
     }
 }
 
-fn named_paths<'a>(value: &'a Value, found: &mut Vec<&'a Value>) {
+fn named_paths(value: &Value, found: &mut Vec<String>) {
     match value {
         Value::Object(fields) => {
             for (name, value) in fields {
                 if PATH_KEYS.contains(&name.as_str()) {
-                    found.push(value);
+                    found.push(value.as_str().unwrap_or_default().to_owned());
                 } else {
                     named_paths(value, found);
                 }

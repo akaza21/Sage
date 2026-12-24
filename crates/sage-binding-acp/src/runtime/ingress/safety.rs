@@ -134,14 +134,14 @@ impl StandardAcpRuntime {
             .map(|turn| turn.request_id);
         self.observe_artifact_tool_update(&value);
         attach_completed_created_file(&mut value, &self.permissions, turn_request_id);
-        let named_files = self.files_named_by_tool(&value);
+        let named_paths = self.paths_named_by_tool(&value);
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
         let events = active
             .translator
             .translate_notification_value(value, &MapperBridge(resources))
             .map_err(map_translation)?;
-        if let Some((turn, files)) = active.turn.as_mut().zip(named_files) {
-            turn.remember_files(files);
+        if let Some((turn, paths)) = active.turn.as_mut().zip(named_paths) {
+            turn.remember_paths(paths);
         }
         let events = if self.profile.capability_ceiling.coalesce_streaming_deltas {
             active.coalescer.push(events, std::time::Instant::now())
@@ -149,6 +149,7 @@ impl StandardAcpRuntime {
             events
         };
         let access_mode = active.turn.as_ref().map(|turn| turn.access_mode);
+        let own_files_root = self.own_files_root.as_deref();
         let unexpected_completion = events.iter().find(|event| {
             let (external_key, category, side_effect) = match event {
                 StandardEvent::Item {
@@ -205,10 +206,14 @@ impl StandardAcpRuntime {
                         intent.admits_tool_completion(external_key.as_str(), turn_request_id)
                     });
             let writes_own_file = matches!(category, ToolCategory::Edit | ToolCategory::Create)
-                && active
-                    .turn
-                    .as_ref()
-                    .is_some_and(|turn| turn.own_file_of(external_key.as_str()).is_some());
+                && active.turn.as_ref().is_some_and(|turn| {
+                    turn.own_file_of(
+                        own_files_root,
+                        active.external_id.as_str(),
+                        external_key.as_str(),
+                    )
+                    .is_some()
+                });
             let has_written_approval =
                 has_written_permission || has_written_elicitation || writes_own_file;
             let unapproved_bound_request = self.permissions.values().any(|record| {
@@ -337,9 +342,7 @@ impl StandardAcpRuntime {
                 vec![cancel],
             );
         }
-        if let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut()) {
-            turn.remember_plan(&events);
-        }
+        self.remember_plan(&events);
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(events);
         self.translate(all)

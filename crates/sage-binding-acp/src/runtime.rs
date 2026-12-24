@@ -100,7 +100,7 @@ struct TurnIntent {
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     prompt_written: bool,
     cancel_deferred: bool,
-    tool_files: BTreeMap<String, Option<PathBuf>>,
+    tool_paths: BTreeMap<String, std::collections::BTreeSet<String>>,
     plan_file: Option<PathBuf>,
 }
 

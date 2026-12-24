@@ -500,10 +500,12 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
     let mut fix = agy_runtime("own-plan", false, false);
     open_agy_session(&mut fix);
     let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
-    let plan = brain(&fix, SESSION).join("implementation_plan.md");
+    let folder = brain(&fix, SESSION);
+    let plan = folder.join("implementation_plan.md");
+    std::fs::remove_dir(&folder).unwrap();
+    write(&mut fix, "in_progress", at(&text(plan.clone())));
+    brain(&fix, SESSION);
     std::fs::write(&plan, "# Fix both tests\n").unwrap();
-    let plan = text(plan);
-    write(&mut fix, "in_progress", at(&plan));
     assert!(!stopped(write(&mut fix, "completed", json!({})).events()));
     let ended = fix
         .runtime
