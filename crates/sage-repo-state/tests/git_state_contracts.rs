@@ -262,8 +262,8 @@ fn another_program_can_switch_branches_while_sage_reads_and_follows() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-switches");
     git(&root, &["branch", "other"]);
-    let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
-    service.watch_project(Some("p"));
+    let (service, _) = service(&runtime, HashMap::from([("switches".into(), root.clone())]));
+    service.watch_project(Some("switches"));
     let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
     let reads = runtime.spawn(async move {
         loop {
@@ -276,7 +276,7 @@ fn another_program_can_switch_branches_while_sage_reads_and_follows() {
     reads.abort();
     git(&root, &["switch", "-q", "other"]);
     test_wait::until("the last branch", || {
-        let snapshot = service.snapshot("p");
+        let snapshot = service.snapshot("switches");
         snapshot.is_some_and(|seen| seen.status.roots[0].branch.as_deref() == Some("other"))
     });
 }
