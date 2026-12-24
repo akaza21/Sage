@@ -41,7 +41,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose the line ending, the indentation, the encoding and the language of the open file in the Editor's status bar or from the Command Palette.
 - Open and save files in UTF-8 with BOM, UTF-16 LE and Western (Windows 1252). Text that an encoding cannot hold is never written.
 - Clone a Git repository from the Welcome page, the File menu or the Command Palette, with its progress and Cancel. Git signs in by itself, Sage keeps no password, and an existing folder is never touched.
-- Welcome page in Editor (Help > Welcome): new file, open folder, clone, recent folders. It can open by itself when Sage starts with no file open. The first setup is now under Help > Set Up Sage.
+- Welcome page in Editor (Help > Welcome): new file, open folder, clone, recent folders. It opens by itself when Sage starts with no file open, unless you switch that off on the page. The first setup is now under Help > Set Up Sage.
 - One search place at every level: `Ctrl/Cmd+P` opens in the notch with recent files and threads. Add `:12` to a name to go to a line, or start with `>` for every command that works at this place with its shortcut (`Ctrl/Cmd+Shift+P` or `F1`, the last used first), `:` for a line of the open file (`Ctrl/Cmd+G`), `@` for its symbols (`Ctrl/Cmd+Shift+O`), `%` for the text of all files, and `?` for the list. File search now matches parts of a name and puts recent files first.
 - "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
@@ -100,6 +100,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
+- Undo to this point also puts the pictures of the message back into the message box.
+- The ages on Now, Threads, and Recents go on while nothing else changes.
+- The Explorer without a folder also offers Open Recent and Clone Repository, and the first page, before there is a thread, shows Sage's name instead of a search field.
 - Small things: an empty chat shows `Ctrl+3` for the Editor instead of an empty key, and beside the code its last line fits. A switch that is off can be seen in the plus menu in light. A split shows the same part of the changes on both sides. A save that works takes the message of the failed one away. The whole search field in Settings takes a click.
 - Stage All, Unstage All, and a commit with nothing staged work with more than 300 changed files, also those that the list does not show. Discard All stays off there and says what to do instead.
 - With more than 300 changed files, Source Control still lists the files in conflict, and says that the filter searches only the files it lists. A commit or a branch switch that conflicts stop now says so in plain words.

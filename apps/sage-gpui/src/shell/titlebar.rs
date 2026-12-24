@@ -134,6 +134,17 @@ fn render_left(
                     )),
             )
         })
+        .when(snap.shows_first_page(), |this| {
+            this.child(
+                h_flex()
+                    .ml(px(8.0))
+                    .gap(px(7.0))
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(sage_mark_icon(14.0, palette.text_secondary))
+                    .child("Sage"),
+            )
+        })
         .when(is_agent, |this| {
             this.child(
                 h_flex()

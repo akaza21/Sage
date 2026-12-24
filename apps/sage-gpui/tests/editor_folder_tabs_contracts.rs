@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -102,6 +103,10 @@ fn two_folders(
     });
     let base = TempDir(std::env::temp_dir().join(format!("sage-folder-tabs-{}", Uuid::new_v4())));
     let rt = BackendRuntime::open_in(base.0.join("profile")).unwrap();
+    let no_welcome = ("workbench.startupEditor".to_owned(), "none".into());
+    rt.settings()
+        .set_editor_settings(&BTreeMap::from([no_welcome]))
+        .unwrap();
     let web = add_folder(&rt, &base.0, "web");
     let api = add_folder(&rt, &base.0, "api");
     let (state, mut vcx) = open_window(&rt, cx);
