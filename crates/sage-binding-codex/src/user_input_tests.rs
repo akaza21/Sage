@@ -167,9 +167,13 @@ fn free_text_other_and_secret_answers_reply_as_codex_user_notes() {
 fn cancel_and_turn_interrupt_send_the_empty_answer_decline() {
     let mut adapter = live();
     ask(&mut adapter, 74, None);
-    let interrupt: Value =
-        serde_json::from_slice(&adapter.cancelled_permission_response("number:74").unwrap())
-            .unwrap();
+    let interrupt: Value = serde_json::from_slice(
+        &adapter
+            .cancelled_permission_response("number:74")
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(interrupt, json!({"id": 74, "result": {"answers": {}}}));
     let cancel = reply(&mut adapter, 74, &PermissionDecision::DENY);
     assert_eq!(cancel, interrupt);

@@ -44,7 +44,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             let external_request_id =
                 SageServerRequestId::parse(pending.intent.external_request_id.as_str())
                     .map_err(|_| AdapterPumpError::Intent)?;
-            egress.push(self.adapter.cancel_permission(&external_request_id)?);
+            egress.extend(self.adapter.cancel_permission(&external_request_id)?);
             intents.push(pending.intent.clone());
         }
         for intent in &intents {

@@ -2,8 +2,7 @@ use super::*;
 use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterOptionalEgress,
     AdapterRuntimeError, EgressResolution, EgressToken, Frame, GoalAction, GoalState,
-    HarnessAdapter, HarnessTurnAuthority, NativeRead, NativeRpcReply, OutboundFrame,
-    ResourceMapper,
+    HarnessAdapter, HarnessTurnAuthority, NativeRead, NativeRpcReply, ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::RequiredText, intent::ExternalId, lifecycle::ServerRequestState,
@@ -334,18 +333,8 @@ impl HarnessAdapter for CodexRuntime {
     fn cancel_permission(
         &mut self,
         request_id: &sage_acp_protocol::contract::SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let bytes = self
-            .inner
-            .cancelled_permission_response(request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-        let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
-        let external = ExternalId::new("permissionRequest", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-        Ok(AdapterEgress::new(
-            frame,
-            EgressToken::permission_cancel(external),
-        ))
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        self.cancel_pending_permission(request_id)
     }
 
     fn refusal_detail(&self) -> Option<sage_acp_core::RefusalDetail> {
