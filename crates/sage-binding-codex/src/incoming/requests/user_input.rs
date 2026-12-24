@@ -57,7 +57,6 @@ pub(super) fn request(
         PendingServerRequest {
             object,
             method: USER_INPUT_METHOD,
-            always: Vec::new(),
             turn: &turn,
             item,
             bytes,

@@ -12,10 +12,6 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 use crate::sequence_continue::{Sequence, continue_sequence};
-pub(crate) use crate::sequence_continue::{
-    admin_marker_exists, admin_path, cherry_pick_in_progress, merge_in_progress,
-    rebase_in_progress, revert_in_progress,
-};
 
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 
@@ -54,6 +50,10 @@ fn has_conflict_marks(file: &Path) -> AppResult<bool> {
     Ok(false)
 }
 
+pub(crate) fn no_conflict_any_more() -> AppError {
+    AppError::InvalidRequest("This file has no conflict any more".into())
+}
+
 pub(crate) async fn resolve_conflicted_file(
     workspace: &Workspace,
     change: &FileChange,
@@ -64,9 +64,7 @@ pub(crate) async fn resolve_conflicted_file(
     let sides = change.blob_hash.as_deref().unwrap_or_default();
     let (flag, side) = match action {
         _ if change.index_status != "conflicted" => {
-            return Err(AppError::InvalidRequest(
-                "This file has no conflict any more".into(),
-            ));
+            return Err(no_conflict_any_more());
         }
         GitFileMutationAction::KeepOurs => ("--ours", sides.split(':').nth(1)),
         GitFileMutationAction::KeepTheirs => ("--theirs", sides.split(':').nth(2)),

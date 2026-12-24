@@ -39,7 +39,9 @@ impl EditorView {
                 project_id,
                 resource,
                 ..
-            } if image_format_for_path(&resource.relative_path).is_none() => {
+            } if image_format_for_path(&resource.relative_path).is_none()
+                && !resource.is_untitled() =>
+            {
                 Some((project_id.clone(), resource.clone()))
             }
             _ => None,
@@ -212,6 +214,7 @@ impl EditorView {
         let can_save = code
             .as_ref()
             .is_some_and(|view| view.read(cx).document.read(cx).can_save());
+        let can_revert = can_save && EditorCommand::RevertFile.can_run(self.state.read(cx));
         let file_commands: [(&str, Option<&dyn Action>, bool, FileCommand); 4] = [
             (
                 "Find & Replace",
@@ -226,7 +229,7 @@ impl EditorView {
                 view.document
                     .update(cx, |document, cx| document.save_now(cx));
             }),
-            ("Revert", None, can_save, |view, _, cx| {
+            ("Revert", None, can_revert, |view, _, cx| {
                 view.document
                     .update(cx, |document, cx| document.ask_to_revert(true, cx));
             }),

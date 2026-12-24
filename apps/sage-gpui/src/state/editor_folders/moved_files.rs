@@ -5,6 +5,24 @@ use crate::state::editor_resource_ops::editor_tab_id;
 use crate::state::{EditorTabKind, WorkbenchState};
 
 impl WorkbenchState {
+    pub(crate) fn new_untitled_file(&mut self, cx: &mut Context<Self>) {
+        let Some((project_id, root_id)) = self
+            .active_project
+            .as_ref()
+            .and_then(|project| Some((project.id.clone(), project.roots.first()?.id.clone())))
+        else {
+            return;
+        };
+        let files = (1..).map(|number| ResourceRef::untitled(root_id.clone(), number));
+        let mut free = files.filter(|file| {
+            let id = editor_tab_id("file", &project_id, file).0;
+            self.every_editor_tab().all(|tab| tab.id != id)
+        });
+        if let Some(file) = free.next() {
+            self.open_file_to_type_in(file, cx);
+        }
+    }
+
     pub(crate) fn open_file_to_type_in(&mut self, file: ResourceRef, cx: &mut Context<Self>) {
         self.open_file_tab(file, cx);
         if let Some(tab_id) = self.active_editor_tab_id.clone() {
@@ -19,7 +37,6 @@ impl WorkbenchState {
         to: &ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        let old_id = editor_tab_id("file", project_id, from).0;
         if self.has_dirty_editor_tab(project_id, to) {
             let (from, to) = (&from.relative_path, &to.relative_path);
             let message = format!(
@@ -29,8 +46,19 @@ impl WorkbenchState {
             cx.notify();
             return;
         }
-        self.close_resource_tabs(project_id, to, cx);
         self.close_editor_tab(&editor_tab_id("diff", project_id, from).0, cx);
+        self.move_file_tabs(project_id, from, to, cx);
+    }
+
+    pub(crate) fn move_file_tabs(
+        &mut self,
+        project_id: &str,
+        from: &ResourceRef,
+        to: &ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_resource_tabs(project_id, to, cx);
+        let old_id = editor_tab_id("file", project_id, from).0;
         let new_id = editor_tab_id("file", project_id, to).0;
         let new_title = self.disambiguated_tab_title(to, false);
         for tab in self.every_editor_tab_mut() {

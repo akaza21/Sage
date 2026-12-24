@@ -117,6 +117,9 @@ impl CodeDocument {
         if self.load_error.is_some() {
             return;
         }
+        if self.resource.is_untitled() {
+            return self.save_as(reason, cx);
+        }
         if self.saving {
             self.next_save = self.next_save.max(Some(reason));
             return;
@@ -227,7 +230,7 @@ impl CodeDocument {
             .detach();
     }
 
-    fn apply_save_outcome(
+    pub(super) fn apply_save_outcome(
         &mut self,
         outcome: Result<EditorSaveResult, String>,
         saved_edit_seq: u64,

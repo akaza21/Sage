@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::UiTheme;
@@ -17,7 +18,7 @@ use crate::shell::{
     NavigateBack, NavigateForward, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
     ToggleRightPane, ToggleSidebar, with_keys,
 };
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 
@@ -106,6 +107,26 @@ pub(super) fn svg_chrome_btn(
         tooltip,
         palette,
     )
+}
+
+pub(super) fn layout_button(state: &Entity<WorkbenchState>, palette: SagePalette) -> Button {
+    let state = state.clone();
+    chrome_icon_btn(
+        "titlebar-layout",
+        Icon::new(AssetIcon::LayoutPanelLeft).size(px(16.0)),
+        palette.text_secondary,
+        false,
+        false,
+        "Customize Layout…",
+        palette,
+    )
+    .debug_selector(|| "titlebar-layout".into())
+    .on_click(move |_, _, cx| {
+        state.update(cx, |s, cx| {
+            s.overlay = Some(ActiveOverlay::CustomizeLayout);
+            cx.notify();
+        });
+    })
 }
 
 pub(super) fn sidebar_button(

@@ -62,7 +62,7 @@ pub use self::chat_search_text::{
 pub(crate) use self::command_list::{Command, all_commands};
 pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
-use self::keybindings::WORKBENCH_KEY_CONTEXT;
+use self::keybindings::key_context_of;
 pub use self::keybindings::{
     CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack,
     NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar,
@@ -312,7 +312,7 @@ impl Render for WorkbenchView {
             .bg(palette.window)
             .text_color(palette.text_primary)
             .font_family(UI_FONT_FAMILY)
-            .key_context(WORKBENCH_KEY_CONTEXT)
+            .key_context(key_context_of(mode))
             .track_focus(&self.focus_handle)
             .on_mouse_down(
                 MouseButton::Left,

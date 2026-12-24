@@ -526,13 +526,67 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "later"]);
     git(&repo, &["checkout", "-q", "-"]);
     git(&repo, &["merge", "-q", "--no-ff", "--no-commit", "later"]);
+    let message = repo.join(".git/MERGE_MSG");
+    let late = message.with_extension("late");
+    fs::rename(&message, &late).unwrap();
     refresh_git_state(&rt, &pid, &state, &mut vcx);
+    wait_until(&mut vcx, "the merge", |vcx| {
+        state.read_with(vcx, |s, _| s.repositories.roots[0].merge_in_progress)
+    });
+    fs::rename(&late, &message).unwrap();
+    click(&mut vcx, "scm-commit");
     wait_until(&mut vcx, "the merge is committed with its message", |vcx| {
-        click(vcx, "scm-commit");
         state.read_with(vcx, |s, _| {
             s.repositories.roots[0].recent_commits[0].subject == "Merge branch 'later'"
         })
     });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn an_unchanged_merge_message_gives_way_to_the_next_merge(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, _, state, mut vcx) =
+        setup_repo_workbench(cx, "next-merge", &[("a.txt", "one\n")]);
+    let start_merge = |branch: &str| {
+        git(&repo, &["checkout", "-qb", branch, "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", branch]);
+        git(&repo, &["checkout", "-q", "main"]);
+        git(&repo, &["merge", "-q", "--no-ff", "--no-commit", branch]);
+    };
+    let shows = |vcx: &mut VisualTestContext, message: &str| {
+        wait_until(vcx, message, |vcx| {
+            click(vcx, "scm-message");
+            vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+            let shown = vcx.read_from_clipboard().and_then(|item| item.text());
+            shown.as_deref() == Some(message)
+        });
+    };
+    start_merge("clash");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    shows(&mut vcx, "Merge branch 'clash'");
+
+    git(&repo, &["commit", "-qm", "finished elsewhere"]);
+    start_merge("side");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    shows(&mut vcx, "Merge branch 'side'");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    let saved = |body: &str| {
+        let rows = rt.settings().unsent_work().unwrap();
+        rows.iter().any(|row| row.body.as_deref() == Some(body))
+    };
+    assert!(
+        !saved("Merge branch 'side'"),
+        "Git offers it again after a restart"
+    );
+
+    vcx.simulate_input("Typed by a person");
+    git(&repo, &["commit", "-qm", "finished elsewhere"]);
+    start_merge("last");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    shows(&mut vcx, "Typed by a person");
+    assert!(saved("Typed by a person"));
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1034,6 +1088,14 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     wait_until(&mut vcx, "the change is staged", |vcx| {
+        assert!(vcx.debug_bounds("scm-question-ok").is_none());
+        state.read_with(vcx, |s, _| {
+            assert!(
+                !s.toasts.iter().any(|toast| toast.is_error),
+                "{:?}",
+                s.toasts
+            );
+        });
         vcx.debug_bounds("scm-group-staged").is_some()
     });
     click(&mut vcx, "scm-commit");
@@ -1145,6 +1207,17 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
     vcx.simulate_keystrokes("backspace");
     settle(&mut vcx);
     assert!(!tab_is_dirty(&state, &mut vcx, "app.txt"));
+    let new_file = if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    };
+    vcx.simulate_keystrokes(new_file);
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes("y");
+    settle(&mut vcx);
+    assert!(tab_is_dirty(&state, &mut vcx, "untitled://Untitled-1"));
     stash(&mut vcx);
     let app_is = |text: &str| fs::read_to_string(repo.join("app.txt")).unwrap() == text;
     wait_until(&mut vcx, "the folder is clean", |_| {
@@ -1458,6 +1531,18 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     focus_code_editor(&mut vcx);
     vcx.simulate_keystrokes(UNDO);
     settle(&mut vcx);
+    let set_read_only = |read_only: bool| {
+        let mut permissions = fs::metadata(repo.join("a.txt")).unwrap().permissions();
+        permissions.set_readonly(read_only);
+        fs::set_permissions(repo.join("a.txt"), permissions).unwrap();
+    };
+    set_read_only(true);
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "Undo is still offered", |vcx| {
+        vcx.debug_bounds("search-skipped-a.txt").is_some()
+            && vcx.debug_bounds("search-undo-replace").is_some()
+    });
+    set_read_only(false);
     click(&mut vcx, "search-undo-replace");
     wait_until(&mut vcx, "Undo puts the file back", |_| {
         on_disk("a.txt") == files[0].1
@@ -1482,6 +1567,39 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
             "a double click replaces one"
         );
     }
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_layout_list_stays_open_while_parts_come_and_go(cx: &mut TestAppContext) {
+    let (base, _repo, _rt, _pid, _root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "layout", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    let shown = |vcx: &mut VisualTestContext| {
+        settle(vcx);
+        state.read_with(vcx, |s, _| {
+            assert_eq!(s.overlay, Some(ActiveOverlay::CustomizeLayout));
+            let is_right = s.is_editor_side_bar_right();
+            [!s.sidebar_collapsed, s.terminal_open, is_right]
+        })
+    };
+    click(vcx, "titlebar-layout");
+    assert_eq!(shown(vcx), [true, false, false]);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(shown(vcx), [false, false, false]);
+    vcx.simulate_keystrokes("down enter");
+    assert_eq!(shown(vcx), [false, true, false]);
+    vcx.simulate_input("right");
+    for _ in ["moves it", "leaves it there"] {
+        vcx.simulate_keystrokes("down enter");
+        assert_eq!(shown(vcx), [false, true, true]);
+    }
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.overlay.is_none()));
+    vcx.simulate_resize(gpui::size(gpui::px(1239.0), gpui::px(800.0)));
+    settle(vcx);
+    assert!(vcx.debug_bounds("titlebar-layout").is_none());
     let _ = fs::remove_dir_all(&base);
 }
 

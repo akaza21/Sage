@@ -319,7 +319,9 @@ impl EditorView {
             ]
         };
         let mut groups = vec![closing];
-        if let Some((project_id, file)) = side.tabs[index].kind.project_resource() {
+        if let Some((project_id, file)) = side.tabs[index].kind.project_resource()
+            && !file.is_untitled()
+        {
             let mut paths = copy_rows(&self.state, project_id, file, String::new());
             paths.push(in_view(
                 "tab-ctx-reveal",

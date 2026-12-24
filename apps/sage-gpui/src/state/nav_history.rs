@@ -111,6 +111,7 @@ impl WorkbenchState {
             let tab = self.editor_tabs.iter().find(|tab| tab.id == *id);
             if let Some((owner, file)) = tab.and_then(|tab| tab.kind.project_resource())
                 && project.is_some_and(|project| project == owner)
+                && !file.is_untitled()
                 && !files.contains(file)
             {
                 files.push(file.clone());

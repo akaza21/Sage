@@ -430,7 +430,7 @@ fn approval_card(adapter: &mut CodexAdapter, id: &str, method: &str, extra: Valu
 }
 
 #[test]
-fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_modes() {
+fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     use sage_acp_protocol::{contract::SafeText, permissions::PermissionDecision};
     const COMMAND: &str = "item/commandExecution/requestApproval";
     const FILES: &str = "item/fileChange/requestApproval";
@@ -469,29 +469,16 @@ fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_mode
         card["offeredOptionKinds"],
         json!(["allow_once", "allow_always", "reject_once"])
     );
-    let (scope, label, decision) = if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
-        let label = "Yes, and don't ask again for this command this session";
-        ("session", label, json!("acceptForSession"))
-    } else {
-        let label = "Yes, and always allow commands that start like this one";
-        let rule = json!({"execpolicy_amendment":["npm","install"]});
-        (
-            "execpolicy",
-            label,
-            json!({"acceptWithExecpolicyAmendment":rule}),
-        )
-    };
-    assert_eq!(
-        card["alwaysAllowScopes"],
-        json!([{"id":scope,"label":label}])
-    );
-    let always = PermissionDecision::AllowAlways(Some(SafeText::new("scope", scope).unwrap()));
+    let same_command =
+        json!([{"id":"session","label":"Yes, and don't ask again for this command this session"}]);
+    assert_eq!(card["alwaysAllowScopes"], same_command);
+    let always = PermissionDecision::AllowAlways(Some(SafeText::new("scope", "session").unwrap()));
     let (_, bytes, _) = adapter
         .resolve_pending_permission("string:command", &always)
         .unwrap()
         .expect("allow reply");
     let reply: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(reply["result"]["decision"], decision);
+    assert_eq!(reply["result"]["decision"], "acceptForSession");
 
     let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
     let card = approval_card(&mut adapter, "more-access", COMMAND, more);
@@ -515,7 +502,9 @@ fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_mode
     adapter.feed_ok(&json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
         "type":"subAgentActivity","id":"spawn-1","agentThreadId":"thread-2","agentPath":"/root/worker","kind":"started"
     }}}));
-    let from_helper = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls"});
+    let from_helper = json!({"threadId":"thread-2","turnId":"turn-9","command":"ls",
+        "proposedExecpolicyAmendment":["ls"],
+        "availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["ls"]}},"cancel"]});
     let card = approval_card(&mut adapter, "helper", COMMAND, from_helper.clone());
     assert_eq!(
         (&card["summary"], &card["reason"]),
@@ -524,6 +513,7 @@ fn an_approval_shows_what_it_allows_and_a_lasting_rule_goes_with_the_asking_mode
             &json!("A helper agent asks.")
         )
     );
+    assert_eq!(card["alwaysAllowScopes"], same_command);
     let (_, bytes, _) = adapter
         .resolve_pending_permission("string:helper", &PermissionDecision::ALLOW_ALWAYS)
         .unwrap()

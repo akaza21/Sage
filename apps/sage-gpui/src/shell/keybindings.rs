@@ -4,10 +4,19 @@ use gpui::{Action, App, KeyBinding, KeybindingKeystroke, Keystroke, SharedString
 use gpui_component::kbd::Kbd;
 
 use super::shortcuts::{bind_commands_again, command_bindings_for};
+use sage_domain::chat::WorkbenchWindowMode;
+
 use crate::editor::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar};
 use crate::platform::TargetPlatform;
 
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
+
+pub(super) const fn key_context_of(level: WorkbenchWindowMode) -> &'static str {
+    match level {
+        WorkbenchWindowMode::Editor => "Workbench EditorLevel",
+        _ => WORKBENCH_KEY_CONTEXT,
+    }
+}
 
 actions!(
     sage_workbench,

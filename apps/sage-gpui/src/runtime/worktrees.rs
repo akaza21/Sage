@@ -234,12 +234,12 @@ impl BackendRuntime {
             };
             let unsaved = self.database().unsaved_editor_files(project_id)?;
             if let Some(file) = unsaved.iter().find(|file| is_inside(file)) {
-                let file = &file.relative_path;
+                let file = file.shown_path();
                 return refuse(format!("“{file}” has text that is not saved."));
             }
             let mut open = users.open_files.iter().filter(|(id, _)| id == project_id);
             if let Some((_, file)) = open.find(|(_, file)| is_inside(file)) {
-                let file = &file.relative_path;
+                let file = file.shown_path();
                 return refuse(format!("“{file}” is open in the Editor. Close it first."));
             }
         }

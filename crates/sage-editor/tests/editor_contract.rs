@@ -321,15 +321,21 @@ fn path_admission_keeps_edits_inside_the_workspace() {
         fs::write(&held_path, "orig\n").unwrap();
         let req = fixture.snapshot_request("held.txt", "edited\n");
         snapshot_buffer(&fixture.store, &fixture.workspace, req).unwrap();
-        let _lock = fs::OpenOptions::new()
+        let reader = fs::OpenOptions::new()
             .read(true)
             .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE (no DELETE)
             .open(&held_path)
             .unwrap();
         assert!(fixture.save("held.txt").is_err());
-        drop(_lock);
         assert_eq!(fs::read_to_string(&held_path).unwrap(), "orig\n");
         assert_eq!(fixture.open("held.txt").unwrap().buffer.content, "edited\n");
+        let reading = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(reader);
+        });
+        fixture.save("held.txt").unwrap();
+        reading.join().unwrap();
+        assert_eq!(fs::read_to_string(&held_path).unwrap(), "edited\n");
         fixture.assert_no_temps();
     }
     assert_eq!(fs::read_to_string(outside_path).unwrap(), "unchanged");
