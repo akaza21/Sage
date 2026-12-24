@@ -3254,7 +3254,7 @@ rl.on('line', (line) => {{
       return;
     }}
     if (mode.startsWith('asks_')) {{
-      const question = {{ id: 'db', header: 'Database', question: 'Which one?', isOther: true, isSecret: mode === 'asks_secret', options: null }};
+      const question = {{ id: 'db', header: 'Database', question: 'Which one?', isOther: true, isSecret: mode === 'asks_secret', options: mode === 'asks_choice' ? [{{ label: 'mysql', description: '' }}, {{ label: 'sqlite', description: '' }}] : null }};
       send({{ id: 901, method: 'item/tool/requestUserInput', params: {{ threadId: tid, turnId, itemId: 'ask', questions: mode === 'asks_two' ? [question, {{ ...question, id: 'region' }}] : [question] }} }});
       return;
     }}
@@ -4882,6 +4882,45 @@ fn a_typed_message_answers_an_open_question_and_reaches_the_agent_once(cx: &mut 
         assert_eq!(answered, is_answer, "{mode}: {log}");
         assert_eq!(codex.count_rpc("turn/steer"), usize::from(!is_answer));
         let _ = std::fs::remove_dir_all(&codex.base);
+    }
+}
+
+#[gpui::test]
+fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut TestAppContext) {
+    for mode in ["asks_choice", "asks_question"] {
+        for by_button in [false, true] {
+            let codex = FakeCodex::install();
+            let rt = codex.open_runtime();
+            let _shutdown = ShutdownRuntime(rt.clone());
+            let (project, chat) = codex.chat_that_is_asked(&rt, mode);
+            let page = rt.load_chat_page(&project, &chat).unwrap();
+            let (_state, vcx) = show_chat(cx, rt.clone(), page, false);
+            vcx.executor().advance_clock(Duration::from_secs(1));
+            settle(vcx);
+            let click = |vcx: &mut gpui::VisualTestContext, selector| {
+                let at = vcx.debug_bounds(selector).expect(selector).center();
+                vcx.simulate_click(at, gpui::Modifiers::default());
+                settle(vcx);
+            };
+            click(vcx, "q-reply");
+            vcx.simulate_input("postgres");
+            settle(vcx);
+            if by_button {
+                click(vcx, "q-submit-primary");
+            } else {
+                vcx.simulate_keystrokes("enter");
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !codex.rpc_log().contains("postgres") {
+                assert!(Instant::now() < deadline, "{mode}: {}", codex.rpc_log());
+                settle(vcx);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            settle(vcx);
+            assert_eq!(codex.rpc_log().matches("postgres").count(), 1, "{mode}");
+            let _ = std::fs::remove_dir_all(&codex.base);
+        }
     }
 }
 

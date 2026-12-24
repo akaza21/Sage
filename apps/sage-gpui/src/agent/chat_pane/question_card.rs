@@ -20,7 +20,6 @@ use super::request_frame::{
     RequestFrame, action_row, answer_button, answer_row, offered_answers, text_field,
 };
 use crate::requests::tick;
-use crate::state::{PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -33,8 +32,26 @@ impl ChatPane {
         let Some((req, target)) = self.drawn_request(cx).and_then(pending_question) else {
             return false;
         };
-        let pane = cx.entity();
-        submit_question_answers(&self.state, &pane, &req, &target, win, cx);
+        let texts = self.question_texts(cx);
+        match build_user_input_answers(&req, &self.question_choices, &texts) {
+            Ok(answers) => {
+                if let Some(url) = &req.url
+                    && req.questions.as_slice().is_empty()
+                {
+                    cx.open_url(url.url.as_str());
+                }
+                resolve_permission_clearing(
+                    &self.state,
+                    &target,
+                    PermissionDecision::Answer(answers),
+                    None,
+                    self.question_inputs.values().cloned().collect(),
+                    win,
+                    cx,
+                );
+            }
+            Err(msg) => toast(&self.state, msg, true, cx),
+        }
         true
     }
 
@@ -86,42 +103,6 @@ impl ChatPane {
             });
             self.question_inputs.insert(q.id.as_str().to_owned(), inp);
             self.question_input_subs.push(sub);
-        }
-    }
-}
-
-fn submit_question_answers(
-    state: &Entity<WorkbenchState>,
-    pane: &Entity<ChatPane>,
-    req: &UserInputRequest,
-    target: &PermissionTarget,
-    win: &mut Window,
-    cx: &mut App,
-) {
-    let (choices, texts, inputs_to_clear) = {
-        let p = pane.read(cx);
-        let inputs: Vec<_> = p.question_inputs.values().cloned().collect();
-        (p.question_choices.clone(), p.question_texts(cx), inputs)
-    };
-    match build_user_input_answers(req, &choices, &texts) {
-        Ok(answers) => {
-            if let Some(url) = &req.url
-                && req.questions.as_slice().is_empty()
-            {
-                cx.open_url(url.url.as_str());
-            }
-            resolve_permission_clearing(
-                state,
-                target,
-                PermissionDecision::Answer(answers),
-                None,
-                inputs_to_clear,
-                win,
-                cx,
-            );
-        }
-        Err(msg) => {
-            toast(state, msg, true, cx);
         }
     }
 }
