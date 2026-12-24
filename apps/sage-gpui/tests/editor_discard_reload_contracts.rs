@@ -2306,7 +2306,7 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     fs::write(repo.join("notes.txt"), "written elsewhere").unwrap();
     typed(&mut vcx, "?");
     wait_until(&mut vcx, "told about the conflict", |vcx| {
-        vcx.debug_bounds("code-reload-disk").is_some()
+        vcx.debug_bounds("code-overwrite-disk").is_some()
     });
     typed(&mut vcx, "?");
     assert_eq!(on_disk(), "written elsewhere");
