@@ -191,6 +191,7 @@ pub(super) fn render_diff_path_line(
             .xsmall()
             .ghost()
             .selected(view.scope == scope)
+            .toggled(view.scope == scope)
             .label(label)
             .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope.clone(), cx)))
     };
