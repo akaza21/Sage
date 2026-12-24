@@ -47,6 +47,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub chat_running: bool,
     pub is_latest_turn: bool,
     pub read_only: bool,
+    pub access_is_read_only: bool,
     pub auth_recovered: bool,
     pub hide_user_bubble: bool,
     pub base_item_idx: usize,
