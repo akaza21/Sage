@@ -191,6 +191,7 @@ impl GitRailState {
                 p,
             ));
         }
+        self.list.show_repository(&root.root_id);
         section = section.child(render_commit(self, root_idx, root, p, window, cx));
         let is_cut = is_root_truncated(root);
         if is_cut {

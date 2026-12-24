@@ -2148,7 +2148,7 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "cursors", &[("notes.txt", text)]);
     let file = ResourceRef {
-        root_id,
+        root_id: root_id.clone(),
         relative_path: "notes.txt".into(),
     };
     state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
@@ -2230,7 +2230,42 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
     press(&mut vcx, [EXPLORER, "escape"]);
     press(&mut vcx, [CHORDS.0, CHORDS.1]);
     let copied = vcx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied, Some(changed), "Escape goes back to the text");
+    assert_eq!(
+        copied,
+        Some(changed.clone()),
+        "Escape goes back to the text"
+    );
+
+    vcx.update(|window, _| window.activate_window());
+    press(&mut vcx, [CHANGES, "end"]);
+    fs::rename(repo.join(".git"), base.join("git")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    settle(&mut vcx);
+    vcx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    press(&mut vcx, [CHORDS.0, CHORDS.1]);
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied,
+        Some(changed),
+        "without Git the text has the keyboard"
+    );
+    fs::rename(base.join("git"), repo.join(".git")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+
+    click_discard_row(&mut vcx, &root_id, "notes.txt");
+    wait_until(&mut vcx, "the file is discarded", |_| {
+        fs::read_to_string(repo.join("notes.txt")).unwrap() == text
+    });
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    settle(&mut vcx);
+    vcx.simulate_input("message");
+    press(&mut vcx, [CHORDS.0, CHORDS.1]);
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some("message"),
+        "the keyboard stays there"
+    );
 
     state.update(&mut vcx, |s, cx| s.set_window_mode(Agent, cx));
     settle(&mut vcx);

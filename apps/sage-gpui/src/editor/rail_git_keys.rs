@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    Context, Div, FocusHandle, Focusable as _, KeyDownEvent, ScrollHandle, Stateful, Window,
-    prelude::*,
+    ClickEvent, Context, Div, FocusHandle, Focusable as _, KeyDownEvent, ScrollHandle, Stateful,
+    Window, prelude::*,
 };
 
 use crate::popover::{BoundsCell, bounds_tracker};
@@ -17,6 +17,7 @@ pub(super) struct ChangeList {
     shown: RefCell<Vec<String>>,
     shown_before: RefCell<Vec<String>>,
     selected_bounds: BoundsCell,
+    first_repository: RefCell<Option<String>>,
     takes_keyboard: Cell<bool>,
     scrolls_to_selected: Cell<bool>,
 }
@@ -30,6 +31,7 @@ impl ChangeList {
             shown: RefCell::default(),
             shown_before: RefCell::default(),
             selected_bounds: BoundsCell::default(),
+            first_repository: RefCell::default(),
             takes_keyboard: Cell::default(),
             scrolls_to_selected: Cell::default(),
         }
@@ -38,6 +40,11 @@ impl ChangeList {
     pub(super) fn begin(&self) {
         self.shown.swap(&self.shown_before);
         self.shown.borrow_mut().clear();
+        self.first_repository.take();
+    }
+
+    pub(super) fn show_repository(&self, root_id: &str) {
+        (self.first_repository.borrow_mut()).get_or_insert_with(|| root_id.to_owned());
     }
 
     pub(super) fn follow_keys(
@@ -84,6 +91,18 @@ impl ChangeList {
     pub(super) fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<EditorRail>) {
         self.selected = Some(id.to_owned());
         window.focus(&self.focus, cx);
+    }
+
+    pub(super) fn select_by_keyboard(
+        &mut self,
+        id: &str,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if event.is_keyboard() {
+            self.select(id, window, cx);
+        }
     }
 
     fn scroll_to_selected(&self) -> bool {
@@ -143,7 +162,9 @@ impl GitRailState {
         if list.selected.is_some() {
             list.scrolls_to_selected.set(true);
             window.focus(&list.focus, cx);
-        } else if let Some(commit_box) = self.commit_boxes.values().next() {
+        } else if let Some(commit_box) = (list.first_repository.get_mut().as_ref())
+            .and_then(|root_id| self.commit_boxes.get(root_id))
+        {
             window.focus(&commit_box.message.focus_handle(cx), cx);
         }
         cx.notify();
