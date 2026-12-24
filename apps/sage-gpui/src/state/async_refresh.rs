@@ -51,7 +51,7 @@ pub(super) struct AsyncRefreshState {
     pub pruned_removed_project_tabs: bool,
     pub unsent: super::unsent_work::UnsentWork,
     pub chat_of_draft: Option<String>,
-    pub notified_chat: Option<(u64, super::messages::MessageAction)>,
+    pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
     pub quota_toast_id: Option<u64>,
 }

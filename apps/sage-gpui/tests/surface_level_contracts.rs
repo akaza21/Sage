@@ -9,7 +9,7 @@ use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
 };
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::TurnProjection;
+use sage_acp_store::{PENDING_CAPABILITIES_JSON, TurnProjection};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -17,7 +17,8 @@ use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{ActiveOverlay, SettingsSection, SurfacePage, WorkbenchState};
 use sage_gpui::ui::Status;
 use sage_workbench_store::{
-    EditorValue, PullRequestRecord, SavedThreadView, SideChatStore as _, WorkbenchStore as _,
+    EditorValue, NotificationPreference, PullRequestRecord, SavedThreadView, SideChatStore as _,
+    WorkbenchStore as _,
 };
 
 struct Bench<'a> {
@@ -1378,6 +1379,84 @@ fn row_detail_switches_change_threads_and_peek_after_a_restart(cx: &mut TestAppC
     assert!(!reopened.sidebar_enrichment.show_pr);
     assert!(!reopened.sidebar_show_badges && !reopened.sidebar_show_branches);
     assert!(reopened.sidebar_show_timestamps, "the others stay on");
+}
+
+#[gpui::test]
+fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 2);
+    let finish = |bench: &mut Bench<'_>, chat_id: &str, turns: std::ops::RangeInclusive<u32>| {
+        let conn = bench.rt.database().write_connection().unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA foreign_keys=OFF;
+             INSERT OR IGNORE INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,
+               binding_digest,capabilities_json,state,residency,created_at,updated_at)
+             VALUES('s-{chat_id}','{project_id}','{chat_id}',0,'agent',printf('%064d',0),'{PENDING_CAPABILITIES_JSON}',
+               'ready','cold',1,1);
+             WITH RECURSIVE n(i) AS (SELECT {} UNION ALL SELECT i+1 FROM n WHERE i<{})
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             SELECT '{chat_id}-turn-'||i,'{project_id}','{chat_id}','s-{chat_id}',1,i,
+               '{chat_id}-'||i,'completed','correlated',i,i,i FROM n;
+             PRAGMA foreign_keys=ON;",
+            turns.start(),
+            turns.end()
+        ))
+        .unwrap();
+        drop(conn);
+        bench.chat_changed(&project_id, chat_id);
+    };
+    let notices = |bench: &mut Bench<'_>| {
+        bench.read(|s| {
+            let toasts = s.toasts.iter();
+            toasts.map(|t| t.message.clone()).collect::<Vec<_>>()
+        })
+    };
+    finish(&mut bench, "t-1", 1..=5);
+    assert!(notices(&mut bench).is_empty(), "off unless chosen");
+    let chosen = NotificationPreference::BackgroundTurns;
+    let settings = bench.rt.settings();
+    settings.set_notification_preference(chosen).unwrap();
+    finish(&mut bench, "t-1", 6..=6);
+    finish(&mut bench, "t-1", 7..=7);
+    assert_eq!(notices(&mut bench), ["Agent finished a turn in t 1"]);
+    let open = bench.read(|s| (s.toasts[0].id, s.toasts[0].action.clone().unwrap()));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.run_message_action(open.0, &open.1, cx);
+    });
+    bench.settle();
+    finish(&mut bench, "t-1", 8..=8);
+    assert!(notices(&mut bench).is_empty(), "the open chat is in sight");
+
+    let rail = "outline-rail-primary";
+    assert!(bench.shows(rail));
+    bench.click("outline-primary-t-1-turn-2");
+    assert!(
+        bench.read(|s| s.pending_scroll_to_turn.is_none()),
+        "went there"
+    );
+    let hover = |bench: &mut Bench<'_>| {
+        let row = bench.vcx.debug_bounds("thread-chat-t-1").unwrap();
+        for at in [point(px(700.0), px(400.0)), row.center()] {
+            bench
+                .vcx
+                .simulate_mouse_move(at, None, Modifiers::default());
+            bench.wait_for_refresh();
+        }
+        bench.shows("hover-overview")
+    };
+    assert!(hover(&mut bench));
+    bench.state.update(bench.vcx, |s, cx| {
+        let mut transcript = s.transcript_display;
+        transcript.show_chat_outline = false;
+        s.set_transcript_display(transcript, cx);
+        let mut rows = s.sidebar_enrichment;
+        rows.show_hover_overview = false;
+        s.set_sidebar_enrichment(rows, cx);
+    });
+    bench.settle();
+    assert!(!bench.shows(rail) && !hover(&mut bench));
 }
 
 #[gpui::test]

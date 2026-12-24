@@ -23,10 +23,15 @@ pub(super) fn render_outline_rail(
     if turns.len() < MIN_TURNS {
         return None;
     }
-    let on_screen = pane_ref.scroll_handle.top_item();
-    let on_screen = on_screen.saturating_sub(pane_ref.scroll_turn_offset);
     let slot_tag = pane_ref.slot.tag();
     let count = turns.len();
+    let scroll = &pane_ref.scroll_handle;
+    let reading_at = scroll.bounds().top() + px(48.0) - scroll.offset().y;
+    let at_end = scroll.offset().y - px(1.0) <= -scroll.max_offset().y;
+    let on_screen = (0..count).rev().find(|ix| {
+        let row = scroll.bounds_for_item(ix + pane_ref.scroll_turn_offset);
+        at_end || row.is_some_and(|row| row.top() <= reading_at)
+    });
     let marks = turns.into_iter().enumerate().map(|(ix, (turn, ..))| {
         let turn_id = turn.id.as_str().to_owned();
         let chat_id = chat.page.chat_id.as_str().to_owned();
@@ -67,7 +72,9 @@ pub(super) fn render_outline_rail(
                     .w(px(8.0))
                     .rounded_full()
                     .bg(palette.hairline_strong)
-                    .when(ix == on_screen, |mark| mark.bg(palette.text_secondary))
+                    .when(on_screen == Some(ix), |mark| {
+                        mark.bg(palette.text_secondary)
+                    })
                     .group_hover(group, move |mark| mark.bg(hovered)),
             )
     });

@@ -4,7 +4,7 @@ use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 
 use super::WorkbenchState;
-use super::messages::MessageAction;
+use super::messages::{MessageAction, ToastMessage};
 use crate::shell::tray::TrayController;
 
 impl WorkbenchState {
@@ -38,19 +38,27 @@ impl WorkbenchState {
             if is_away && let Some(tray) = cx.try_global::<TrayController>() {
                 tray.0.notify(&notice);
             }
+            self.drop_turn_notice(&chat.id);
             let id = self.add_message(notice, false, false);
+            let (project_id, chat_id) = (project_id.clone(), chat.id.clone());
+            self.async_refresh.notified_chat = Some((project_id.clone(), chat_id.clone()));
             let open = MessageAction::OpenChat {
-                project_id: project_id.clone(),
-                chat_id: chat.id.clone(),
+                project_id,
+                chat_id,
             };
-            self.set_message_action(id, open.clone());
-            self.async_refresh.notified_chat = Some((id, open));
+            self.set_message_action(id, open);
         }
     }
 
     pub fn open_notified_chat(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, open)) = self.async_refresh.notified_chat.take() {
-            self.run_message_action(id, &open, cx);
+        if let Some((project_id, chat_id)) = self.async_refresh.notified_chat.take() {
+            self.open_chat_in_agent(&project_id, chat_id, cx);
         }
+    }
+
+    pub(super) fn drop_turn_notice(&mut self, chat_id: &str) {
+        let is_other = |message: &ToastMessage| !matches!(&message.action, Some(MessageAction::OpenChat { chat_id: id, .. }) if id == chat_id);
+        self.message_list.messages.retain(is_other);
+        self.toasts.retain(is_other);
     }
 }
