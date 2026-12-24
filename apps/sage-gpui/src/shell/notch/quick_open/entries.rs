@@ -11,6 +11,7 @@ use sage_ui_model::HarnessMark;
 use sage_workspace::path_index::query::Ranked;
 
 use super::branches::BranchStep;
+use super::layout::LayoutPart;
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
@@ -46,6 +47,7 @@ pub(super) enum EntryIcon {
     Status(Option<Status>),
     Symbol { is_type: bool },
     Glyph(AssetIcon),
+    Layout(LayoutPart),
 }
 
 #[derive(Clone)]
@@ -59,6 +61,7 @@ pub(super) enum Run {
     BranchStep(BranchStep),
     Branch(BranchAction),
     ChangeFile(FileChange),
+    ChangeLayout(LayoutPart),
     Clone { address: String, name: String },
 }
 

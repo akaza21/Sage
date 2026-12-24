@@ -8,7 +8,7 @@ use sage_domain::chat::{
     MIN_SPLIT_PERCENT, WorkbenchLayout, WorkbenchWindowMode,
 };
 
-use super::WorkbenchState;
+use super::{ActiveOverlay, WorkbenchState};
 
 pub const AGENT_RIGHT_PANE_MIN_PX: f32 = AGENT_PANE_BOUNDS.0 as f32;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = AGENT_PANE_BOUNDS.2 as f32;
@@ -191,6 +191,8 @@ impl WorkbenchState {
         }
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
+        self.overlay
+            .take_if(|overlay| *overlay == ActiveOverlay::CustomizeLayout);
         self.sync_chats_with_level();
         self.record_current_nav_entry();
         self.persist_layout();

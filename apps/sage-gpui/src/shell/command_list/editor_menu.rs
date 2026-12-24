@@ -131,6 +131,13 @@ pub(super) const COMMANDS: &[Command] = &[
         &[],
     ),
     command(
+        "view-customize-layout",
+        "View: Customize Layout…",
+        &EditorCommand::CustomizeLayout,
+        &[Editor],
+        &[],
+    ),
+    command(
         "view-increase-editor-font-size",
         "View: Increase Editor Font Size",
         &EditorCommand::LargerCode,

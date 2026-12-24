@@ -2,6 +2,7 @@ mod branches;
 mod entries;
 mod file_options;
 mod files;
+mod layout;
 mod view;
 
 use std::collections::VecDeque;
@@ -17,6 +18,7 @@ use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
 use self::entries::{Entry, MAX_ROWS, Run};
+use self::layout::layout_entries;
 use super::search::Rails;
 use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
@@ -181,6 +183,7 @@ impl QuickOpen {
             ActiveOverlay::Branches => self.branches.hint(),
             ActiveOverlay::FileOption(option) => file_options::hint(option).into(),
             ActiveOverlay::CloneRepository => "Type the address of a Git repository".into(),
+            ActiveOverlay::CustomizeLayout => "Type to find a part".into(),
             _ => SEARCH_HINT.into(),
         };
         self.input
@@ -205,6 +208,9 @@ impl QuickOpen {
             ActiveOverlay::Branches => self.find_branches(text.trim(), window, cx),
             ActiveOverlay::FileOption(option) => {
                 first = self.find_file_options(option, text.trim(), cx);
+            }
+            ActiveOverlay::CustomizeLayout => {
+                self.entries = layout_entries(text.trim(), self.state.read(cx), cx);
             }
             ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
@@ -330,6 +336,10 @@ impl QuickOpen {
         if let Run::BranchStep(step) = run {
             self.branches.step = step;
             return self.retype("", window, cx);
+        }
+        if let Run::ChangeLayout(part) = run {
+            self.pick(index, cx);
+            return self.state.update(cx, |state, cx| part.change(state, cx));
         }
         self.state.update(cx, |state, cx| {
             state.overlay = None;

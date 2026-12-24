@@ -1501,6 +1501,39 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
 }
 
 #[gpui::test]
+fn the_layout_list_stays_open_while_parts_come_and_go(cx: &mut TestAppContext) {
+    let (base, _repo, _rt, _pid, _root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "layout", &[("a.txt", "one\n")]);
+    let vcx = &mut vcx;
+    let shown = |vcx: &mut VisualTestContext| {
+        settle(vcx);
+        state.read_with(vcx, |s, _| {
+            assert_eq!(s.overlay, Some(ActiveOverlay::CustomizeLayout));
+            let is_right = s.is_editor_side_bar_right();
+            [!s.sidebar_collapsed, s.terminal_open, is_right]
+        })
+    };
+    click(vcx, "titlebar-layout");
+    assert_eq!(shown(vcx), [true, false, false]);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(shown(vcx), [false, false, false]);
+    vcx.simulate_keystrokes("down enter");
+    assert_eq!(shown(vcx), [false, true, false]);
+    vcx.simulate_input("right");
+    for _ in ["moves it", "leaves it there"] {
+        vcx.simulate_keystrokes("down enter");
+        assert_eq!(shown(vcx), [false, true, true]);
+    }
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.overlay.is_none()));
+    vcx.simulate_resize(gpui::size(gpui::px(1239.0), gpui::px(800.0)));
+    settle(vcx);
+    assert!(vcx.debug_bounds("titlebar-layout").is_none());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn the_notch_opens_files_lines_and_text_and_the_keyboard_ends_in_the_file(cx: &mut TestAppContext) {
     let files = [
         ("notes.txt", "one\ntwo\nthree\n"),
