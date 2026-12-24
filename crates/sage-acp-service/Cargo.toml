@@ -14,7 +14,6 @@ doctest = false
 workspace = true
 
 [dependencies]
-base64.workspace = true
 rusqlite = { workspace = true, optional = true }
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
@@ -32,7 +31,6 @@ sage-images.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
 sage-test-fixtures = { workspace = true, optional = true }
-sage-ui-model.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true
 serde.workspace = true

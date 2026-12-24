@@ -6209,7 +6209,6 @@ dependencies = [
  "sage-db",
  "sage-git",
  "sage-process",
- "sage-project",
  "sage-test-fixtures",
  "sage-test-support",
  "sage-workspace",
@@ -6227,7 +6226,6 @@ dependencies = [
 name = "sage-acp-service"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
@@ -6247,7 +6245,6 @@ dependencies = [
  "sage-project",
  "sage-test-fixtures",
  "sage-test-support",
- "sage-ui-model",
  "sage-workbench-store",
  "sage-workspace",
  "serde",
