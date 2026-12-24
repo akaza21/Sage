@@ -354,7 +354,8 @@ impl CodexRuntime {
                     cache_read_tokens: spend.cache_read_tokens,
                     cache_write_tokens: spend.cache_write_tokens,
                     cost_micros: spend.cost_micros,
-                    model_id: spend.model_id,
+                    model_id: (self.reported_model_id.as_ref())
+                        .map(|model| model.as_str().to_owned()),
                     provider_id: spend.provider_id,
                 },
                 None,

@@ -44,20 +44,27 @@ impl EditorRail {
         }
     }
 
-    pub(super) fn file_moved(
+    pub(super) fn entry_moved(
         &mut self,
         project_id: &str,
         from: &ResourceRef,
         to: &ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        cx.emit(EditorRailEvent::FileMoved(MovedFile {
-            project_id: project_id.to_owned(),
-            from: from.clone(),
-            to: to.clone(),
-        }));
+        let state = self.state.read(cx);
+        let mut moved = state.open_files_moved_with(project_id, from, to);
+        moved.insert(from.clone(), to.clone());
+        for (from, to) in moved.clone() {
+            cx.emit(EditorRailEvent::FileMoved(MovedFile {
+                project_id: project_id.to_owned(),
+                from,
+                to,
+            }));
+        }
         self.state.update(cx, |state, cx| {
-            state.follow_moved_file(project_id, from, to, cx);
+            for (from, to) in &moved {
+                state.follow_moved_file(project_id, from, to, cx);
+            }
         });
     }
 }
@@ -222,7 +229,14 @@ impl ExplorerState {
         }
         let (project, from) = (project_id.clone(), file.clone());
         let moving = move || runtime.move_workspace_file(&project, &from, &folder);
-        self.place_file("move", project_id, file, moving, EditorRail::file_moved, cx);
+        self.place_file(
+            "move",
+            project_id,
+            file,
+            moving,
+            EditorRail::entry_moved,
+            cx,
+        );
     }
 
     fn place_file(

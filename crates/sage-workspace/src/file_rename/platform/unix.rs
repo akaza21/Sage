@@ -12,17 +12,13 @@ use std::{
         unix::fs::MetadataExt,
     },
     path::{Component, Path},
-    sync::Arc,
 };
 
 use sage_core::error::{AppError, AppResult};
 
 use crate::{RootIdentity, root_identity_metadata};
 
-use super::{
-    FileRenameAuthority, ParentAuthority, RenameIdentityProof, RenameObservation, observe_listing,
-    verify_visible_authority,
-};
+use super::ParentAuthority;
 
 fn c_name(name: &str) -> AppResult<CString> {
     if name.is_empty() || name.contains('/') {
@@ -87,9 +83,9 @@ fn open_parent(authority: ParentAuthority<'_>) -> AppResult<Vec<File>> {
 
 /// Holds the source itself. Linux opens it as a path only, which needs no
 /// read permission; macOS has no such mode and opens it for reading.
-fn open_source(parent: &File, name: &CString) -> AppResult<File> {
+fn open_source(parent: &File, name: &CString, allows_folder: bool) -> AppResult<File> {
     // Checked first, so a device node or FIFO is never opened.
-    file_identity_at(parent, name)?;
+    let expected = identity_at(parent, name, allows_folder)?;
     #[cfg(target_os = "linux")]
     let access = libc::O_PATH;
     #[cfg(target_os = "macos")]
@@ -107,19 +103,24 @@ fn open_source(parent: &File, name: &CString) -> AppResult<File> {
     }
     // SAFETY: openat returned a descriptor that nothing else owns.
     let source = unsafe { File::from_raw_fd(fd) };
-    if !source.metadata()?.is_file() {
+    if root_identity_metadata(&source.metadata()?)? != expected {
         return Err(AppError::InvalidRequest(
-            "file rename source must be one regular non-link file".into(),
+            "it was replaced by something else at the same moment".into(),
         ));
     }
     Ok(source)
 }
 
-fn file_identity_at(parent: &File, name: &CString) -> AppResult<RootIdentity> {
+fn is_folder(stat: &libc::stat) -> bool {
+    stat.st_mode & libc::S_IFMT == libc::S_IFDIR
+}
+
+fn identity_at(parent: &File, name: &CString, allows_folder: bool) -> AppResult<RootIdentity> {
     let stat = stat_at(parent, name)?;
-    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+    let is_file = stat.st_mode & libc::S_IFMT == libc::S_IFREG;
+    if !is_file && !(allows_folder && is_folder(&stat)) {
         return Err(AppError::InvalidRequest(
-            "file rename source must be one regular non-link file".into(),
+            "only a regular file or folder can be renamed, and only a file can be moved".into(),
         ));
     }
     let mut file_id = [0_u8; 16];
@@ -212,11 +213,11 @@ fn rename_mode(
     };
     // One link proves the volume folds both spellings to the source's single
     // entry; a second link could be a distinct entry that Rust's lowercasing
-    // happens to equate.
+    // happens to equate. A folder has no second link, only its subfolders count.
     if names.0.to_lowercase() == names.1.to_lowercase()
         && case_insensitive(parent)
-        && existing.st_nlink == 1
-        && file_identity_at(parent, target).is_ok_and(|target| target == source)
+        && (existing.st_nlink == 1 || is_folder(&existing))
+        && identity_at(parent, target, true).is_ok_and(|target| target == source)
     {
         return Ok(RenameMode::CaseOnly);
     }
@@ -236,193 +237,47 @@ fn case_insensitive(_parent: &File) -> bool {
     false
 }
 
-fn rename_once(parent: &File, from: &CString, to: &CString, mode: RenameMode) -> AppResult<()> {
-    if mode == RenameMode::NoReplace {
-        return rename_without_replacing((parent, from), (parent, to));
-    }
-    let fd = parent.as_raw_fd();
-    // SAFETY: both names are NUL-terminated and both refer to the held parent.
-    if unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) } < 0 {
+fn rename_case(from: (&File, &CString), to: (&File, &CString)) -> AppResult<()> {
+    let (from_fd, to_fd) = (from.0.as_raw_fd(), to.0.as_raw_fd());
+    // SAFETY: both names are NUL-terminated and each refers to its held parent.
+    if unsafe { libc::renameat(from_fd, from.1.as_ptr(), to_fd, to.1.as_ptr()) } < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
     Ok(())
 }
 
-/// The rename is by name, so a file swapped in at the source name in the
-/// instant after the last check would have moved instead. A no-replace move
-/// back is attempted; either way the rename is unconfirmed, with a warning.
-fn rename_bound(
-    parent: &File,
-    names: (&CString, &CString),
-    source: RootIdentity,
-    mode: RenameMode,
-) -> AppResult<Option<String>> {
-    let (from, to) = names;
-    rename_once(parent, from, to, mode)?;
-    if file_identity_at(parent, to).is_ok_and(|target| target == source) {
-        return Ok(None);
-    }
-    Ok(Some(if rename_once(parent, to, from, mode).is_ok() {
-        "A different file was at the source name during the rename and was moved back; Explorer is refreshing."
-            .to_owned()
-    } else {
-        "A different file was at the source name during the rename and could not be moved back; Explorer is refreshing."
-            .to_owned()
-    }))
-}
-
-fn parent_path(root: &Path, parent_relative: &str) -> std::path::PathBuf {
-    if parent_relative.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(parent_relative)
-    }
-}
-
-/// The visible path, not the held parent, must show the retained source
-/// under the target name for the rename to be confirmed.
-fn target_is_retained_source(
-    authority: &FileRenameAuthority,
-    root: &Path,
-    parent_relative: &str,
-    target_name: &str,
-) -> bool {
-    verify_visible_authority(authority, root, parent_relative).is_ok()
-        && std::fs::symlink_metadata(parent_path(root, parent_relative).join(target_name))
-            .is_ok_and(|target| {
-                target.is_file()
-                    && root_identity_metadata(&target)
-                        .is_ok_and(|target| target == authority.proof.source)
-            })
-}
-
-pub(in crate::file_rename) fn rename_file_noreplace<C, P, S, L>(
-    authority: ParentAuthority<'_>,
-    source_name: &str,
-    target_name: &str,
-    committed: C,
-    preflight: P,
-    sync_parent: S,
-    list_after: L,
-) -> AppResult<RenameObservation>
-where
-    C: FnOnce(Arc<FileRenameAuthority>),
-    P: FnOnce() -> AppResult<()>,
-    S: FnOnce(&File) -> std::io::Result<()>,
-    L: FnOnce() -> AppResult<sage_domain::project::DirectoryListing>,
-{
-    let root = authority.root;
-    let expected_root = authority.expected_root;
-    let parent_relative = authority.relative_path;
-    let (source_c, target_c) = (c_name(source_name)?, c_name(target_name)?);
-    let directories = open_parent(authority)?;
-    let parent = directories
-        .last()
-        .expect("file rename root/parent authority exists");
-    let source = open_source(parent, &source_c)?;
-    let proof = RenameIdentityProof {
-        root: expected_root,
-        parent: root_identity_metadata(&parent.metadata()?)?,
-        source: root_identity_metadata(&source.metadata()?)?,
-    };
-    let authority = Arc::new(FileRenameAuthority {
-        proof,
-        directories,
-        source,
-    });
-    let source_is_current = || -> AppResult<()> {
-        verify_visible_authority(&authority, root, parent_relative)?;
-        if file_identity_at(authority.parent(), &source_c)? != authority.proof.source {
-            return Err(AppError::InvalidRequest(
-                "file rename source identity changed before mutation".into(),
-            ));
-        }
-        Ok(())
-    };
-    source_is_current()?;
-    preflight()?;
-    source_is_current()?;
-    // Checking the target first also keeps a file system that ignores the
-    // no-replace flag from overwriting a file that already exists.
-    let mode = rename_mode(
-        authority.parent(),
-        (source_name, target_name),
-        &target_c,
-        authority.proof.source,
-    )?;
-    let warning = rename_bound(
-        authority.parent(),
-        (&source_c, &target_c),
-        authority.proof.source,
-        mode,
-    )?;
-    committed(Arc::clone(&authority));
-    let durability = sync_parent(authority.parent())
-        .err()
-        .map(|_| "File was renamed, but its durability could not be confirmed.".to_owned());
-    let warning = warning.or(durability);
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    let target_identity_confirmed =
-        target_is_retained_source(&authority, root, parent_relative, target_name);
-    Ok(RenameObservation {
-        warning,
-        listing,
-        target_identity_confirmed,
-    })
-}
-
-pub(in crate::file_rename) fn move_file_noreplace(
+pub(in crate::file_rename) fn rename_noreplace(
     from: ParentAuthority<'_>,
     to: ParentAuthority<'_>,
-    name: &str,
+    names: (&str, &str),
+    allows_folder: bool,
 ) -> AppResult<()> {
-    let name = c_name(name)?;
+    let (old, new) = (c_name(names.0)?, c_name(names.1)?);
     let (from, to) = (open_parent(from)?, open_parent(to)?);
     let (Some(from), Some(to)) = (from.last(), to.last()) else {
         return Err(AppError::InvalidRequest(
-            "file move folders are unavailable".into(),
+            "file rename folders are unavailable".into(),
         ));
     };
-    let held = open_source(from, &name)?;
+    let held = open_source(from, &old, allows_folder)?;
     let source = root_identity_metadata(&held.metadata()?)?;
-    match stat_at(to, &name) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-        Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
-    }
-    rename_without_replacing((from, &name), (to, &name))?;
-    if !file_identity_at(to, &name).is_ok_and(|moved| moved == source) {
-        let _ = rename_without_replacing((to, &name), (from, &name));
+    let rename = match rename_mode(to, names, &new, source)? {
+        RenameMode::NoReplace => rename_without_replacing,
+        RenameMode::CaseOnly => rename_case,
+    };
+    rename((from, &old), (to, &new))?;
+    // The rename is by name, so an entry swapped in at the source name after
+    // the last check would have moved instead.
+    if !identity_at(to, &new, allows_folder).is_ok_and(|moved| moved == source) {
+        let _ = rename((to, &new), (from, &old));
         return Err(AppError::InvalidRequest(
-            "the file was replaced while it was being moved".into(),
+            "it was replaced by something else at the same moment".into(),
         ));
     }
     for folder in [to, from] {
         if let Err(error) = folder.sync_all() {
-            tracing::warn!(%error, "a moved file could not be confirmed on disk");
+            tracing::warn!(%error, "a rename could not be confirmed on disk");
         }
     }
     Ok(())
-}
-
-pub(in crate::file_rename) fn observe_recovery<L>(
-    authority: Arc<FileRenameAuthority>,
-    root: &Path,
-    parent_relative: &str,
-    _source_name: &str,
-    target_name: &str,
-    list_after: L,
-) -> AppResult<RenameObservation>
-where
-    L: FnOnce() -> AppResult<sage_domain::project::DirectoryListing>,
-{
-    verify_visible_authority(&authority, root, parent_relative)?;
-    let target_identity_confirmed =
-        target_is_retained_source(&authority, root, parent_relative, target_name);
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    Ok(RenameObservation {
-        warning: None,
-        listing,
-        target_identity_confirmed,
-    })
 }

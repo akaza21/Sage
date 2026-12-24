@@ -115,6 +115,19 @@ impl DirTreeCache {
         self.expand_tasks.clear();
     }
 
+    pub fn keep_expanded_after_move(&mut self, from: &ResourceRef, to: &ResourceRef) {
+        let expanded = std::mem::take(&mut self.expanded_dirs).into_iter();
+        let moved = expanded.map(|(root_id, relative_path)| {
+            let folder = ResourceRef {
+                root_id,
+                relative_path,
+            };
+            let folder = folder.after_move(from, to).unwrap_or(folder);
+            (folder.root_id, folder.relative_path)
+        });
+        self.expanded_dirs = moved.collect();
+    }
+
     /// Marks every ancestor folder of `rel_path` (inclusive) expanded and returns the keys to
     /// load, root first.
     pub fn expand_path(&mut self, root_id: &str, rel_path: &str) -> Vec<DirKey> {

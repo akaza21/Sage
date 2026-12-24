@@ -101,14 +101,13 @@ fn withdrawn_question(
         .map_err(identity)?;
     Ok(
         resolved.map_or_else(Vec::new, |(turn_id, external_request)| {
-            vec![
-                IncomingEvent::PermissionResolved {
-                    turn_id,
-                    external_request,
-                    state: ServerRequestState::Cancelled,
-                },
-                IncomingEvent::HostToolReply { bytes },
-            ]
+            let withdrawn = IncomingEvent::PermissionResolved {
+                turn_id,
+                external_request,
+                state: ServerRequestState::Cancelled,
+            };
+            let reply = bytes.map(|bytes| IncomingEvent::HostToolReply { bytes });
+            [withdrawn].into_iter().chain(reply).collect()
         }),
     )
 }
