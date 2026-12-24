@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, FocusHandle, MouseDownEvent, SharedString, Window, div, prelude::*,
+    px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
@@ -242,6 +245,18 @@ impl GitRailState {
     }
 }
 
+pub(super) fn keep_in_question(
+    focus: &FocusHandle,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let focus = focus.clone();
+    move |_, window, cx| {
+        if !window.default_prevented() {
+            window.focus(&focus, cx);
+            window.prevent_default();
+        }
+    }
+}
+
 pub(super) fn render_question(
     git: &GitRailState,
     root: &RootRepositoryStatus,
@@ -318,6 +333,7 @@ pub(super) fn render_question(
         })));
     Some(
         v_flex()
+            .on_any_mouse_down(keep_in_question(&git.question_focus))
             .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
                 rail.git.cancel_question(window, cx);
             }))
