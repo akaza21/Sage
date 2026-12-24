@@ -14,6 +14,7 @@ use super::entries::{Entry, EntryIcon};
 use crate::file_icons::render_file_icon;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
+use crate::state::ActiveOverlay;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{first_click, key_caps};
 
@@ -21,6 +22,10 @@ const LIST_HEIGHT: f32 = 330.0;
 const ROOM_BELOW: f32 = 90.0;
 
 impl QuickOpen {
+    fn title(&self) -> Option<&'static str> {
+        (self.overlay == ActiveOverlay::CustomizeLayout).then_some("Customize Layout")
+    }
+
     fn render_field(&self, palette: &SagePalette, cx: &mut Context<Self>) -> Div {
         h_flex()
             .h(px(30.0))
@@ -33,11 +38,13 @@ impl QuickOpen {
             .bg(palette.input_bg)
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_pick(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_pick(true, cx)))
-            .child(
-                Icon::new(IconName::Search)
-                    .size(px(14.0))
-                    .text_color(palette.text_secondary),
-            )
+            .when(self.title().is_none(), |field| {
+                field.child(
+                    Icon::new(IconName::Search)
+                        .size(px(14.0))
+                        .text_color(palette.text_secondary),
+                )
+            })
             .child(
                 Input::new(&self.input)
                     .small()
@@ -62,6 +69,17 @@ impl QuickOpen {
                 .text_color(palette.text_muted)
                 .child(text)
         };
+        let glyph = |icon: AssetIcon| {
+            Icon::new(icon)
+                .size(px(14.0))
+                .flex_shrink_0()
+                .text_color(palette.text_secondary)
+                .into_any_element()
+        };
+        let is_on = match &entry.icon {
+            Some(EntryIcon::Layout(part)) => Some(part.is_on(self.state.read(cx))),
+            _ => None,
+        };
         let icon = entry.icon.as_ref().map(|icon| match icon {
             EntryIcon::File => render_file_icon(&entry.label, 14.0, palette),
             EntryIcon::Status(status) => div()
@@ -69,20 +87,10 @@ impl QuickOpen {
                 .size(px(14.0))
                 .children(status.map(|status| status.icon(palette)))
                 .into_any_element(),
-            EntryIcon::Glyph(icon) => Icon::new(*icon)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_secondary)
-                .into_any_element(),
-            EntryIcon::Symbol { is_type } => Icon::new(if *is_type {
-                AssetIcon::Box
-            } else {
-                AssetIcon::Braces
-            })
-            .size(px(14.0))
-            .flex_shrink_0()
-            .text_color(palette.text_secondary)
-            .into_any_element(),
+            EntryIcon::Glyph(icon) => glyph(*icon),
+            EntryIcon::Layout(part) => glyph(part.icon(is_on == Some(true))),
+            EntryIcon::Symbol { is_type: true } => glyph(AssetIcon::Box),
+            EntryIcon::Symbol { is_type: false } => glyph(AssetIcon::Braces),
         });
         let mark = entry.mark.as_ref();
         let hover = palette.fill_soft;
@@ -102,6 +110,7 @@ impl QuickOpen {
             .when(index == self.picked, |row| row.bg(palette.row_selected))
             .role(Role::Button)
             .aria_label(format!("{} {}", entry.label, entry.detail))
+            .when_some(is_on, |row, is_on| row.aria_toggled(is_on.into()))
             .on_click(first_click(cx.listener(
                 move |this, event: &ClickEvent, window, cx| {
                     this.run(index, event.modifiers().secondary(cx), window, cx);
@@ -177,6 +186,14 @@ impl Render for QuickOpen {
             .px(px(7.0))
             .pb(px(7.0))
             .gap(px(6.0))
+            .children(self.title().map(|title| {
+                h_flex()
+                    .h(px(24.0))
+                    .justify_center()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_secondary)
+                    .child(title)
+            }))
             .child(field)
             .when(!self.entries.is_empty(), |panel| {
                 let scrollbar = div().absolute().inset_0().child(scrollbar);

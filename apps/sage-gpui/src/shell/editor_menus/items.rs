@@ -256,6 +256,8 @@ impl Contents<'_> {
             self.run("Smaller Code", EditorCommand::SmallerCode),
             MenuItem::Separator,
             self.action(theme, ToggleTheme),
+            MenuItem::Separator,
+            self.run("Customize Layout…", EditorCommand::CustomizeLayout),
         ]);
         let layout = side_commands().map(|(command, label)| {
             self.action(label, RunSideCommand(command))
