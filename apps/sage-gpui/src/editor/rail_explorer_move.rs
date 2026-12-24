@@ -1,4 +1,9 @@
-use gpui::{AppContext as _, Context, DragMoveEvent, Entity};
+use std::time::Duration;
+
+use gpui::{
+    AppContext as _, Context, DragMoveEvent, Entity, MouseButton, MouseMoveEvent, PlatformInput,
+    Window, point, px,
+};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 
@@ -9,7 +14,10 @@ use crate::ui::toast;
 use super::rail::{EditorRail, EditorRailEvent, MovedFile, project_and_runtime};
 use super::rail_explorer::{ExplorerState, FolderLanding, HeldFile};
 use super::rail_explorer_crud::refuse_if_dirty;
+use super::rail_git_graph::ROW_HEIGHT;
 use super::tab_drag::EditorDrag;
+
+const SCROLL_PAUSE: Duration = Duration::from_millis(60);
 
 pub(super) fn folder_of(file: &ResourceRef) -> ResourceRef {
     let path = &file.relative_path;
@@ -71,6 +79,7 @@ impl ExplorerState {
     pub(super) fn drag_over_files(
         &mut self,
         event: &DragMoveEvent<EditorDrag>,
+        window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
         self.landing = None;
@@ -82,8 +91,47 @@ impl ExplorerState {
                 relative_path: String::new(),
             };
             self.land_on(top, &file.clone(), cx);
+            self.scroll_at_edge(event, window, cx);
         }
         cx.notify();
+    }
+
+    fn scroll_at_edge(
+        &mut self,
+        event: &DragMoveEvent<EditorDrag>,
+        window: &Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let (pointer, bounds) = (event.event.position.y, event.bounds);
+        let row = px(ROW_HEIGHT);
+        let step = if pointer < bounds.top() + row {
+            row
+        } else if pointer > bounds.bottom() - row {
+            -row
+        } else {
+            return;
+        };
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        let now = scroll.offset();
+        let top = (now.y + step).clamp(-scroll.max_offset().y, px(0.0));
+        if self.next_scroll.is_some() || top == now.y {
+            return;
+        }
+        scroll.set_offset(point(now.x, top));
+        self.next_scroll = Some(cx.spawn_in(window, async move |rail, cx| {
+            cx.background_executor().timer(SCROLL_PAUSE).await;
+            let _ = rail.update(cx, |rail, _| rail.explorer.next_scroll = None);
+            let _ = cx.update(|window, cx| {
+                if cx.has_active_drag() {
+                    let pointer_stays = MouseMoveEvent {
+                        position: window.mouse_position(),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: window.modifiers(),
+                    };
+                    window.dispatch_event(PlatformInput::MouseMove(pointer_stays), cx);
+                }
+            });
+        }));
     }
 
     pub(super) fn drag_over_row(
