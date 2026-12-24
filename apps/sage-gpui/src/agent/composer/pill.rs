@@ -27,7 +27,7 @@ use crate::state::{
     CarriedLoad, ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
     WorkbenchState, classify_clipboard_paste,
 };
-use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::theme::{SagePalette, harness_mark_tinted, shows_context_usage};
 use crate::ui::Labeled as _;
 
 pub(super) struct PillProps<'a> {
@@ -349,29 +349,32 @@ pub(super) fn render_composer_pill(
                                 }),
                         )
                     })
-                    .child({
+                    .when(shows_context_usage(), |row| {
                         let ctx_tip: SharedString = match props.context_pct {
                             Some(pct) => format!("Context window usage ({pct}% used)").into(),
                             None => "Context window usage".into(),
                         };
-                        h_flex()
-                            .id(SharedString::from(format!("comp-ctx-{slot_tag}")))
-                            .size(px(26.0))
-                            .rounded_full()
-                            .when(ghost_active(ComposerPopover::Context), |d| {
-                                d.bg(palette.row_selected)
-                            })
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover))
-                            .labeled(ctx_tip)
-                            .on_click(move |_, win, cx| {
-                                ctx_c.update(cx, |c, cx| {
-                                    c.toggle_popover(ComposerPopover::Context, win, cx);
-                                });
-                            })
-                            .child(render_context_ring(ctx_pct, *palette))
+                        row.child(
+                            h_flex()
+                                .id(SharedString::from(format!("comp-ctx-{slot_tag}")))
+                                .debug_selector(move || format!("comp-ctx-{slot_tag}"))
+                                .size(px(26.0))
+                                .rounded_full()
+                                .when(ghost_active(ComposerPopover::Context), |d| {
+                                    d.bg(palette.row_selected)
+                                })
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |d| d.bg(hover))
+                                .labeled(ctx_tip)
+                                .on_click(move |_, win, cx| {
+                                    ctx_c.update(cx, |c, cx| {
+                                        c.toggle_popover(ComposerPopover::Context, win, cx);
+                                    });
+                                })
+                                .child(render_context_ring(ctx_pct, *palette)),
+                        )
                     })
                     .when(props.plan_mode, |d| {
                         d.child(

@@ -4,8 +4,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
@@ -17,6 +16,7 @@ use super::earlier_turns::{
     MAX_EARLIER_WINDOW_PAGES, PendingScrollRestore, SCROLL_BOTTOM_RELOAD_THRESHOLD_PX,
     SCROLL_TOP_LOAD_THRESHOLD_PX,
 };
+use crate::agent::widgets::conversation_column;
 use crate::theme::SagePalette;
 
 pub(super) struct LoadEarlierRowProps<'a> {
@@ -68,12 +68,8 @@ pub(super) fn render_load_earlier_turns_row(
             .text_color(palette.text_muted)
             .into_any_element()
     };
-    div()
+    conversation_column()
         .flex_shrink_0()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
         .flex()
         .justify_center()
         .child(
@@ -123,12 +119,9 @@ pub(super) fn render_jump_to_latest_row(
     } else {
         "Jump to latest messages"
     };
-    let mut row = h_flex()
+    let mut row = conversation_column()
+        .flex()
         .flex_shrink_0()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
         .gap(px(8.0))
         .justify_center()
         .items_center();

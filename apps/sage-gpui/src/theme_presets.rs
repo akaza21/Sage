@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use gpui::{Hsla, hsla, px, rgb};
+use gpui::{Hsla, Pixels, hsla, px, rgb};
 use gpui_component::Theme;
-use sage_workbench_store::{UiAppearance, UiDensity};
+use sage_workbench_store::{ConversationWidth, UiAppearance, UiDensity};
 
 use super::{MONO_FONT_FAMILY, SagePalette, UI_FONT_FAMILY};
 
@@ -18,6 +18,9 @@ static ACTIVE_DARK_PRESET_ORIGINAL: AtomicBool = AtomicBool::new(false);
 static HIGHLIGHT_ACTIVE_LINE: AtomicBool = AtomicBool::new(true);
 static ACTIVE_UI_FONT_SIZE: AtomicU8 = AtomicU8::new(14);
 static ACTIVE_UI_DENSITY: AtomicU8 = AtomicU8::new(1);
+static CONVERSATION_WIDTH: AtomicU32 =
+    AtomicU32::new(conversation_width_px(ConversationWidth::Default));
+static SHOW_CONTEXT_USAGE: AtomicBool = AtomicBool::new(true);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccentSwatch {
@@ -128,6 +131,28 @@ pub fn sync_appearance_tokens(appearance: &UiAppearance) {
     );
     ACTIVE_UI_FONT_SIZE.store(appearance.font_size.clamp(12, 18), Ordering::Relaxed);
     ACTIVE_UI_DENSITY.store(density_to_u8(appearance.density), Ordering::Relaxed);
+    CONVERSATION_WIDTH.store(
+        conversation_width_px(appearance.conversation_width),
+        Ordering::Relaxed,
+    );
+    SHOW_CONTEXT_USAGE.store(appearance.show_context_usage, Ordering::Relaxed);
+}
+
+const fn conversation_width_px(width: ConversationWidth) -> u32 {
+    match width {
+        ConversationWidth::Narrow => 600,
+        ConversationWidth::Default => 728,
+        ConversationWidth::Wide => 960,
+        ConversationWidth::Fill => 10_000,
+    }
+}
+
+pub fn active_conversation_width() -> Pixels {
+    px(CONVERSATION_WIDTH.load(Ordering::Relaxed) as f32)
+}
+
+pub fn shows_context_usage() -> bool {
+    SHOW_CONTEXT_USAGE.load(Ordering::Relaxed)
 }
 
 pub fn active_dark_preset() -> super::DarkThemePreset {
@@ -159,6 +184,11 @@ pub fn reset_appearance_tokens() {
     ACTIVE_DARK_PRESET_ORIGINAL.store(false, Ordering::Relaxed);
     ACTIVE_UI_FONT_SIZE.store(14, Ordering::Relaxed);
     ACTIVE_UI_DENSITY.store(density_to_u8(UiDensity::Default), Ordering::Relaxed);
+    CONVERSATION_WIDTH.store(
+        conversation_width_px(ConversationWidth::Default),
+        Ordering::Relaxed,
+    );
+    SHOW_CONTEXT_USAGE.store(true, Ordering::Relaxed);
 }
 
 pub fn active_ui_font_size() -> u8 {

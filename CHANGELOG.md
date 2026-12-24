@@ -68,11 +68,15 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Editor's file tree scrolls while a file is held at its upper or lower edge, and the name of a dragged file or tab stands beside the pointer.
 - In a folder without Git, open files follow the disk when you come back to Sage. Unsaved text of another folder is counted right after a restart, and quitting asks about it. A save that adds the last line leaves the cursor where it is, and a failed sign-in to a Git server says what to do.
 - In the Editor: Open in Integrated Terminal, Add to Chat, and keys for Copy Path (`Shift+Alt+C`) and Reveal in Folder (`Shift+Alt+R`) in the right-click menu of a file, the symbol at the cursor in the path above the code, and a button in the status bar that syncs or publishes the branch and shows how far it is behind and ahead.
+- "Open in Editor" in a chat's header: opens the review of the latest answer that changed files, or the Editor when there is none.
 
 ### Changed
 
 - In Editor, `Ctrl/Cmd+Shift+E` shows the Explorer; `Ctrl/Cmd+2` goes to Agent. `Ctrl/Cmd+O` opens a folder. The Command Palette also has Open Keyboard Shortcuts and Toggle Inline View, and the Settings tab has a button for the shortcuts.
 - Code lines in the Editor are `20px` high at the standard size, as in changes. A line height you chose stays. Comments are gray in the light theme too.
+- The count of threads that need an answer stands left of the shortcut in the title bar's search field.
+- Messages, requests and the message box of a chat have the same width and line up.
+- A card on the Threads board shows the mark of its project, and a long project name no longer hides the computer's name.
 - Source Control starts fewer Git programs for a commit, a fetch, pull or push, a new branch, and Continue or Abort. Committing a merge starts about half as many.
 - Each project has its own letter and color in Projects and in the project menu, worked out from its name.
 - Changes in Agent is one list: a file opens its changes under its own row, and a second click folds it. In the wide view the list stays beside the changes, which now fill the full height. The shown file stays open when other files join the list, except while Following latest opens the newest one.
@@ -94,6 +98,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A comment typed in one of two copies of a changes tab stays when the copies become one again, by Join Both Sides or by dragging the tab.
 - Save As is no longer offered for a picture, where it did nothing.
 - Source Control, the Git colors, and the branch in the status bar no longer disappear while another program holds a changed file. Only that file's line counts are missing until the file is free.
+- Conversation Width and Context & Quota Indicator in Settings change the chat again.
+- "Up next" on Now and in the title bar says what each question asks.
 - Stage, Unstage, and Discard in Source Control, also for all files at once, no longer fail when a file in the list was put back or staged a moment before.
 - The commit box no longer offers the message of an older merge when that merge was finished outside Sage and another one started. Text you typed stays.
 - Undo after Replace in files can be pressed again for files that could not be put back the first time.

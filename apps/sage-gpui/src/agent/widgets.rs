@@ -2,19 +2,28 @@
 //! calm Linear dark error cards, and calm semantic header strips.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, Div, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::*, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 
+use super::ChatSlot;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, active_conversation_width};
 use crate::ui::ghost_icon_button;
+
+pub(super) fn conversation_column() -> Div {
+    div()
+        .w_full()
+        .max_w(active_conversation_width())
+        .mx_auto()
+        .px(px(16.0))
+}
 
 /// Quiet muted inline row replacing a stale `AuthRequired` card once that harness has signed in
 /// again (`O3`), with zero Sign-in or Open Settings action buttons.
@@ -64,6 +73,30 @@ pub(crate) fn open_in_editor_button(
                 None => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
             });
         })
+}
+
+pub(super) fn open_chat_in_editor_button(
+    s: &WorkbenchState,
+    state: &Entity<WorkbenchState>,
+    chat_id: Option<&str>,
+    slot: ChatSlot,
+    palette: &SagePalette,
+) -> Option<Button> {
+    if slot == ChatSlot::Editor || s.active_project.is_none() || s.is_active_project_private() {
+        return None;
+    }
+    let id = format!("hdr-open-editor-{}", slot.tag());
+    let selector = id.clone();
+    let icon = Icon::new(IconName::FileText).text_color(palette.text_secondary);
+    let (state, chat_id) = (state.clone(), chat_id.map(str::to_owned));
+    let button = ghost_icon_button(id, icon, "Open in Editor")
+        .small()
+        .debug_selector(move || selector.clone())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            state.update(cx, |s, cx| s.open_chat_in_editor(chat_id.as_deref(), cx));
+        });
+    Some(button)
 }
 
 /// Opens a per-file Diff tab in Editor review mode scoped to `(chat_id, turn_id, resource)`.

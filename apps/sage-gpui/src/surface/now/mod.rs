@@ -22,8 +22,8 @@ use sage_workbench_store::UiTheme;
 
 use self::away::Away;
 use self::inbox_card::InboxCard;
+pub(super) use self::model::threads_in_inbox;
 use self::model::{NowModel, recent_threads};
-pub(super) use self::model::{first_line, threads_in_inbox};
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
 use crate::state::{SurfacePage, WorkbenchState};
