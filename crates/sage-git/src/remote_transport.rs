@@ -1,8 +1,9 @@
 use sage_core::error::{AppError, AppResult};
 
+use crate::in_progress::{InProgress, in_progress};
 use crate::process::credential_helpers as ch;
 use crate::workspace::run_git;
-use crate::{GitProcessPolicy, branches, budget, conflict, remotes};
+use crate::{GitProcessPolicy, branches, budget, remotes};
 use sage_workspace::Workspace;
 
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
@@ -116,11 +117,7 @@ pub(crate) async fn admit_idle_repository(ws: &Workspace, action: &str) -> AppRe
             "{action} requires a Project root that equals the repository top level"
         )));
     }
-    if conflict::merge_in_progress(ws).await?
-        || conflict::rebase_in_progress(ws).await?
-        || conflict::cherry_pick_in_progress(ws).await?
-        || conflict::revert_in_progress(ws).await?
-    {
+    if in_progress(ws).await? != InProgress::default() {
         return Err(AppError::InvalidRequest(format!(
             "{action} cannot run during an in-progress merge, rebase, cherry-pick, or revert"
         )));

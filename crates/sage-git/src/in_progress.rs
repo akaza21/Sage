@@ -1,14 +1,13 @@
-//! Matches `conflict::{merge,rebase,cherry_pick,revert}_in_progress`,
-//! which ask Git for each marker path separately; the status refresh runs
-//! this instead so it spawns one process, not five or more.
+//! The merge, rebase, cherry-pick or revert that is in progress. One Git program names all the
+//! marker paths, because each program takes long to start on Windows.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use sage_core::error::{AppError, AppResult};
 
 use sage_workspace::Workspace;
 
-const MAX_GIT_ADMIN_PATHS_BYTES: usize = MARKERS.len() * 32 * 1024;
+const MAX_GIT_ADMIN_PATH_BYTES: usize = 32 * 1024;
 const MARKERS: [&str; 6] = [
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
@@ -27,11 +26,32 @@ pub(crate) struct InProgress {
 }
 
 pub(crate) async fn in_progress(workspace: &Workspace) -> AppResult<InProgress> {
-    let mut args = vec!["rev-parse", "--path-format=absolute"];
-    for marker in MARKERS {
-        args.extend(["--git-path", marker]);
+    Ok(classify(markers_present(workspace).await?))
+}
+
+/// In [`MARKERS`] order.
+pub(crate) async fn markers_present(workspace: &Workspace) -> AppResult<[bool; MARKERS.len()]> {
+    let mut present = [false; MARKERS.len()];
+    for (slot, path) in present
+        .iter_mut()
+        .zip(admin_paths(workspace, MARKERS).await?)
+    {
+        *slot = match std::fs::symlink_metadata(path) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
     }
-    let output = crate::workspace::run_git(workspace, &args, MAX_GIT_ADMIN_PATHS_BYTES + 2).await?;
+    Ok(present)
+}
+
+pub(crate) async fn admin_paths<const N: usize>(
+    workspace: &Workspace,
+    names: [&str; N],
+) -> AppResult<[PathBuf; N]> {
+    let mut args = vec!["rev-parse", "--path-format=absolute"];
+    args.extend(names.iter().flat_map(|name| ["--git-path", name]));
+    let output = crate::workspace::run_git(workspace, &args, N * MAX_GIT_ADMIN_PATH_BYTES).await?;
     crate::ensure_success(&output)?;
     if output.stdout_truncated {
         return Err(AppError::ResourceLimit(
@@ -40,39 +60,18 @@ pub(crate) async fn in_progress(workspace: &Workspace) -> AppResult<InProgress> 
     }
     let text = std::str::from_utf8(&output.stdout)
         .map_err(|_| AppError::Git("Git administrative path is not UTF-8".into()))?;
-    let paths = text.lines().collect::<Vec<_>>();
-    if paths.len() != MARKERS.len() {
-        return Err(AppError::Git(
-            "Git returned the wrong number of administrative paths".into(),
-        ));
-    }
-    let mut present = [false; MARKERS.len()];
-    for (slot, path) in present.iter_mut().zip(paths) {
-        *slot = marker_exists(path.trim_end_matches('\r'))?;
-    }
-    Ok(classify(present))
-}
-
-fn marker_exists(path: &str) -> AppResult<bool> {
-    if path.is_empty() || path.contains('\0') {
-        return Err(AppError::Git(
-            "Git returned an invalid administrative path".into(),
-        ));
-    }
-    let path = Path::new(path);
-    if !path.is_absolute() {
+    let paths = text.lines().map(PathBuf::from).collect::<Vec<_>>();
+    if !paths.iter().all(|path| path.is_absolute()) {
         return Err(AppError::Git(
             "Git returned a non-absolute administrative path".into(),
         ));
     }
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+    paths
+        .try_into()
+        .map_err(|_| AppError::Git("Git returned the wrong number of administrative paths".into()))
 }
 
-/// The same exclusive rules as `conflict`: an operation counts
+/// An operation counts
 /// only when no other operation's marker is present too.
 fn classify(present: [bool; 6]) -> InProgress {
     let [

@@ -208,3 +208,25 @@ fn a_filter_of_the_person_stops_staging() {
         let _ = fs::remove_file(repo.root.join(".git/index"));
     }
 }
+
+#[test]
+fn a_merge_is_committed_with_few_git_programs() {
+    let repository = TestRepository::new();
+    let root = &repository.root;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(root, &["checkout", "-qb", "later"]);
+    git(root, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    git(root, &["checkout", "-q", "-"]);
+    git(root, &["merge", "-q", "--no-ff", "--no-commit", "later"]);
+    let workspace = repository.workspace();
+    let programs = crate::process::GitCommandCounts::observe(workspace.root());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(commit_staged(&workspace, "Merge branch 'later'"))
+        .unwrap();
+    assert!(programs.total() <= 15, "{}", programs.total());
+    let parents = git_stdout(root, &["log", "-1", "--format=%P"]);
+    assert_eq!(parents.split_whitespace().count(), 2);
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert!(!root.join(".git/MERGE_MSG").exists());
+}
