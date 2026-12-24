@@ -272,7 +272,8 @@ impl VoiceManager {
             .name("sage-voice-reap".into())
             .spawn(move || {
                 std::thread::sleep(if flush { FLUSH_LIMIT } else { CANCEL_LIMIT });
-                if let Some(mut late) = lock_or_recover(&manager.ending).remove(&session_id) {
+                let late = lock_or_recover(&manager.ending).remove(&session_id);
+                if let Some(mut late) = late {
                     late.kill();
                 }
             });

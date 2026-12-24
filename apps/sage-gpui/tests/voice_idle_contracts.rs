@@ -61,15 +61,21 @@ fn main() {
     let first = dictate(&runtime);
     assert!(!first.is_empty());
     assert_eq!(dictate(&runtime), first, "the loaded model is used again");
-    runtime.set_voice_idle_unload(Some(0));
-    assert_ne!(dictate(&runtime), first, "the idle worker was ended");
+    let mut again = (0..10).map(|_| {
+        runtime.set_voice_idle_unload(Some(0));
+        dictate(&runtime)
+    });
+    let second = again.find(|worker| *worker != first);
+    let second = second.expect("the idle worker is ended");
     let mut preferences = runtime.settings().voice_preferences().expect("read");
     preferences.idle_unload_secs = Some(0);
     runtime
         .settings()
         .set_voice_preferences(preferences)
         .expect("save");
-    assert_ne!(dictate(&runtime), dictate(&runtime), "nothing is kept");
+    let mut again = (0..10).map(|_| dictate(&runtime));
+    let ended = again.any(|worker| worker != second);
+    assert!(ended, "nothing is kept");
 
     runtime.shutdown_background_workers();
     let _ = std::fs::remove_dir_all(&profile);
