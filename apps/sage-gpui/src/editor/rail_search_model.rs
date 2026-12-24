@@ -29,10 +29,11 @@ impl SearchQueryOptions {
 }
 
 /// Target line, and the query and column of the match to mark there, for `CodeTabView`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchJumpTarget {
     pub line: usize,
     pub found: Option<(SearchQueryOptions, u32)>,
+    pub leaves_keyboard: bool,
 }
 
 /// Splits a repo-relative path into `(file_name, parent_dir)`.

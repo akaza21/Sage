@@ -518,6 +518,8 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     state.update(&mut vcx, |s, _| s.flush_editor_tabs());
 
     let (state, mut vcx) = open_window(&rt, cx);
+    let elsewhere = |s: &WorkbenchState| s.unsaved_files_in_other_folders().count;
+    assert_eq!(state.read_with(&vcx, |s, _| elsewhere(s)), 1);
     remove_project(&state, &api, &mut vcx);
     let is_listed = |vcx: &VisualTestContext| {
         state.read_with(vcx, |s, _| {
@@ -543,7 +545,9 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     click("editor-tab-left-0", &mut vcx);
     assert_eq!(copied_text(&mut vcx), "two\n");
 
-    fs::remove_dir_all(&api.path).unwrap();
+    wait_until(&mut vcx, "the folder to be free", |_| {
+        fs::remove_dir_all(&api.path).is_ok()
+    });
     let tab = vcx.debug_bounds("editor-tab-left-0").unwrap();
     vcx.simulate_mouse_move(tab.center(), None, Modifiers::default());
     settle(&mut vcx);

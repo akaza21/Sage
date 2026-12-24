@@ -10,7 +10,7 @@ use sage_acp_store::{list_threads, load_thread_members};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
 use sage_git::worktrees::{
-    RemovedWorktree, Worktree, add_worktree, list_worktrees, remove_worktree,
+    RemovedWorktree, Worktree, add_worktree, list_worktrees, refuse_unsaved_work, remove_worktree,
 };
 use sage_project::conservative_overlap_key;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
@@ -154,6 +154,13 @@ impl BackendRuntime {
         self.git_side_work(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
         })
+    }
+
+    pub fn unsaved_work_in_worktree(&self, shown: &ProjectWorktree) -> Option<String> {
+        let worktree = Some(&shown.worktree).filter(|worktree| !worktree.missing)?;
+        let checked = refuse_unsaved_work(&worktree.path);
+        let refused = self.inner.tokio.block_on(checked).err()?;
+        Some(refused.public_message())
     }
 
     pub fn remove_empty_folder(&self, folder: &Path) -> RemovedWorktree {

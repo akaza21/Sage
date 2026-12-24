@@ -65,7 +65,14 @@ impl CodeTabView {
     }
 
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_to_match(SearchJumpTarget { line, found: None }, window, cx);
+        self.go_to_match(
+            SearchJumpTarget {
+                line,
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 
     pub(super) fn go_to_match(
@@ -91,10 +98,14 @@ impl CodeTabView {
         let content = self.editor.read(cx).value().to_string();
         let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
         let pos = Position::new(line_idx as u32, col as u32);
+        let keyboard = window.focused(cx).filter(|_| target.leaves_keyboard);
         self.editor.update(cx, |ed, cx| {
             show_line_in_the_middle(ed, line_idx, cx);
             ed.set_cursor_position(pos, window, cx);
         });
+        if let Some(keyboard) = keyboard {
+            window.focus(&keyboard, cx);
+        }
         if !self.find.read(cx).is_open() {
             let palette = self.state.read(cx).palette();
             let decs = highlight_range

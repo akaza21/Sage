@@ -209,6 +209,7 @@ pub(super) fn render_model_row(
     let comp = composer.clone();
     let hover_c = composer.clone();
     let dbg = props.id.clone();
+    let check_dbg = format!("{dbg}-check");
 
     crate::popover::popover_menu_row_shell(SharedString::from(props.id), palette)
         .debug_selector(move || dbg.clone())
@@ -232,7 +233,7 @@ pub(super) fn render_model_row(
                 .justify_center()
                 .flex_shrink_0()
                 .when(selected, |d| {
-                    d.child(
+                    d.debug_selector(move || check_dbg.clone()).child(
                         Icon::new(IconName::Check)
                             .size(px(13.0))
                             .text_color(palette.text_primary),

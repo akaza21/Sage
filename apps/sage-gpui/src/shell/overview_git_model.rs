@@ -86,7 +86,7 @@ pub fn pr_row_tooltip(pr: &PullRequestRecord) -> String {
 }
 
 /// What the user can do about a forge that cannot answer, or `None` when it can.
-pub fn forge_hint(status: &ForgeStatus, now_ms: i64) -> Option<String> {
+pub fn forge_hint(status: &ForgeStatus, shows_any: bool, now_ms: i64) -> Option<String> {
     match status {
         ForgeStatus::Ready | ForgeStatus::Unknown => None,
         ForgeStatus::GhMissing => Some("Install GitHub CLI (gh) to see pull request status".into()),
@@ -99,6 +99,7 @@ pub fn forge_hint(status: &ForgeStatus, now_ms: i64) -> Option<String> {
                 "GitHub rate limit reached · retrying in {minutes} min"
             ))
         }
+        ForgeStatus::Offline if !shows_any => Some("GitHub is unreachable".into()),
         ForgeStatus::Offline => Some("GitHub is unreachable · showing last known status".into()),
         ForgeStatus::NonGitHubRemote => Some("Pull request status works for GitHub remotes".into()),
     }
@@ -153,12 +154,13 @@ pub fn build_overview_git_model(
             prs.push(pr.clone());
         }
     }
+    let forge_hint = forge.and_then(|status| forge_hint(status, !prs.is_empty(), now_ms));
     OverviewGitModel {
         branches,
         repos,
         scope_message,
         prs,
-        forge_hint: forge.and_then(|status| forge_hint(status, now_ms)),
+        forge_hint,
     }
 }
 

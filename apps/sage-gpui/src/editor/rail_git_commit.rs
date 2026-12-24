@@ -89,7 +89,7 @@ pub(super) fn render_commit(
         let status_txt = if conflicted {
             format!("Resolve conflicts to continue {}.", active_seq.label())
         } else {
-            format!("{} in progress.", active_seq.label())
+            active_seq.progress_text().to_owned()
         };
         box_el = box_el.child(
             v_flex()

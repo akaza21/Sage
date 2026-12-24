@@ -728,6 +728,23 @@ fn a_changed_file_opens_in_place_between_the_other_files(cx: &mut TestAppContext
     refresh_repo(&fx, vcx);
     draw_settle(vcx);
     assert!(place.is_some() && top(vcx, "rp-chg-50") == place);
+
+    let last = ResourceRef {
+        root_id: fx.proj_a.roots[0].id.clone(),
+        relative_path: "z69.rs".into(),
+    };
+    fx.state
+        .update(vcx, |s, cx| s.open_diff_in_right_pane(last, cx));
+    draw_settle(vcx);
+    for expanded in [true, false] {
+        fx.state.update(vcx, |s, cx| {
+            s.right_pane_expanded = expanded;
+            cx.notify();
+        });
+    }
+    let above = top(vcx, "rp-chg-60");
+    assert!(above.is_some() && above < top(vcx, "rp-chg-61"));
+    assert!(top(vcx, "rp-chg-61") < top(vcx, line));
     let _ = fs::remove_dir_all(&fx.base);
 }
 

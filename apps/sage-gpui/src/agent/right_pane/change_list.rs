@@ -99,6 +99,12 @@ impl AgentRightPane {
         } else {
             0
         };
+        let list = &self.diff_surface.list_state;
+        let was_beside = self.diff_surface.diff_rows.start == 0;
+        if was_beside && list.logical_scroll_top().item_ix == 0 {
+            let kept = px(FILES_KEPT_ABOVE * FILE_ROW_PX);
+            self.open_file.reveal_at.get_or_insert(kept);
+        }
         let has_notice = !self.open_file.folded && self.diff_surface.prepared.is_none();
         self.diff_surface
             .set_rows_around(above + 1 + usize::from(has_notice), below);
