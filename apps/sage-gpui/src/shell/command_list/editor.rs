@@ -6,15 +6,44 @@ use super::{
 };
 use crate::editor::diff_tab::{DIFF_EDITOR_KEY_CONTEXT as DIFF, NextChange, PreviousChange};
 use crate::editor::{
-    CutFile, DeleteEntry, FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, OpenToTheSide,
-    PasteFile, RenameFile, ReplaceAllInFile, ReplaceInFile, RunSideCommand,
-    SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile, SwitchBranch,
+    CopyFile, CopyFilePath, CutFile, DeleteEntry, FindInFile, FindNext, FindPrevious, GoToLine,
+    GoToSymbol, OpenToTheSide, PasteFile, PickFileOption, RenameFile, ReplaceAllInFile,
+    ReplaceInFile, RevealFile, RunSideCommand, SEARCH_KEY_CONTEXT as SEARCH_PANEL, SaveFile,
+    SwitchBranch,
 };
 use crate::shell::keybindings::*;
-use crate::state::SideCommand;
+use crate::state::{FileOption, SideCommand};
 use crate::terminal::{OutputCommand, TerminalCommand};
 
 pub(super) const COMMANDS: &[Command] = &[
+    command(
+        "change-end-of-line-sequence",
+        "Change End of Line Sequence",
+        &PickFileOption(FileOption::LineEnding),
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "change-file-encoding",
+        "Change File Encoding",
+        &PickFileOption(FileOption::Encoding),
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "change-indentation",
+        "Change Indentation",
+        &PickFileOption(FileOption::Indentation),
+        EVERYWHERE,
+        &[],
+    ),
+    command(
+        "change-language-mode",
+        "Change Language Mode",
+        &PickFileOption(FileOption::Language),
+        EVERYWHERE,
+        &[],
+    ),
     command(
         "file-save",
         "File: Save",
@@ -271,6 +300,13 @@ pub(super) const COMMANDS: &[Command] = &[
         &[keys("cmd-x", "ctrl-x", FILES)],
     ),
     command(
+        "files-copy",
+        "Files: Copy",
+        &CopyFile,
+        NOT_IN_PALETTE,
+        &[keys("cmd-c", "ctrl-c", FILES)],
+    ),
+    command(
         "files-paste",
         "Files: Paste",
         &PasteFile,
@@ -290,5 +326,19 @@ pub(super) const COMMANDS: &[Command] = &[
         &DeleteEntry,
         NOT_IN_PALETTE,
         &[keys("cmd-backspace", "delete", FILES)],
+    ),
+    command(
+        "files-copy-path",
+        "Files: Copy Path",
+        &CopyFilePath,
+        NOT_IN_PALETTE,
+        &[keys("cmd-alt-c", "shift-alt-c", FILES)],
+    ),
+    command(
+        "files-reveal",
+        "Files: Reveal in Folder",
+        &RevealFile,
+        NOT_IN_PALETTE,
+        &[keys("cmd-alt-r", "shift-alt-r", FILES)],
     ),
 ];

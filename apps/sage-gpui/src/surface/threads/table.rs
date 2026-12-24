@@ -11,7 +11,7 @@ use sage_ui_model::HarnessMark;
 
 use super::super::now::first_line;
 use super::super::row_details::RowDetails;
-use super::details::{ThreadDetails, open_question};
+use super::details::{ThreadDetails, one_line};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::order::ThreadOrder;
 use super::{Status, WorkbenchState};
@@ -56,10 +56,15 @@ impl TableThread {
             status_after_move: state.status_after_done_toggle(row),
             done: state.done_chat_ids.contains(&thread.thread_id),
             question: (status == Some(Status::NeedsInput))
-                .then(|| open_question(state.open_requests.list(), &row.chat_ids))
-                .flatten(),
+                .then(|| state.open_requests.question_in(&row.chat_ids))
+                .flatten()
+                .map(one_line),
             row: row.clone(),
         }
+    }
+
+    pub(in crate::surface) fn shows_unread(&self) -> bool {
+        self.row.unread && !self.done
     }
 
     pub(in crate::surface) fn latest_update(
@@ -77,11 +82,15 @@ impl TableThread {
             "Couldn't load the latest update".into()
         } else if self.status == Some(Status::Running) {
             result().unwrap_or_else(|| "Working…".into())
+        } else if let Some(unsent) =
+            (self.row.side_chats.iter()).find_map(|side| state.unsent_side_text(side))
+        {
+            unsent.into()
         } else {
             let draft = || state.typed_text(&self.row.thread.thread_id);
             result()
                 .or_else(|| {
-                    let never_sent = self.status.is_none() && self.row.loaded;
+                    let never_sent = self.row.rail.is_none() && !self.done && self.row.loaded;
                     never_sent.then(|| match first_line(&draft()) {
                         text if text.is_empty() => "Not sent".into(),
                         text => format!("Not sent: {text}").into(),
@@ -97,20 +106,20 @@ pub(in crate::surface) fn thread_title(
     details: RowDetails,
     palette: &SagePalette,
 ) -> Div {
-    let (weight, color) = if thread.row.unread {
-        (FontWeight::MEDIUM, palette.text_primary)
+    let color = if thread.shows_unread() {
+        palette.text_primary
     } else {
-        (FontWeight::NORMAL, palette.text_body)
+        palette.text_body
     };
     h_flex()
         .min_w_0()
         .gap(px(7.0))
-        .font_weight(weight)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .child(div().min_w_0().truncate().child(thread.title.clone()))
         .children(unread_dot(
             &thread.row.thread.thread_id,
-            thread.row.unread && details.status,
+            thread.shows_unread() && details.status,
             palette,
         ))
 }

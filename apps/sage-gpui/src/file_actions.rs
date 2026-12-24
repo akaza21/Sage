@@ -3,11 +3,11 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use gpui::{Entity, Pixels, Point};
+use gpui::{App, Entity, Pixels, Point};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{EditorSideAt, WorkbenchState};
-use crate::ui::{ContextMenuItem, toast};
+use crate::ui::{ContextMenuItem, copy_and_toast, toast};
 
 /// Small DENY-by-default allow-list of non-executable document and media types safe to open via
 /// the OS default handler (`R2`/`U7`). Excludes all scripts, interpreters, code, macros, and
@@ -109,6 +109,41 @@ pub struct FileContextMenuTarget {
     pub position: Point<Pixels>,
 }
 
+pub(crate) fn hand_to_system(
+    state: &Entity<WorkbenchState>,
+    project_id: &str,
+    resource: &ResourceRef,
+    open: fn(&Path) -> Result<(), String>,
+    cx: &mut App,
+) {
+    let path = checked_path(state.read(cx), project_id, resource);
+    if let Err(err) = path.and_then(|path| open(&path)) {
+        toast(state, err, true, cx);
+    }
+}
+
+pub(crate) fn full_path(
+    state: &Entity<WorkbenchState>,
+    project_id: &str,
+    resource: &ResourceRef,
+    cx: &App,
+) -> Option<PathBuf> {
+    let runtime = &state.read(cx).runtime;
+    let root = runtime.project_root_path(project_id, &resource.root_id)?;
+    Some(root.join(&resource.relative_path).components().collect())
+}
+
+pub(crate) fn copy_full_path(
+    state: &Entity<WorkbenchState>,
+    project_id: &str,
+    resource: &ResourceRef,
+    cx: &mut App,
+) {
+    if let Some(path) = full_path(state, project_id, resource, cx) {
+        copy_and_toast(state, path.to_string_lossy(), "Copied the path", cx);
+    }
+}
+
 /// Rows that hand a file or folder to the system, for every menu about files (`U7`).
 pub fn system_file_rows(
     state: &Entity<WorkbenchState>,
@@ -120,10 +155,7 @@ pub fn system_file_rows(
         let (state, project_id) = (state.clone(), project_id.to_owned());
         let resource = resource.clone();
         ContextMenuItem::new(id, label, move |_, cx| {
-            let path = checked_path(state.read(cx), &project_id, &resource);
-            if let Err(err) = path.and_then(|path| open(&path)) {
-                toast(&state, err, true, cx);
-            }
+            hand_to_system(&state, &project_id, &resource, open, cx);
         })
     };
     let open = (!is_dir).then(|| {

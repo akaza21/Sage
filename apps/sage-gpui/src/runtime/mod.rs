@@ -5,6 +5,7 @@
 //! & bounded walks), and `git.rs` (Git CLI facade).
 
 mod acp;
+mod agent_edits;
 mod artifacts;
 mod attachment_names;
 mod chats;
@@ -33,6 +34,7 @@ mod passwords;
 mod preferences;
 mod quota_and_activity;
 mod repo_state;
+mod sent_pictures;
 mod session_lifecycle;
 mod slash_catalog;
 mod turn_access;
@@ -45,6 +47,7 @@ mod worktrees;
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
 pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
+pub use self::sent_pictures::Picture;
 pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
@@ -174,6 +177,7 @@ pub(super) struct RuntimeInner {
     pub tokio: tokio::runtime::Handle,
     _tokio_rt: BackgroundTokioRuntime,
     attachment_names: attachment_names::ProfileAttachmentNames,
+    sent_originals: sent_pictures::SentOriginals,
     pub database: Database,
     pub settings: SettingsStore,
     pub repo_state: sage_repo_state::RepoStateService,
@@ -192,6 +196,9 @@ pub(super) struct RuntimeInner {
     pub last_acp_project_id: Arc<Mutex<Option<String>>>,
     layout_lock: Mutex<()>,
     saves_and_moves: Mutex<()>,
+    is_quitting: std::sync::atomic::AtomicBool,
+    git_writers: Arc<()>,
+    clones: worktrees::RunningClones,
     chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     open_request_watch: Arc<open_requests::OpenRequestWatch>,
     pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
@@ -284,6 +291,7 @@ impl BackendRuntime {
             tokio: tokio_handle,
             _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
             attachment_names: Default::default(),
+            sent_originals: Default::default(),
             database,
             settings,
             repo_state,
@@ -302,6 +310,9 @@ impl BackendRuntime {
             last_acp_project_id,
             layout_lock: Mutex::default(),
             saves_and_moves: Mutex::default(),
+            is_quitting: false.into(),
+            git_writers: Arc::default(),
+            clones: Default::default(),
             chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),
@@ -332,6 +343,7 @@ impl BackendRuntime {
         turn_access::install_harness_turn_access(&inner);
         delegation::wire_agents_mcp(&inner, reconcile_ready_tx);
         let runtime = Self { inner };
+        runtime.forget_old_unsaved_text();
         runtime.sync_active_project_to_acp();
         Ok(runtime)
     }
@@ -385,14 +397,6 @@ impl BackendRuntime {
 
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
         self.inner.tokio.clone()
-    }
-
-    pub fn synced_acp_project_id(&self) -> Option<String> {
-        self.inner
-            .last_acp_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {

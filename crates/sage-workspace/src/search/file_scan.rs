@@ -1,6 +1,6 @@
 use std::{io::Read, ops::Range};
 
-use crate::{Workspace, content_fingerprint};
+use crate::{Workspace, content_fingerprint, without_bom};
 use sage_domain::resource::ResourceRef;
 
 use super::{
@@ -180,7 +180,7 @@ impl SearchEngine {
         if !query.literal.file_may_match(content) {
             return matches;
         }
-        for (line_index, raw_line) in content.split('\n').enumerate() {
+        for (line_index, raw_line) in without_bom(content).split('\n').enumerate() {
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);
             query

@@ -73,7 +73,7 @@ pub(super) fn render_group(
         .child(
             h_flex()
                 .gap(px(2.0))
-                .children(actions.map(|button| reveal(button, &name, p))),
+                .children(actions.map(|button| reveal(button, &name, p).into_any_element())),
         )
         .child(
             div()

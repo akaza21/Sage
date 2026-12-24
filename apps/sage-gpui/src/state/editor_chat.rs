@@ -1,7 +1,9 @@
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 
+use super::composer::{file_mention, mention_path};
 use super::{SurfacePage, WorkbenchState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,26 @@ impl WorkbenchState {
         } else {
             self.take_keyboard_from_chat();
         }
+    }
+
+    pub fn add_file_to_editor_chat(&mut self, file: &ResourceRef, cx: &mut Context<Self>) {
+        let Some((chat_id, _)) = self.editor_chat() else {
+            return;
+        };
+        let chat_id = chat_id.to_owned();
+        let draft = self.composer_drafts.get(&chat_id);
+        let mut draft = draft.cloned().unwrap_or_default();
+        if !draft.is_empty() && !draft.ends_with(char::is_whitespace) {
+            draft.push(' ');
+        }
+        let path = mention_path(self.active_project.as_ref(), file);
+        draft.push_str(&file_mention(&path));
+        self.set_composer_draft(&chat_id, draft, cx);
+        let mode = match self.editor_chat_mode() {
+            EditorChatPopoverMode::Floating => EditorChatPopoverMode::Floating,
+            _ => EditorChatPopoverMode::Docked,
+        };
+        self.set_editor_chat_mode(mode, cx);
     }
 
     const fn take_keyboard_from_chat(&mut self) {

@@ -2,6 +2,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::resource::ResourceRef;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextEncoding {
+    #[default]
+    Utf8,
+    Utf8WithBom,
+    Utf16Le,
+    Windows1252,
+}
+
+impl TextEncoding {
+    pub const ALL: [Self; 4] = [
+        Self::Utf8,
+        Self::Utf8WithBom,
+        Self::Utf16Le,
+        Self::Windows1252,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf8WithBom => "UTF-8 with BOM",
+            Self::Utf16Le => "UTF-16 LE",
+            Self::Windows1252 => "Western (Windows 1252)",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextFile {
@@ -44,6 +72,7 @@ pub struct EditorDocument {
     pub base: DocumentVersion,
     pub buffer: EditorBufferVersion,
     pub line_ending: String,
+    pub encoding: TextEncoding,
     pub dirty: bool,
     pub conflict: Option<EditorConflict>,
 }
@@ -54,6 +83,8 @@ pub struct BufferSnapshotRequest {
     pub resource: ResourceRef,
     pub base: DocumentVersion,
     pub line_ending: String,
+    #[serde(default)]
+    pub encoding: TextEncoding,
     pub content: String,
     pub revision: u64,
 }
@@ -65,6 +96,8 @@ pub struct BufferRebaseRequest {
     /// The disk version the user last saw; the absent version for a deleted File.
     pub expected_disk: DocumentVersion,
     pub line_ending: String,
+    #[serde(default)]
+    pub encoding: TextEncoding,
     pub content: String,
     pub revision: u64,
 }

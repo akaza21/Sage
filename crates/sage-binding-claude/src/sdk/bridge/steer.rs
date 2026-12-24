@@ -1,7 +1,9 @@
 use std::{borrow::Cow, collections::VecDeque};
 
+use sage_acp_core::Prompt;
 use serde_json::{Value, json};
 
+use super::outbound::image_blocks;
 use super::{BridgeError, Inbound, MAX_PENDING, Pending, SdkBridge, SteerState};
 
 #[derive(Debug)]
@@ -18,19 +20,25 @@ pub(super) struct Stop {
 }
 
 impl SdkBridge {
-    pub(in crate::sdk) fn steer(&mut self, text: &str) -> Result<(Value, String), BridgeError> {
+    pub(in crate::sdk) fn steer(
+        &mut self,
+        prompt: &Prompt,
+    ) -> Result<(Value, String), BridgeError> {
         if self.prompt.is_none() || self.interrupted {
             return Err(BridgeError::Unsupported);
         }
         if self.steers.len() >= MAX_PENDING {
             return Err(BridgeError::Capacity);
         }
+        let text = prompt.resources.inline(prompt.as_str());
+        let mut content = vec![json!({"type": "text", "text": text})];
+        content.extend(image_blocks(prompt));
         let uuid = uuid::Uuid::new_v4().to_string();
         self.steers.push(uuid.clone());
         let user = json!({
             "type": "user",
             "session_id": self.session_id,
-            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+            "message": {"role": "user", "content": content},
             "parent_tool_use_id": null,
             "uuid": uuid,
         });

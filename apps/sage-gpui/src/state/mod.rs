@@ -21,6 +21,7 @@ mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;
+pub use fork_rewind::SentPrompt;
 mod layout;
 mod marked_done;
 mod messages;
@@ -66,14 +67,14 @@ use sage_workbench_store::{
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
-pub(crate) use self::editor_resource_ops::{commit_tab_id, editor_tab_id, short_oid};
+pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
 pub(crate) use changes::is_edit_made;
 pub use changes::{
     ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
     chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
-pub use citation_format::{compose_prompt, format_citation_payload};
+pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
     DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
@@ -88,8 +89,8 @@ pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
     AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
-pub use messages::MessageList;
-pub use navigation::prompt_open_project_folder;
+pub use messages::{MessageAction, MessageList, ToastMessage};
+pub use navigation::{prompt_clone_folder, prompt_open_project_folder};
 pub use new_thread::*;
 pub use open_requests::*;
 pub use pending_send::*;
@@ -214,7 +215,7 @@ pub struct WorkbenchState {
     pub editor_panel_fills_center: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
-    pub confirm_quit_active_turns: usize,
+    pub confirm_quit_running: usize,
     pub keep_in_tray: bool,
     pub requested_settings_section: Option<SettingsSection>,
     pub requested_browser_target: Option<BrowserSettingsTarget>,
@@ -379,7 +380,7 @@ impl WorkbenchState {
             editor_panel_fills_center: false,
             pending_terminal_command: None,
             overlay: None,
-            confirm_quit_active_turns: 0,
+            confirm_quit_running: 0,
             keep_in_tray,
             requested_settings_section: None,
             requested_browser_target: None,

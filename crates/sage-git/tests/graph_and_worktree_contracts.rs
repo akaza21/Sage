@@ -5,6 +5,7 @@ use std::{fs, process::Command};
 use sage_core::win32_path::simplified;
 use sage_domain::resource::ResourceRef;
 use sage_git::{
+    branch_diff::files_since_base,
     commit_graph::{commit_files, commit_graph},
     diff::{GitDiffScope, whole_file_diff},
     worktrees::{RemovedWorktree, add_worktree, list_worktrees, remove_worktree},
@@ -378,6 +379,65 @@ fn a_commit_shows_its_own_changes_and_a_merge_what_it_brought() {
         let hunks = runtime.block_on(diff).unwrap().hunks;
         assert_eq!(hunks.iter().map(|h| h.lines.len()).sum::<usize>(), lines);
     }
+    let guide = ResourceRef {
+        root_id: "root".into(),
+        relative_path: "guide.txt".into(),
+    };
+    let scope = Some(GitDiffScope::File(root.join("side.txt")));
+    let compared = runtime.block_on(whole_file_diff(&workspace, &guide, scope));
+    let lines = compared.unwrap().hunks.remove(0).lines;
+    let lines = lines.iter().map(|line| (&*line.kind, &*line.text));
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        [("removed", "side"), ("added", "first")]
+    );
+    let scope = Some(GitDiffScope::File(root.join("gone.txt")));
+    let missing = runtime.block_on(whole_file_diff(&workspace, &guide, scope));
+    assert!(missing.is_err());
     let option = runtime.block_on(commit_files(&workspace, "--output=x"));
     assert!(option.is_err());
+}
+
+#[test]
+fn a_branch_shows_what_it_changed_since_it_left_its_base() {
+    let repository = committed_repository("sage-git-since-base");
+    let root = repository.path().to_path_buf();
+    git(&root, &["switch", "-q", "-c", "side"]);
+    fs::write(root.join("side.txt"), "side\n").unwrap();
+    git(&root, &["mv", "readme.txt", "guide.txt"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "side"]);
+    git(&root, &["switch", "-q", "main"]);
+    fs::write(root.join("later.txt"), "later\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "later"]);
+    fs::write(root.join("open.txt"), "not committed\n").unwrap();
+
+    let workspace = Workspace::open("project", "root", &root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listed = files_since_base(&workspace, "refs/heads/main", "refs/heads/side");
+    let (files, is_cut) = runtime.block_on(listed).unwrap();
+    assert!(!is_cut);
+    let shown = files.iter().map(|file| {
+        let scope = Some(GitDiffScope::SinceBase {
+            base: "refs/heads/main".into(),
+            head: "refs/heads/side".into(),
+        });
+        let diff = whole_file_diff(&workspace, &file.resource, scope);
+        let hunks = runtime.block_on(diff).unwrap().hunks;
+        let path = file.resource.relative_path.as_str();
+        (
+            path,
+            file.worktree_status.as_str(),
+            file.additions,
+            hunks.len(),
+        )
+    });
+    let expected = [
+        ("guide.txt", "renamed", Some(0), 0),
+        ("side.txt", "added", Some(1), 1),
+    ];
+    assert_eq!(shown.collect::<Vec<_>>(), expected);
+    let option = files_since_base(&workspace, "--output=x", "refs/heads/side");
+    assert!(runtime.block_on(option).is_err());
 }

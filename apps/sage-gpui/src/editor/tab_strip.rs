@@ -1,16 +1,21 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, Window, canvas, div, prelude::*, px,
+    ScrollHandle, Window, canvas, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
+use sage_workbench_store::CommittedChange;
 
 use crate::back_button::BackButton;
 use crate::file_icons::render_file_icon;
 use crate::shell::{NavigateBack, with_keys};
-use crate::state::{EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState};
+use crate::state::{
+    Comparison, EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState,
+};
 use crate::theme::SagePalette;
 
 use super::EditorView;
@@ -161,6 +166,12 @@ impl EditorView {
         .inset_0()
     }
 
+    fn shows_staged(&self, at: EditorSideAt, tab_id: &str, cx: &App) -> bool {
+        self.diff_tabs
+            .get(&(at, tab_id.to_owned()))
+            .is_some_and(|view| view.read(cx).scope == Some(GitDiffScope::Staged))
+    }
+
     fn render_tab(
         &self,
         side: &ShownEditorSide,
@@ -180,12 +191,22 @@ impl EditorView {
             palette.text_secondary
         };
         let title_color = match &tab.kind {
-            EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
-                self.rail.read(cx).change_color(resource, &palette)
-            }
+            EditorTabKind::File { resource, .. }
+            | EditorTabKind::Diff {
+                resource,
+                compared: None,
+                ..
+            } => self.rail.read(cx).change_color(resource, &palette),
             _ => None,
         };
         let icon = match &tab.kind {
+            EditorTabKind::Diff {
+                compared: Some(Comparison::Committed(CommittedChange::PullRequest { .. })),
+                ..
+            } => Icon::new(AssetIcon::GitPullRequest)
+                .size(px(13.0))
+                .text_color(color)
+                .into_any_element(),
             EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
                 render_file_icon(&resource.relative_path, 14.0, &palette)
             }
@@ -197,6 +218,18 @@ impl EditorView {
                 .size(px(13.0))
                 .text_color(color)
                 .into_any_element(),
+            EditorTabKind::Welcome => svg()
+                .path("harnesses/sage-mark.svg")
+                .size(px(13.0))
+                .text_color(color)
+                .into_any_element(),
+        };
+        let title = match &tab.kind {
+            EditorTabKind::Diff { resource, .. } if self.shows_staged(at, &tab.id, cx) => {
+                let file = self.state.read(cx);
+                format!("{} (Index)", file.disambiguated_tab_title(resource, false))
+            }
+            _ => tab.title.clone(),
         };
         let after_inactive = index > 0 && !is_active && active_index != Some(index - 1);
         let [hovered, selected, closed, for_menu] = [(); 4].map(|()| tab.id.clone());
@@ -206,7 +239,7 @@ impl EditorView {
             .id(element_id("tab"))
             .debug_selector(move || format!("editor-tab-{}-{index}", side_name(at)))
             .role(Role::Tab)
-            .aria_label(tab.title.clone())
+            .aria_label(title.clone())
             .aria_selected(is_active)
             .relative()
             .h(px(TAB_HEIGHT))
@@ -278,7 +311,7 @@ impl EditorView {
                     .text_size(px(13.0))
                     .text_color(title_color.unwrap_or(color))
                     .truncate()
-                    .child(tab.title.clone()),
+                    .child(title),
             )
             .child(
                 h_flex()

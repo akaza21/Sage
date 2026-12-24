@@ -4,15 +4,19 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AppContext as _, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, PlatformInput, Point, TestAppContext, VisualTestContext, point, px, size,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px, size,
 };
 use sage_domain::chat::WorkbenchWindowMode::{Editor, Surface};
 use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::confirm_quit_text;
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, SurfacePage, UnsavedFiles, WorkbenchState};
+use sage_gpui::shell::{ShowWelcome, WorkbenchView};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, MessageAction, SettingsSection, SurfacePage, UnsavedFiles,
+    WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, EditorValue, SavedEditorSide, SavedEditorTab,
@@ -70,6 +74,7 @@ fn open_window(
         let mut state = WorkbenchState::new(rt.clone());
         state.window_mode = Editor;
         state.overlay = None;
+        state.show_startup_editor();
         state
     });
     let shown = state.clone();
@@ -352,7 +357,7 @@ fn quitting_asks_about_unsaved_files_of_another_folder(cx: &mut TestAppContext) 
     settle(&mut vcx);
     state.read_with(&vcx, |s, _| {
         assert_eq!(s.overlay, Some(ActiveOverlay::ConfirmQuit));
-        let (title, detail) = confirm_quit_text(0, &s.unsaved_files(), false);
+        let (title, detail) = confirm_quit_text(0, false, &s.unsaved_files(), false);
         assert_eq!(title, "1 file is not saved");
         assert!(detail.contains("in api"), "{detail}");
     });
@@ -371,6 +376,18 @@ fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext)
             .collect(),
         active: Some(active),
     };
+    let mut other_side = side(&[web.file("long.txt")], 0);
+    let commit = serde_json::json!("0123456789012345678901234567890123456789");
+    let pull_request = serde_json::json!({
+        "number": 7,
+        "base": "refs/remotes/origin/main",
+        "head": "refs/heads/web",
+    });
+    for committed in [commit, pull_request] {
+        let resource = web.file("one.txt");
+        let tab = serde_json::json!({"kind": "diff", "resource": resource, "commit": committed});
+        other_side.tabs.push(serde_json::from_value(tab).unwrap());
+    }
     let saved = SavedEditorTabs {
         active_side: side(
             &[
@@ -380,7 +397,7 @@ fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext)
             ],
             2,
         ),
-        other_side: Some(side(&[web.file("long.txt")], 0)),
+        other_side: Some(other_side),
         right_is_active: true,
     };
     rt.settings()
@@ -482,6 +499,7 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
         resource: api.file("one.txt"),
         base: on_disk("one.txt").base,
         line_ending: "lf".into(),
+        encoding: Default::default(),
         content: "two\n".into(),
         revision: 1,
     };
@@ -538,6 +556,127 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     });
     remove_project(&state, &api, &mut vcx);
     assert!(!is_listed(&vcx));
+}
+
+#[gpui::test]
+fn the_keyboard_is_back_in_the_file_after_other_levels_menus_and_the_status_bar(
+    cx: &mut TestAppContext,
+) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    vcx.update(|window, _| window.activate_window());
+    type_text(&format!("{MOD}-home a"), &mut vcx);
+    let on_disk = || fs::read_to_string(api.path.join("one.txt")).unwrap();
+    let mut typed = String::from("a");
+    let mut types_on = |why: &str, key: &str, vcx: &mut VisualTestContext| {
+        settle(vcx);
+        vcx.simulate_keystrokes(key);
+        press("s", vcx);
+        typed.push_str(key);
+        wait_until(vcx, why, |_| on_disk() == format!("{typed}one\n"));
+    };
+    for (level, key) in [("1", "b"), ("2", "c")] {
+        press(level, &mut vcx);
+        press("3", &mut vcx);
+        types_on(level, key, &mut vcx);
+    }
+    press("p", &mut vcx);
+    vcx.simulate_keystrokes("escape");
+    types_on("search", "d", &mut vcx);
+    vcx.simulate_keystrokes("f10 escape");
+    types_on("menus", "e", &mut vcx);
+    state.update(&mut vcx, |state, cx| {
+        state.open_settings_section(SettingsSection::Appearance, cx);
+    });
+    settle(&mut vcx);
+    press("3", &mut vcx);
+    types_on("settings", "f", &mut vcx);
+    vcx.simulate_click(point(px(600.0), px(788.0)), Modifiers::default());
+    types_on("the status bar", "g", &mut vcx);
+    press("j", &mut vcx);
+    click("term-fill-center", &mut vcx);
+    press("j", &mut vcx);
+    types_on("the panel that filled the window", "h", &mut vcx);
+    press("j", &mut vcx);
+    click("term-close-dock", &mut vcx);
+    types_on("the X of the panel", "i", &mut vcx);
+    click("explorer-entry-one.txt", &mut vcx);
+    press("b", &mut vcx);
+    types_on("the side bar", "j", &mut vcx);
+    press("b", &mut vcx);
+
+    click("explorer-entry-two.txt", &mut vcx);
+    vcx.simulate_keystrokes("up");
+    press("2", &mut vcx);
+    press("3", &mut vcx);
+    vcx.simulate_keystrokes("x");
+    press("s", &mut vcx);
+    assert!(!on_disk().contains('x'));
+    for name in ["three.txt", "four.txt"] {
+        vcx.simulate_keystrokes("f2");
+        settle(&mut vcx);
+        press("a", &mut vcx);
+        vcx.simulate_input(name);
+        vcx.simulate_keystrokes("enter");
+        let renamed = format!("explorer-entry-{name}").leak();
+        wait_until(&mut vcx, name, |vcx| vcx.debug_bounds(renamed).is_some());
+    }
+}
+
+#[gpui::test]
+fn typed_text_outlasts_a_crash_until_it_is_saved_undone_or_given_up(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    let stored = |name| {
+        let document = rt.open_editor_document(&api.project_id, &api.file(name));
+        document.unwrap().buffer.content
+    };
+    let is_stored = || {
+        let files = rt.database().unsaved_editor_files(&api.project_id);
+        !files.unwrap().is_empty()
+    };
+    let pass = |vcx: &mut VisualTestContext, millis| {
+        vcx.executor().advance_clock(Duration::from_millis(millis));
+        settle(vcx);
+    };
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("home a", &mut vcx);
+    pass(&mut vcx, 900);
+    assert!(!is_stored());
+    pass(&mut vcx, 200);
+    wait_until(&mut vcx, "a copy", |_| stored("one.txt") == "one\na");
+    vcx.simulate_keystrokes("backspace");
+    wait_until(&mut vcx, "no copy of saved text", |_| !is_stored());
+    for _ in 0..6 {
+        vcx.simulate_keystrokes("b");
+        pass(&mut vcx, 900);
+    }
+    wait_until(&mut vcx, "a copy while typing", |_| is_stored());
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the save", |_| !is_stored());
+    vcx.simulate_keystrokes("c");
+    fs::write(api.path.join("one.txt"), "changed\n").unwrap();
+    pass(&mut vcx, 1000);
+    wait_until(&mut vcx, "the last copy", |_| is_stored());
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    let settings = rt.settings();
+    settings.clear_editor_open_tabs(&api.project_id).unwrap();
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    let conflict = "code-overwrite-disk";
+    wait_until(&mut vcx, conflict, |vcx| {
+        vcx.debug_bounds(conflict).is_some()
+    });
+    assert_eq!(copied_text(&mut vcx), "one\nbbbbbbc");
+    assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 1);
+    vcx.simulate_keystrokes("d");
+    vcx.update(|window, cx| {
+        sage_gpui::shell::close_guard::handle_explicit_quit(&state, window, cx);
+    });
+    settle(&mut vcx);
+    click("confirm-quit-stop", &mut vcx);
+    pass(&mut vcx, 5000);
+    assert!(!is_stored());
 }
 
 #[gpui::test]
@@ -925,6 +1064,42 @@ fn a_moved_file_keeps_its_tabs_and_never_replaces_another(cx: &mut TestAppContex
     assert!(!paths.contains(&"one.txt".to_owned()));
 }
 
+#[gpui::test]
+fn a_copied_file_gets_a_free_name_and_two_files_are_compared(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    let bytes = [0, 159, 146, 150];
+    fs::write(api.path.join("one.txt"), bytes).unwrap();
+    let row = |name: &'static str, vcx: &mut VisualTestContext| {
+        wait_until(vcx, name, |vcx| vcx.debug_bounds(name).is_some());
+        vcx.debug_bounds(name).unwrap().center()
+    };
+    let menu = |name, entry, vcx: &mut VisualTestContext| {
+        let at = row(name, vcx);
+        vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        settle(vcx);
+        click(entry, vcx);
+    };
+    menu("explorer-entry-one.txt", "file-ctx-copy", &mut vcx);
+    let at = row("explorer-entry-one.txt", &mut vcx);
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("file-ctx-paste").is_none());
+    menu("explorer-entry-one.txt", "file-ctx-paste", &mut vcx);
+    row("explorer-entry-one copy.txt", &mut vcx);
+    press("v", &mut vcx);
+    row("explorer-entry-one copy 2.txt", &mut vcx);
+    let copy = api.path.join("one copy 2.txt");
+    assert_eq!(fs::read(copy).unwrap(), bytes);
+
+    let select = "file-ctx-select-for-compare";
+    menu("explorer-entry-long.txt", select, &mut vcx);
+    menu("explorer-entry-two.txt", "file-ctx-compare", &mut vcx);
+    let compared = [side(&["long.txt ↔ two.txt"], true)];
+    assert_eq!(sides(&state, &vcx), compared);
+}
+
 #[gpui::test(iterations = 8)]
 fn text_typed_and_saved_while_its_file_moves_goes_along(cx: &mut TestAppContext) {
     let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
@@ -1118,4 +1293,121 @@ fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
     settle(&mut vcx);
     let untouched = fs::read_to_string(web.path.join("one.txt")).unwrap();
     assert_eq!(untouched, "one\n");
+}
+
+#[gpui::test]
+fn welcome_opens_at_the_start_only_when_asked_and_no_file_was_left_open(cx: &mut TestAppContext) {
+    let (_base, rt, _, web, _, mut vcx) = two_folders(cx);
+    vcx.dispatch_action(ShowWelcome);
+    vcx.dispatch_action(ShowWelcome);
+    settle(&mut vcx);
+    let click = |selector: String, vcx: &mut VisualTestContext| {
+        let at = vcx.debug_bounds(selector.leak()).unwrap().center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    click("welcome-at-start".into(), &mut vcx);
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    assert_eq!(shown(&state, &vcx), tabs(&["Welcome"], "Welcome"));
+    click(format!("welcome-recent-{}", web.project_id), &mut vcx);
+    assert_eq!(shown(&state, &vcx), tabs(&[], ""));
+    open(&state, web.file("one.txt"), &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+
+    let (state, vcx) = open_window(&rt, cx);
+    assert_eq!(shown(&state, &vcx), tabs(&["one.txt"], "one.txt"));
+}
+
+#[gpui::test]
+fn a_repository_is_cloned_from_the_welcome_page_and_opened(cx: &mut TestAppContext) {
+    let (base, _, api, _, state, mut vcx) = two_folders(cx);
+    let mut init = std::process::Command::new("git");
+    init.args(["init", "-q"]).current_dir(&api.path);
+    assert!(init.status().unwrap().success());
+    vcx.dispatch_action(ShowWelcome);
+    settle(&mut vcx);
+    let click = |selector: String, vcx: &mut VisualTestContext| {
+        let at = vcx.debug_bounds(selector.leak()).unwrap().center();
+        vcx.simulate_click(at, Modifiers::default());
+        settle(vcx);
+    };
+    click("welcome-clone".into(), &mut vcx);
+    vcx.simulate_input(&api.path.to_string_lossy());
+    vcx.simulate_keystrokes("enter");
+    let into = base.0.join("clones");
+    fs::create_dir(&into).unwrap();
+    let chosen = into.clone();
+    vcx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    wait_until(&mut vcx, "asked to open the clone", |vcx| {
+        state.read_with(vcx, |s, _| {
+            let mut asked = s.toasts.iter();
+            asked.any(|toast| matches!(toast.action, Some(MessageAction::OpenFolder(_))))
+        })
+    });
+    assert!(into.join("api/.git").is_dir());
+    let toast = state.read_with(&vcx, |s, _| s.toasts.last().unwrap().id);
+    click(format!("toast-action-{toast}"), &mut vcx);
+    let opened = state.read_with(&vcx, |s, _| s.active_project.clone().unwrap().id);
+    assert!(opened != api.project_id);
+}
+
+#[gpui::test]
+fn a_file_that_could_not_be_opened_is_read_again_and_an_arrow_key_shows_the_cursor(
+    cx: &mut TestAppContext,
+) {
+    let (_base, _rt, api, _web, state, mut vcx) = two_folders(cx);
+    fs::write(api.path.join("one.txt"), "mixed\r\nends\n").unwrap();
+    state.update(&mut vcx, |s, cx| s.open_file_tab(api.file("one.txt"), cx));
+    settle(&mut vcx);
+    fs::write(api.path.join("one.txt"), "good\n").unwrap();
+    wait_until(&mut vcx, "the first try", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_none()
+    });
+    open(&state, api.file("one.txt"), &mut vcx);
+    assert_eq!(copied_text(&mut vcx), "good\n");
+
+    open(&state, api.file("long.txt"), &mut vcx);
+    let position = vcx.debug_bounds("code-tab-editor-body").unwrap().center();
+    vcx.simulate_click(position, Modifiers::default());
+    vcx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-3000.0))),
+        ..Default::default()
+    });
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("down");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    let top = state.read_with(&vcx, |s, _| s.editor_tabs[1].place.scroll_top);
+    assert!(top > -1000.0, "{top}");
+}
+
+#[gpui::test]
+fn recent_folders_with_one_name_can_be_told_apart_and_a_gone_folder_says_so(
+    cx: &mut TestAppContext,
+) {
+    let (base, rt, api, web, state, mut vcx) = two_folders(cx);
+    add_folder(&rt, &base.0.join("other"), "web");
+    let again = rt.create_project(&web.path).unwrap().project.unwrap().id;
+    let gone = add_folder(&rt, &base.0, "gone");
+    fs::remove_dir_all(&gone.path).unwrap();
+    state.update(&mut vcx, |s, _| s.reload_bootstrap());
+    switch(&state, &api, &mut vcx);
+    let pick = |name: &str, vcx: &mut VisualTestContext| {
+        for target in ["editor-menu-file", "editor-menu-Open Recent"] {
+            click(target, vcx);
+        }
+        click(format!("editor-menu-{name}").leak(), vcx);
+    };
+    pick("gone", &mut vcx);
+    wait_until(&mut vcx, "the message about the folder", |vcx| {
+        state.read_with(vcx, |s, _| s.message_list.has_unread())
+    });
+    let active = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| s.active_project.clone().unwrap().id)
+    };
+    assert_eq!(active(&mut vcx), api.project_id);
+    pick(&format!("web ({})", base.0.display()), &mut vcx);
+    wait_until(&mut vcx, "the older folder", |vcx| active(vcx) == again);
 }

@@ -87,6 +87,7 @@ impl OverlayHost {
                 super::close_guard::render_confirm_quit_modal(
                     &self.state,
                     s.active_turn_count(),
+                    s.runtime.running_git_writers() > 0,
                     &s.unsaved_files(),
                     self.dialog_focus.clone(),
                     palette,

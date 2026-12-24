@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use sage_core::error::{AppError, AppResult};
-use sage_workspace::MAX_EDITABLE_BYTES;
+use sage_domain::editor::TextEncoding;
 pub(crate) use sage_workspace::content_fingerprint as fingerprint;
+use sage_workspace::{MAX_EDITABLE_BYTES, encode_text};
 
 pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
     if matches!(line_ending, "lf" | "crlf" | "none") {
@@ -64,7 +67,16 @@ pub(crate) fn reject_unsupported_content(content: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub(crate) fn reject_oversized_materialized(content: &str) -> AppResult<()> {
+pub(crate) fn encode_materialized(
+    materialized: &str,
+    encoding: TextEncoding,
+) -> AppResult<Cow<'_, [u8]>> {
+    let bytes = encode_text(materialized, encoding)?;
+    reject_oversized_materialized(&bytes)?;
+    Ok(bytes)
+}
+
+pub(crate) fn reject_oversized_materialized(content: &[u8]) -> AppResult<()> {
     if content.len() as u64 > MAX_EDITABLE_BYTES {
         return Err(AppError::ResourceLimit(format!(
             "encoded buffer exceeds the {} MiB editor limit",
@@ -112,6 +124,6 @@ pub(crate) fn prepare_snapshot(
     *content = canonicalize_editor_content(content);
     reject_unsupported_content(content)?;
     let materialized = materialize_content(content, line_ending);
-    reject_oversized_materialized(&materialized)?;
+    reject_oversized_materialized(materialized.as_bytes())?;
     Ok(fingerprint(materialized.as_bytes()))
 }

@@ -1,7 +1,6 @@
 use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
 use sage_domain::resource::ResourceRef;
-use sage_git::diff::GitDiffScope;
 
 use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
@@ -19,6 +18,7 @@ use super::rail_git_branches::BranchAction;
 use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
+use super::welcome::render_welcome;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
 
@@ -266,6 +266,8 @@ impl EditorView {
                 let meta = ActiveTabMeta {
                     language: Some(language_name(code.language()).into()),
                     line_ending: Some(code.line_ending_label(cx)),
+                    encoding: code.document.read(cx).encoding.name(),
+                    indent: Some((code.options.tab_size, code.options.insert_spaces)),
                     line_col: Some(code.cursor_line_col()),
                 };
                 (view.cached(full_size).into_any_element(), meta)
@@ -283,8 +285,9 @@ impl EditorView {
                 let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = match &tab.kind {
                     EditorTabKind::Diff {
-                        commit: Some(oid), ..
-                    } => Some(GitDiffScope::Commit(oid.clone())),
+                        compared: Some(compared),
+                        ..
+                    } => Some(compared.scope()),
                     _ => scope.and_then(|(_, scope)| scope),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
@@ -309,6 +312,10 @@ impl EditorView {
                     ActiveTabMeta::default(),
                 )
             }
+            EditorTabKind::Welcome => (
+                render_welcome(&self.state, palette, cx),
+                ActiveTabMeta::default(),
+            ),
             EditorTabKind::Settings => {
                 let view = self
                     .settings_tab

@@ -15,6 +15,8 @@ pub trait EditorBufferStore {
 
     fn unsaved_editor_files(&self, project_id: &str) -> AppResult<Vec<ResourceRef>>;
 
+    fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()>;
+
     fn persist_editor_buffer(
         &self,
         project_id: &str,
@@ -143,6 +145,17 @@ impl EditorBufferStore for Database {
             })
             .db()?;
         files.collect::<Result<_, _>>().db()
+    }
+
+    fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()> {
+        self.write_connection()?
+            .execute(
+                "DELETE FROM editor_buffers
+                 WHERE updated_at < ?1 AND pending_temp_path IS NULL",
+                [cutoff],
+            )
+            .db()?;
+        Ok(())
     }
 
     fn persist_editor_buffer(

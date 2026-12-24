@@ -112,7 +112,7 @@ pub(super) fn render_shell_menu(
             .debug_selector(move || format!("term-shell-{shell}"))
             .on_click(cx.listener(move |dock, _, window, cx| {
                 dock.close_header_menu(cx);
-                dock.spawn_shell(Some(shell.to_owned()), None, true, cx);
+                dock.spawn_shell(Some(shell.to_owned()), None, None, true, cx);
                 window.focus(&dock.focus_handle, cx);
             }))
     });

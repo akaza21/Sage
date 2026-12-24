@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use gpui::{AppContext as _, TestAppContext};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::{
     BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
@@ -96,11 +97,14 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
     let save_res = runtime
         .save_editor_document(
             &project.id,
-            &resource,
-            doc.base,
-            doc.line_ending,
-            doc.buffer.revision + 1,
-            "fn main() { /* stale local edit */ }\n".into(),
+            BufferSnapshotRequest {
+                resource: resource.clone(),
+                base: doc.base,
+                line_ending: doc.line_ending,
+                encoding: doc.encoding,
+                content: "fn main() { /* stale local edit */ }\n".into(),
+                revision: doc.buffer.revision + 1,
+            },
         )
         .expect("save returns conflict result");
     assert_eq!(save_res.outcome, "conflict");
@@ -134,11 +138,14 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
         runtime
             .save_editor_document(
                 &other_project.id,
-                &resource,
-                reloaded.base.clone(),
-                reloaded.line_ending.clone(),
-                reloaded.buffer.revision + 1,
-                "blocked".into(),
+                BufferSnapshotRequest {
+                    resource: resource.clone(),
+                    base: reloaded.base.clone(),
+                    line_ending: reloaded.line_ending.clone(),
+                    encoding: reloaded.encoding,
+                    content: "blocked".into(),
+                    revision: reloaded.buffer.revision + 1,
+                },
             )
             .is_err()
     );
@@ -1919,11 +1926,8 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     let none_opts = build_approval_options(None);
     assert_eq!(none_opts.len(), 3);
     assert_eq!(none_opts[0].decision, PermissionDecision::AllowOnce);
-    assert_eq!(none_opts[0].num, "1");
     assert_eq!(none_opts[1].decision, PermissionDecision::ALLOW_ALWAYS);
-    assert_eq!(none_opts[1].num, "2");
     assert_eq!(none_opts[2].decision, PermissionDecision::DENY);
-    assert_eq!(none_opts[2].num, "3");
 
     let once_opts = build_approval_options(Some(&[PermissionOptionKind::AllowOnce]));
     assert_eq!(once_opts.len(), 2);
@@ -1935,7 +1939,6 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
         PermissionOptionKind::AllowAlways,
     ]));
     assert_eq!(all_opts.len(), 3);
-    assert_eq!(all_opts[2].num, "3");
 
     // 6. Session reuse planning (hot same-binding, legacy Claude alias, binding switch, cold next_runtime_epoch).
     use sage_acp_protocol::contract::ProjectionRevision;
@@ -2853,8 +2856,17 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
                 (sess_id, now),
             )
             .unwrap();
+        s.runtime
+            .database()
+            .connection()
+            .execute(
+                "INSERT INTO session_runtime_epochs (project_id, chat_id, session_id, runtime_epoch, state, started_at) \
+                 VALUES (?1, ?2, ?3, 3, 'running', ?4)",
+                (project_id.as_str(), first_chat.as_str(), sess_id, now),
+            )
+            .unwrap();
         let ChildTranscriptRead::FromEarlierSession(ended) = read() else {
-            panic!("its agent has ended");
+            panic!("its agent has ended and started again");
         };
         let (turn, command) = (&ended.turns[0], &ended.turns[0].items[0]);
         assert_eq!(turn.status, "interrupted");

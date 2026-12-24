@@ -120,7 +120,7 @@ pub use store::edit_disposition::{
     AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };
 pub use store::facts::{append_fact_payload, hex_digest};
-pub use store::file_edits::{FileEdit, file_edits};
+pub use store::file_edits::{FileEdit, file_edits, last_edit_of_each_file};
 pub use store::harness_turn::open_harness_turn;
 pub use store::history::{load_chat_page_reserving, load_fork_history};
 pub use store::history_sessions::permission_requests_supported;
@@ -140,6 +140,7 @@ pub use store::projection_decode::decode_payload;
 pub use store::projection_delta::{
     ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
 };
+pub use store::prompt_images::{SentPicture, pictures_sent_with_message};
 pub use store::prompt_metadata::{PromptMetadata, load_prompt_metadata};
 pub use store::queries::{
     ChatStatus, TurnStatus, background_output_session_and_activity, background_output_tool_payload,

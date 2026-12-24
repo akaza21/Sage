@@ -22,25 +22,13 @@ use sage_gpui::runtime::BackendRuntime;
 fn approval_options_none_and_explicit_contracts() {
     let none_opts = build_approval_options(None);
     assert_eq!(none_opts.len(), 3);
-    assert_eq!(
-        (none_opts[0].num, &none_opts[0].decision),
-        ("1", &PermissionDecision::AllowOnce)
-    );
-    assert_eq!(
-        (none_opts[1].num, &none_opts[1].decision),
-        ("2", &PermissionDecision::ALLOW_ALWAYS)
-    );
-    assert_eq!(
-        (none_opts[2].num, &none_opts[2].decision),
-        ("3", &PermissionDecision::DENY)
-    );
+    assert_eq!(&none_opts[0].decision, &PermissionDecision::AllowOnce);
+    assert_eq!(&none_opts[1].decision, &PermissionDecision::ALLOW_ALWAYS);
+    assert_eq!(&none_opts[2].decision, &PermissionDecision::DENY);
 
     let empty_opts = build_approval_options(Some(&[]));
     assert_eq!(empty_opts.len(), 1);
-    assert_eq!(
-        (empty_opts[0].num, &empty_opts[0].decision),
-        ("1", &PermissionDecision::DENY)
-    );
+    assert_eq!(&empty_opts[0].decision, &PermissionDecision::DENY);
 
     let once_opts = build_approval_options(Some(&[PermissionOptionKind::AllowOnce]));
     assert_eq!(once_opts.len(), 2);

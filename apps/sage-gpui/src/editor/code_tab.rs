@@ -12,7 +12,8 @@ use gpui::{
     Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
-    EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection,
+    EditorState, GutterDecorationCollection, InputEvent, MoveDown, MovePageDown, MovePageUp,
+    MoveUp, RangeDecorationCollection,
 };
 use gpui_component::v_flex;
 
@@ -33,6 +34,8 @@ use super::code_tab_find::FindWidget;
 use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile};
 use super::code_tab_place::PlaceMemory;
 use super::diff_tab::{NextChange, PreviousChange};
+use super::file_options::PickFileOption;
+use super::original_request::render_original_request;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
 
@@ -53,7 +56,7 @@ pub(super) struct CodeTabView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) side: EditorSideAt,
     pub(super) document: Entity<CodeDocument>,
-    path_bar: Entity<PathBar>,
+    pub(super) path_bar: Entity<PathBar>,
     pub(super) editor: Entity<EditorState>,
     pub(super) gutter_decorations: GutterDecorationCollection,
     pub(super) match_decorations: RangeDecorationCollection,
@@ -68,7 +71,7 @@ pub(super) struct CodeTabView {
     pub(super) peek_task: Option<Task<()>>,
     pub(super) change_action: Option<Task<()>>,
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
-    pub(super) applied_settings_rev: u64,
+    pub(super) applied_revisions: (u64, u64),
     pub(super) options: CodeOptions,
     pub(super) shown_load: u64,
     pub(super) pending_jump: Option<SearchJumpTarget>,
@@ -140,14 +143,17 @@ impl CodeTabView {
                 DocumentEvent::GutterChanged => this.apply_gutter_decorations(cx),
             },
         );
-        let changed_sub = cx.observe(&document, |_, _, cx| cx.notify());
+        let changed_sub = cx.observe(&document, |this, _, cx| {
+            this.show_symbol(cx);
+            cx.notify();
+        });
         let focus = editor.read(cx).focus_handle(cx);
         let focus_sub = cx.on_focus_in(&focus, window, |_, _, cx| cx.emit(CodeTabEvent::Focused));
         let cursor_sub = cx.observe(&editor, Self::sync_cursor_position);
         let state_sub = cx.observe(&state, |_, _, cx| cx.notify());
 
         let place = PlaceMemory::of_tab(side, &tab_id, state.read(cx));
-        Self {
+        let view = Self {
             state,
             side,
             document,
@@ -166,7 +172,7 @@ impl CodeTabView {
             peek_task: None,
             change_action: None,
             body_bounds: Rc::default(),
-            applied_settings_rev: settings_rev,
+            applied_revisions: (settings_rev, 0),
             options,
             shown_load: 0,
             pending_jump: None,
@@ -180,7 +186,9 @@ impl CodeTabView {
                 cursor_sub,
                 state_sub,
             ],
-        }
+        };
+        view.show_symbol(cx);
+        view
     }
 
     pub(super) fn follow_moved_file(
@@ -189,11 +197,12 @@ impl CodeTabView {
         to: &ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        self.language = infer_language(&to.relative_path);
+        self.language = self.document.read(cx).language();
         self.editor
             .update(cx, |editor, cx| editor.set_highlighter(self.language, cx));
         let state = self.state.clone();
         self.path_bar = cx.new(|_| PathBar::new(state, project_id.to_owned(), to.clone()));
+        self.show_symbol(cx);
         cx.notify();
     }
 
@@ -285,6 +294,7 @@ impl Render for CodeTabView {
         let (line, column) = self.last_cursor;
         let marks = self.render_change_marks(cx);
         let peek = self.render_change_peek(palette, cx);
+        let original_request = render_original_request(&self.state, self.side, cx);
 
         div()
             .size_full()
@@ -302,6 +312,9 @@ impl Render for CodeTabView {
             })
             .on_action(cx.listener(Self::on_go_to_line))
             .on_action(cx.listener(Self::on_go_to_symbol))
+            .on_action(cx.listener(|this, pick: &PickFileOption, _, cx| {
+                this.open_in_notch(ActiveOverlay::FileOption(pick.0), cx);
+            }))
             .on_action(cx.listener(Self::on_save_file))
             .on_action(cx.listener(Self::on_close_find_bar))
             .on_action(cx.listener(|this, _: &NextChange, window, cx| {
@@ -310,6 +323,10 @@ impl Render for CodeTabView {
             .on_action(cx.listener(|this, _: &PreviousChange, window, cx| {
                 this.step_change(false, window, cx);
             }))
+            .capture_action(cx.listener(Self::show_cursor_before::<MoveUp>))
+            .capture_action(cx.listener(Self::show_cursor_before::<MoveDown>))
+            .capture_action(cx.listener(Self::show_cursor_before::<MovePageUp>))
+            .capture_action(cx.listener(Self::show_cursor_before::<MovePageDown>))
             .capture_action(cx.listener(Self::undo_in_last_edited_view))
             .capture_action(cx.listener(Self::redo_in_last_edited_view))
             .debug_selector(move || {
@@ -343,7 +360,8 @@ impl Render for CodeTabView {
                             .left(px(12.0))
                             .items_end()
                             .gap_1()
-                            .child(self.find.clone()),
+                            .child(self.find.clone())
+                            .children(original_request),
                     ),
             )
     }

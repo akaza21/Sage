@@ -1,9 +1,9 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, App, ClickEvent, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    AnimationExt as _, App, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -271,6 +271,7 @@ pub fn confirm_buttons(
     id: &str,
     label: impl Into<SharedString>,
     palette: SagePalette,
+    focus: Option<&FocusHandle>,
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
@@ -286,6 +287,7 @@ pub fn confirm_buttons(
                 .ghost()
                 .xsmall()
                 .bg(palette.fill_soft)
+                .when_some(focus, |cancel, focus| cancel.track_focus(focus))
                 .label("Cancel")
                 .on_click(first_click(move |_, window, cx| {
                     cx.stop_propagation();

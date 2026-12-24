@@ -191,6 +191,7 @@ pub(crate) fn render_overview_panel(
                         state,
                         active_cid,
                         &model.subagents,
+                        &device_name,
                         palette,
                     ))
                 })

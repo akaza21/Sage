@@ -1,4 +1,4 @@
-//! Searchable Workspace folder picker (`Workspace folder`, enlarged borderless search across
+//! Searchable Workspace folder picker (enlarged borderless search across
 //! all configured projects by name and path, `+ New project`, `Don't work in a project`).
 
 use gpui::{
@@ -11,7 +11,6 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
-use super::location_menus::popover_header;
 use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
@@ -154,12 +153,6 @@ pub(super) fn render_project_popover(
         .w(px(304.0))
         .max_w_full()
         .gap(px(3.0))
-        .child(popover_header(
-            "Workspace folder",
-            format!("proj-close-{slot_tag}"),
-            palette,
-            composer,
-        ))
         .child(
             h_flex()
                 .h(px(34.0))

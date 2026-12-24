@@ -31,6 +31,14 @@ mod cancel_reg;
 const SESSION_TRANSITION_POLLS: usize = 600;
 
 impl BackendRuntime {
+    pub fn synced_acp_project_id(&self) -> Option<String> {
+        self.inner
+            .last_acp_project_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {
         self.load_chat_page_with_cursor(project_id, chat_id, None)
     }

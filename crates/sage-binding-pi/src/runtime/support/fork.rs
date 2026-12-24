@@ -323,14 +323,20 @@ fn fork_entry(
             .and_then(|row| row["entryId"].as_str())
             .map(str::to_owned);
     }
-    let row = messages
-        .iter()
-        .rev()
-        .nth(target.following_messages as usize)?;
-    let digest: [u8; 32] = Sha256::digest(row.get("text")?.as_str()?.as_bytes()).into();
-    if Some(digest) != target.prompt_digest {
-        return None;
-    }
+    let wanted = target.prompt_digest?;
+    let is_target = |row: &&Value| {
+        let text = row["text"].as_str();
+        text.is_some_and(|text| Sha256::digest(text.as_bytes()).as_slice() == wanted)
+    };
+    let counted = (messages.iter().rev()).nth(target.following_messages as usize);
+    let row = counted.filter(is_target).or_else(|| {
+        let kept = messages
+            .iter()
+            .rev()
+            .take(target.following_messages as usize);
+        let mut same_text = kept.filter(is_target);
+        same_text.next().filter(|_| same_text.next().is_none())
+    })?;
     let entry = row.get("entryId")?.as_str()?;
     ExternalId::new("entryId", entry)
         .ok()

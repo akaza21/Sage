@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::ThreadRow;
+use super::{SideChat, ThreadRow};
 use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
 use crate::ui::Status;
@@ -22,6 +22,12 @@ impl WorkbenchState {
             )
         };
         display_chat_title(self.chat_title(chat_id).or_else(listed).unwrap_or_default())
+    }
+
+    pub(crate) fn unsent_side_text(&self, side: &SideChat) -> Option<String> {
+        let text = self.typed_text(&side.chat_id);
+        let line = text.trim().lines().next()?;
+        (side.work.rail.is_none()).then(|| format!("Not sent: {line}"))
     }
 
     pub fn chat_status(&self, chat_id: &str) -> Option<Status> {

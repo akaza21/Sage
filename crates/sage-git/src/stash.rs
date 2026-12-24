@@ -204,7 +204,7 @@ async fn put_back(workspace: &Workspace, oid: &str) -> AppResult<()> {
 }
 
 async fn change(workspace: &Workspace, args: &[&str]) -> AppResult<GitOutput> {
-    let policy = GitProcessPolicy::mutation(budget::WHOLE_WORKTREE);
+    let policy = GitProcessPolicy::mutation(budget::UNTIL_DONE);
     run_git_with_policy(workspace, args, MAX_OUTPUT_BYTES, policy).await
 }
 
@@ -269,10 +269,11 @@ async fn refuse_what_git_would_leave_half_done(workspace: &Workspace, oid: &str)
         .iter()
         .flat_map(|path| parents_of(path))
         .collect::<HashSet<_>>();
+    let mut missing = HashSet::new();
     for path in added.intersection(&stashed) {
         let becomes_file =
             folders.contains(path.as_str()) && has_no_new_files(workspace, path).await?;
-        if !becomes_file && let Some(taken) = in_the_way(workspace, path, &stashed)? {
+        if !becomes_file && let Some(taken) = in_the_way(workspace, path, &stashed, &mut missing)? {
             return Err(already_exists(&taken));
         }
     }
@@ -285,7 +286,7 @@ async fn refuse_what_git_would_leave_half_done(workspace: &Workspace, oid: &str)
     let untracked = format!("{oid}^3");
     let untracked = ["ls-tree", "-r", "-z", "--name-only", &untracked];
     for path in paths(workspace, &untracked).await? {
-        if let Some(taken) = in_the_way(workspace, &path, &HashSet::new())? {
+        if let Some(taken) = in_the_way(workspace, &path, &HashSet::new(), &mut missing)? {
             return Err(already_exists(&taken));
         }
     }
@@ -324,21 +325,31 @@ fn parents_of(path: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The file at `path`, or the file where `path` needs a folder. A parent in
-/// `replaced` is a file that the stash itself turns into a folder.
+/// `replaced` is a file that the stash itself turns into a folder. Folders that
+/// are not there are kept in `missing`, so that Sage asks once for all their files.
 fn in_the_way(
     workspace: &Workspace,
     path: &str,
     replaced: &HashSet<String>,
+    missing: &mut HashSet<String>,
 ) -> AppResult<Option<String>> {
     let places = parents_of(path)
         .map(|parent| (parent, true))
         .chain([(path, false)]);
     for (place, is_parent) in places {
+        if is_parent && missing.contains(place) {
+            return Ok(None);
+        }
         match workspace.root().join(place).symlink_metadata() {
             Ok(found) if is_parent && found.is_dir() => {}
             Ok(_) if is_parent && replaced.contains(place) => return Ok(None),
             Ok(_) => return Ok(Some(place.to_owned())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if is_parent {
+                    missing.insert(place.to_owned());
+                }
+                return Ok(None);
+            }
             Err(error) => return Err(error.into()),
         }
     }

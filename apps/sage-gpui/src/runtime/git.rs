@@ -4,7 +4,6 @@
 
 use std::future::Future;
 
-use sage_acp_store::FileEdit;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -12,6 +11,7 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::BranchDetail;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
+use sage_git::branch_diff::files_since_base;
 use sage_git::commit_graph::{
     GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
 };
@@ -91,18 +91,16 @@ impl BackendRuntime {
         self.inner.tokio.block_on(files)
     }
 
-    pub fn file_edits(
+    pub fn files_since_base(
         &self,
         project_id: &str,
-        resource: &ResourceRef,
-        count: usize,
-    ) -> AppResult<Vec<FileEdit>> {
-        let ResourceRef {
-            root_id,
-            relative_path,
-        } = resource;
-        sage_acp_store::file_edits(self.database(), project_id, root_id, relative_path, count)
-            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))
+        root_id: &str,
+        base: &str,
+        head: &str,
+    ) -> AppResult<(Vec<FileChange>, bool)> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let files = files_since_base(&workspace, base, head);
+        self.inner.tokio.block_on(files)
     }
 
     pub fn git_whole_file_diff(
@@ -180,6 +178,7 @@ impl BackendRuntime {
         Fut: Future<Output = AppResult<T>>,
     {
         let _hold = self.inner.repo_state.hold_refresh(project_id);
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, op)
     }
 
@@ -390,6 +389,7 @@ impl BackendRuntime {
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::pull::pull_fast_forward(&ws).await
         })
@@ -413,6 +413,7 @@ impl BackendRuntime {
     }
 
     pub fn git_sync_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
+        let _writer = self.git_writer();
         let remote = remote.to_owned();
         let result = self.git_side_work(project_id, root_id, |ws| async move {
             sage_git::remote_transport::sync_listed_remote(&ws, &remote).await

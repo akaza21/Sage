@@ -3,8 +3,7 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 use super::approval::build_user_input_answers;
-use super::approval_ui::pending_question_for_chat;
-use crate::agent::resolve_slot_chat_id;
+use super::approval_ui::pending_question;
 
 impl ChatPane {
     pub(in crate::agent) fn answer_question_with(
@@ -12,9 +11,7 @@ impl ChatPane {
         message: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let state = self.state.read(cx);
-        let chat_id = resolve_slot_chat_id(state, self.slot);
-        let Some((request, target)) = pending_question_for_chat(state, chat_id.as_deref()) else {
+        let Some((request, target)) = self.drawn_request(cx).and_then(pending_question) else {
             return false;
         };
         let mut texts = self.question_texts(cx);

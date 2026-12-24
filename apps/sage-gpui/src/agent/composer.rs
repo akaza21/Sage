@@ -38,7 +38,6 @@ use gpui::{
     Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use sage_domain::project::WorkspaceEntry;
 use sage_git::LocalBranchList;
 
 use self::carried_summary::CarriedEditor;
@@ -112,7 +111,7 @@ pub(crate) struct ComposerView {
     pub(super) last_synced_draft: String,
     pub(super) cached_slash_key: Option<SlashCacheKey>,
     pub(super) cached_slash_commands: Vec<SlashCommandEntry>,
-    pub(super) mention_files: Vec<WorkspaceEntry>,
+    pub(super) mention_files: Vec<String>,
     pub(super) mention_project_id: Option<String>,
     pub(super) mention_walked_project_id: Option<String>,
     pub(super) last_observed_project_id: Option<String>,

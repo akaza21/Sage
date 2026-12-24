@@ -304,7 +304,7 @@ impl super::BackendRuntime {
         self.inner.acp.resolve_session_binding(binding).map_err(|e| {
             tracing::warn!(binding_id = binding.as_str(), raw_error = ?e, "binding unavailable");
             AppError::InvalidRequest(
-                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
+                "The selected harness is unavailable. Check Settings, Harnesses and try again."
                     .into(),
             )
         })

@@ -83,7 +83,7 @@ pub(crate) fn validate_stored_buffer(buffer: &PersistedEditorBuffer) -> AppResul
         ));
     }
     let materialized = materialize_content(&buffer.content, &buffer.line_ending);
-    reject_oversized_materialized(&materialized)?;
+    reject_oversized_materialized(materialized.as_bytes())?;
     if fingerprint(materialized.as_bytes()) != buffer.buffer_fingerprint {
         return Err(AppError::InvalidRequest(
             "durable editor buffer fingerprint is inconsistent".into(),

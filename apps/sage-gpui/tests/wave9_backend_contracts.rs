@@ -561,6 +561,29 @@ fn a_project_with_a_damaged_tab_list_can_still_be_left() {
 }
 
 #[test]
+fn opening_the_folder_of_a_project_again_opens_that_project() {
+    let (profile, repo) = (temp_dir("again-profile"), temp_dir("again-repo"));
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let first = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let other = rt.create_project(&profile).unwrap().project.unwrap().id;
+    assert_ne!(other, first);
+    let name = repo.file_name().unwrap();
+    let other_spelling = if cfg!(windows) {
+        PathBuf::from(repo.to_string_lossy().to_uppercase())
+    } else {
+        repo.join("..").join(name).join("")
+    };
+    for folder in [repo.clone(), other_spelling] {
+        let opened = rt.create_project(&folder).unwrap();
+        assert_eq!(opened.project.unwrap().id, first);
+        assert_eq!(opened.projects.len(), 2);
+    }
+    for dir in [profile, repo] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn quitting_leaves_a_database_that_opens_again_at_once() {
     let profile = temp_dir("quit-profile");
     let rt = BackendRuntime::open_in(profile.clone()).unwrap();

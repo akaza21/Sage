@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::rc::Rc;
 
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
@@ -8,16 +7,16 @@ use sage_workbench_store::{EditorValue, UiTheme};
 
 use crate::editor::diff_tab::{NextChange, PreviousChange};
 use crate::editor::{
-    EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand, SaveFile,
-    move_side_bar_label,
+    EditorCommand, EditorView, FindInFile, GoToLine, GoToSymbol, ReplaceInFile, RunSideCommand,
+    SaveFile, move_side_bar_label,
 };
 use crate::shell::commands::side_commands;
 use crate::shell::keybindings::{
-    CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette, OpenProjectFolder,
-    OpenQuickOpen, OpenSettings, SearchInFiles, ToggleRightPane, ToggleSidebar, ToggleTerminal,
-    ToggleTheme, keys_of,
+    CloneRepository, CloseEditorTab, NavigateBack, NavigateForward, OpenCommandPalette,
+    OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, keys_of,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, SettingsSection, WorkbenchState};
+use crate::state::{SettingsSection, WorkbenchState};
 use crate::terminal::{OutputCommand, TerminalCommand, TerminalDock};
 
 pub(super) const TITLES: [&str; 7] = [
@@ -29,8 +28,6 @@ pub(super) const TITLES: [&str; 7] = [
     "Terminal",
     "Help",
 ];
-
-const MAX_RECENT: usize = 10;
 
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -146,59 +143,66 @@ impl Contents<'_> {
         MenuItem::command(label, move |_, cx| state.update(cx, &change))
     }
 
-    fn show_side_bar(&self, label: &'static str, tab: EditorRailTab) -> MenuItem {
-        self.change_state(label, move |state, cx| state.show_editor_side_bar(tab, cx))
+    fn run(&self, label: &'static str, command: EditorCommand) -> MenuItem {
+        self.action(label, command)
+            .only_if(command.can_run(self.state.read(self.cx)))
     }
 
-    fn setting(&self, label: &'static str, key: &'static str) -> MenuItem {
+    fn option(&self, label: &'static str, key: &'static str) -> MenuItem {
         let on = self.state.read(self.cx).is_editor_option_on(key);
         self.change_state(label, move |state, cx| state.toggle_editor_option(key, cx))
             .check(on)
     }
 
+    fn setting(&self, label: &'static str, key: &str, command: EditorCommand) -> MenuItem {
+        let value = self.state.read(self.cx).editor_settings.get(key);
+        let off = [EditorValue::Bool(false), EditorValue::Text("off")];
+        self.run(label, command)
+            .check(value.is_some_and(|value| !off.contains(value)))
+    }
+
     fn file(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
         let editor = self.editor.read(self.cx);
-        let open_id = state.active_project.as_ref().map(|project| &project.id);
-        let others = state.projects.iter();
-        let mut others: Vec<_> = others
-            .filter(|project| Some(&project.id) != open_id)
-            .collect();
-        others.sort_by_key(|project| Reverse(project.last_opened_at));
-        let recent = others
-            .into_iter()
-            .take(MAX_RECENT)
+        let folders = state.recent_folders();
+        let recent = folders
+            .iter()
             .map(|project| {
-                let id = project.id.clone();
-                self.change_state(project.name.clone(), move |state, cx| {
-                    state.open_project_folder(&id, cx);
+                let folder = (*project).clone();
+                let same_name = folders.iter().filter(|other| other.name == project.name);
+                let label = match &project.parent_path {
+                    Some(parent) if same_name.count() > 1 => format!("{} ({parent})", project.name),
+                    _ => project.name.clone(),
+                };
+                self.change_state(label, move |state, cx| {
+                    state.open_recent_folder(&folder, cx)
                 })
             })
             .collect();
-        let (new_file, revert) = (self.editor.clone(), self.editor.clone());
         let unsaved = editor.has_unsaved_code(self.cx);
         Rc::new([
-            MenuItem::command("New File…", move |_, cx| {
-                new_file.update(cx, |editor, cx| editor.start_new_file(cx));
-            })
-            .only_if(open_id.is_some()),
+            self.run("New File…", EditorCommand::NewFile),
             MenuItem::Separator,
             self.action("Open Folder…", OpenProjectFolder),
+            self.action("Clone Repository…", CloneRepository),
             MenuItem::submenu("Open Recent", recent),
+            self.run("Reopen Closed Tab", EditorCommand::ReopenClosedTab),
             MenuItem::Separator,
             self.action("Save", SaveFile).only_if(unsaved),
+            self.run("Save All", EditorCommand::SaveAll),
+            self.setting("Auto Save", "files.autoSave", EditorCommand::ToggleAutoSave),
             MenuItem::Separator,
             self.action("Settings", OpenSettings),
             self.change_state("Keyboard Shortcuts", |state, cx| {
                 state.open_settings_section(SettingsSection::Shortcuts, cx);
             }),
             MenuItem::Separator,
-            MenuItem::command("Revert File", move |_, cx| {
-                revert.update(cx, |editor, cx| editor.revert_active_file(cx));
-            })
-            .only_if(unsaved),
+            self.run("Revert File", EditorCommand::RevertFile),
             self.action("Close Tab", CloseEditorTab)
                 .only_if(state.active_editor_tab_id.is_some()),
+            self.run("Close Other Tabs", EditorCommand::CloseOtherTabs),
+            self.run("Close Saved Tabs", EditorCommand::CloseSavedTabs),
+            self.run("Close All Tabs", EditorCommand::CloseAllTabs),
         ])
     }
 
@@ -214,6 +218,7 @@ impl Contents<'_> {
             self.action("Find", FindInFile),
             self.action("Replace", ReplaceInFile),
             self.action("Find in Files", SearchInFiles),
+            self.run("Replace in Files", EditorCommand::ReplaceInFiles),
         ])
     }
 
@@ -228,8 +233,6 @@ impl Contents<'_> {
 
     fn view(&self) -> Rc<[MenuItem]> {
         let state = self.state.read(self.cx);
-        let shows_numbers =
-            state.editor_settings.get("editor.lineNumbers") != Some(&EditorValue::Text("off"));
         let theme = match state.theme {
             UiTheme::Light => "Dark Theme",
             UiTheme::Dark | UiTheme::System => "Light Theme",
@@ -242,12 +245,15 @@ impl Contents<'_> {
             self.action("Chat", ToggleRightPane)
                 .check(state.shows_editor_chat())
                 .only_if(state.editor_chat().is_some()),
-            self.setting("Status Bar", "editor.statusBar"),
-            self.setting("Compact Activity Bar", "workbench.activityBar.compact"),
+            self.option("Status Bar", "editor.statusBar"),
+            self.option("Compact Activity Bar", "workbench.activityBar.compact"),
             MenuItem::Separator,
             self.change_state(move_side_bar_label(state), |state, cx| {
                 state.move_editor_side_bar(cx);
             }),
+            MenuItem::Separator,
+            self.run("Larger Code", EditorCommand::LargerCode),
+            self.run("Smaller Code", EditorCommand::SmallerCode),
             MenuItem::Separator,
             self.action(theme, ToggleTheme),
         ]);
@@ -261,16 +267,27 @@ impl Contents<'_> {
             MenuItem::submenu("Appearance", appearance),
             MenuItem::submenu("Editor Layout", layout.collect()),
             MenuItem::Separator,
-            self.show_side_bar("Explorer", EditorRailTab::Explorer),
-            self.show_side_bar("Search", EditorRailTab::Search),
-            self.show_side_bar("Source Control", EditorRailTab::Git),
+            self.run("Explorer", EditorCommand::ShowExplorer),
+            self.action("Search", SearchInFiles),
+            self.run("Source Control", EditorCommand::ShowSourceControl),
+            self.run("Pull Request", EditorCommand::ShowPullRequest),
             self.action("Output", OutputCommand::Toggle),
             MenuItem::Separator,
-            self.setting("Word Wrap", "editor.wordWrap"),
-            self.change_state("Line Numbers", move |state, cx| {
-                state.save_editor_setting("editor.lineNumbers", (!shows_numbers).into(), cx);
-            })
-            .check(shows_numbers),
+            self.setting(
+                "Word Wrap",
+                "editor.wordWrap",
+                EditorCommand::ToggleWordWrap,
+            ),
+            self.setting(
+                "Line Numbers",
+                "editor.lineNumbers",
+                EditorCommand::ToggleLineNumbers,
+            ),
+            self.setting(
+                "Breadcrumbs",
+                "breadcrumbs.enabled",
+                EditorCommand::ToggleBreadcrumbs,
+            ),
         ])
     }
 
@@ -302,15 +319,16 @@ impl Contents<'_> {
                 .only_if(running),
             self.action("Kill Terminal", TerminalCommand::Kill)
                 .only_if(running),
+            MenuItem::Separator,
+            self.run("Run Selected Text", EditorCommand::RunSelectedText)
+                .only_if(self.editor.read(self.cx).has_selected_text(self.cx)),
         ])
     }
 
     fn help(&self) -> Rc<[MenuItem]> {
         Rc::new([
-            self.change_state("Welcome", |state, cx| {
-                state.overlay = Some(ActiveOverlay::Onboarding);
-                cx.notify();
-            }),
+            self.action("Welcome", ShowWelcome),
+            self.change_state("Set Up Sage…", |state, cx| state.open_onboarding(cx)),
             self.action("Command Palette…", OpenCommandPalette),
         ])
     }

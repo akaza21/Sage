@@ -79,14 +79,20 @@ impl CommitGraph {
                     }))
             }))
             .when(self.open, |header| {
-                let buttons = self.transport_buttons(cx).into_iter().flatten();
-                header.children(buttons.map(|button| reveal(button, &group, palette)))
+                header.children(self.transport_buttons(&group, palette, cx))
             })
     }
 
-    fn transport_buttons(&self, cx: &mut Cx) -> Option<[Button; 4]> {
-        let root = self.root(cx)?;
-        let git = &self.rail.upgrade()?.read(cx).git;
+    fn transport_buttons(
+        &self,
+        group: &SharedString,
+        palette: SagePalette,
+        cx: &mut Cx,
+    ) -> Vec<AnyElement> {
+        let (Some(root), Some(rail)) = (self.root(cx), self.rail.upgrade()) else {
+            return Vec::new();
+        };
+        let git = &rail.read(cx).git;
         let remote = usual_remote(root);
         let can_use = !git.busy && !root.truncated && !has_conflicts(root) && remote.is_some();
         let can_pull = can_use && root.upstream.is_some();
@@ -100,7 +106,7 @@ impl CommitGraph {
              can_run: bool,
              run: fn(&mut EditorRail, String, String, &mut Context<EditorRail>)| {
                 let (root_id, remote) = (root_id.clone(), remote.clone());
-                panel_icon_button(id, icon, label)
+                let button = panel_icon_button(id, icon, label)
                     .debug_selector(move || id.into())
                     .disabled(!can_run)
                     .on_click(first_click(cx.listener(move |this, _, _, cx| {
@@ -108,9 +114,10 @@ impl CommitGraph {
                         let _ = this
                             .rail
                             .update(cx, |rail, cx| run(rail, root_id, remote, cx));
-                    })))
+                    })));
+                reveal(button, group, palette).into_any_element()
             };
-        let buttons = [
+        let mut buttons = vec![
             button(
                 "graph-fetch",
                 AssetIcon::CloudDownload,
@@ -144,8 +151,8 @@ impl CommitGraph {
         let refresh = panel_icon_button("graph-refresh", AssetIcon::RefreshCw, "Refresh")
             .debug_selector(|| "graph-refresh".into())
             .on_click(cx.listener(|this, _, _, cx| this.look_for_news(true, cx)));
-        let [fetch, pull, push] = buttons;
-        Some([fetch, pull, push, refresh])
+        buttons.push(reveal(refresh, group, palette).into_any_element());
+        buttons
     }
 
     fn render_body(&self, palette: SagePalette, cx: &mut Cx) -> AnyElement {
@@ -227,7 +234,7 @@ impl CommitGraph {
             id: MENU_ID,
             width: 200.0,
             groups: vec![rows],
-            at: *at,
+            at: (*at).into(),
             host_bounds: &self.bounds,
         };
         let graph = cx.weak_entity();

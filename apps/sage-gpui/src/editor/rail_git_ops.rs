@@ -5,7 +5,7 @@ use gpui::{Context, Entity, Window};
 use crate::popover::PopoverDismissRegistry;
 use crate::state::WorkbenchState;
 
-use super::git_rules::{ExclusiveSequence, Transport};
+use super::git_rules::{ExclusiveSequence, Transport, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
 use super::rail_git_commit::COMMIT_MENU;
@@ -171,6 +171,26 @@ impl GitRailState {
             },
             cx,
         );
+    }
+
+    pub(super) fn sync_or_publish(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: &str,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let roots = &state.read(cx).repositories.roots;
+        let Some(root) = roots.iter().find(|root| root.root_id == root_id) else {
+            return;
+        };
+        let transport = if root.upstream.is_some() {
+            Transport::Sync
+        } else {
+            Transport::Push
+        };
+        if let Some(remote) = push_remote(root) {
+            self.remote_transport(state, root_id.to_owned(), remote, transport, cx);
+        }
     }
 
     pub(super) fn continue_sequence(

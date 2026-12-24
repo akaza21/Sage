@@ -27,8 +27,12 @@ use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SideCommand, WorkbenchState};
+use sage_gpui::shell::close_guard::{confirm_quit_text, handle_explicit_quit};
+use sage_gpui::state::{
+    ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, SideCommand, WorkbenchState,
+};
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::default_editor_settings;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -261,6 +265,10 @@ fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     settle(vcx);
     click(vcx, disc);
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds(ok).is_none());
+    click(vcx, disc);
     click(vcx, ok);
 }
 
@@ -450,6 +458,52 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
     );
     assert!(!tab_is_dirty(&state, &mut vcx, "keep.txt"));
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
+    git(&repo, &["checkout", "-qb", "other"]);
+    fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    git(&repo, &["commit", "-qam", "theirs"]);
+    git(&repo, &["checkout", "-q", "-"]);
+    fs::write(repo.join("a.txt"), "ours\n").unwrap();
+    git(&repo, &["stash", "-q"]);
+    git(&repo, &["merge", "-q", "--ff-only", "other"]);
+    let popped = std::process::Command::new("git")
+        .args(["stash", "pop"])
+        .current_dir(&repo)
+        .output();
+    assert!(!popped.unwrap().status.success());
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let is_conflicted = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let mut changes = s.repositories.roots.iter().flat_map(|root| &root.changes);
+            changes.any(|change| change.index_status == "conflicted")
+        })
+    };
+
+    let row = &*format!("scm-conflicts-{root_id}:a.txt").leak();
+    wait_until(&mut vcx, "the conflict", |vcx| {
+        vcx.debug_bounds(row).is_some()
+    });
+    let over = vcx.debug_bounds(row).unwrap().center();
+    vcx.simulate_mouse_move(over, None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, format!("{row}-resolved").leak());
+    wait_until(&mut vcx, "the question about the marks", |vcx| {
+        vcx.debug_bounds("scm-question-ok").is_some()
+    });
+    assert!(is_conflicted(&mut vcx));
+    click(&mut vcx, "scm-question-ok");
+    wait_until(&mut vcx, "the file is resolved", |vcx| !is_conflicted(vcx));
+    assert!(
+        fs::read_to_string(repo.join("a.txt"))
+            .unwrap()
+            .contains("<<<")
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -707,8 +761,12 @@ fn open_recent_lists_the_last_ten_folders_and_no_menu_covers_a_dialog(cx: &mut T
 #[gpui::test]
 fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppContext) {
     let (base, repo, _rt, _pid, root_id, state, mut vcx) =
-        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n")]);
+        setup_repo_workbench(cx, "menus", &[("a.txt", "one\n"), ("b.txt", "b\n")]);
     let vcx = &mut vcx;
+    let beside = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "b.txt".into(),
+    };
     state.update(vcx, |s, cx| {
         s.open_file_tab(
             ResourceRef {
@@ -742,6 +800,59 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     vcx.simulate_keystrokes("right enter");
     settle(vcx);
     assert_eq!(read_active_editor_text(vcx), "one\n", "Edit, Undo");
+
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Save All");
+    wait_until(vcx, "all files are saved", |_| on_disk() == "one\n");
+    let open_tabs = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let ids = s.editor_tabs.iter().map(|tab| tab.id.clone());
+            ids.collect::<Vec<_>>()
+        })
+    };
+    let before = open_tabs(vcx);
+    click(vcx, "editor-menu-file");
+    click(vcx, "editor-menu-Close All Tabs");
+    assert!(open_tabs(vcx).is_empty());
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert_eq!(read_active_editor_text(vcx), "one\n");
+    vcx.simulate_keystrokes("alt-z");
+    let wraps = state.read_with(vcx, |s, _| s.editor_settings["editor.wordWrap"].clone());
+    assert_ne!(wraps, default_editor_settings()["editor.wordWrap"]);
+
+    focus_code_editor(vcx);
+    vcx.simulate_input("three ");
+    let is_unsaved = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| s.editor_tabs.iter().any(EditorTab::is_unsaved))
+    };
+    click(vcx, "editor-menu-view");
+    click(vcx, "editor-menu-Editor Layout");
+    click(vcx, "editor-menu-Split Editor");
+    state.update(vcx, |s, cx| {
+        s.open_file_tab(beside, cx);
+        s.select_editor_tab(before[0].clone(), cx);
+    });
+    settle(vcx);
+    vcx.simulate_keystrokes(CLOSE_TAB);
+    settle(vcx);
+    assert!(!is_unsaved(vcx));
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert!(is_unsaved(vcx), "still unsaved on the other side");
+    for _ in 0..2 {
+        click(vcx, "editor-menu-file");
+        click(vcx, "editor-menu-Close All Tabs");
+    }
+    click(vcx, "editor-close-discard");
+    wait_until(vcx, "closed without saving", |vcx| {
+        open_tabs(vcx).is_empty()
+    });
+    vcx.simulate_keystrokes("ctrl-shift-t");
+    settle(vcx);
+    assert_eq!(open_tabs(vcx), before);
+    assert!(!is_unsaved(vcx));
 
     for (width, first) in [(1280.0, "editor-menu-view"), (720.0, "editor-menu-all")] {
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
@@ -917,6 +1028,23 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         last_is(vcx, "Reworded") && pushed()
     });
 
+    git(&repo, &["commit", "--allow-empty", "-m", "Third"]);
+    let is_pushed = || {
+        let head = |git_dir: &Path| fs::read_to_string(git_dir.join("refs/heads/main")).unwrap();
+        head(&remote) == head(&repo.join(".git"))
+    };
+    for (upstream, subject) in [("main", "Third"), ("--unset-upstream", "Fourth")] {
+        refresh_git_state(&rt, &pid, &state, &mut vcx);
+        assert!(!is_pushed());
+        click(&mut vcx, "editor-status-sync");
+        wait_until(&mut vcx, "the status bar sent the commit", |_| is_pushed());
+        wait_until(&mut vcx, "sending is over", |vcx| last_is(vcx, subject));
+        if upstream == "main" {
+            git(&repo, &["branch", "--unset-upstream"]);
+            git(&repo, &["commit", "--allow-empty", "-m", "Fourth"]);
+        }
+    }
+
     state.update(&mut vcx, |s, cx| {
         s.save_editor_setting("git.enableSmartCommit", true.into(), cx);
         s.save_editor_setting("git.confirmSync", true.into(), cx);
@@ -992,6 +1120,46 @@ fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppCont
         vcx.debug_bounds("scm-stash-row").is_none()
     });
     assert!(app_is("two\n"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn quitting_asks_while_git_writes_and_says_when_it_is_done(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "quit", &[("app.txt", "one\n")]);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/repo.git", server.local_addr().unwrap());
+    git(&repo, &["remote", "add", "origin", &url]);
+    git(&repo, &["commit", "--allow-empty", "-m", "newer"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&repo, &["reset", "--hard", "HEAD~1"]);
+    git(&repo, &["branch", "-u", "origin/main"]);
+    let runtime = rt.clone();
+    let pull = std::thread::spawn(move || runtime.git_pull(&pid, &root_id));
+    server.set_nonblocking(true).unwrap();
+    let mut silent_remote = None;
+    wait_until(&mut vcx, "Git asks the remote", |_| {
+        silent_remote = server.accept().ok();
+        silent_remote.is_some()
+    });
+    vcx.update(|window, cx| {
+        handle_explicit_quit(&state, window, cx);
+    });
+    let question = |vcx: &VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            assert_eq!(s.overlay, Some(ActiveOverlay::ConfirmQuit));
+            let is_writing = s.runtime.running_git_writers() > 0;
+            confirm_quit_text(0, is_writing, &s.unsaved_files(), false)
+        })
+    };
+    let (title, detail) = question(&vcx);
+    assert_eq!(title, "Git is still working");
+    assert!(detail.contains("half changed"), "{detail}");
+    drop((server, silent_remote));
+    assert!(pull.join().unwrap().is_err());
+    state.update(&mut vcx, |_, cx| cx.notify());
+    settle(&mut vcx);
+    assert_eq!(question(&vcx).0, "The work has finished");
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1351,7 +1519,7 @@ fn commands_act_on_the_open_file_and_the_last_one_comes_first(cx: &mut TestAppCo
         settle(vcx);
     };
     let overlay = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.overlay);
-    run(&mut vcx, "file: save");
+    run(&mut vcx, "revert file");
     assert_eq!(overlay(&mut vcx), Some(ActiveOverlay::CommandPalette));
     vcx.simulate_keystrokes("escape");
 
@@ -1438,6 +1606,30 @@ fn symbols_have_a_name_a_kind_and_a_place_in_the_file() {
             .collect();
         assert_eq!(found, expected, "{path}");
     }
+}
+
+#[gpui::test]
+fn a_click_in_the_marks_lane_scrolls_to_the_change_there(cx: &mut TestAppContext) {
+    let text: String = (1..=600).map(|n| format!("line {n}\n")).collect();
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "marks-lane", &[("alpha.txt", &text)]);
+    fs::write(repo.join("alpha.txt"), text.replace("line 450\n", "new\n")).unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let alpha = ResourceRef {
+        root_id,
+        relative_path: "alpha.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(alpha, cx));
+    wait_until(&mut vcx, "the change is known", |vcx| {
+        vcx.debug_bounds("code-tab-gutter-dirty").is_some()
+    });
+    assert!(vcx.debug_bounds("change-mark-0").is_none());
+    let lane = vcx.debug_bounds("marks-lane").unwrap();
+    let mark = gpui::point(lane.center().x, lane.top() + lane.size.height * 0.75);
+    vcx.simulate_click(mark, Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("change-mark-0").is_some());
+    let _ = fs::remove_dir_all(base);
 }
 
 #[gpui::test]
@@ -1703,29 +1895,42 @@ fn outline_follows_the_typed_text_and_the_cursor(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("timeline-Unsaved changes").is_none());
 
     click(&mut vcx, "outline-sym-L3-current");
+    assert!(vcx.debug_bounds("path-symbol-second").is_some());
     vcx.simulate_input("mod third {}\n");
     vcx.executor().advance_clock(Duration::from_millis(300));
     wait_until(&mut vcx, "the typed symbol is listed", |vcx| {
         vcx.debug_bounds("outline-sym-L4-current").is_some()
     });
     assert!(vcx.debug_bounds("outline-sym-L3").is_some());
+    assert!(vcx.debug_bounds("path-symbol-second").is_some());
     assert!(vcx.debug_bounds("timeline-Unsaved changes").is_some());
     vcx.simulate_keystrokes("up");
     settle(&mut vcx);
     assert!(vcx.debug_bounds("outline-sym-L3-current").is_some());
+    assert!(vcx.debug_bounds("path-symbol-third").is_some());
 
     vcx.simulate_input("mod fourth {}\n");
     click(&mut vcx, "rail-pane-outline");
     click(&mut vcx, "rail-pane-outline");
+    vcx.executor().advance_clock(Duration::from_millis(300));
     wait_until(&mut vcx, "the symbols are read again", |vcx| {
         vcx.debug_bounds("outline-sym-L5").is_some()
     });
 
-    state.update(&mut vcx, |s, cx| s.open_diff_tab(file, cx));
+    state.update(&mut vcx, |s, cx| s.open_diff_tab(file.clone(), cx));
     settle(&mut vcx);
     vcx.executor().advance_clock(Duration::from_millis(300));
     settle(&mut vcx);
     assert!(vcx.debug_bounds("outline-sym-L5").is_some());
+
+    let gone = ResourceRef {
+        relative_path: "gone.rs".into(),
+        ..file
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(gone, cx));
+    wait_until(&mut vcx, "a file that can't be read has none", |vcx| {
+        vcx.debug_bounds("outline-without-symbols").is_some()
+    });
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1875,6 +2080,120 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     typed(&mut vcx, "?");
     assert_eq!(on_disk(), "written elsewhere");
     assert!(read_active_editor_text(&mut vcx).contains("two  !ab??"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut TestAppContext) {
+    let (base, repo, _, project_id, root_id, state, mut vcx) = setup_repo_workbench(
+        cx,
+        "file-options",
+        &[("notes", "one\ntwo\n"), ("single", "a")],
+    );
+    let pick = |vcx: &mut VisualTestContext, option: &'static str, typed: &str| {
+        click(vcx, option);
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+    };
+    let on_disk = || fs::read_to_string(repo.join("notes")).unwrap();
+    let file = |name: &str| ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: name.into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("notes"), cx));
+    focus_code_editor(&mut vcx);
+
+    for (ending, is_dirty) in [("crlf", true), ("lf", false), ("crlf", true)] {
+        pick(&mut vcx, "editor-status-eol", ending);
+        assert_eq!(tab_is_dirty(&state, &mut vcx, "notes"), is_dirty);
+    }
+    assert_eq!(on_disk(), "one\ntwo\n");
+    pick(&mut vcx, "editor-status-indent", "spaces: 4");
+    pick(&mut vcx, "editor-status-language", "python");
+    vcx.simulate_keystrokes(&format!("{} pageup tab", CHORDS.0));
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "saved with the new line ending", |_| {
+        on_disk() == "    one\r\ntwo\r\n"
+    });
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes"));
+
+    pick(&mut vcx, "editor-status-eol", "lf");
+    fs::write(repo.join("notes"), "written elsewhere\n").unwrap();
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "told about the conflict", |vcx| {
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message.contains("conflict"))
+        })
+    });
+    assert_eq!(on_disk(), "written elsewhere\n");
+
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("single"), cx));
+    settle(&mut vcx);
+    focus_code_editor(&mut vcx);
+    pick(&mut vcx, "editor-status-eol", "crlf");
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    vcx.simulate_input("b");
+    vcx.simulate_keystrokes(&format!("enter {}", CHORDS.2));
+    wait_until(&mut vcx, "saved with the line ending chosen before", |_| {
+        fs::read_to_string(repo.join("single"))
+            .unwrap()
+            .contains("\r\n")
+    });
+
+    vcx.simulate_input("é");
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let western = fs::read(repo.join("single")).unwrap();
+    assert!(western.contains(&0xe9) && !western.contains(&0xc3));
+    let is_stored_unsaved = |vcx: &mut VisualTestContext| {
+        let runtime = state.read_with(vcx, |s, _| s.runtime.clone());
+        let opened = runtime.open_editor_document(&project_id, &file("single"));
+        opened.unwrap().dirty
+    };
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "refused but kept", is_stored_unsaved);
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes(&format!("left backspace {}", CHORDS.2));
+    wait_until(&mut vcx, "saved after a refusal", |_| {
+        fs::read(repo.join("single")).unwrap().contains(&b'x')
+    });
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "refused again", is_stored_unsaved);
+    vcx.simulate_keystrokes("backspace");
+    wait_until(&mut vcx, "forgotten once removed", |vcx| {
+        !is_stored_unsaved(vcx)
+    });
+    vcx.simulate_input("終");
+    pick(&mut vcx, "editor-status-encoding", "utf-16");
+    assert!(
+        fs::read(repo.join("single"))
+            .unwrap()
+            .starts_with(b"\xff\xfe")
+    );
+    pick(&mut vcx, "editor-status-encoding", "western");
+    let is_told = state.read_with(&vcx, |s, _| {
+        s.toasts.iter().any(|t| t.message.contains("終"))
+    });
+    assert!(is_told);
+
+    vcx.simulate_input("終");
+    vcx.simulate_keystrokes(CHORDS.2);
+    pick(&mut vcx, "editor-status-encoding", "utf-8 with bom");
+    wait_until(
+        &mut vcx,
+        "saved in the encoding chosen during a save",
+        |_| {
+            fs::read(repo.join("single"))
+                .unwrap()
+                .starts_with(b"\xef\xbb\xbf")
+        },
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
