@@ -1,12 +1,16 @@
 use gpui::Context;
 
-use crate::state::{MAX_ATTACHMENTS, PendingSendSnapshot, WorkbenchState};
+use crate::state::{MAX_ATTACHMENTS, PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
+    pub(crate) fn can_edit_queued(&self, chat_id: &str, queued: &QueuedPrompt) -> bool {
+        !queued.steering && !self.has_voice_pre_dictation_draft(chat_id)
+    }
+
     pub fn edit_queued_prompt(&mut self, chat_id: &str, queue_id: u64, cx: &mut Context<Self>) {
         let mut waiting = self.queued_prompts_for(chat_id).iter();
         let Some(queued) = waiting
-            .find(|queued| queued.id == queue_id && !queued.steering)
+            .find(|queued| queued.id == queue_id && self.can_edit_queued(chat_id, queued))
             .cloned()
         else {
             return;

@@ -607,22 +607,47 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
     let state = cx.new(|_| WorkbenchState::new(runtime));
     let (_, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
     let picture = vec![(ImageMediaType::Png, TINY_PNG.to_vec())];
-    let (planned, sending) = state.update(vcx, |s, cx| {
+    let (planned, sending, stays) = state.update(vcx, |s, cx| {
         s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
         s.select_chat(chat.clone(), cx);
         s.composer_drafts.insert(chat.clone(), "Half typed".into());
         assert!(s.queue_prompt_with_plan_and_images(&chat, "Plan it".into(), true, picture, cx));
         assert!(s.queue_prompt(&chat, "On its way".into(), cx));
+        assert!(s.queue_prompt(&chat, "Stays".into(), cx));
         s.queued_prompts.get_mut(&chat).unwrap()[1].steering = true;
+        s.capture_voice_pre_dictation_draft(&chat, "Half typed".into());
         (
             s.queued_prompts_for(&chat)[0].id,
             s.queued_prompts_for(&chat)[1].id,
+            s.queued_prompts_for(&chat)[2].id,
         )
     });
     vcx.run_until_parked();
     let edit = |id: u64| Box::leak(format!("queued-edit-{id}").into_boxed_str()) as &'static str;
+    assert!(vcx.debug_bounds(edit(planned)).is_none());
+    state.update(vcx, |s, cx| {
+        s.edit_queued_prompt(&chat, planned, cx);
+        assert_eq!(s.queued_prompts_for(&chat).len(), 3);
+        s.stop_voice_dictation_with_mode(false, cx);
+        cx.notify();
+    });
+    vcx.run_until_parked();
     assert!(vcx.debug_bounds(edit(sending)).is_none());
     let pencil = vcx.debug_bounds(edit(planned)).expect("pencil").center();
+    vcx.simulate_event(gpui::MouseDownEvent {
+        position: pencil,
+        click_count: 2,
+        ..gpui::MouseDownEvent::default()
+    });
+    vcx.simulate_event(gpui::MouseUpEvent {
+        position: pencil,
+        click_count: 2,
+        ..gpui::MouseUpEvent::default()
+    });
+    assert_eq!(
+        state.read_with(vcx, |s, _| s.queued_prompts_for(&chat).len()),
+        3
+    );
     vcx.simulate_click(pencil, Modifiers::default());
     state.update(vcx, |s, cx| s.edit_queued_prompt(&chat, planned, cx));
     vcx.run_until_parked();
@@ -633,7 +658,7 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
         assert_eq!(s.composer_plan_modes.get(&chat), Some(&true));
         s.edit_queued_prompt(&chat, sending, cx);
         let left = s.queued_prompts_for(&chat).iter().map(|q| q.id);
-        assert_eq!(left.collect::<Vec<_>>(), [sending]);
+        assert_eq!(left.collect::<Vec<_>>(), [sending, stays]);
         assert!(s.restored_drafts.is_empty());
     });
     let _ = fs::remove_dir_all(&profile);

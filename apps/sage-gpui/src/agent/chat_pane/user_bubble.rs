@@ -1,5 +1,5 @@
-//! Right-aligned user message bubbles (with soft-fade clamp + `Show full message` + inline
-//! clickable image chips) and continuous inline pending follow-ups (`↳ Waiting to be read`).
+//! Right-aligned user message bubbles with soft-fade clamp, `Show full message` and inline
+//! clickable image chips.
 
 use std::sync::Arc;
 
