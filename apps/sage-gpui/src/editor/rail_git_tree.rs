@@ -279,5 +279,5 @@ pub fn format_right_pane_changes_count(count: usize, cap: usize, truncated: bool
 }
 
 pub fn truncated_cap_banner_text(cap: usize) -> String {
-    format!("Showing first {cap} changes · collapse folders or filter")
+    format!("Showing {cap} changes · the filter searches only these")
 }

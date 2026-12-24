@@ -1430,7 +1430,7 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
              INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
                client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
              SELECT '{chat_id}-turn-'||i,'{project_id}','{chat_id}','s-{chat_id}',1,i,
-               '{chat_id}-'||i,IIF(i IN (2,3),'failed','completed'),'correlated',i,i,i FROM n;
+               '{chat_id}-'||i,IIF(i IN (2,3,6),'failed','completed'),'correlated',i,i,i FROM n;
              PRAGMA foreign_keys=ON;",
             turns.start(),
             turns.end()
@@ -1478,6 +1478,7 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     let settings = bench.rt.settings();
     settings.set_notification_preference(chosen).unwrap();
     finish(&mut bench, "t-1", 6..=6);
+    assert_eq!(notices(&mut bench), ["The turn in t 1 failed"]);
     finish(&mut bench, "t-1", 7..=7);
     assert_eq!(notices(&mut bench), ["Agent finished a turn in t 1"]);
     let open = bench.read(|s| (s.toasts[0].id, s.toasts[0].action.clone().unwrap()));
