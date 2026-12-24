@@ -23,13 +23,16 @@ impl WorkbenchState {
         ids
     }
 
-    pub(super) fn sync_shown_chats(&self) {
-        let shown = if self.window_mode == WorkbenchWindowMode::Surface {
+    pub(super) fn shown_chat_ids(&self) -> Vec<String> {
+        if self.window_mode == WorkbenchWindowMode::Surface {
             Vec::new()
         } else {
             self.visible_chat_ids()
-        };
-        self.runtime.set_shown_chats(shown);
+        }
+    }
+
+    pub(super) fn sync_shown_chats(&self) {
+        self.runtime.set_shown_chats(self.shown_chat_ids());
     }
 
     pub(super) fn sync_chats_with_level(&mut self) {

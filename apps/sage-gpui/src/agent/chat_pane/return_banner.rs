@@ -19,6 +19,7 @@ use super::earlier_turns_ui::{
 };
 use super::finished_work::{centered_turn_slot, render_finished_work};
 use super::image_cache::resolve_chronological_turn_media;
+use super::outline_rail::render_outline_rail;
 use super::pane_ops::slot_width;
 use super::pending_turn::{
     chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
@@ -317,6 +318,10 @@ pub(super) fn render_loaded_chat_body(
         .relative()
         .size_full()
         .child(scroll)
+        .children(
+            chat.filter(|_| state_snap.transcript_display.show_chat_outline)
+                .and_then(|chat| render_outline_rail(pane_ref, chat, pane, palette)),
+        )
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
     v_flex()

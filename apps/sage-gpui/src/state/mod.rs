@@ -42,6 +42,7 @@ mod split_ops;
 mod steer;
 mod subagent_ops;
 mod threads;
+mod turn_notifications;
 mod types;
 mod unsent_work;
 mod voice_ops;

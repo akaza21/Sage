@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use windows::Win32::Foundation::{
@@ -10,8 +11,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -33,6 +34,7 @@ use crate::shell::single_instance::{TRAY_WINDOW_CLASS, WM_SAGE_ACTIVATE, to_wide
 const WM_SAGE_TRAY: u32 = WM_APP + 1;
 pub(super) const WM_SAGE_UPDATE_STATUS: u32 = WM_APP + 3;
 pub(super) const WM_SAGE_SHUTDOWN: u32 = WM_APP + 4;
+pub(super) const WM_SAGE_NOTIFY: u32 = WM_APP + 5;
 const TRAY_ICON_UID: u32 = 1;
 const IDM_OPEN: usize = 1001;
 const IDM_STATUS: usize = 1002;
@@ -41,6 +43,7 @@ const IDM_QUIT: usize = 1003;
 struct TrayWindowState {
     main_hwnd: isize,
     active_turns: usize,
+    notice: Arc<Mutex<String>>,
     tx: mpsc::Sender<TrayCommand>,
     icon: HICON,
     owns_icon: bool,
@@ -63,6 +66,7 @@ pub(super) fn run_tray_thread(
     window_title: String,
     main_hwnd: isize,
     initial_active_turns: usize,
+    notice: Arc<Mutex<String>>,
     tx: mpsc::Sender<TrayCommand>,
     ready_tx: SyncSender<isize>,
 ) {
@@ -101,6 +105,7 @@ pub(super) fn run_tray_thread(
     let state = Box::new(TrayWindowState {
         main_hwnd,
         active_turns: initial_active_turns,
+        notice,
         tx,
         icon,
         owns_icon,
@@ -186,11 +191,15 @@ fn build_nid(hwnd: HWND, st: &TrayWindowState) -> NOTIFYICONDATAW {
         hIcon: st.icon,
         ..Default::default()
     };
-    let tip = tray_tooltip_text(st.active_turns);
-    for (dst, ch) in nid.szTip.iter_mut().take(127).zip(tip.encode_utf16()) {
+    copy_text(&mut nid.szTip, &tray_tooltip_text(st.active_turns));
+    nid
+}
+
+fn copy_text(field: &mut [u16], text: &str) {
+    let room = field.len() - 1;
+    for (dst, ch) in field[..room].iter_mut().zip(text.encode_utf16()) {
         *dst = ch;
     }
-    nid
 }
 
 unsafe fn add_tray_icon(hwnd: HWND, st: &mut TrayWindowState) {
@@ -205,6 +214,24 @@ unsafe fn update_tray_tooltip(hwnd: HWND, st: &TrayWindowState) {
     }
     let nid = build_nid(hwnd, st);
     // SAFETY: `nid` matches the existing tray icon registration.
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+}
+
+unsafe fn show_notice(hwnd: HWND, st: &TrayWindowState) {
+    if !st.icon_added {
+        return;
+    }
+    let mut nid = build_nid(hwnd, st);
+    nid.uFlags |= NIF_INFO;
+    nid.dwInfoFlags = NIIF_USER;
+    copy_text(&mut nid.szInfoTitle, "Sage");
+    let notice = st.notice.lock();
+    let notice = notice.unwrap_or_else(std::sync::PoisonError::into_inner);
+    copy_text(&mut nid.szInfo, &notice);
+    drop(notice);
+    // SAFETY: `nid` matches the existing tray icon and its text fields are NUL-terminated.
     unsafe {
         let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
@@ -322,6 +349,9 @@ unsafe extern "system" fn tray_wnd_proc(
                 if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
                     restore_native_window(st.main_hwnd);
                     let _ = st.tx.try_send(TrayCommand::RestoreWindow);
+                } else if event == NIN_BALLOONUSERCLICK {
+                    restore_native_window(st.main_hwnd);
+                    let _ = st.tx.try_send(TrayCommand::OpenNotifiedChat);
                 } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                     // SAFETY: Displays and cleans up native context menu on the tray thread.
                     unsafe { show_context_menu(hwnd, st) };
@@ -337,6 +367,11 @@ unsafe extern "system" fn tray_wnd_proc(
                 st.active_turns = wparam.0;
                 // SAFETY: Updates registered tray tooltip text.
                 unsafe { update_tray_tooltip(hwnd, st) };
+                return LRESULT(0);
+            }
+            WM_SAGE_NOTIFY => {
+                // SAFETY: Shows the text on the registered tray icon.
+                unsafe { show_notice(hwnd, st) };
                 return LRESULT(0);
             }
             WM_SAGE_SHUTDOWN => {

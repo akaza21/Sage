@@ -29,6 +29,7 @@ mod md_preprocess;
 mod md_style;
 mod md_view;
 mod message_as_answer;
+mod outline_rail;
 mod pane_ops;
 mod pending_turn;
 mod pinned_request;

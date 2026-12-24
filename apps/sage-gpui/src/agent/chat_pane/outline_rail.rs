@@ -1,0 +1,104 @@
+use gpui::{
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::v_flex;
+use sage_acp_store::ItemContent;
+
+use super::ChatPane;
+use crate::shell::chat_search_text::first_line;
+use crate::state::LoadedChat;
+use crate::theme::SagePalette;
+
+const MIN_TURNS: usize = 5;
+
+pub(super) fn render_outline_rail(
+    pane_ref: &ChatPane,
+    chat: &LoadedChat,
+    pane: &Entity<ChatPane>,
+    palette: &SagePalette,
+) -> Option<impl IntoElement + use<>> {
+    let turns = pane_ref.earlier_turns.chronological_turns(chat);
+    if turns.len() < MIN_TURNS {
+        return None;
+    }
+    let on_screen = pane_ref.scroll_handle.top_item();
+    let on_screen = on_screen.saturating_sub(pane_ref.scroll_turn_offset);
+    let slot_tag = pane_ref.slot.tag();
+    let count = turns.len();
+    let marks = turns.into_iter().enumerate().map(|(ix, (turn, ..))| {
+        let turn_id = turn.id.as_str().to_owned();
+        let chat_id = chat.page.chat_id.as_str().to_owned();
+        let state = pane_ref.state.clone();
+        let (hovered, group) = (palette.text_secondary, SharedString::from(turn_id.clone()));
+        let tip = (pane.downgrade(), chat_id.clone(), turn_id.clone());
+        div()
+            .id(SharedString::from(format!("outline-{slot_tag}-{turn_id}")))
+            .debug_selector(|| format!("outline-{slot_tag}-{turn_id}"))
+            .group(group.clone())
+            .flex_1()
+            .max_h(px(12.0))
+            .w_full()
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(format!("Go to request {} of {count}", ix + 1))
+            .tooltip(move |window, cx| {
+                let (pane, chat_id, turn_id) = &tip;
+                let request = pane
+                    .upgrade()
+                    .and_then(|pane| request_line(&pane, chat_id, turn_id, cx));
+                let request = request.unwrap_or_else(|| format!("Request {}", ix + 1));
+                Tooltip::element(move |_, _| {
+                    div().max_w(px(320.0)).truncate().child(request.clone())
+                })
+                .build(window, cx)
+            })
+            .on_click(move |_, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.jump_to_chat_turn(chat_id.clone(), turn_id.clone(), None, cx);
+                });
+            })
+            .child(
+                div()
+                    .h(px(2.0))
+                    .w(px(8.0))
+                    .rounded_full()
+                    .bg(palette.hairline_strong)
+                    .when(ix == on_screen, |mark| mark.bg(palette.text_secondary))
+                    .group_hover(group, move |mark| mark.bg(hovered)),
+            )
+    });
+    let rail = v_flex()
+        .debug_selector(|| format!("outline-rail-{slot_tag}"))
+        .absolute()
+        .top(px(20.0))
+        .bottom(px(20.0))
+        .left(px(3.0))
+        .w(px(12.0))
+        .justify_center()
+        .children(marks);
+    Some(rail)
+}
+
+fn request_line(pane: &Entity<ChatPane>, chat_id: &str, turn_id: &str, cx: &App) -> Option<String> {
+    let pane = pane.read(cx);
+    let chat = pane.state.read(cx).chat_pages.get(chat_id)?;
+    let turns = pane.earlier_turns.chronological_turns(chat);
+    let (turn, stored, _) = turns
+        .iter()
+        .find(|(turn, ..)| turn.id.as_str() == turn_id)?;
+    let request = turn.prompt_item_ids.first()?;
+    let item = stored
+        .items
+        .as_slice()
+        .iter()
+        .find(|item| item.id == *request)?;
+    match &item.content {
+        ItemContent::Text { text, .. } => Some(first_line(text.as_str())),
+        _ => None,
+    }
+    .filter(|line| !line.is_empty())
+}
