@@ -51,8 +51,8 @@ pub(super) fn server_request(
     else {
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
     };
-    let always = super::super::state::always::choices(method, params);
-    let offered = offered_approval_kinds(params, !always.is_empty());
+    let always_allow_scopes = super::super::state::always::session_scope(method);
+    let offered = offered_approval_kinds(params, !always_allow_scopes.is_empty());
     let requested_permissions = (method == "item/permissions/requestApproval")
         .then(|| params.get("permissions").cloned())
         .flatten();
@@ -64,7 +64,7 @@ pub(super) fn server_request(
             sage_acp_protocol::contract::BoundedVec::new("permissionOptionKinds", offered)
                 .expect("fixed permission choices"),
         ),
-        always_allow_scopes: super::super::state::always::scopes(method, &always),
+        always_allow_scopes,
         accepts_deny_reason: false,
         reason: approval_text::reason(params, adapter.asks_from_helper(thread)),
         user_input: None,
@@ -75,7 +75,6 @@ pub(super) fn server_request(
         PendingServerRequest {
             object,
             method,
-            always,
             turn: &turn,
             item,
             bytes,
@@ -89,7 +88,6 @@ pub(super) fn server_request(
 struct PendingServerRequest<'a> {
     object: &'a Map<String, Value>,
     method: &'a str,
-    always: Vec<super::super::state::always::CodexAlways>,
     turn: &'a str,
     item: &'a str,
     bytes: Vec<u8>,
@@ -105,7 +103,6 @@ fn project_server_request(
     let PendingServerRequest {
         object,
         method,
-        always,
         turn,
         item,
         bytes,
@@ -119,7 +116,6 @@ fn project_server_request(
             request_id: &request_id,
             fingerprint: request_fingerprint(object),
             method,
-            always,
             turn_id: turn,
             item_id: item,
             response: &bytes,

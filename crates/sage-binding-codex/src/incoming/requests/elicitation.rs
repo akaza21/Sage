@@ -63,7 +63,6 @@ pub(super) fn request(
             PendingServerRequest {
                 object,
                 method: ELICITATION_METHOD,
-                always: Vec::new(),
                 turn: &turn,
                 item: &item,
                 bytes: reply(id, "result", refused(true))?,
@@ -107,7 +106,6 @@ pub(super) fn request(
         PendingServerRequest {
             object,
             method: ELICITATION_METHOD,
-            always: Vec::new(),
             turn: &turn,
             item: &item,
             bytes: reply(id, "result", refused(true))?,
