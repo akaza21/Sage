@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::FileChange;
-use sage_workbench_store::CommittedChange;
+use sage_workbench_store::{CommittedChange, PullRequestRecord, PullRequestState};
 
 use crate::state::{Comparison, WorkbenchState, committed_tab_id};
 use crate::theme::SagePalette;
@@ -15,7 +15,6 @@ use crate::ui::Labeled as _;
 
 use super::git_rules::usual_remote;
 use super::rail_git_graph_rows::{changed_file_row, note_row, ref_name};
-use super::rail_pull_request::pull_request_of_branch;
 use super::rail_rows::pane_header;
 
 type FoundFiles = Option<(Vec<FileChange>, bool)>;
@@ -54,6 +53,15 @@ impl Compared {
             head: self.head.clone(),
         }
     }
+}
+
+pub(super) fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
+    let is_open = |it: &&PullRequestRecord| {
+        matches!(it.state, PullRequestState::Open | PullRequestState::Draft)
+    };
+    let mut own = found.iter().filter(|it| it.head_ref != it.base_ref);
+    let newest = own.clone().next();
+    own.find(is_open).or(newest)
 }
 
 pub(super) struct PullRequestFiles {

@@ -142,7 +142,12 @@ pub(super) fn render_working_item(
                     rewind_menu_open: false,
                     has_unloaded_newer: false,
                     hl,
-                    attached_images: &images_sent_with(item, ctx),
+                    attached_images: &images_sent_with(
+                        item,
+                        ctx.turn_items,
+                        ctx.resolved_attachments,
+                        ctx.resolved_attachment_names,
+                    ),
                 },
                 pane,
                 pane_ref.state.clone(),

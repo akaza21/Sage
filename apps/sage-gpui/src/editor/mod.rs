@@ -112,7 +112,6 @@ use crate::terminal::TerminalDock;
 pub(crate) use self::active_code::ActiveCode;
 use self::close_question::ClosingTabs;
 use self::code_tab::CodeTabView;
-pub use self::code_tab::format_line_ending_label;
 pub use self::code_tab_io::resolve_post_save_dirty;
 pub(crate) use self::code_tab_keys::{
     CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine,
@@ -121,7 +120,7 @@ pub(crate) use self::code_tab_keys::{
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 pub(crate) use self::file_options::FileChange;
-pub use self::file_options::PickFileOption;
+pub use self::file_options::{PickFileOption, format_line_ending_label};
 use self::frame::{OpenSides, PANEL_DEFAULT_HEIGHT_PX};
 use self::image_tab::ImageTabView;
 pub use self::menu_commands::EditorCommand;

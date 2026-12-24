@@ -6,7 +6,6 @@ use sage_domain::editor::TextEncoding;
 use super::EditorView;
 use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::CodeOptions;
-use super::code_tab::format_line_ending_label;
 use super::code_tab_bar::{LANGUAGES, infer_language};
 use crate::state::FileOption;
 
@@ -29,11 +28,12 @@ pub(crate) struct FileChoice {
     pub(crate) change: FileChange,
 }
 
-#[derive(Default)]
-pub(super) struct ChosenForFile {
-    pub(super) indent: Option<(usize, bool)>,
-    language: Option<&'static str>,
-    pub(super) revision: u64,
+pub fn format_line_ending_label(raw: &str) -> &'static str {
+    if raw.eq_ignore_ascii_case("crlf") {
+        "CRLF"
+    } else {
+        "LF"
+    }
 }
 
 pub(super) fn indent_label(size: usize, spaces: bool) -> String {

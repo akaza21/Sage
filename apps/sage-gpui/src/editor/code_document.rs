@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
@@ -9,9 +11,7 @@ use sage_domain::resource::ResourceRef;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
-use super::file_options::ChosenForFile;
 use super::symbols::{DocumentSymbol, document_symbols};
-use super::unsaved_copy::UnsavedCopy;
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
@@ -62,6 +62,35 @@ pub(super) struct CodeDocument {
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
     _state_sub: Subscription,
+}
+
+#[derive(Default)]
+pub(super) struct ChosenForFile {
+    pub(super) indent: Option<(usize, bool)>,
+    pub(super) language: Option<&'static str>,
+    pub(super) revision: u64,
+}
+
+#[derive(Default)]
+pub(super) struct UnsavedCopy {
+    pub(super) latest_revision: Arc<AtomicU64>,
+    pub(super) waiting_since: Option<Instant>,
+    pub(super) task: Option<Task<()>>,
+    pub(super) exists: bool,
+    pub(super) told_failure: bool,
+}
+
+impl UnsavedCopy {
+    pub(super) fn loaded(&mut self, revision: u64, exists: bool) {
+        self.latest_revision.fetch_max(revision, Ordering::AcqRel);
+        self.exists = exists;
+    }
+
+    pub(super) fn next_revision(&mut self) -> u64 {
+        self.task = None;
+        self.waiting_since = None;
+        self.latest_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

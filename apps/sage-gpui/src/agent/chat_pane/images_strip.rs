@@ -14,7 +14,6 @@ use sage_acp_store::{ItemContent, ItemProjection, TextRole};
 
 use super::ChatPane;
 use super::image_cache::CollectedImage;
-use super::turn_items::TurnRenderCtx;
 use super::user_bubble::UserImageChip;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
@@ -32,13 +31,15 @@ fn is_user_message(item: &ItemProjection) -> bool {
 
 pub(super) fn images_sent_with(
     message: &ItemProjection,
-    ctx: &TurnRenderCtx<'_>,
+    turn_items: &[ItemProjection],
+    pictures: &[Option<Arc<Image>>],
+    names: &[Option<String>],
 ) -> Vec<UserImageChip> {
-    let next_message = (ctx.turn_items.iter())
+    let next_message = (turn_items.iter())
         .filter(|item| item.ordinal > message.ordinal && is_user_message(item))
         .map(|item| item.ordinal)
         .min();
-    ctx.turn_items
+    turn_items
         .iter()
         .filter_map(|item| match &item.content {
             ItemContent::Image {
@@ -54,13 +55,12 @@ pub(super) fn images_sent_with(
         })
         .map(|(idx, (_, media_type, data_url))| {
             let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
-            let label = ctx
-                .resolved_attachment_names
+            let label = names
                 .get(idx)
                 .cloned()
                 .flatten()
                 .unwrap_or_else(|| format!("image-{}.{ext}", idx + 1));
-            let decoded = ctx.resolved_attachments.get(idx).cloned().flatten();
+            let decoded = pictures.get(idx).cloned().flatten();
             UserImageChip {
                 lightbox: LightboxImageItem {
                     label: label.clone(),

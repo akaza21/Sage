@@ -4,9 +4,7 @@ use gpui::{AnyElement, Div, Entity, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
-use sage_workbench_store::{
-    PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
-};
+use sage_workbench_store::{PullRequestChecks, PullRequestRecord, PullRequestReview};
 
 use crate::shell::overview_git_model::{forge_hint, pr_state_color, pr_state_icon, pr_state_label};
 use crate::state::WorkbenchState;
@@ -14,7 +12,7 @@ use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
 use super::rail_git_agent_marks::agent_look;
-use super::rail_pull_request_files::PullRequestFiles;
+use super::rail_pull_request_files::{PullRequestFiles, pull_request_of_branch};
 use super::rail_rows::{notice_text, side_bar_title};
 
 pub(super) fn render_pull_request_view(
@@ -79,15 +77,6 @@ pub(super) fn render_pull_request_view(
             view.child(div().flex_1().min_h_0().child(files.clone()))
         })
         .into_any_element()
-}
-
-pub(super) fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
-    let is_open = |it: &&PullRequestRecord| {
-        matches!(it.state, PullRequestState::Open | PullRequestState::Draft)
-    };
-    let mut own = found.iter().filter(|it| it.head_ref != it.base_ref);
-    let newest = own.clone().next();
-    own.find(is_open).or(newest)
 }
 
 fn no_pull_request(state: &WorkbenchState) -> String {
