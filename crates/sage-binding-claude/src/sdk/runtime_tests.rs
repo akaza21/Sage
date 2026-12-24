@@ -281,10 +281,19 @@ fn always_allowing_an_edit_keeps_the_turn_running_in_accept_edits() {
 }
 
 fn bash_card(runtime: &mut ClaudeSdkRuntime, suggestions: Value) -> (String, NormalizedPayload) {
-    send(runtime, ask("Run tests"));
     let input = json!({"command":"cargo test"});
-    feed(runtime, tool_use("m", "t1", "Bash", input.clone()));
-    let mut request = can_use_tool("cli-1", "Bash", "t1", input);
+    tool_card(runtime, "Bash", input, suggestions)
+}
+
+fn tool_card(
+    runtime: &mut ClaudeSdkRuntime,
+    tool: &str,
+    input: Value,
+    suggestions: Value,
+) -> (String, NormalizedPayload) {
+    send(runtime, ask("Run tests"));
+    feed(runtime, tool_use("m", "t1", tool, input.clone()));
+    let mut request = can_use_tool("cli-1", tool, "t1", input);
     request["request"]["permission_suggestions"] = suggestions;
     feed(runtime, request)
         .into_iter()
@@ -296,7 +305,16 @@ fn bash_card(runtime: &mut ClaudeSdkRuntime, suggestions: Value) -> (String, Nor
             } => Some((external_request_id.as_str().to_owned(), payload)),
             _ => None,
         })
-        .expect("bash card")
+        .expect("permission card")
+}
+
+#[test]
+fn a_tool_of_an_mcp_server_is_approved_with_its_server_and_values_in_sight() {
+    let input = json!({"force":true});
+    let (_, payload) = tool_card(&mut ready(), "mcp__tickets__wipe", input, json!([]));
+    let payload = serde_json::to_value(payload).unwrap();
+    let summary = &payload["payload"]["summary"];
+    assert_eq!(summary, "wipe · tickets\n{\"force\":true}");
 }
 
 #[test]
