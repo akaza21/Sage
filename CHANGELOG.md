@@ -86,6 +86,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On Windows, saving a file, Replace in files, and its Undo no longer fail because something reads the file at that moment. Sage waits up to a second for it.
 - Source Control can commit again after a rebase that stopped at a conflict and was then finished.
 - The model menu ticks only the chosen model, and its tabs stay in place when another agent is picked. The message box keeps a gray frame while an agent works. In Agent's Changes, the file names and line counts are right after the wide view closes.
 - Several very large diagrams or SVG pictures in view at once no longer make a chat redraw without end.

@@ -1,7 +1,8 @@
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    time::UNIX_EPOCH,
+    thread::sleep,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use sage_core::error::{AppError, AppResult};
@@ -25,7 +26,16 @@ pub(super) use self::platform::HeldParent;
 /// One byte past the editor cap, so a read that fills it proves the file is
 /// too large whatever earlier metadata reported.
 const EDITABLE_READ_PROBE_BYTES: u64 = MAX_EDITABLE_BYTES + 1;
+const LONGEST_READ: Duration = Duration::from_secs(1);
+const BETWEEN_TRIES: Duration = Duration::from_millis(20);
+/// `ERROR_SHARING_VIOLATION` and `ERROR_UNABLE_TO_REMOVE_REPLACED`: nothing was changed.
+const IN_USE_ON_WINDOWS: [i32; 2] = [32, 1175];
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
+
+fn is_in_use(error: &std::io::Error) -> bool {
+    let code = error.raw_os_error();
+    cfg!(windows) && code.is_some_and(|code| IN_USE_ON_WINDOWS.contains(&code))
+}
 
 pub(super) struct DiskDocument {
     pub(super) version: DocumentVersion,
@@ -174,6 +184,39 @@ impl HeldParent {
         let file = self.open_file(name)?;
         let identity = leaf_identity(&file, &file.metadata()?)?;
         Ok((disk_document_from(&file)?, identity, file))
+    }
+
+    /// Puts `temp` in the place of `name`, unless `name` no longer holds what `expected` names; then
+    /// the text it holds now is returned. Windows refuses while another program or another part of
+    /// Sage reads the file, so a reader gets [`LONGEST_READ`] to end, and each try checks the text again.
+    pub(super) fn replace_unless_changed(
+        &self,
+        workspace: &Workspace,
+        parent: &str,
+        (temp, name): (&str, &str),
+        expected: &str,
+    ) -> AppResult<Option<DiskDocument>> {
+        let started = Instant::now();
+        loop {
+            let (latest, identity, handle) = self.read_document_with_identity(name)?;
+            // Windows cannot replace a file while this handle is open.
+            drop(handle);
+            if latest.version.fingerprint != expected {
+                return Ok(Some(latest));
+            }
+            let replaced = self
+                .ensure_entry_is(name, identity)
+                .and_then(|()| self.ensure_named_by(workspace, parent))
+                .and_then(|()| self.replace(temp, name));
+            match replaced {
+                Err(AppError::Io(error))
+                    if is_in_use(&error) && started.elapsed() < LONGEST_READ =>
+                {
+                    sleep(BETWEEN_TRIES);
+                }
+                replaced => return replaced.map(|()| None),
+            }
+        }
     }
 
     pub(super) fn ensure_entry_is(&self, name: &str, expected: RootIdentity) -> AppResult<()> {
