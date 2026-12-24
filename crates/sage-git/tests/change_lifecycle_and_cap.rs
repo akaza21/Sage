@@ -125,6 +125,13 @@ fn files_that_are_no_longer_changed_do_not_stop_the_others() {
     }
     assert_eq!(change(&shown, Unstage), " M a.txt\n");
     assert_eq!(change(&shown, Discard), "");
+
+    run_fixture_git(root, &["rm", "-q", "--cached", "put back.txt"]);
+    runtime
+        .block_on(mutate_file(&workspace, &put_back, Stage))
+        .unwrap();
+    let left = fixture_git_stdout(root, &["status", "--porcelain"]);
+    assert_eq!(left, "", "removed from Git, still in the folder");
 }
 
 #[test]

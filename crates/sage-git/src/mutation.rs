@@ -47,28 +47,32 @@ pub async fn mutate_file_with_process_policy(
             "Git mutations require a Project root that equals the repository top level".into(),
         ));
     }
-    let change = projected
+    let mut changes = projected
         .changes
         .iter()
-        .find(|change| change.resource == *resource);
+        .filter(|change| change.resource == *resource)
+        .peekable();
     if matches!(
         action,
         GitFileMutationAction::KeepOurs
             | GitFileMutationAction::KeepTheirs
             | GitFileMutationAction::MarkResolved
     ) {
-        let change = change.ok_or_else(crate::conflict::no_conflict_any_more)?;
+        let change = changes
+            .next()
+            .ok_or_else(crate::conflict::no_conflict_any_more)?;
         return crate::conflict::resolve_conflicted_file(workspace, change, action, process_policy)
             .await;
     }
-    if change.is_none() && (projected.truncated || projected.changes_overflowed) {
+    if changes.peek().is_none() && (projected.truncated || projected.changes_overflowed) {
         return Err(AppError::InvalidRequest(
             "there are too many changes to find this file among them".into(),
         ));
     }
-    let paths = change.map_or(Ok(Vec::new()), |change| {
-        mutation_paths(workspace, change, action)
-    })?;
+    let paths = changes
+        .map(|change| mutation_paths(workspace, change, action))
+        .collect::<AppResult<Vec<_>>>()?
+        .concat();
     if paths.is_empty() {
         return Ok(());
     }
