@@ -1269,6 +1269,50 @@ fn a_file_renamed_to_the_name_of_a_deleted_one_leaves_its_unsaved_text(cx: &mut 
 }
 
 #[gpui::test]
+fn a_renamed_folder_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    fs::create_dir_all(api.path.join("docs/deep")).unwrap();
+    fs::write(api.path.join("docs/one.txt"), "one\n").unwrap();
+    fs::write(api.path.join("docs/deep/two.txt"), "two\n").unwrap();
+    let stored = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    open(&state, api.file("docs/one.txt"), &mut vcx);
+    type_text("end a", &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    wait_until(&mut vcx, "the kept text", |_| !stored().is_empty());
+    open(&state, api.file("docs/deep/two.txt"), &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    let docs = "explorer-entry-docs";
+    wait_until(&mut vcx, docs, |vcx| vcx.debug_bounds(docs).is_some());
+    type_text("end b", &mut vcx);
+    click(docs, &mut vcx);
+    vcx.simulate_keystrokes("f2");
+    settle(&mut vcx);
+    press("a", &mut vcx);
+    vcx.simulate_input("notes");
+    vcx.simulate_keystrokes("enter");
+    let two = "explorer-entry-notes/deep/two.txt";
+    wait_until(&mut vcx, two, |vcx| vcx.debug_bounds(two).is_some());
+    assert!(!api.path.join("docs").exists());
+    assert_eq!(stored(), [api.file("notes/one.txt")]);
+    assert_eq!(state.read_with(&vcx, |s, _| s.unsaved_files().count), 2);
+
+    for (file, text) in [("notes/deep/two.txt", 'b'), ("notes/one.txt", 'a')] {
+        open(&state, api.file(file), &mut vcx);
+        assert!(copied_text(&mut vcx).contains(text));
+        press("s", &mut vcx);
+        wait_until(&mut vcx, "the save under the new name", |_| {
+            fs::read_to_string(api.path.join(file)).is_ok_and(|saved| saved.contains(text))
+        });
+    }
+    wait_until(&mut vcx, "no text left behind", |_| stored().is_empty());
+    let tabs = state.read_with(&vcx, |s, _| s.editor_tabs.len());
+    assert_eq!(tabs, 2);
+}
+
+#[gpui::test]
 fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
     let (_base, _rt, api, web, state, mut vcx) = two_folders(cx);
     let click = |selector, vcx: &mut VisualTestContext| {

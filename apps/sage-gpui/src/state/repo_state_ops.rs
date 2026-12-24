@@ -131,8 +131,8 @@ impl WorkbenchState {
         true
     }
 
-    /// Window focus lets open files of folders without Git, which are not watched, follow the
-    /// disk, revalidates the active project spawn-free and resumes the
+    /// Window focus lets open files of folders without Git follow the disk where the watch
+    /// misses a change, revalidates the active project spawn-free and resumes the
     /// pull-request tick; blur pauses the tick.
     pub fn repo_window_focus(&mut self, focused: bool) {
         let repo_state = self.runtime.repo_state();

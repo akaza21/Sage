@@ -211,7 +211,7 @@ impl EditorView {
             .keys(keys_of(&PasteFile, cx))
             .only_if(holds_file),
         );
-        if !is_dir {
+        if !is_root {
             editing.push(
                 in_rail("file-ctx-rename", "Rename…", |rail, file, cx| {
                     let path = &file.relative_path;
@@ -220,8 +220,6 @@ impl EditorView {
                 })
                 .keys(keys_of(&RenameFile, cx)),
             );
-        }
-        if !is_root {
             editing.push(
                 in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
                     let is_dir = rail.explorer.tree.is_dir(entry);
