@@ -9,12 +9,29 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
-use super::model_flyouts::{cap_effort, menu_row_hover};
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
+
+pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
+    if palette.is_dark {
+        palette.fill_soft
+    } else {
+        palette.row_hover
+    }
+}
+
+pub(super) fn cap_effort(raw: &str) -> String {
+    if raw.eq_ignore_ascii_case("xhigh") {
+        return "Extra".to_owned();
+    }
+    let mut ch = raw.chars();
+    ch.next()
+        .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
+        .unwrap_or_else(|| "Auto".to_owned())
+}
 
 pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,

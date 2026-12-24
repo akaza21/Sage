@@ -9,19 +9,11 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
-use super::model_menu_parts::{RowMark, model_menu_row, opens_more};
+use super::model_menu_parts::{RowMark, menu_row_hover, model_menu_row, opens_more};
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark_tinted};
-
-pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
-    if palette.is_dark {
-        palette.fill_soft
-    } else {
-        palette.row_hover
-    }
-}
 
 pub fn composer_bar_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
@@ -151,16 +143,6 @@ pub(super) fn render_harness_bar(
         );
     }
     bar
-}
-
-pub(super) fn cap_effort(raw: &str) -> String {
-    if raw.eq_ignore_ascii_case("xhigh") {
-        return "Extra".to_owned();
-    }
-    let mut ch = raw.chars();
-    ch.next()
-        .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
-        .unwrap_or_else(|| "Auto".to_owned())
 }
 
 fn fmt_window_hint(tokens: u32) -> String {
