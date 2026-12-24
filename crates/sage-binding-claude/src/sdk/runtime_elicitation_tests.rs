@@ -137,11 +137,13 @@ fn an_mcp_form_becomes_a_question_card_and_its_answers_return_as_typed_content()
     let (request_id, payload) = card(&events).expect("question card");
     let NormalizedPayload::PermissionRequest {
         user_input: Some(form),
+        reason: Some(asks),
         ..
     } = payload
     else {
         panic!("the card asks the form: {payload:?}");
     };
+    assert_eq!(asks.as_str(), "tickets: Which project?");
     let ids: Vec<_> = form
         .questions
         .as_slice()

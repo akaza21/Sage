@@ -9,10 +9,11 @@ use sage_acp_protocol::intent::user_input::{
     USER_INPUT_MAX_OPTIONS, USER_INPUT_TEXT_BYTES, UserInputAnswer, UserInputAnswers,
     UserInputQuestion, UserInputRequest,
 };
-use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind};
+use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind, ToolCategory};
 use sage_acp_protocol::permissions::{DenyReason, PermissionDecision};
 use sage_acp_store::{ItemContent, ItemProjection};
 
+use crate::requests::{is_file_change, line_sign};
 use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +25,15 @@ pub struct ApprovalOptionSpec {
 
 /// Returns true when any part of a permission card's summary was hidden/redacted by safety policy
 /// so the UI must default to Deny (never Allow once) and warn the user.
-pub(crate) fn is_hidden_command_summary(summary: &str) -> bool {
+pub(crate) fn hides_part(summary: &str, category: ToolCategory) -> bool {
+    if is_file_change(category) {
+        let mut asked = summary.lines().filter(|line| line_sign(line).is_none());
+        return asked.any(is_hidden_command_summary);
+    }
+    is_hidden_command_summary(summary)
+}
+
+fn is_hidden_command_summary(summary: &str) -> bool {
     let trimmed = summary.trim();
     trimmed.starts_with("command hidden:")
         || trimmed == "command too long to display"
@@ -59,6 +68,7 @@ pub(crate) fn extract_plan_markdown_body(summary: &str) -> &str {
 pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
     let ItemContent::PermissionRequest {
         summary,
+        category,
         offered_option_kinds,
         always_allow_scopes,
         is_plan_approval,
@@ -75,12 +85,16 @@ pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
     if is_plan_approval_card(*is_plan_approval, summary.as_str()) {
         return 0;
     }
-    default_approval_selection_idx(&specs, summary.as_str())
+    default_approval_selection_idx(&specs, summary.as_str(), *category)
 }
 
 /// Default radio selection index: always selects `Deny` when the command is hidden/unshown.
-pub(super) fn default_approval_selection_idx(specs: &[ApprovalOptionSpec], summary: &str) -> usize {
-    if is_hidden_command_summary(summary) {
+pub(super) fn default_approval_selection_idx(
+    specs: &[ApprovalOptionSpec],
+    summary: &str,
+    category: ToolCategory,
+) -> usize {
+    if hides_part(summary, category) {
         return specs
             .iter()
             .position(|opt| matches!(opt.decision, PermissionDecision::Deny { .. }))

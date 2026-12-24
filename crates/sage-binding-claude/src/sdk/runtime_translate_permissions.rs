@@ -159,6 +159,7 @@ impl SdkTranslator {
             self.tools
                 .get(&ask.tool_call_id)
                 .and_then(|t| t.input_summary.as_ref()),
+            resources,
         )?;
         let reason = build_reason(
             &ask,

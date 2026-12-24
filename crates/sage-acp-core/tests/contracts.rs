@@ -11,7 +11,7 @@ use std::path::Path;
 use sage_acp_core::{
     AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
     admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
-    hold_back_codex_asking, redact_token, reply_text, resolve_turn_among,
+    hold_back_codex_asking, push_pending_change, redact_token, reply_text, resolve_turn_among,
     rewrite_workspace_command_paths, sanitize_command_summary_with_roots, sanitize_diagnostic_text,
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
     sanitized_content_output, usable_saved_mode,
@@ -614,4 +614,49 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
             "{unclear}"
         );
     }
+}
+
+#[test]
+fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
+    let shown = |old: &str, new: &str| {
+        let mut text = "Edit a.rs?".to_owned();
+        push_pending_change(&mut text, old, new);
+        text
+    };
+    let lines = |count: usize| {
+        (0..count)
+            .map(|n| format!("line {n}\n"))
+            .collect::<String>()
+    };
+    let before = lines(40);
+    let after = before
+        .replace("line 5\n", "five\n")
+        .replace("line 30\n", "");
+    assert_eq!(
+        shown(&before, &after),
+        "Edit a.rs?\n line 2\n line 3\n line 4\n-line 5\n+five\n line 6\n line 7\n line 8\n …\n line 27\n line 28\n line 29\n-line 30\n line 31\n line 32\n line 33"
+    );
+    let key = |body: &str| {
+        format!("-----BEGIN PRIVATE KEY-----\n{body}\nhunter2\n-----END PRIVATE KEY-----\n")
+    };
+    for (old, new) in [
+        ("a\n".to_owned(), "a\nTOKEN=hunter2hunter2\n".to_owned()),
+        (key("one"), key("two")),
+        (
+            "password='hunter2a'\n".to_owned(),
+            "password='hunter2b'\n".to_owned(),
+        ),
+    ] {
+        let text = shown(&old, &new);
+        assert!(
+            !text.contains("hunter2") && text.lines().count() > 1,
+            "{text}"
+        );
+    }
+    let long = shown("", &lines(20_000));
+    assert!(long.len() < 17_000 && long.ends_with("more lines are not shown here"));
+    let mut many = "\"".repeat(24_000);
+    push_pending_change(&mut many, "", "b\n");
+    push_pending_change(&mut many, "", &"\"\n".repeat(300));
+    assert!(many.ends_with("this change is too long to show here"));
 }

@@ -3,8 +3,8 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, command_with_note, sanitize_permission_command_with_roots,
-    sanitize_permission_cwd,
+    CommandSummaryError, command_with_note, push_pending_change,
+    sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
 
@@ -123,17 +123,51 @@ pub(in crate::incoming) fn files(
         return None;
     }
     let shown = |path: &Value| sanitize_permission_cwd(path.as_str()?, workspace_roots);
-    let lines = changes.iter().map(|change| {
+    let mut text = String::new();
+    for change in changes {
         let path = shown(change.get("path")?)?;
         let moved = change.pointer("/kind/move_path").filter(|to| !to.is_null());
-        Some(match (moved, change.pointer("/kind/type")?.as_str()?) {
+        let kind = change.pointer("/kind/type")?.as_str()?;
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&match (moved, kind) {
             (Some(to), _) => format!("Move {path} to {}", shown(to)?),
             (None, "add") => format!("Create {path}"),
             (None, "delete") => format!("Delete {path}"),
             (None, _) => format!("Edit {path}"),
+        });
+        let diff = change.get("diff").and_then(Value::as_str).unwrap_or("");
+        let (old, new) = match kind {
+            "add" => (String::new(), diff.to_owned()),
+            "delete" => (diff.to_owned(), String::new()),
+            _ => (patch_side(diff, '-'), patch_side(diff, '+')),
+        };
+        push_pending_change(&mut text, &old, &new);
+    }
+    Some(text)
+}
+
+pub(in crate::incoming) fn file_names(files: &str) -> String {
+    let names = files
+        .lines()
+        .filter(|line| !line.starts_with([' ', '-', '+']));
+    names.collect::<Vec<_>>().join("\n")
+}
+
+fn patch_side(patch: &str, sign: char) -> String {
+    let hunks = patch
+        .split_inclusive('\n')
+        .skip_while(|line| !line.starts_with("@@"));
+    hunks
+        .filter_map(|line| match line.chars().next()? {
+            '@' => Some("…\n"),
+            first if first == ' ' || first == sign => Some(&line[1..]),
+            '\n' => Some(line),
+            _ => None,
         })
-    });
-    Some(lines.collect::<Option<Vec<_>>>()?.join("\n"))
+        .skip(1)
+        .collect()
 }
 
 fn permissions(params: &Map<String, Value>, workspace_roots: &[&Path]) -> Option<String> {

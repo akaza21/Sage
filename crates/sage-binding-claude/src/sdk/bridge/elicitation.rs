@@ -80,7 +80,7 @@ impl SdkBridge {
                 title: Some(title.clone()),
                 display_name: None,
                 description: None,
-                decision_reason: None,
+                decision_reason: (!form.questions.as_slice().is_empty()).then(|| title.clone()),
                 blocked_path: None,
                 options: vec![
                     PermissionChoice {

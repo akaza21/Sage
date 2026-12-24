@@ -132,6 +132,7 @@ pub(super) fn render_question_card(
     frame: RequestFrame<'_>,
     request: &UserInputRequest,
     offer: &Offer,
+    reason: Option<AnyElement>,
     sending: bool,
     palette: &SagePalette,
     cx: &App,
@@ -217,7 +218,7 @@ pub(super) fn render_question_card(
         note,
         ..frame
     }
-    .render(parts.into_iter().chain([actions]), palette)
+    .render(reason.into_iter().chain(parts).chain([actions]), palette)
 }
 
 fn render_one_of_several(

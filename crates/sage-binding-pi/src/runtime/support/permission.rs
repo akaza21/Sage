@@ -5,10 +5,10 @@ use sage_acp_protocol::{contract::SageServerRequestId, permissions::PermissionDe
 
 use super::super::{DenyIntent, DenyStage, PiRuntime};
 use super::{bridge_answer::session_scope, identity::external};
-use crate::bridge::files::Prepared;
+use crate::bridge::files::{Edit, Prepared};
 use crate::translator::ANSWER_ID;
 use sage_acp_core::AdapterEvent;
-use sage_acp_core::question_payload;
+use sage_acp_core::{push_pending_change, question_payload};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{NormalizedPayload, PermissionOptionKind, ToolCategory},
@@ -254,7 +254,14 @@ impl PiRuntime {
                             .map(|p| &p.prepared)
                         {
                             Some(Prepared::Edit(edit)) => {
-                                format!("Allow Pi to update {}?", edit.relative)
+                                let verb = match edit {
+                                    Edit { created: true, .. } => "create",
+                                    Edit { replaces: true, .. } => "edit",
+                                    _ => "overwrite",
+                                };
+                                let mut text = format!("Allow Pi to {verb} {}?", edit.relative);
+                                push_pending_change(&mut text, &edit.old, &edit.new);
+                                text
                             }
                             Some(Prepared::Shell(shell)) => {
                                 format!("Allow Pi to run this command?\n{}", shell.shown)

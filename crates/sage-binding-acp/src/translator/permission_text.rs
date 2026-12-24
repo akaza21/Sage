@@ -4,7 +4,10 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::TranslationError;
 use super::decode::fits_permission_payload;
-use sage_acp_core::{CommandSummaryError, sanitize_permission_command_with_cwd};
+use sage_acp_core::{
+    CommandSummaryError, push_pending_change, sanitize_permission_command_with_cwd,
+    sanitize_permission_cwd,
+};
 
 const SWITCH_TEXT_CHARS: usize = 16_384;
 
@@ -12,16 +15,43 @@ pub(super) fn card_summary(
     label: &str,
     category: ToolCategory,
     tool: &Map<String, Value>,
+    workspace_roots: &[&std::path::Path],
 ) -> Result<SafeText<65536>, TranslationError> {
     let shown = match category {
         ToolCategory::SwitchMode => with_text_content(label, tool),
         ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete => {
-            pending_file_action(label).unwrap_or_else(|| label.to_owned())
+            let heading = pending_file_action(label).unwrap_or_else(|| label.to_owned());
+            with_changes(heading, tool, workspace_roots)
         }
         _ => label.to_owned(),
     };
     Ok(SafeText::new("permissionSummary", shown)
         .or_else(|_| SafeText::new("permissionSummary", label))?)
+}
+
+fn with_changes(
+    mut text: String,
+    tool: &Map<String, Value>,
+    workspace_roots: &[&std::path::Path],
+) -> String {
+    let content = tool.get("content").and_then(Value::as_array);
+    let changes: Vec<_> = content
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("diff"))
+        .collect();
+    let field = |entry: &Value, key| Some(entry.get(key)?.as_str()?.to_owned());
+    for change in &changes {
+        if changes.len() > 1 {
+            let path = field(change, "path")
+                .and_then(|path| sanitize_permission_cwd(&path, workspace_roots));
+            text.push('\n');
+            text.push_str(path.as_deref().unwrap_or("Another file"));
+        }
+        let side = |key| field(change, key).unwrap_or_default();
+        push_pending_change(&mut text, &side("oldText"), &side("newText"));
+    }
+    text
 }
 
 fn with_text_content(label: &str, tool: &Map<String, Value>) -> String {

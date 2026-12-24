@@ -337,3 +337,14 @@ fn shell_permission_includes_sanitized_cwd_when_provided() {
         r"git -C D:\OtherRepo status (cwd: crates/sage-db)"
     );
 }
+
+#[test]
+fn an_edit_permission_shows_the_lines_that_change() {
+    let mut translator = started(curated(), json!({"title":"File a.txt","kind":"edit"}));
+    let events = permission_events(
+        &mut translator,
+        json!({"title":"File a.txt","kind":"edit","content":[
+            {"type":"diff","path":"/w/a.txt","oldText":"one\ntwo\n","newText":"one\nTOKEN=hunter2hunter2\n"}]}),
+    );
+    assert_eq!(summary_of(&events), "File a.txt\n one\n-two\n+[redacted]");
+}

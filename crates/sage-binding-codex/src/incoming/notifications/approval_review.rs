@@ -13,6 +13,7 @@ use super::super::{
     support::{identity, text},
 };
 use super::notices::{human, informational_session};
+use crate::incoming::requests::approval_text::file_names;
 use crate::state::ExternalKind;
 
 const LINE_BYTES: usize = 240;
@@ -89,7 +90,7 @@ fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
             (params.get("threadId").and_then(Value::as_str))
                 .zip(target)
                 .and_then(|(thread, item)| adapter.files_awaiting_approval(thread, item))
-                .map(str::to_owned),
+                .map(file_names),
             "a file change",
         ),
         Some("networkAccess") => (
