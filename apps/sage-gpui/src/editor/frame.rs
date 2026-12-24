@@ -1,11 +1,14 @@
 //! Editor frame: the left card, the center with the panel below it, the docked chat, and the
 //! status bar. Drag widths stay local to the view and are saved once, on drop.
 
+use std::time::Duration;
+
 use gpui::{
-    App, Context, Div, DragMoveEvent, Pixels, StyleRefinement, Window, div, prelude::*, px,
+    App, ClickEvent, Context, Div, DragMoveEvent, Pixels, StyleRefinement, Window, div, prelude::*,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_domain::chat::{EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
+use sage_domain::chat::{EDITOR_PANEL_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_ui_model::EditorChatPopoverMode;
 
 use crate::agent::EDITOR_CHAT_WIDTH;
@@ -22,8 +25,7 @@ use super::rail_activity::activity_bar_width;
 use super::status_bar::render_status_bar;
 use super::{EditorView, FindInFile};
 
-pub(super) const PANEL_DEFAULT_HEIGHT_PX: f32 = 264.0;
-const PANEL_MIN_HEIGHT_PX: f32 = 77.0;
+const SECOND_CLICK_WAIT: Duration = Duration::from_millis(300);
 const PANEL_MAX_VIEWPORT_SHARE: f32 = 0.6;
 const CARD_GAP_PX: f32 = 4.0;
 const CHAT_COVERS_CODE_BELOW_PX: f32 = 860.0;
@@ -46,10 +48,9 @@ fn is_narrow(window: &Window) -> bool {
 }
 
 fn clamp_panel_height(height: f32, window: &Window) -> f32 {
+    let min = f32::from(EDITOR_PANEL_BOUNDS.0);
     let max = f32::from(window.viewport_size().height) * PANEL_MAX_VIEWPORT_SHARE;
-    height
-        .round()
-        .clamp(PANEL_MIN_HEIGHT_PX, max.max(PANEL_MIN_HEIGHT_PX))
+    height.round().clamp(min, max.max(min))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -115,23 +116,49 @@ impl EditorView {
         });
     }
 
-    fn finish_side_bar_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(width) = self.drag_rail_width.take() else {
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        let (width, height) = (self.drag_rail_width.take(), self.drag_panel_height.take());
+        if width.is_none() && height.is_none() {
             return;
-        };
+        }
         self.rail
             .update(cx, |rail, cx| rail.set_live_width(None, cx));
         self.state.update(cx, |s, cx| {
-            s.set_editor_tool_rail_width(width, cx);
+            if let Some(width) = width {
+                s.set_editor_tool_rail_width(width, cx);
+            }
+            s.editor_panel_height = height.unwrap_or(s.editor_panel_height);
             s.persist_layout();
         });
         cx.notify();
+    }
+
+    fn click_side_bar_edge(&mut self, click: &ClickEvent, cx: &mut Context<Self>) {
+        if click.click_count() > 1 {
+            self.side_bar_click = None;
+            self.drag_rail_width = Some(f32::from(EDITOR_TOOL_RAIL_BOUNDS.1));
+            self.state.update(cx, |s, cx| {
+                s.sidebar_collapsed = false;
+                cx.notify();
+            });
+            return self.finish_drag(cx);
+        }
+        self.side_bar_click = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SECOND_CLICK_WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.update(cx, |s, cx| {
+                    s.sidebar_collapsed = !s.sidebar_collapsed;
+                    cx.notify();
+                });
+            });
+        }));
     }
 
     fn drag_side_bar(&mut self, event: &DragMoveEvent<SplitterDrag>, cx: &mut Context<Self>) {
         if event.drag(cx).kind != SplitterKind::EditorToolRail {
             return;
         }
+        self.side_bar_click = None;
         let state = self.state.read(cx);
         let from_edge = f32::from(if state.is_editor_side_bar_right() {
             event.bounds.right() - event.event.position.x
@@ -163,28 +190,20 @@ impl EditorView {
         }
         let from_bottom = f32::from(event.bounds.bottom() - event.event.position.y);
         let height = clamp_panel_height(from_bottom - CARD_GAP_PX * 0.5, window);
-        if self.panel_height != height {
-            self.panel_height = height;
+        if self.drag_panel_height != Some(height) {
+            self.drag_panel_height = Some(height);
             cx.notify();
         }
     }
 
-    fn render_side_bar_edge(&self, palette: SagePalette) -> impl IntoElement {
-        let state = self.state.clone();
+    fn render_side_bar_edge(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement {
         div().h_full().flex_shrink_0().mx(SPLITTER_OVERLAP).child(
             render_vertical_splitter_with_click(
                 "splitter-editor-tool-rail",
                 SplitterKind::EditorToolRail,
                 self.drag_rail_width.is_some(),
                 palette,
-                Some(
-                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                        state.update(cx, |s, cx| {
-                            s.sidebar_collapsed = !s.sidebar_collapsed;
-                            cx.notify();
-                        });
-                    },
-                ),
+                Some(cx.listener(|this, click, _, cx| this.click_side_bar_edge(click, cx))),
             ),
         )
     }
@@ -196,10 +215,10 @@ impl EditorView {
             .w_full()
             .flex_shrink_0()
             .my(SPLITTER_OVERLAP)
-            .on_click(cx.listener(|this, click: &gpui::ClickEvent, _, cx| {
+            .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
                 if click.click_count() == 2 {
-                    this.panel_height = PANEL_DEFAULT_HEIGHT_PX;
-                    cx.notify();
+                    this.drag_panel_height = Some(f32::from(EDITOR_PANEL_BOUNDS.1));
+                    this.finish_drag(cx);
                 }
             }))
             .child(render_horizontal_splitter(
@@ -223,8 +242,8 @@ impl EditorView {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.redraw_if_focus_moved_while_drawing(window, cx);
-        if self.drag_rail_width.is_some() && !cx.has_active_drag() {
-            self.finish_side_bar_drag(cx);
+        if !cx.has_active_drag() {
+            self.finish_drag(cx);
         }
         let st = self.state.read(cx);
         let palette = st.palette();
@@ -233,6 +252,7 @@ impl Render for EditorView {
         let side_bar_is_right = st.is_editor_side_bar_right();
         let show_status = st.is_editor_option_on("editor.statusBar");
         let panel_open = st.terminal_open;
+        let (dragged_height, saved_height) = (self.drag_panel_height, st.editor_panel_height);
         let panel_fills_center = panel_open && st.editor_panel_fills_center;
 
         let (sides, active_meta) = self.render_sides(palette, window, cx);
@@ -242,7 +262,7 @@ impl Render for EditorView {
         let status = show_status
             .then(|| render_status_bar(&self.state, &self.rail, active_meta, palette, cx));
         let file_menu = self.render_file_menu(window, cx);
-        let panel_height = clamp_panel_height(self.panel_height, window);
+        let panel_height = clamp_panel_height(dragged_height.unwrap_or(saved_height), window);
         let side_bar = StyleRefinement::default()
             .h_full()
             .flex_shrink_0()
@@ -291,7 +311,7 @@ impl Render for EditorView {
                 this.drag_side_bar(event, cx);
             }))
             .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
-                this.finish_side_bar_drag(cx);
+                this.finish_drag(cx);
             }))
             .child(
                 h_flex()
@@ -306,7 +326,7 @@ impl Render for EditorView {
                         side_bar,
                         window,
                     ))
-                    .child(self.render_side_bar_edge(palette))
+                    .child(self.render_side_bar_edge(palette, cx))
                     .when(!chat_covers_code, |row| row.child(center))
                     .when(chat_mode == EditorChatPopoverMode::Docked, |row| {
                         row.child(

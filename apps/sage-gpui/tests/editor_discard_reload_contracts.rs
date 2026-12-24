@@ -2457,7 +2457,11 @@ fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut
     let (base, repo, _, project_id, root_id, state, mut vcx) = setup_repo_workbench(
         cx,
         "file-options",
-        &[("notes", "one\ntwo\n"), ("single", "a")],
+        &[
+            ("notes", "one\ntwo\n"),
+            ("single", "a"),
+            ("mixed", "one\r\ntwo\n"),
+        ],
     );
     let pick = |vcx: &mut VisualTestContext, option: &'static str, typed: &str| {
         click(vcx, option);
@@ -2470,6 +2474,20 @@ fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut
         root_id: root_id.clone(),
         relative_path: name.into(),
     };
+    let mixed = || fs::read_to_string(repo.join("mixed")).unwrap();
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("mixed"), cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} pageup end x down y {}", CHORDS.0, CHORDS.2));
+    wait_until(&mut vcx, "saved with both line endings", |_| {
+        mixed() == "onex\r\ntwoy\n"
+    });
+    pick(&mut vcx, "editor-status-eol", "lf");
+    assert!(tab_is_dirty(&state, &mut vcx, "mixed"));
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "saved with one line ending", |_| {
+        mixed() == "onex\ntwoy\n"
+    });
+
     state.update(&mut vcx, |s, cx| s.open_file_tab(file("notes"), cx));
     focus_code_editor(&mut vcx);
 

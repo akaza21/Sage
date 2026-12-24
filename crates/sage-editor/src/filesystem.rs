@@ -10,7 +10,7 @@ use sage_core::error::{AppError, AppResult};
 use uuid::Uuid;
 
 use crate::{
-    content::{detect_line_ending, fingerprint},
+    content::{canonicalize_editor_content, fingerprint},
     persistence::EditorPersistence,
 };
 use sage_domain::{
@@ -18,7 +18,7 @@ use sage_domain::{
     resource::ResourceRef,
 };
 use sage_workspace::{
-    MAX_EDITABLE_BYTES, RootIdentity, Workspace, decode_text, leaf_identity,
+    MAX_EDITABLE_BYTES, RootIdentity, Workspace, decode_text, detect_line_ending, leaf_identity,
     open_workspace_text_file,
 };
 
@@ -108,12 +108,8 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     } else {
         fingerprint(raw_content.as_bytes())
     };
-    let line_ending = detect_line_ending(&raw_content)?;
-    let canonical_content = if line_ending == "crlf" {
-        raw_content.replace("\r\n", "\n")
-    } else {
-        raw_content
-    };
+    let line_ending = detect_line_ending(&raw_content);
+    let canonical_content = canonicalize_editor_content(raw_content, line_ending);
 
     Ok(DiskDocument {
         version: DocumentVersion {

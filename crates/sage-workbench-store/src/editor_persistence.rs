@@ -21,6 +21,14 @@ use self::{limits::preflight_dirty_recovery, snapshot_revision::settled_by_store
 
 use sage_acp_store::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES};
 
+fn stored_line_ending(line_ending: &str) -> &str {
+    if line_ending == "mixed" {
+        "lf"
+    } else {
+        line_ending
+    }
+}
+
 fn write_editor_buffer(
     database: &Database,
     project_id: &str,
@@ -97,7 +105,7 @@ fn write_editor_buffer(
                 request.base.fingerprint,
                 request.base.byte_len as i64,
                 request.base.modified_at.map(|value| value as i64),
-                request.line_ending,
+                stored_line_ending(&request.line_ending),
                 content,
                 byte_len,
                 buffer_fingerprint,
@@ -138,6 +146,8 @@ fn delete_buffer_in(
 }
 
 fn editor_buffer_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersistedEditorBuffer> {
+    let (line_ending, content): (String, String) = (row.get(5)?, row.get(6)?);
+    let is_mixed = line_ending == "lf" && content.contains("\r\n");
     Ok(PersistedEditorBuffer {
         resource: ResourceRef {
             root_id: row.get(0)?,
@@ -146,8 +156,12 @@ fn editor_buffer_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Persisted
         base_fingerprint: row.get(2)?,
         base_byte_len: row.get::<_, i64>(3)? as u64,
         base_modified_at: row.get::<_, Option<i64>>(4)?.map(|value| value as u64),
-        line_ending: row.get(5)?,
-        content: row.get(6)?,
+        line_ending: if is_mixed {
+            "mixed".into()
+        } else {
+            line_ending
+        },
+        content,
         byte_len: row.get::<_, i64>(7)? as u64,
         buffer_fingerprint: row.get(8)?,
         revision: row.get::<_, i64>(9)? as u64,

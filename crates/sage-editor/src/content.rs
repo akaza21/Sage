@@ -6,42 +6,21 @@ pub(crate) use sage_workspace::content_fingerprint as fingerprint;
 use sage_workspace::{MAX_EDITABLE_BYTES, encode_text};
 
 pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
-    if matches!(line_ending, "lf" | "crlf" | "none") {
+    if matches!(line_ending, "lf" | "crlf" | "mixed" | "none") {
         Ok(())
     } else {
         Err(AppError::InvalidRequest(
-            "line ending must be lf, crlf, or none".into(),
+            "line ending must be lf, crlf, mixed, or none".into(),
         ))
     }
 }
 
-pub(crate) fn detect_line_ending(content: &str) -> AppResult<&'static str> {
-    let bytes = content.as_bytes();
-    let mut crlf = 0_u64;
-    let mut bare_lf = 0_u64;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            if index > 0 && bytes[index - 1] == b'\r' {
-                crlf += 1;
-            } else {
-                bare_lf += 1;
-            }
-        }
-    }
-    if crlf > 0 && bare_lf > 0 {
-        return Err(AppError::MixedLineEndings);
-    }
-    Ok(if crlf > 0 {
-        "crlf"
-    } else if bare_lf > 0 {
-        "lf"
+pub fn canonicalize_editor_content(content: String, line_ending: &str) -> String {
+    if line_ending == "mixed" {
+        content
     } else {
-        "none"
-    })
-}
-
-fn canonicalize_editor_content(content: &str) -> String {
-    content.replace("\r\n", "\n")
+        content.replace("\r\n", "\n")
+    }
 }
 
 pub(crate) fn materialize_content(content: &str, line_ending: &str) -> String {
@@ -97,7 +76,11 @@ impl SaveFormatOptions {
         let mut result = if self.trim_trailing_whitespace {
             content
                 .split('\n')
-                .map(|line| line.trim_end_matches([' ', '\t']))
+                .map(|line| {
+                    let text = line.strip_suffix('\r').unwrap_or(line);
+                    let kept_end = &line[text.len()..];
+                    text.trim_end_matches([' ', '\t']).to_owned() + kept_end
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         } else {
@@ -121,7 +104,7 @@ pub(crate) fn prepare_snapshot(
         ));
     }
     validate_line_ending(line_ending)?;
-    *content = canonicalize_editor_content(content);
+    *content = canonicalize_editor_content(std::mem::take(content), line_ending);
     reject_unsupported_content(content)?;
     let materialized = materialize_content(content, line_ending);
     reject_oversized_materialized(materialized.as_bytes())?;
