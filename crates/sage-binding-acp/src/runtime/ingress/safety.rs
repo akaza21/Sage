@@ -145,7 +145,7 @@ impl StandardAcpRuntime {
             events
         };
         let access_mode = active.turn.as_ref().map(|turn| turn.access_mode);
-        let unexpected_completion = events.iter().any(|event| {
+        let unexpected_completion = events.iter().find(|event| {
             let (external_key, category, side_effect) = match event {
                 StandardEvent::Item {
                     external_key,
@@ -275,7 +275,14 @@ impl StandardAcpRuntime {
                 }
             }
         });
-        if unexpected_completion {
+        if let Some(completion) = unexpected_completion {
+            let tool = match completion {
+                StandardEvent::Item {
+                    payload: NormalizedPayload::ToolCall { label, .. },
+                    ..
+                } => format!(" ({})", label.as_str()),
+                _ => String::new(),
+            };
             if let Some(active) = self.active.as_mut() {
                 active.coalescer.clear();
             }
@@ -298,7 +305,7 @@ impl StandardAcpRuntime {
                 _ => ("readOnlySafetyViolation", "Read-only"),
             };
             let message = format!(
-                "{} completed a non-read tool without Sage approval in {mode}. The Turn was stopped; inspect the Project for changes.",
+                "{} completed a non-read tool{tool} without Sage approval in {mode}. The Turn was stopped; inspect the Project for changes.",
                 self.profile.agent_label
             );
             return AdapterBatch::new(

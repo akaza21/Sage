@@ -16,9 +16,11 @@ mod threads;
 mod usage_bars;
 mod usage_popover;
 
+use std::time::Duration;
+
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::h_flex;
 use sage_acp_service::ProviderUsageSummaryDto;
@@ -48,6 +50,7 @@ use crate::ui::Status;
 
 const FRAME_PAD_PX: f32 = 8.0;
 const MAX_RAIL_PINS: usize = 6;
+const AGES_CHANGE_AFTER: Duration = Duration::from_secs(60);
 const RAIL_CLOSED_PX: f32 = 56.0;
 const RAIL_OPEN_PX: f32 = 228.0;
 
@@ -65,6 +68,7 @@ pub struct SurfaceView {
     archive: Entity<ArchivePage>,
     apps: Entity<AppsPage>,
     open_usage: Option<HarnessBrand>,
+    _ages: Task<()>,
     last_sig: Option<SurfaceRenderSig>,
     _subscriptions: [Subscription; 3],
 }
@@ -161,10 +165,31 @@ impl SurfaceView {
             apps,
             state,
             open_usage: None,
+            _ages: cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(AGES_CHANGE_AFTER).await;
+                    if view.update(cx, Self::redraw_ages).is_err() {
+                        return;
+                    }
+                }
+            }),
             _subscriptions,
         };
         view.sync(cx);
         view
+    }
+
+    fn redraw_ages(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.window_mode != WorkbenchWindowMode::Surface {
+            return;
+        }
+        match state.surface_page {
+            SurfacePage::Now => App::notify(cx, self.now.entity_id()),
+            SurfacePage::Threads => App::notify(cx, self.threads.entity_id()),
+            SurfacePage::Recents => App::notify(cx, self.recents.entity_id()),
+            _ => {}
+        }
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
