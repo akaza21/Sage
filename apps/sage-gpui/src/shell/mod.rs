@@ -56,7 +56,7 @@ use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
 pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
-pub(crate) use self::chat_search_text::first_line;
+pub(crate) use self::chat_search_text::{MAX_LINE_BYTES, first_line};
 pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges,
 };
