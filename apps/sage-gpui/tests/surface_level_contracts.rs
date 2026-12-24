@@ -9,7 +9,7 @@ use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
 };
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{PENDING_CAPABILITIES_JSON, TurnProjection};
+use sage_acp_store::{PENDING_CAPABILITIES_JSON, TurnProjection, hex_digest};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -1214,6 +1214,26 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
             has_pull_request: false,
         }]
     );
+    let views = |bench: &Bench<'_>| {
+        let views = bench.rt.settings().saved_thread_views().unwrap();
+        views.into_iter().map(|v| v.name).collect::<Vec<_>>()
+    };
+    bench.press("p / [ 1 space s enter");
+    assert!(bench.shows("saved-views-replace-ok"), "a used name asks");
+    bench.press("escape");
+    assert!(!bench.shows("saved-views-replace-ok") && bench.shows("saved-views-name"));
+    bench.press(label("cmd-a", "ctrl-a"));
+    bench.press("b enter");
+    bench.click("saved-view-rename-b");
+    bench.press("p / [ 1 space s enter");
+    assert!(bench.shows("saved-view-new-name"), "a used name is refused");
+    assert_eq!(views(&bench), ["p/[1 s", "b"]);
+    bench.press("escape");
+    bench.click("saved-view-rename-b");
+    bench.press("c enter");
+    assert!(!bench.shows("saved-view-new-name"));
+    assert_eq!(views(&bench), ["p/[1 s", "c"]);
+
     bench.press("escape");
     assert!(bench.vcx.debug_bounds("saved-views-name").is_none());
     bench.click("threads-as-list");
@@ -1226,6 +1246,15 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.click("saved-view-p/[1 s");
     assert!(!bench.shows("thread-card-apple-1"));
     assert!(bench.shows("thread-card-pear-1"));
+
+    bench.click("threads-as-list");
+    bench.click("threads-saved-views");
+    bench.press("p / [ 1 space s enter");
+    bench.click("saved-views-replace-ok");
+    let saved = bench.rt.settings().saved_thread_views().unwrap();
+    assert_eq!((saved.len(), saved[0].layout.as_str()), (2, "List"));
+    bench.click("saved-view-delete-c");
+    bench.press("escape");
 
     bench.click("threads-saved-views");
     bench.click("saved-view-delete-p/[1 s");
@@ -1398,11 +1427,37 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
              INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
                client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
              SELECT '{chat_id}-turn-'||i,'{project_id}','{chat_id}','s-{chat_id}',1,i,
-               '{chat_id}-'||i,'completed','correlated',i,i,i FROM n;
+               '{chat_id}-'||i,IIF(i IN (2,3),'failed','completed'),'correlated',i,i,i FROM n;
              PRAGMA foreign_keys=ON;",
             turns.start(),
             turns.end()
         ))
+        .unwrap();
+        for turn in turns {
+            let ask = if turn == 2 || turn == 3 { 4 } else { turn };
+            let prompt =
+                format!(r#"{{"kind":"text","payload":{{"role":"user","text":"ask {ask}"}}}}"#);
+            conn.execute(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+                   origin,kind,lifecycle,external_item_id,payload_json,payload_bytes,payload_digest,
+                   revision,created_at,updated_at,terminal_at)
+                 SELECT 'item-'||id,project_id,chat_id,session_id,id,1,1,'primary','text',
+                   'completed',id,?2,length(?2),?3,0,1,1,1 FROM turns WHERE id=?1",
+                (
+                    format!("{chat_id}-turn-{turn}"),
+                    &prompt,
+                    hex_digest(prompt.as_bytes()),
+                ),
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO acp_session_usage(project_id,chat_id,session_id,turn_count,
+               item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+             SELECT project_id,chat_id,session_id,COUNT(*),COUNT(*),SUM(payload_bytes),0,0,
+               SUM(payload_bytes),1 FROM items WHERE chat_id=?1",
+            [chat_id],
+        )
         .unwrap();
         drop(conn);
         bench.chat_changed(&project_id, chat_id);
@@ -1415,6 +1470,7 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     };
     finish(&mut bench, "t-1", 1..=5);
     assert!(notices(&mut bench).is_empty(), "off unless chosen");
+    bench.vcx.update(|window, _| window.activate_window());
     let chosen = NotificationPreference::BackgroundTurns;
     let settings = bench.rt.settings();
     settings.set_notification_preference(chosen).unwrap();
@@ -1428,14 +1484,30 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     bench.settle();
     finish(&mut bench, "t-1", 8..=8);
     assert!(notices(&mut bench).is_empty(), "the open chat is in sight");
+    let turn_8 = bench.read(|s| {
+        let mut chats = s.all_chat_containers().flat_map(|p| &p.rail_chats);
+        chats.find(|chat| chat.id == "t-1").unwrap().finished_at
+    });
+    assert_eq!(turn_8, Some(8));
+    bench.press(label("cmd-3", "ctrl-3"));
+    finish(&mut bench, "t-1", 9..=9);
+    assert_eq!(notices(&mut bench).len(), 1, "its chat is closed there");
+    bench.press(label("cmd-2", "ctrl-2"));
+    assert!(notices(&mut bench).is_empty(), "opened");
 
     let rail = "outline-rail-primary";
-    assert!(bench.shows(rail));
-    bench.click("outline-primary-t-1-turn-2");
-    assert!(
-        bench.read(|s| s.pending_scroll_to_turn.is_none()),
-        "went there"
-    );
+    bench.vcx.simulate_resize(size(px(1440.0), px(420.0)));
+    bench.settle();
+    assert!(bench.shows(rail) && !bench.shows("outline-primary-t-1-turn-2"));
+    let top = |bench: &mut Bench<'_>, turn: &'static str| {
+        bench.settle();
+        bench.vcx.debug_bounds(turn).unwrap().top()
+    };
+    bench.click("outline-primary-t-1-turn-1");
+    let first = top(&mut bench, "turn-row-t-1-turn-1");
+    bench.click("outline-primary-t-1-turn-5");
+    assert_eq!(top(&mut bench, "turn-row-t-1-turn-5"), first);
+    bench.vcx.simulate_resize(size(px(1440.0), px(900.0)));
     let hover = |bench: &mut Bench<'_>| {
         let row = bench.vcx.debug_bounds("thread-chat-t-1").unwrap();
         for at in [point(px(700.0), px(400.0)), row.center()] {

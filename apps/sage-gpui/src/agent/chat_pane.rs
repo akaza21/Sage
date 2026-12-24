@@ -17,6 +17,7 @@ mod file_edits;
 mod find_cache;
 mod find_registry;
 mod finished_work;
+mod folded_attempts;
 pub mod format;
 mod header;
 mod header_breadcrumb;

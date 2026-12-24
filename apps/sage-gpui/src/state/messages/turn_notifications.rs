@@ -4,6 +4,7 @@ use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 
 use super::{MessageAction, ToastMessage};
+use crate::shell::display_chat_title;
 use crate::shell::tray::TrayController;
 use crate::state::WorkbenchState;
 
@@ -17,7 +18,7 @@ impl WorkbenchState {
         let on_screen = if is_away {
             Vec::new()
         } else {
-            self.shown_chat_ids()
+            self.chats_on_screen()
         };
         let known: HashMap<&str, Option<i64>> = self
             .all_chat_containers()
@@ -34,7 +35,10 @@ impl WorkbenchState {
             })
             .collect();
         for (project_id, chat) in finished {
-            let notice = format!("Agent finished a turn in {}", chat.title);
+            let notice = format!(
+                "Agent finished a turn in {}",
+                display_chat_title(&chat.title)
+            );
             if is_away && let Some(tray) = cx.try_global::<TrayController>() {
                 tray.0.notify(&notice);
             }
@@ -56,7 +60,7 @@ impl WorkbenchState {
         }
     }
 
-    pub(in crate::state) fn drop_turn_notice(&mut self, chat_id: &str) {
+    pub(crate) fn drop_turn_notice(&mut self, chat_id: &str) {
         let is_other = |message: &ToastMessage| !matches!(&message.action, Some(MessageAction::OpenChat { chat_id: id, .. }) if id == chat_id);
         self.message_list.messages.retain(is_other);
         self.toasts.retain(is_other);

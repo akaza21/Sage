@@ -90,6 +90,7 @@ impl WorkbenchState {
         }
         self.place_editor_chat(mode, cx);
         if self.shows_editor_chat() {
+            self.sync_chats_with_level();
             self.request_composer_focus();
         } else {
             self.take_keyboard_from_chat();

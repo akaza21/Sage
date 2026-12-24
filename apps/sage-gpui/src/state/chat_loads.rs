@@ -6,6 +6,7 @@ use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
+use sage_ui_model::EditorChatPopoverMode;
 
 use super::WorkbenchState;
 
@@ -31,16 +32,26 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn chats_on_screen(&self) -> Vec<String> {
+        match (self.window_mode, self.editor_chat()) {
+            (WorkbenchWindowMode::Surface, _) => Vec::new(),
+            (WorkbenchWindowMode::Agent, _) => self.visible_chat_ids(),
+            (WorkbenchWindowMode::Editor, chat) => chat
+                .filter(|(_, mode)| *mode != EditorChatPopoverMode::Closed)
+                .map(|(chat_id, _)| chat_id.to_owned())
+                .into_iter()
+                .collect(),
+        }
+    }
+
     pub(super) fn sync_shown_chats(&self) {
         self.runtime.set_shown_chats(self.shown_chat_ids());
     }
 
     pub(super) fn sync_chats_with_level(&mut self) {
         self.sync_shown_chats();
-        if self.window_mode == WorkbenchWindowMode::Agent
-            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
-        {
-            for chat_id in self.visible_chat_ids() {
+        if let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            for chat_id in self.chats_on_screen() {
                 self.mark_chat_read(&project_id, &chat_id);
             }
         }
@@ -130,7 +141,7 @@ impl WorkbenchState {
             let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
             self.reconcile_pending_send_for_chat(chat_id);
             if seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
-                && self.window_mode != WorkbenchWindowMode::Surface
+                && self.chats_on_screen().iter().any(|shown| shown == chat_id)
             {
                 self.mark_chat_read(project_id, chat_id);
             }
