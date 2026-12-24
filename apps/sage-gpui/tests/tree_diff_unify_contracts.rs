@@ -595,6 +595,14 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
             "the copy stays on Unstaged"
         );
     }
+    fx.state.update(vcx, |s, cx| {
+        s.open_on_other_side(cx, |s, cx| s.open_diff_tab(resource.clone(), cx));
+    });
+    draw_settle(vcx);
+    assert!(vcx.debug_bounds("diff-unstage").is_some(), "opened on All");
+    fx.state
+        .update(vcx, |s, cx| s.run_side_command(SideCommand::Join, cx));
+    draw_settle(vcx);
     click(vcx, "diff-next-change");
     click(vcx, "diff-discard");
     vcx.simulate_keystrokes("escape");

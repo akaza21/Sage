@@ -302,7 +302,9 @@ impl EditorView {
                         ..
                     } => Some(compared.scope()),
                     _ => scope.map(|(_, scope)| scope).unwrap_or_else(|| {
-                        let copied = self.diff_tabs.get(&(key.0.other(), key.1.clone()));
+                        let is_copy = state.read(cx).was_moved_or_split(&tab.id);
+                        let there = (key.0.other(), key.1.clone());
+                        let copied = self.diff_tabs.get(&there).filter(|_| is_copy);
                         copied.and_then(|view| view.read(cx).scope.clone())
                     }),
                 };

@@ -172,6 +172,7 @@ impl WorkbenchState {
         if !self.ensure_project_active(&project_id, cx) {
             return false;
         }
+        self.editor_folders.moved_tab_id = None;
         let tab = self.changes_tab(project_id, resource, compared);
         let id = tab.id.clone();
         if !self.editor_tabs.iter().any(|t| t.id == id) {
