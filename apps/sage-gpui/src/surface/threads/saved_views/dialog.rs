@@ -1,8 +1,8 @@
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Pixels, Role, SharedString, Size, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, black, deferred, div, point,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, Role, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, anchored, black, deferred, div, point, prelude::FluentBuilder as _, px,
+    transparent_black,
 };
 use gpui_base::FocusTrapElement as _;
 use gpui_component::input::Input;

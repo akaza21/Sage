@@ -275,12 +275,11 @@ impl TranscriptScrollOwner {
             };
             let idx = s.chat_pages.get(cid).and_then(|chat| {
                 let offset = usize::from(pane_ref.earlier_turns.has_load_button(&chat.page));
-                pane_ref
-                    .earlier_turns
-                    .chronological_turns(chat)
+                let turns = pane_ref.earlier_turns.chronological_turns(chat);
+                turns
                     .iter()
                     .position(|(_, p, _)| p.id.as_str() == jump.turn_id)
-                    .map(|i| i + offset)
+                    .map(|i| super::folded_attempts::row_of_turn(&turns, i) + offset)
             });
             let more = if idx.is_none()
                 && !pane_ref.earlier_turns.loading
@@ -318,6 +317,7 @@ impl TranscriptScrollOwner {
         pane_ref.follow_bottom.pause();
         pane_ref.resize_anchor.clear_anchor();
         Self::apply_scroll_to_item(scope, &pane_ref.scroll_handle, item_idx, cx);
+        pane_ref.scroll_handle.scroll_to_top_of_item(item_idx);
         if let Some(anchor_id) = item_anchor {
             let cell = std::rc::Rc::new(std::cell::Cell::new(None));
             pane_ref.pending_jump_anchor = Some((anchor_id, cell.clone()));

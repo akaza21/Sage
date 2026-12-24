@@ -4,9 +4,9 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::v_flex;
-use sage_acp_store::ItemContent;
 
 use super::ChatPane;
+use super::folded_attempts::{compute_retry_folding, turn_first_prompt_trimmed};
 use crate::shell::chat_search_text::first_line;
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
@@ -22,6 +22,12 @@ pub(super) fn render_outline_rail(
 ) -> Option<impl IntoElement + use<>> {
     let chat = chat.filter(|_| s.transcript_display.show_chat_outline)?;
     let turns = pane_ref.earlier_turns.chronological_turns(chat);
+    let folded = compute_retry_folding(&turns).folded_into_next;
+    let turns: Vec<_> = turns
+        .into_iter()
+        .zip(folded)
+        .filter_map(|(turn, folded)| (!folded).then_some(turn))
+        .collect();
     if turns.len() < MIN_TURNS {
         return None;
     }
@@ -65,7 +71,7 @@ pub(super) fn render_outline_rail(
             })
             .on_click(move |_, _, cx| {
                 state.update(cx, |state, cx| {
-                    state.jump_to_chat_turn(chat_id.clone(), turn_id.clone(), None, cx);
+                    state.scroll_to_chat_turn(chat_id.clone(), turn_id.clone(), None, cx);
                 });
             })
             .child(
@@ -99,15 +105,5 @@ fn request_line(pane: &Entity<ChatPane>, chat_id: &str, turn_id: &str, cx: &App)
     let (turn, stored, _) = turns
         .iter()
         .find(|(turn, ..)| turn.id.as_str() == turn_id)?;
-    let request = turn.prompt_item_ids.first()?;
-    let item = stored
-        .items
-        .as_slice()
-        .iter()
-        .find(|item| item.id == *request)?;
-    match &item.content {
-        ItemContent::Text { text, .. } => Some(first_line(text.as_str())),
-        _ => None,
-    }
-    .filter(|line| !line.is_empty())
+    turn_first_prompt_trimmed(turn, stored).map(first_line)
 }
