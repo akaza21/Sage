@@ -59,7 +59,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An open file that is read again after it changed on disk keeps its cursor, its selection and its place instead of jumping to the top, also when lines above it were added or removed.
 - An open file that was deleted outside Sage says so, keeps its text, and can be written again. A file with unsaved text says at once when it was deleted or changed outside, not only when it is saved.
 - A click on a match in the Editor's Search shows it and keeps the keyboard in the list, so `Delete` leaves out the match and no longer deletes text in the file. A double click or `Enter` goes into the file.
-- Go to Line and the jumps to a match or a commit's line show it in the middle of the code. After `Delete` in the Editor's search the keyboard stays in the list. A taken name, a missing file, or a file with mixed line endings is explained in plain words.
+- Go to Line and the jumps to a match or a commit's line show it in the middle of the code. After `Delete` in the Editor's search the keyboard stays in the list. A taken name or a missing file is explained in plain words.
+- Files with mixed line endings open in the Editor, and every line keeps its own. The status bar says `Mixed`; choosing `LF` or `CRLF` there makes them all the same.
+- The Editor's bottom panel keeps its height after a restart, and a double click on the side bar's edge gives it its first width back.
+- The wide view of Changes opens a file at its first line, and going back shows the list where the file is.
 - A review started from a chat has one Review tab that goes from file to file, instead of one Diff tab per file. Its bar stands under the tabs: this turn, this chat or all Git changes, previous and next file, where the chat stands, and Done, which closes the tab. The More menu has the same choices for narrow windows.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
 - Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.

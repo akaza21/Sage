@@ -17,11 +17,7 @@ use support::Fixture;
 fn editable_text_is_utf8_and_bounded_on_disk_and_after_encoding() {
     let fixture = Fixture::new();
     let path = fixture.root.join("text");
-    for (contents, message) in [
-        (b"\xff\x01".as_slice(), "valid UTF-8"),
-        (b"a\0b", "binary"),
-        (b"a\r\nb\n", "mixed"),
-    ] {
+    for (contents, message) in [(b"\xff\x01".as_slice(), "valid UTF-8"), (b"a\0b", "binary")] {
         fs::write(&path, contents).unwrap();
         let error = fixture.open("text").unwrap_err().to_string().to_lowercase();
         assert!(error.contains(&message.to_lowercase()), "{error}");
@@ -277,6 +273,37 @@ fn replace_refuses_stale_and_invalid_edits_and_retries_atomically() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}new\r\n");
     assert_eq!(fixture.open("text").unwrap().disk.fingerprint, fingerprint);
     fixture.assert_no_temps();
+}
+
+#[test]
+fn mixed_line_endings_stay_as_they_are_through_edits_restarts_and_replaces() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    fs::write(&path, "one \r\ntwo\nthree\r\n").unwrap();
+    let mut snapshot = fixture.snapshot_request("text", "one \r\ntwo!\nnew\nthree\r\n");
+    let format = SaveFormatOptions {
+        trim_trailing_whitespace: true,
+        insert_final_newline: true,
+    };
+    snapshot.content = format.format(&snapshot.content);
+    snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
+    let reopened = fixture.open("text").unwrap();
+    assert_eq!((&*reopened.line_ending, reopened.dirty), ("mixed", true));
+    fixture.save("text").unwrap();
+    let saved = "one\r\ntwo!\nnew\nthree\r\n";
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+
+    let resource = fixture.resource("text");
+    let source = read_for_replace(&fixture.store, &fixture.workspace, &resource).unwrap();
+    let replace = |from: &str, to: &str| {
+        let edit = |text: &str| Ok((text.replace(from, to), 1));
+        let (store, workspace) = (&fixture.store, &fixture.workspace);
+        replace_on_disk(store, workspace, &resource, &source.fingerprint, edit)
+    };
+    assert!(replace("one\r", "one").is_err());
+    replace("one", "1").unwrap();
+    let replaced = saved.replace("one", "1");
+    assert_eq!(fs::read_to_string(&path).unwrap(), replaced);
 }
 
 #[test]

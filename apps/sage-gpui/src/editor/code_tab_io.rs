@@ -6,7 +6,7 @@ use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
 };
 use sage_domain::resource::ResourceRef;
-use sage_editor::ABSENT_FINGERPRINT;
+use sage_editor::{ABSENT_FINGERPRINT, canonicalize_editor_content};
 
 use crate::state::EditorTabKind;
 
@@ -34,7 +34,7 @@ impl CodeDocument {
         let resource = self.resource.clone();
         self.loading = true;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result: Result<(EditorDocument, String, bool), String> = cx
+            let result: Result<(EditorDocument, String, String), String> = cx
                 .background_executor()
                 .spawn(async move {
                     let doc = runtime
@@ -43,26 +43,29 @@ impl CodeDocument {
                     let (baseline, line_ending) = if doc.dirty {
                         runtime
                             .read_text_file(&pid, &resource)
-                            .map(|f| (f.content.replace("\r\n", "\n"), f.line_ending))
+                            .map(|f| {
+                                let text = canonicalize_editor_content(f.content, &f.line_ending);
+                                (text, f.line_ending)
+                            })
                             .unwrap_or_default()
                     } else {
                         (doc.buffer.content.clone(), doc.line_ending.clone())
                     };
-                    Ok((doc, baseline, line_ending == "crlf"))
+                    Ok((doc, baseline, line_ending))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 view.load_task = None;
                 match result {
-                    Ok((doc, baseline, has_crlf)) => {
+                    Ok((doc, baseline, line_ending)) => {
                         (view.conflict_disk, view.conflict_message) = (None, None);
                         if doc.conflict.is_some() {
                             view.show_conflict(doc.disk);
                         }
                         view.saved_content = baseline;
                         view.doc_base = Some(doc.base);
-                        view.is_saved_with_crlf = has_crlf;
+                        view.saved_line_ending = line_ending;
                         view.doc_line_ending = doc.line_ending;
                         view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;
@@ -261,7 +264,7 @@ impl CodeDocument {
                 self.saved_content = saved_text;
                 self.doc_base = Some(saved.document.base);
                 let line_ending = saved.document.line_ending;
-                self.is_saved_with_crlf = line_ending == "crlf";
+                self.saved_line_ending.clone_from(&line_ending);
                 if saved_edit_seq == self.edit_seq && line_ending != "none" {
                     self.doc_line_ending = line_ending;
                 }
@@ -358,7 +361,7 @@ impl CodeDocument {
                     Ok(doc) => {
                         view.saved_content = doc.buffer.content.clone();
                         view.doc_base = Some(doc.base);
-                        view.is_saved_with_crlf = doc.line_ending == "crlf";
+                        view.saved_line_ending.clone_from(&doc.line_ending);
                         view.doc_line_ending = doc.line_ending;
                         view.encoding = doc.encoding;
                         view.doc_revision = doc.buffer.revision;

@@ -95,9 +95,6 @@ pub enum AppError {
     #[error("harness is not available: {0}")]
     HarnessUnavailable(String),
 
-    #[error("Mixed line endings require a read-only viewer")]
-    MixedLineEndings,
-
     #[error("invalid request: {0}")]
     InvalidRequest(String),
 
@@ -189,10 +186,6 @@ impl AppError {
             Self::GitContainment { .. } => {
                 "Git is still closing. Your last action may already be done. Wait a moment and \
                  check before you try again."
-                    .into()
-            }
-            Self::MixedLineEndings => {
-                "This file mixes Windows (CRLF) and Unix (LF) line endings, so Sage can't edit it."
                     .into()
             }
             Self::Io(_) if self.is_file_in_use() => {

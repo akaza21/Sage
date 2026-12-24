@@ -162,6 +162,7 @@ pub struct WorkbenchState {
     pub agent_sidebar_width: f32,
     pub agent_right_pane_width: Option<f32>,
     pub editor_tool_rail_width: f32,
+    pub editor_panel_height: f32,
     pub surface_page: SurfacePage,
     pub surface_prefs: sage_workbench_store::SurfacePreferences,
     pub sidebar_show_branches: bool,
@@ -253,7 +254,6 @@ impl WorkbenchState {
         let settings = runtime.settings();
         let appearance = settings.ui_appearance().unwrap_or_default();
         let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
-        let transcript_display = settings.transcript_display_prefs().unwrap_or_default();
         let provider_usage = runtime.provider_usage();
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
@@ -261,7 +261,6 @@ impl WorkbenchState {
         let planning = settings.planning_chat_ids().unwrap_or_default();
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
-        let editor_settings = settings.editor_settings().unwrap_or_default();
         let (.., sidebar_show_branches) = settings
             .sidebar_inbox_prefs()
             .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
@@ -273,6 +272,8 @@ impl WorkbenchState {
         crate::browser::sync_download_preferences(&browser_prefs);
         let mut this = Self {
             surface_prefs: settings.surface_preferences().unwrap_or_default(),
+            transcript_display: settings.transcript_display_prefs().unwrap_or_default(),
+            editor_settings: settings.editor_settings().unwrap_or_default(),
             onboarding_completed: settings.onboarding_completed().unwrap_or(false),
             runtime,
             window_mode: layout.window_mode,
@@ -281,7 +282,6 @@ impl WorkbenchState {
             provider_usage,
             device_prefs,
             sidebar_enrichment,
-            transcript_display,
             disabled_harnesses: appearance.disabled_harnesses,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,
@@ -332,6 +332,7 @@ impl WorkbenchState {
             agent_sidebar_width: layout.agent_sidebar_width,
             agent_right_pane_width: layout.agent_right_pane_width,
             editor_tool_rail_width: layout.editor_tool_rail_width,
+            editor_panel_height: layout.editor_panel_height,
             surface_page: SurfacePage::Now,
             sidebar_show_branches,
             sidebar_show_timestamps: rail_view.show_timestamps,
@@ -369,7 +370,6 @@ impl WorkbenchState {
             git_revision: 0,
             editor_save_revision: 0,
             editor_setting_layers: Default::default(),
-            editor_settings,
             browser_prefs,
             editor_settings_revision: 0,
             active_file_line_col: (1, 1),
