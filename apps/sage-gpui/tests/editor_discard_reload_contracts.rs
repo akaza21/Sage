@@ -344,15 +344,22 @@ fn git_discard_reloads_active_clean_tab_and_clears_gutter(cx: &mut TestAppContex
         "reloaded clean tab must save without conflict error"
     );
 
-    fs::remove_file(repo.join("alpha.txt")).unwrap();
-    refresh_git_state(&rt, &pid, &state, &mut vcx);
-    wait_until(&mut vcx, "the tab says that its file is gone", |vcx| {
-        vcx.debug_bounds("code-write-again").is_some()
-    });
-    click(&mut vcx, "code-write-again");
-    wait_until(&mut vcx, "the file is written again", |_| {
-        repo.join("alpha.txt").exists()
-    });
+    let file = repo.join("alpha.txt");
+    for text_of_others in [None, Some("from another program\n")] {
+        fs::remove_file(&file).unwrap();
+        refresh_git_state(&rt, &pid, &state, &mut vcx);
+        wait_until(&mut vcx, "the tab says that its file is gone", |vcx| {
+            vcx.debug_bounds("code-write-again").is_some()
+        });
+        if let Some(text) = text_of_others {
+            fs::write(&file, text).unwrap();
+        }
+        click(&mut vcx, "code-write-again");
+        wait_until(&mut vcx, "the save is done", |vcx| {
+            file.exists() && vcx.debug_bounds("code-write-again").is_none()
+        });
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), "from another program\n");
     let _ = fs::remove_dir_all(&base);
 }
 

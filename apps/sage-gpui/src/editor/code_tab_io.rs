@@ -234,8 +234,9 @@ impl CodeDocument {
     ) {
         match outcome {
             Ok(saved) if saved.outcome == "conflict" => {
-                self.show_conflict(&saved.document);
-                if std::mem::take(&mut self.is_deleted) && reason != SaveReason::Auto {
+                let is_still_gone = self.show_conflict(&saved.document);
+                let was_told = std::mem::take(&mut self.is_deleted);
+                if was_told && is_still_gone && reason != SaveReason::Auto {
                     return self.overwrite_on_conflict(cx);
                 }
                 toast(
@@ -246,6 +247,7 @@ impl CodeDocument {
                 );
             }
             Ok(saved) => {
+                self.is_deleted = false;
                 let saved_text = saved.document.buffer.content;
                 if saved_edit_seq == self.edit_seq && self.text != saved_text {
                     self.text = saved_text.clone().into();
@@ -298,15 +300,17 @@ impl CodeDocument {
         }
     }
 
-    fn show_conflict(&mut self, document: &EditorDocument) {
+    fn show_conflict(&mut self, document: &EditorDocument) -> bool {
         let conflict = document.conflict.as_ref();
-        let message = if conflict.is_some_and(|conflict| conflict.kind == "deleted") {
+        let is_deleted = conflict.is_some_and(|conflict| conflict.kind == "deleted");
+        let message = if is_deleted {
             "This file was deleted outside Sage. Your text is still here. Choose Keep mine to write the file again."
         } else {
             "File changed on disk since opened. Overwrite disk with your edits or Reload."
         };
         self.conflict_disk = Some(document.disk.clone());
         self.conflict_message = Some(message.to_owned());
+        is_deleted
     }
 
     pub(super) fn reload_from_disk(&mut self, cx: &mut Context<Self>) {

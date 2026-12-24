@@ -270,7 +270,13 @@ impl Render for CodeTabView {
             !document.loading && document.load_error.is_none()
         };
         if ready && let Some(target) = self.pending_jump.take() {
-            self.apply_jump_to_match(target, window, cx);
+            if self.editor.read(cx).line_height().is_some() {
+                self.apply_jump_to_match(target, window, cx);
+            } else {
+                cx.defer_in(window, move |view, window, cx| {
+                    view.apply_jump_to_match(target, window, cx);
+                });
+            }
         }
 
         if ready && std::mem::take(&mut self.focus_editor_pending) {
