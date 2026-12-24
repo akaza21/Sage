@@ -77,6 +77,7 @@ impl<'a> SetAside<'a> {
     pub(super) fn plain_user_flags(&mut self, command: &str) -> String {
         let mut shown = String::with_capacity(command.len());
         let mut program = String::new();
+        let mut rest = command;
         for chunk in command.split_inclusive(char::is_whitespace) {
             let word = chunk.trim_end();
             let core = word.trim_end_matches(SEPARATORS);
@@ -90,14 +91,18 @@ impl<'a> SetAside<'a> {
                 _ if bare.starts_with("-u") || bare.starts_with("-U") => &bare[..2],
                 _ => "",
             };
-            if !flag.is_empty() && PLAIN_USER_CLIS.contains(&program.as_str()) {
-                let start = core.len() - bare.len();
+            let start = core.len() - bare.len();
+            if !flag.is_empty()
+                && PLAIN_USER_CLIS.contains(&program.as_str())
+                && !is_login(&rest[start + flag.len()..])
+            {
                 shown.push_str(&chunk[..start]);
                 shown.push_str(&self.put(flag));
                 shown.push_str(&chunk[start + flag.len()..]);
             } else {
                 shown.push_str(chunk);
             }
+            rest = &rest[chunk.len()..];
             if program.is_empty() && !bare.contains('=') {
                 program = program_name(bare);
             }
@@ -153,6 +158,26 @@ impl<'a> SetAside<'a> {
     }
 }
 
+fn is_login(after_flag: &str) -> bool {
+    let (mut quote, mut escaped) = (None, false);
+    let value: String = after_flag
+        .trim_start_matches(|ch: char| ch.is_whitespace() || "\\`^".contains(ch))
+        .chars()
+        .take_while(|&ch| {
+            let ends = ch.is_whitespace() && quote.is_none() && !escaped;
+            escaped = ch == '\\' && !escaped;
+            if quote == Some(ch) {
+                quote = None;
+            } else if quote.is_none() && matches!(ch, '"' | '\'') {
+                quote = Some(ch);
+            }
+            !ends
+        })
+        .filter(|ch| !matches!(ch, '"' | '\''))
+        .collect();
+    value.contains(':') && value.contains(|ch: char| ch != ':' && !ch.is_ascii_digit())
+}
+
 fn program_name(word: &str) -> String {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let name = name.trim_matches(['"', '\'', ';']).to_ascii_lowercase();
@@ -203,12 +228,19 @@ fn shown_here_text(body: &str, is_secret: bool, workspace_roots: &[&Path]) -> St
 
 pub(super) fn names_secret(text: &str) -> bool {
     let is_lone_word = text.split_whitespace().nth(1).is_none() && !text.contains('$');
+    let is_label = |line: &str, word: &str| {
+        line.match_indices([':', '=']).any(|(at, _)| {
+            let before = line[..at].trim_end_matches(['"', '\'', ' ']);
+            before.ends_with(word)
+        })
+    };
     let names = |line: &str| {
         let words = line.split(|ch: char| !ch.is_ascii_alphanumeric() && !"_-.".contains(ch));
         let mut words = words.filter(|word| !word.is_empty()).enumerate();
         words.any(|(index, word)| {
             let lower = word.trim_end_matches('.').to_ascii_lowercase();
-            let is_prose = index > 0 && PROSE_WORDS.contains(&lower.as_str());
+            let is_prose =
+                index > 0 && PROSE_WORDS.contains(&lower.as_str()) && !is_label(line, word);
             !is_prose && sensitive_key(&lower)
         })
     };

@@ -609,6 +609,7 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
             "cat > a <<EOF\nmachine x login me password hunter2\nEOF",
             "cat > a",
         ),
+        ("cat > a <<EOF\nmy api key: hunter2\nEOF", "cat > a"),
         ("nc x 6379 <<EOF\nAUTH hunter2\nGET a\nEOF", "nc x"),
         ("nc x 21 <<EOF\nUSER me\nPASS hunter2\nEOF", "nc x"),
         (
@@ -618,6 +619,10 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         ("psql <<EOF\nALTER ROLE x PASSWORD E'hunter2';\nEOF", "psql"),
         ("http -u hunter2 https://x.dev", "https://x.dev"),
         ("git x;http -u hunter2 y", "git x;http"),
+        (
+            "docker exec web curl -u \\\n me:hunter2 x",
+            "docker exec web",
+        ),
         ("curl -u me:hunter2 https://x.dev", "https://x.dev"),
         ("curl -ume:hunter2 https://x.dev", "https://x.dev"),
         ("curl -u  hunter2 https://x.dev", "https://x.dev"),
