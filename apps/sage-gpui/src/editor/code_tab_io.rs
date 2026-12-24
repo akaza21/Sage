@@ -205,9 +205,6 @@ impl CodeDocument {
                     view.next_encoding = None;
                 }
                 view.copy.exists = !is_saved;
-                if is_saved || outcome.is_err() {
-                    view.copy.told_failure = outcome.as_ref().err().cloned();
-                }
                 view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
                 view.keep_copy_soon(cx);
                 if let Some(next) = next_save.filter(|_| is_saved)
@@ -276,6 +273,7 @@ impl CodeDocument {
                 self.conflict_message = None;
                 self.confirm_revert = false;
                 self.auto_save_failed = false;
+                self.copy.told_failure = None;
                 self.dirty = still_dirty;
                 self.sync_tab_dirty(still_dirty, cx);
                 let name = file_basename(&self.resource.relative_path).to_owned();
@@ -303,6 +301,7 @@ impl CodeDocument {
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
                     toast(&self.state, format!("Save failed: {err}"), true, cx);
+                    self.copy.told_failure = Some(err);
                 }
             }
         }

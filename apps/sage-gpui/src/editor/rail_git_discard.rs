@@ -1,6 +1,6 @@
 //! Stage, unstage and discard files; a discard refuses files with unsaved text.
 
-use std::io::ErrorKind;
+use std::io::{Error, ErrorKind};
 
 use gpui::{Context, Entity};
 use sage_core::error::AppError;
@@ -126,11 +126,19 @@ impl GitRailState {
                         .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
                         .map_err(|err| err.public_message())?
                 };
+                let is_missing = |err: &Error| err.kind() == ErrorKind::NotFound;
+                let is_gone = |file: &ResourceRef| {
+                    let root = runtime.project_root_path(&pid, &file.root_id);
+                    root.is_some_and(|root| {
+                        let entry = root.join(&file.relative_path).symlink_metadata();
+                        entry.is_err_and(|err| is_missing(&err))
+                    })
+                };
                 let mut moved = Vec::new();
                 for file in new {
                     match runtime.trash_workspace_resource(&pid, &file, false) {
                         Ok(()) => moved.push(file.relative_path),
-                        Err(AppError::Io(err)) if err.kind() == ErrorKind::NotFound => {}
+                        Err(AppError::Io(err)) if is_missing(&err) && is_gone(&file) => {}
                         Err(err) => return Err(err.public_message()),
                     }
                 }

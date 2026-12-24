@@ -1081,6 +1081,19 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
         "one\n"
     );
 
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("nowhere", repo.join("link.txt")).unwrap();
+        refresh_git_state(&rt, &pid, &state, &mut vcx);
+        click_discard_row(&mut vcx, &root_id, "link.txt");
+        wait_until(&mut vcx, "the refusal", |vcx| {
+            state.read_with(vcx, |s, _| s.toasts.iter().any(|toast| toast.is_error))
+        });
+        fs::remove_file(repo.join("link.txt")).unwrap();
+        refresh_git_state(&rt, &pid, &state, &mut vcx);
+        state.update(&mut vcx, |s, _| s.toasts.clear());
+    }
+
     let remote = base.join("remote.git");
     git(&base, &["init", "--bare", "remote.git"]);
     git(&repo, &["remote", "add", "origin", "../remote.git"]);
