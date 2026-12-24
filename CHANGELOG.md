@@ -93,6 +93,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.
 - A comment typed in one of two copies of a changes tab stays when the copies become one again, by Join Both Sides or by dragging the tab.
 - Save As is no longer offered for a picture, where it did nothing.
+- Source Control, the Git colors, and the branch in the status bar no longer disappear while another program holds a changed file. Only that file's line counts are missing until the file is free.
 - Stage, Unstage, and Discard in Source Control, also for all files at once, no longer fail when a file in the list was put back or staged a moment before.
 - The commit box no longer offers the message of an older merge when that merge was finished outside Sage and another one started. Text you typed stays.
 - Undo after Replace in files can be pressed again for files that could not be put back the first time.

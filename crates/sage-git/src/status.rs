@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, fs::File, path::Path, time::Instant};
 
 use sage_core::error::{AppError, AppResult};
 
@@ -151,10 +151,19 @@ async fn status_inner(
         if let Some(cached) = status_cache::get_numstat(workspace.root(), numstat_key) {
             cached
         } else {
-            let computed =
-                numstat_for_paths(workspace, &metadata.diff_base, &numstat_paths).await?;
-            status_cache::put_numstat(workspace.root(), numstat_key, &computed.0, computed.1);
-            computed
+            let base = &metadata.diff_base;
+            match numstat_for_paths(workspace, base, &numstat_paths).await? {
+                Some((stats, truncated)) => {
+                    status_cache::put_numstat(workspace.root(), numstat_key, &stats, truncated);
+                    (stats, truncated)
+                }
+                None => {
+                    let mut readable = numstat_paths;
+                    readable.retain(|path| !is_unreadable(&workspace.root().join(path)));
+                    let counted = numstat_for_paths(workspace, base, &readable).await?;
+                    counted.unwrap_or_default()
+                }
+            }
         }
     };
     for change in &mut changes {
@@ -313,13 +322,21 @@ pub async fn project_status(
     }
 }
 
+fn is_unreadable(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|entry| {
+        let is_other = !entry.is_file() && !entry.is_dir() && !entry.is_symlink();
+        is_other || entry.is_file() && File::open(path).is_err()
+    })
+}
+
+/// `None` when Git refuses, as it does for all paths when it cannot read one of them.
 async fn numstat_for_paths(
     workspace: &Workspace,
     base: &str,
     paths: &[&str],
-) -> AppResult<(NumstatByPath, bool)> {
+) -> AppResult<Option<(NumstatByPath, bool)>> {
     if paths.is_empty() {
-        return Ok((HashMap::new(), false));
+        return Ok(None);
     }
     let total_bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
     let mut args = vec![
@@ -335,10 +352,13 @@ async fn numstat_for_paths(
         args.extend_from_slice(paths);
     }
     let output = run_git(workspace.root(), &args, MAX_STATUS_BYTES).await?;
-    ensure_success(&output)?;
+    if !output.status.success() {
+        return Ok(None);
+    }
     let mut stats = HashMap::new();
     let truncated = merge_numstat(&mut stats, &output.stdout, output.stdout_truncated)?;
-    Ok((canonicalize_numstat_paths(workspace, stats)?, truncated))
+    let stats = canonicalize_numstat_paths(workspace, stats)?;
+    Ok(Some((stats, truncated)))
 }
 
 #[cfg(test)]
