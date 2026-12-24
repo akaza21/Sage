@@ -91,22 +91,22 @@ impl RenderOnce for DiagramCanvasView {
         }
 
         let rendered = if mode == DiagramMode::Diagram && in_viewport {
-            let res = cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx);
-            if let DiagramEntryState::Ready(Ok(ref entry)) = res {
-                let target_h = inline_placeholder_height(
+            cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx)
+        } else {
+            DiagramEntryState::Pending
+        };
+        canvas_state.update(cx, |s, _| {
+            s.picture_in_view = None;
+            if let DiagramEntryState::Ready(Ok(entry)) = &rendered {
+                s.picture_in_view = Some(entry.render_image.clone());
+                s.last_height_px = inline_placeholder_height(
                     entry.width,
                     entry.height,
                     max_h,
                     self.opts.frameless,
                 );
-                if (target_h - last_height_px).abs() > 1.0 {
-                    canvas_state.update(cx, |s, _| s.last_height_px = target_h);
-                }
             }
-            res
-        } else {
-            DiagramEntryState::Pending
-        };
+        });
 
         let body = match mode {
             DiagramMode::Source => render_diagram_source_body(
@@ -215,9 +215,7 @@ fn visibility_bounds_tracker(
             if (prev.is_none() && now_vis) || (!prev_vis && now_vis) {
                 let notify_target = weak.clone();
                 window.defer(cx, move |_, cx| {
-                    if let Some(ent) = notify_target.upgrade() {
-                        ent.update(cx, |_, cx| cx.notify());
-                    }
+                    notify_target.update(cx, |_, cx| cx.notify()).ok();
                 });
             }
         },
@@ -242,6 +240,8 @@ struct DiagramBodyCtx<'a> {
 
 fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
     let (opts, id, spec, p) = (ctx.opts, &ctx.opts.id, ctx.spec, ctx.palette);
+    let gutter = if opts.frameless { HOVER_GUTTER_H } else { 0.0 };
+    let waiting_h = px((ctx.last_height_px - gutter).clamp(1.0, MAX_INLINE_DISPLAY_EDGE));
     match ctx.rendered {
         DiagramEntryState::Pending => h_flex()
             .debug_selector({
@@ -249,9 +249,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 move || s.clone()
             })
             .w_full()
-            .h(px((ctx.last_height_px
-                - if opts.frameless { HOVER_GUTTER_H } else { 0.0 })
-            .clamp(1.0, MAX_INLINE_DISPLAY_EDGE)))
+            .h(waiting_h)
             .justify_center()
             .items_center()
             .gap(px(6.0))
@@ -348,9 +346,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 },
                 ctx.wb,
                 move |cx| {
-                    if let Some(ent) = weak_stage.upgrade() {
-                        ent.update(cx, |_, cx| cx.notify());
-                    }
+                    weak_stage.update(cx, |_, cx| cx.notify()).ok();
                 },
                 cx,
             )
@@ -369,7 +365,11 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 cx,
             )
         }
-        DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, ctx.cs, ctx.wb, p),
+        DiagramEntryState::Deferred => v_flex()
+            .min_h(waiting_h)
+            .justify_center()
+            .child(render_diagram_fallback(opts, spec, None, ctx.cs, ctx.wb, p))
+            .into_any_element(),
         DiagramEntryState::Ready(Err(reason)) => {
             render_diagram_fallback(opts, spec, Some(&reason), ctx.cs, ctx.wb, p)
         }
