@@ -1500,13 +1500,13 @@ fn the_layout_list_stays_open_while_parts_come_and_go(cx: &mut TestAppContext) {
     };
     click(vcx, "titlebar-layout");
     assert_eq!(shown(vcx), [true, false, false]);
-    click(vcx, "quick-open-0");
+    vcx.simulate_keystrokes("enter");
     assert_eq!(shown(vcx), [false, false, false]);
     vcx.simulate_keystrokes("down enter");
     assert_eq!(shown(vcx), [false, true, false]);
     vcx.simulate_input("right");
     for _ in ["moves it", "leaves it there"] {
-        vcx.simulate_keystrokes("enter");
+        vcx.simulate_keystrokes("down enter");
         assert_eq!(shown(vcx), [false, true, true]);
     }
     vcx.simulate_keystrokes("escape");

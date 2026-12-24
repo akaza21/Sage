@@ -338,6 +338,7 @@ impl QuickOpen {
             return self.retype("", window, cx);
         }
         if let Run::ChangeLayout(part) = run {
+            self.pick(index, cx);
             return self.state.update(cx, |state, cx| part.change(state, cx));
         }
         self.state.update(cx, |state, cx| {
