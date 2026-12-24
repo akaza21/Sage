@@ -4,6 +4,7 @@ use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext,
 };
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use sage_gpui::state::{SettingsSection, WorkbenchState};
@@ -114,4 +115,58 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
     let was_open = sidebar(cx);
     cx.simulate_keystrokes("secondary-b");
     assert_ne!(sidebar(cx), was_open);
+}
+
+#[gpui::test]
+fn ctrl_n_follows_the_level_unless_you_gave_it_to_another_command(cx: &mut TestAppContext) {
+    use WorkbenchWindowMode::{Agent, Editor, Surface};
+    cx.background_executor.allow_parking();
+    let folder = std::env::temp_dir().join(format!("sage-new-keys-{}", uuid::Uuid::new_v4()));
+    let project = folder.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let project = runtime.create_project(&project).unwrap().project.unwrap();
+    let (state, cx) = start(&runtime, cx);
+    state.update(cx, |it, cx| it.create_chat_in_project(&project.id, cx));
+    let show = |level, cx: &mut VisualTestContext| {
+        state.update(cx, |it, cx| it.set_window_mode(level, cx));
+        cx.run_until_parked();
+    };
+    let level = |cx: &mut VisualTestContext| state.read_with(cx, |it, _| it.window_mode);
+    let untitled = |cx: &mut VisualTestContext| state.read_with(cx, |it, _| it.editor_tabs.len());
+
+    show(Editor, cx);
+    cx.simulate_keystrokes("secondary-n");
+    assert_eq!((level(cx), untitled(cx)), (Editor, 1));
+    cx.simulate_keystrokes("f1");
+    cx.simulate_input("New Chat");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(level(cx), Agent);
+    show(Surface, cx);
+    cx.simulate_keystrokes("secondary-n");
+    assert_eq!(level(cx), Agent);
+
+    let chosen_before = BTreeMap::from([
+        ("chat-new-chat".to_owned(), "secondary-alt-n".to_owned()),
+        (
+            "view-toggle-dark-light-theme".to_owned(),
+            "secondary-n".to_owned(),
+        ),
+    ]);
+    let settings = runtime.settings();
+    settings.set_keyboard_shortcuts(&chosen_before).unwrap();
+    cx.update(|_, cx| {
+        cx.clear_key_bindings();
+        load_shortcuts(runtime.settings(), cx);
+        register_keybindings(cx);
+    });
+    state.update(cx, |it, cx| it.create_chat_in_project(&project.id, cx));
+    show(Editor, cx);
+    let is_dark = |cx: &mut VisualTestContext| state.read_with(cx, |it, _| it.palette().is_dark);
+    let (was_dark, tabs) = (is_dark(cx), untitled(cx));
+    cx.simulate_keystrokes("secondary-n");
+    assert_ne!(is_dark(cx), was_dark);
+    assert_eq!((level(cx), untitled(cx)), (Editor, tabs));
+    cx.simulate_keystrokes("secondary-alt-n");
+    assert_eq!(level(cx), Agent);
 }
