@@ -5,6 +5,7 @@ use std::{
 };
 
 use super::candidates::known_install_roots;
+use crate::process::environment_variable_bytes;
 
 /// Adds the folders a new terminal would search, which an app started from the desktop does not
 /// get, to the end of this process's `PATH`. Agents and their MCP servers inherit the result.
@@ -14,6 +15,9 @@ use super::candidates::known_install_roots;
 /// Outside Windows no other thread may be running, because it could be reading the environment.
 pub unsafe fn complete_search_path() {
     let current = std::env::var_os("PATH").unwrap_or_default();
+    if cfg!(unix) && current.is_empty() {
+        return;
+    }
     let known = known_install_roots();
     if let Some(completed) = search_path_with(&current, saved_folders().into_iter().chain(known)) {
         // SAFETY: Windows guards the environment itself; elsewhere the caller runs no other thread.
@@ -21,7 +25,8 @@ pub unsafe fn complete_search_path() {
     }
 }
 
-/// `current` unchanged, followed by the `added` folders it lacks. `None` when it lacks none.
+/// `current` unchanged, followed by the `added` folders it lacks. `None` when it lacks none
+/// or an environment cannot carry the result.
 pub fn search_path_with(
     current: &OsStr,
     added: impl IntoIterator<Item = PathBuf>,
@@ -32,17 +37,15 @@ pub fn search_path_with(
         .filter(|folder| folder.is_absolute() && seen.insert(key(folder)))
         .filter_map(|folder| std::env::join_paths([folder]).ok())
         .collect::<Vec<_>>();
-    if missing.is_empty() {
-        return None;
-    }
     let mut completed = current.to_owned();
-    for folder in missing {
+    for folder in &missing {
         if !completed.is_empty() {
             completed.push(if cfg!(windows) { ";" } else { ":" });
         }
         completed.push(folder);
     }
-    Some(completed)
+    (!missing.is_empty() && environment_variable_bytes(OsStr::new("PATH"), &completed).is_ok())
+        .then_some(completed)
 }
 
 fn key(folder: &Path) -> OsString {
@@ -104,6 +107,9 @@ fn read_saved_path(
             &mut bytes,
         )
     };
-    let units = (bytes as usize / 2).checked_sub(1)?;
-    (status == 0).then(|| OsString::from_wide(&value[..units]))
+    let saved = value
+        .get(..bytes as usize / 2)?
+        .split(|unit| *unit == 0)
+        .next()?;
+    (status == 0).then(|| OsString::from_wide(saved))
 }

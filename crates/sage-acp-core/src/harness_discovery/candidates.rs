@@ -205,29 +205,24 @@ fn known_install_roots_from_windows_env(
     app_data: Option<&OsStr>,
     local_app_data: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    let folders = [
-        (
-            user_profile,
-            &[
-                r".local\bin",
-                r".bun\bin",
-                r".volta\bin",
-                r"scoop\shims",
-                r".cargo\bin",
-                r".opencode\bin",
-            ][..],
-        ),
-        (app_data, &["npm", "pnpm", r"fnm\aliases\default"]),
-        (
-            local_app_data,
-            &["pnpm", r"Volta\bin", r"agy\bin", "cursor-agent"],
-        ),
-    ];
-    let raw = folders
-        .into_iter()
-        .filter_map(|(base, names)| Some((Path::new(base?), names)))
-        .flat_map(|(base, names)| names.iter().map(|name| base.join(name)))
-        .collect();
+    let raw = [
+        (user_profile, r".local\bin"),
+        (app_data, "npm"),
+        (local_app_data, "pnpm"),
+        (local_app_data, r"Volta\bin"),
+        (app_data, "pnpm"),
+        (user_profile, r".bun\bin"),
+        (user_profile, r".volta\bin"),
+        (user_profile, r"scoop\shims"),
+        (user_profile, r".cargo\bin"),
+        (user_profile, r".opencode\bin"),
+        (app_data, r"fnm\aliases\default"),
+        (local_app_data, r"agy\bin"),
+        (local_app_data, "cursor-agent"),
+    ]
+    .into_iter()
+    .filter_map(|(base, folder)| Some(Path::new(base?).join(folder)))
+    .collect();
     dedup_local_roots(raw)
 }
 

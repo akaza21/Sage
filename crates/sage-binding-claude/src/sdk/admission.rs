@@ -269,6 +269,7 @@ impl AdmittedClaudeSdkBinding {
 
     fn session_launch_environment(&self) -> Vec<(OsString, OsString)> {
         let mut env = self.effective_launch_environment();
+        env.retain(|(name, _)| !name.eq_ignore_ascii_case(EFFORT_OVERRIDE));
         for (key, value) in SESSION_ENVIRONMENT {
             set_variable(&mut env, key, value);
         }
@@ -283,6 +284,9 @@ impl AdmittedClaudeSdkBinding {
         super::fork::config_directory(&self.effective_launch_environment())
     }
 }
+
+/// Claude would follow it instead of the effort picked in the chat.
+const EFFORT_OVERRIDE: &str = "CLAUDE_CODE_EFFORT_LEVEL";
 
 const SESSION_ENVIRONMENT: [(&str, &str); 4] = [
     ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),

@@ -153,6 +153,7 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
         name: "Team agent".into(),
         executable: p.to_string_lossy().into_owned(),
         args: vec![],
+        saved_env_names: vec!["TEAM_TOKEN".into()],
     };
     let (reg, cat) = new_catalog();
     discover(&cat, vec![]);
@@ -173,6 +174,12 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
     reg.apply_custom_acp_agents(&[make("custom-acp-5", &exe)]);
     assert_eq!(cat.install_state_of("custom-acp-1"), None);
     assert_eq!(cat.install_state_of("custom-acp-5"), Some(State::Available));
+    let binding = reg.custom_acp("custom-acp-5").unwrap().admitted().unwrap();
+    assert_eq!(
+        binding.binding_digest_hex(),
+        "a5c4646bade8f3a124910e10c216a8ea534c71ba1d2105d084bdc1cca47e1a7f",
+        "chats saved under this agent before the update still continue"
+    );
     let mut restored = Restore::definitions(&cat);
     for b in [
         sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,

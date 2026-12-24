@@ -50,6 +50,7 @@ pub fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
         if let Some(prefix) = parent.parent() {
             roots.push(prefix.join("lib"));
         }
+        roots.push(parent.join("global").join("5"));
         if let Ok(target) = executable.canonicalize() {
             roots.extend(
                 target

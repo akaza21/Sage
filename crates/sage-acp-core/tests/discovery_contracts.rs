@@ -343,6 +343,8 @@ fn a_desktop_start_searches_the_missing_folders_after_its_own() {
         ),
         Some(completed.clone())
     );
-    assert_eq!(search_path_with(&completed, [added, own]), None);
+    assert_eq!(search_path_with(&completed, [added.clone(), own]), None);
+    let full = "a".repeat(32_760);
+    assert_eq!(search_path_with(full.as_ref(), [added]), None);
     let _ = fs::remove_dir_all(&root);
 }

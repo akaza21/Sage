@@ -270,6 +270,7 @@ fn admit_agent(
     };
     let extension = StandardAcpLaunchExtension {
         args: agent.args.clone(),
+        saved_env_names: agent.saved_env_names.clone(),
     };
     admit_extended(profile, &agent.id, candidate, extension)
         .map_err(|_| CustomAcpUnavailable::ExecutableInvalid)
