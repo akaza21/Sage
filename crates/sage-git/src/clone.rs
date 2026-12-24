@@ -15,6 +15,7 @@ use sage_workspace::Workspace;
 use crate::{
     GitProcessPolicy, budget, ensure_success,
     process::{self, CloneProgress, credential_helpers::is_auth_failure},
+    public_error::NEEDS_SIGN_IN,
     workspace::{run_git, run_git_with_policy},
 };
 
@@ -135,10 +136,11 @@ async fn fill(address: &str, folder: &Path, progress: CloneProgress) -> AppResul
         ".",
     ];
     let cloned = process::run_in_new_folder(folder, &arguments, MAX_OUTPUT_BYTES, progress).await?;
-    if let Some(failure) = cloned.credential_discovery_failure
-        && is_auth_failure(&String::from_utf8_lossy(&cloned.stderr))
-    {
-        return Err(AppError::GitCredentialHelper(failure));
+    if !cloned.succeeded() && is_auth_failure(&String::from_utf8_lossy(&cloned.stderr)) {
+        return Err(match cloned.credential_discovery_failure {
+            Some(failure) => AppError::GitCredentialHelper(failure),
+            None => AppError::InvalidRequest(NEEDS_SIGN_IN.into()),
+        });
     }
     ensure_success(&cloned)?;
     files("Writing files");
