@@ -242,6 +242,9 @@ impl WorkbenchState {
                 project_id,
                 chat_id,
             } => {
+                let project_id = self
+                    .strict_project_id_for_chat(&chat_id)
+                    .unwrap_or(project_id);
                 let same_project = self
                     .active_project
                     .as_ref()

@@ -319,6 +319,7 @@ impl Render for Notch {
                 },
             );
         let is_searching = matches!(mode, Mode::Search | Mode::QuickOpen);
+        let hidden = mode == Mode::Rest && self.seen.on_first_page;
         let behind = div()
             .absolute()
             .inset_0()
@@ -331,6 +332,6 @@ impl Render for Notch {
             .absolute()
             .inset_0()
             .when(is_searching, |notch| notch.child(behind))
-            .child(frame)
+            .when(!hidden, |notch| notch.child(frame))
     }
 }

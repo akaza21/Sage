@@ -14,6 +14,8 @@ const MAX_MESSAGES: usize = 50;
 pub enum MessageAction {
     Cancel(Arc<AtomicBool>),
     OpenFolder(PathBuf),
+    OpenWorktree(PathBuf),
+    StartThreadIn(PathBuf),
     OpenChat { project_id: String, chat_id: String },
 }
 
@@ -131,6 +133,14 @@ impl WorkbenchState {
         self.change_message(id, |message| message.action = Some(action.clone()));
     }
 
+    pub(crate) fn offer_new_worktree(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let name = folder.file_name().unwrap_or(folder.as_os_str());
+        let words = format!("Worktree “{}” is ready.", name.to_string_lossy());
+        let id = self.add_message(words, false, false);
+        self.set_message_action(id, MessageAction::OpenWorktree(folder));
+        cx.notify();
+    }
+
     pub(in crate::state) fn show_progress(
         &mut self,
         id: u64,
@@ -155,9 +165,15 @@ impl WorkbenchState {
                 });
                 cx.notify();
             }
-            MessageAction::OpenFolder(folder) => {
+            MessageAction::OpenFolder(folder) | MessageAction::OpenWorktree(folder) => {
                 self.forget_message(id, cx);
                 self.open_new_folder(folder, cx);
+            }
+            MessageAction::StartThreadIn(folder) => {
+                self.forget_message(id, cx);
+                if let Some(project_id) = self.open_new_folder(folder, cx) {
+                    self.create_chat_in_project(&project_id, cx);
+                }
             }
             MessageAction::OpenChat {
                 project_id,

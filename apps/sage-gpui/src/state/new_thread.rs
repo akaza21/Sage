@@ -2,6 +2,7 @@ mod carried_summary;
 
 use gpui::Context;
 use sage_acp_protocol::intent::ImageMediaType;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::RefreshReason;
@@ -11,7 +12,9 @@ use super::draft_ops::{
 };
 use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
-use super::{ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState};
+use super::{
+    ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, SurfacePage, WorkbenchState,
+};
 
 pub use carried_summary::CarriedLoad;
 
@@ -37,6 +40,12 @@ impl WorkbenchState {
         !is_reusable_empty_rail_draft(chat)
             || self.pending_send_turns.contains_key(&chat.id)
             || self.last_send_errors.contains_key(&chat.id)
+    }
+
+    pub(crate) fn shows_first_page(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Surface
+            && self.surface_page == SurfacePage::Now
+            && !self.has_threads()
     }
 
     pub fn has_threads(&self) -> bool {
