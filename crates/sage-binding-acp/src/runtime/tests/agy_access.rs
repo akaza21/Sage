@@ -431,7 +431,7 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     for (tag, mode, expected_code, update) in cases {
         let mut fix = agy_runtime(tag, false, false);
         open_agy_session(&mut fix);
-        begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}"));
+        let prompt_id = begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}"));
         let batch = fix
             .runtime
             .ingest(
@@ -451,6 +451,16 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
             "{tag}"
         );
         assert_eq!(batch.egress().len(), 1, "{tag}: must emit cancel");
+        let late = fix
+            .runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"cancelled"}})),
+                &Mapper,
+            )
+            .expect("answer to the cancel");
+        assert_eq!(late.events(), [AdapterEvent::IgnoredLate], "{tag}");
+        let next = begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}-next"));
+        assert_ne!(next, prompt_id, "{tag}: the next message starts a turn");
     }
 }
 
