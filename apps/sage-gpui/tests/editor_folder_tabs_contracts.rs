@@ -518,6 +518,8 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
     state.update(&mut vcx, |s, _| s.flush_editor_tabs());
 
     let (state, mut vcx) = open_window(&rt, cx);
+    let elsewhere = |s: &WorkbenchState| s.unsaved_files_in_other_folders().count;
+    assert_eq!(state.read_with(&vcx, |s, _| elsewhere(s)), 1);
     remove_project(&state, &api, &mut vcx);
     let is_listed = |vcx: &VisualTestContext| {
         state.read_with(vcx, |s, _| {

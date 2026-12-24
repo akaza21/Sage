@@ -35,6 +35,15 @@ impl ExclusiveSequence {
         }
     }
 
+    pub const fn progress_text(self) -> &'static str {
+        match self {
+            Self::Merge => "Merge in progress.",
+            Self::Rebase => "Rebase in progress.",
+            Self::CherryPick => "Cherry-pick in progress.",
+            Self::Revert => "Revert in progress.",
+        }
+    }
+
     pub const fn conflict_group_title(self) -> &'static str {
         match self {
             Self::Merge => "Merge Conflicts",

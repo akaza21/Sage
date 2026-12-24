@@ -28,7 +28,7 @@ pub(super) fn render_pull_request_view(
     let shown = pull_request_of_branch(&found);
     let hint = project
         .and_then(|id| service.branch_forge(id))
-        .and_then(|(_, forge)| forge_hint(&forge, now_millis()));
+        .and_then(|(_, forge)| forge_hint(&forge, shown.is_some(), now_millis()));
     let is_finding = project.is_some_and(|id| service.is_finding_branch_pull_requests(id));
     let error = project.and_then(|id| service.branch_pull_requests_error(id));
     let error = error.map(|error| {

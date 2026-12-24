@@ -1,6 +1,10 @@
 use sage_core::error::AppError;
 
+use crate::process::credential_helpers::is_auth_failure;
+
 pub(crate) const MAX_PUBLIC_REPOSITORY_ERROR_BYTES: usize = 512;
+
+pub(crate) const NEEDS_SIGN_IN: &str = "Git could not sign in, or this account has no access. Sign in from a terminal, for example with “git fetch”, then try again.";
 
 /// The wording one repository operation uses for each public error class.
 struct OperationMessages {
@@ -18,6 +22,7 @@ fn operation(error: &AppError, messages: &OperationMessages) -> String {
         | AppError::UnsafeRepositoryConfig(message) => message.as_str(),
         AppError::RepositoryOutsideRoot(layout) => layout.public_message(),
         AppError::GitCredentialHelper(failure) => failure.public_message(),
+        AppError::Git(words) if is_auth_failure(words) => NEEDS_SIGN_IN,
         AppError::Git(words) => return bounded(&with_reason(messages.git, words)),
         AppError::Io(_) => "Git could not access the selected repository.",
         AppError::Database(_) => messages.database,

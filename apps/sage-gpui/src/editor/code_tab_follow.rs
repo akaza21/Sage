@@ -127,7 +127,10 @@ fn same_line_and_column(
     new_text: &str,
     new: &Range<usize>,
 ) -> usize {
-    if offset <= old.start || offset >= old.end {
+    if offset <= old.start {
+        return offset;
+    }
+    if offset >= old.end {
         return moved(offset, old, new);
     }
     let before = &old_text[old.start..offset];

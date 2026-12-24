@@ -74,6 +74,7 @@ impl WorkbenchState {
             self.overview_terminals_chat_id = None;
             self.sync_right_pane_browser_tabs_for_active_project();
             self.show_active_folder_tabs();
+            self.park_folders_with_unsaved_text();
             self.activate_repo_state();
         }
         self.rail_revision = self.rail_revision.wrapping_add(1);

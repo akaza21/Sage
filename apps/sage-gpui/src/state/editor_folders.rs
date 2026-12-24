@@ -127,6 +127,27 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn park_folders_with_unsaved_text(&mut self) {
+        let folders = &self.editor_folders;
+        let is_known = |id: &str| {
+            let mut known = folders.parked.iter().map(|(id, _)| id);
+            folders.shown.as_deref() == Some(id) || known.any(|known| known.as_deref() == Some(id))
+        };
+        let database = self.runtime.database();
+        let waiting: Vec<_> = (self.projects.iter().map(|project| &project.id))
+            .filter(|id| !is_known(id))
+            .filter(|id| {
+                let unsaved = database.unsaved_editor_files(id);
+                unsaved.is_ok_and(|files| !files.is_empty())
+            })
+            .cloned()
+            .collect();
+        for id in waiting {
+            let tabs = self.take_folder_tabs(Some(&id));
+            self.editor_folders.parked.insert(0, (Some(id), tabs));
+        }
+    }
+
     fn take_folder_tabs(&mut self, project_id: Option<&str>) -> FolderTabs {
         let parked = &mut self.editor_folders.parked;
         if let Some(pos) = parked
@@ -158,7 +179,7 @@ impl WorkbenchState {
         };
         let lost: Vec<_> = unsaved
             .into_iter()
-            .filter(|file| self.is_root_of_active_project(file))
+            .filter(|file| self.is_root_of(project_id, file))
             .map(|file| self.restored_file(project_id, file, EditorPlace::default(), true))
             .filter(|lost| tabs.tabs().all(|tab| tab.id != lost.id))
             .collect();
@@ -201,7 +222,7 @@ impl WorkbenchState {
         for (index, tab) in saved.tabs.into_iter().take(MAX_EDITOR_TABS).enumerate() {
             let tab = match tab {
                 SavedEditorTab::File { resource, place } => {
-                    if !self.is_root_of_active_project(&resource) {
+                    if !self.is_root_of(project_id, &resource) {
                         continue;
                     }
                     let dirty = unsaved.contains(&resource);
@@ -211,7 +232,7 @@ impl WorkbenchState {
                     resource,
                     committed,
                 } => {
-                    if !self.is_root_of_active_project(&resource) {
+                    if !self.is_root_of(project_id, &resource) {
                         continue;
                     }
                     let compared = committed.map(Comparison::Committed);
@@ -229,10 +250,18 @@ impl WorkbenchState {
         side
     }
 
-    fn is_root_of_active_project(&self, resource: &ResourceRef) -> bool {
-        self.active_project
+    fn is_root_of(&self, project_id: &str, resource: &ResourceRef) -> bool {
+        match self
+            .active_project
             .as_ref()
-            .is_some_and(|p| p.roots.iter().any(|r| r.id == resource.root_id))
+            .filter(|project| project.id == project_id)
+        {
+            Some(project) => project.roots.iter().any(|root| root.id == resource.root_id),
+            None => self
+                .runtime
+                .project_root_path(project_id, &resource.root_id)
+                .is_some(),
+        }
     }
 
     pub(crate) fn editor_tabs_with_live_views(
