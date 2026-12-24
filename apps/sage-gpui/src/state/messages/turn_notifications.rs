@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
-use gpui::Context;
-use sage_domain::project::BootstrapSnapshot;
+use gpui::{AppContext as _, Context};
+use sage_acp_protocol::contract::SageChatId;
+use sage_domain::project::{AgentRailChat, BootstrapSnapshot};
+use sage_ui_model::RailSessionStatus;
 
 use super::{MessageAction, ToastMessage};
 use crate::shell::display_chat_title;
@@ -12,14 +14,8 @@ impl WorkbenchState {
     pub(in crate::state) fn notify_finished_turns(
         &mut self,
         snapshot: &BootstrapSnapshot,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) {
-        let is_away = cx.active_window().is_none();
-        let on_screen = if is_away {
-            Vec::new()
-        } else {
-            self.chats_on_screen()
-        };
         let known: HashMap<&str, Option<i64>> = self
             .all_chat_containers()
             .flat_map(|project| &project.rail_chats)
@@ -31,27 +27,65 @@ impl WorkbenchState {
             .filter(|(_, chat)| {
                 let before = known.get(chat.id.as_str());
                 before.is_some_and(|before| chat.finished_at > *before)
-                    && !on_screen.contains(&chat.id)
+            })
+            .map(|(project_id, chat)| (project_id.clone(), chat.clone()))
+            .collect();
+        if finished.is_empty() {
+            return;
+        }
+        let chats: Vec<_> = finished
+            .iter()
+            .filter_map(|(project_id, chat)| {
+                Some((project_id.clone(), vec![SageChatId::parse(&chat.id).ok()?]))
             })
             .collect();
-        for (project_id, chat) in finished {
-            let notice = format!(
-                "Agent finished a turn in {}",
-                display_chat_title(&chat.title)
-            );
-            if is_away && let Some(tray) = cx.try_global::<TrayController>() {
-                tray.0.notify(&notice);
-            }
-            self.drop_turn_notice(&chat.id);
-            let id = self.add_message(notice, false, false);
-            let (project_id, chat_id) = (project_id.clone(), chat.id.clone());
-            self.async_refresh.notified_chat = Some((project_id.clone(), chat_id.clone()));
-            let open = MessageAction::OpenChat {
-                project_id,
-                chat_id,
-            };
-            self.set_message_action(id, open);
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |state, cx| {
+            let ends = cx
+                .background_spawn(async move { runtime.load_rail_statuses(chats) })
+                .await;
+            let _ = state.update(cx, |state, cx| {
+                for (project_id, chat) in finished {
+                    let end = ends.get(&chat.id).map(|rail| rail.status);
+                    state.notify_finished_turn(project_id, chat, end, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn notify_finished_turn(
+        &mut self,
+        project_id: String,
+        chat: AgentRailChat,
+        end: Option<RailSessionStatus>,
+        cx: &mut Context<Self>,
+    ) {
+        let is_away = cx.active_window().is_none();
+        if !is_away && self.chats_on_screen().contains(&chat.id) {
+            return;
         }
+        let title = display_chat_title(&chat.title);
+        let notice = match end {
+            Some(RailSessionStatus::Failed) => format!("The turn in {title} failed"),
+            Some(RailSessionStatus::Interrupted | RailSessionStatus::Idle) => {
+                format!("The turn in {title} was stopped")
+            }
+            _ => format!("Agent finished a turn in {title}"),
+        };
+        if is_away && let Some(tray) = cx.try_global::<TrayController>() {
+            tray.0.notify(&notice);
+        }
+        self.drop_turn_notice(&chat.id);
+        let failed = end == Some(RailSessionStatus::Failed);
+        let id = self.add_message(notice, failed, false);
+        self.async_refresh.notified_chat = Some((project_id.clone(), chat.id.clone()));
+        let open = MessageAction::OpenChat {
+            project_id,
+            chat_id: chat.id,
+        };
+        self.set_message_action(id, open);
     }
 
     pub fn open_notified_chat(&mut self, cx: &mut Context<Self>) {

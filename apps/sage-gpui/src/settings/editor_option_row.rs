@@ -195,6 +195,7 @@ impl EditorOptions {
                     .max_w(px(420.0))
                     .child(
                         Input::new(&self.patterns)
+                            .aria_label(format!("{group}: {}", option.title))
                             .small()
                             .appearance(false)
                             .bordered(false),

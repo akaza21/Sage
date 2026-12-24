@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
+pub(super) const TURN_EVENTS: &str = "notifications.turnEvents";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationPreference {
@@ -21,8 +23,8 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let value: Option<(String, i64)> = connection
             .query_row(
-                "SELECT value, version FROM editor_settings WHERE key = 'notifications.turnEvents'",
-                [],
+                "SELECT value, version FROM editor_settings WHERE key = ?1",
+                [TURN_EVENTS],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
@@ -45,11 +47,19 @@ impl SettingsStore {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection.execute(
-            "INSERT INTO editor_settings(key,value,version) VALUES ('notifications.turnEvents',?1,1)
+        connection
+            .execute(
+                "INSERT INTO editor_settings(key,value,version) VALUES (?1,?2,1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value,version=excluded.version",
-            params![match value { NotificationPreference::Off => "\"off\"", NotificationPreference::BackgroundTurns => "\"backgroundTurns\"" }],
-        ).db()?;
+                params![
+                    TURN_EVENTS,
+                    match value {
+                        NotificationPreference::Off => "\"off\"",
+                        NotificationPreference::BackgroundTurns => "\"backgroundTurns\"",
+                    }
+                ],
+            )
+            .db()?;
         Ok(value)
     }
 }
