@@ -316,8 +316,8 @@ impl ExplorerState {
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .when(lands_on_top, |files| files.border_color(palette.accent))
-                                .on_drag_move(cx.listener(|this, event, _, cx| {
-                                    this.explorer.drag_over_files(event, cx);
+                                .on_drag_move(cx.listener(|this, event, window, cx| {
+                                    this.explorer.drag_over_files(event, window, cx);
                                 }))
                                 .on_drop(cx.listener(|this, drag, _, cx| {
                                     this.explorer.drop_on_files(&this.state, drag, cx);

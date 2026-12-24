@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
+use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
@@ -260,8 +261,8 @@ impl ExplorerState {
                 }),
             )
             .when(!is_dir, |this| {
-                this.on_drag(EditorDrag::File(dragged), move |_, _, _, cx| {
-                    cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
+                this.on_drag(EditorDrag::File(dragged), move |_, grabbed_at, _, cx| {
+                    cx.new(|cx| DraggedTitle::new(title.clone(), grabbed_at, palette, cx))
                 })
             })
             .children((0..row.depth).map(|level| {
@@ -313,12 +314,15 @@ impl ExplorerState {
             })
             .when(is_selected, |this| {
                 this.child(
-                    panel_icon_button(id("trash"), IconName::Delete, "Move to Trash").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.explorer
-                                .request_trash(&this.state, res_trash.clone(), is_dir, cx);
-                        }),
-                    ),
+                    panel_icon_button(
+                        id("trash"),
+                        AssetIcon::Trash,
+                        format!("Move to {TRASH_NAME}"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.explorer
+                            .request_trash(&this.state, res_trash.clone(), is_dir, cx);
+                    })),
                 )
             })
             .into_any_element()
