@@ -109,6 +109,12 @@ pub(crate) enum TurnBinding {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FilesToApprove {
+    pub(crate) names: String,
+    pub(crate) shown_changes: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct ProvisionalTurn {
     response_id: ExternalId,
     started_id: Option<ExternalId>,
@@ -152,7 +158,7 @@ pub struct CodexAdapter {
     pending_session_notices: Vec<SessionScopedEvent>,
     refuses_edits: bool,
     said_edits_are_refused: bool,
-    files_awaiting_approval: Vec<((String, String), String)>,
+    files_awaiting_approval: Vec<((String, String), FilesToApprove)>,
     recent_warnings: Vec<(WarningKind, String)>,
     turn_start_correlations: TurnStartCorrelations,
     active_turn_id: Option<ExternalId>,

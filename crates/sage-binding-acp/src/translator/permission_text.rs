@@ -40,16 +40,14 @@ fn with_changes(
         .flatten()
         .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("diff"))
         .collect();
-    let field = |entry: &Value, key| Some(entry.get(key)?.as_str()?.to_owned());
     for change in &changes {
+        let part = |key| change.get(key).and_then(Value::as_str).unwrap_or_default();
         if changes.len() > 1 {
-            let path = field(change, "path")
-                .and_then(|path| sanitize_permission_cwd(&path, workspace_roots));
+            let path = sanitize_permission_cwd(part("path"), workspace_roots);
             text.push('\n');
             text.push_str(path.as_deref().unwrap_or("Another file"));
         }
-        let side = |key| field(change, key).unwrap_or_default();
-        push_pending_change(&mut text, &side("oldText"), &side("newText"));
+        push_pending_change(&mut text, part("path"), part("oldText"), part("newText"));
     }
     text
 }

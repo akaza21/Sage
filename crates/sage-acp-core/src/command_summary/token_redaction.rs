@@ -1,4 +1,6 @@
-use super::set_aside::{is_lone_word, reads_secret};
+use std::cell::LazyCell;
+
+use super::set_aside::{names_secret, reads_secret};
 use crate::redaction::text::{
     Mode,
     credentials::{
@@ -10,14 +12,6 @@ use crate::redaction::text::{
     shell::ShellToken,
 };
 
-pub(super) fn last_command_start(command: &str) -> usize {
-    ["&&", "||", ";", "\n"]
-        .iter()
-        .filter_map(|end| Some(command.rfind(end)? + end.len()))
-        .max()
-        .unwrap_or_default()
-}
-
 pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
     let mut output = String::with_capacity(input.len());
     let mut cursor = 0;
@@ -26,6 +20,7 @@ pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
     let mut sensitive_key_waiting = false;
     let mut password_cli_context = PasswordCliContext::None;
     let mut here_string = false;
+    let reads_secret = LazyCell::new(|| reads_secret(input));
     for token in tokens {
         let gap = &input[cursor..token.start];
         output.push_str(gap);
@@ -39,11 +34,8 @@ pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
             cooked.split_once("<<<").map(|(_, text)| text)
         };
         here_string = here_text.is_some_and(str::is_empty);
-        let here_secret = here_text.is_some_and(|text| {
-            is_lone_word(text)
-                || (!text.is_empty()
-                    && reads_secret(&input[last_command_start(&input[..token.start])..token.start]))
-        });
+        let here_secret =
+            here_text.is_some_and(|text| names_secret(text) || (!text.is_empty() && *reads_secret));
         if here_string || cooked == "\n" || (redact_next && cooked == "<") {
             output.push_str(&input[token.start..token.end]);
             cursor = token.end;

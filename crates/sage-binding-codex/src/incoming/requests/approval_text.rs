@@ -3,12 +3,14 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, command_with_note, push_pending_change,
+    CommandSummaryError, command_with_note, push_pending_change, push_pending_patch,
     sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
 
-use super::super::super::state::{CodexAdapter, command_explore::unwrapped_command};
+use super::super::super::state::{
+    CodexAdapter, FilesToApprove, command_explore::unwrapped_command,
+};
 use super::super::support::sanitize;
 
 const SUMMARY_BYTES: usize = 65_536;
@@ -108,66 +110,50 @@ fn file_change(
     let id = |key| present(params, key)?.as_str();
     let files = adapter.files_awaiting_approval(id("threadId")?, id("itemId")?)?;
     let Some(root) = present(params, "grantRoot") else {
-        return Some(files.to_owned());
+        return Some(files.shown_changes.clone());
     };
     let root = sanitize_permission_cwd(root.as_str()?, workspace_roots)?;
-    Some(format!("{files}\nWrite anywhere in {root}"))
+    Some(format!("{}\nWrite anywhere in {root}", files.shown_changes))
 }
 
 pub(in crate::incoming) fn files(
     item: &Map<String, Value>,
     workspace_roots: &[&Path],
-) -> Option<String> {
+) -> Option<FilesToApprove> {
     let changes = item.get("changes")?.as_array()?;
     if changes.is_empty() {
         return None;
     }
     let shown = |path: &Value| sanitize_permission_cwd(path.as_str()?, workspace_roots);
-    let mut text = String::new();
+    let (mut names, mut shown_changes) = (Vec::new(), String::new());
     for change in changes {
-        let path = shown(change.get("path")?)?;
+        let raw_path = change.get("path")?;
+        let path = shown(raw_path)?;
         let moved = change.pointer("/kind/move_path").filter(|to| !to.is_null());
         let kind = change.pointer("/kind/type")?.as_str()?;
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(&match (moved, kind) {
+        let name = match (moved, kind) {
             (Some(to), _) => format!("Move {path} to {}", shown(to)?),
             (None, "add") => format!("Create {path}"),
             (None, "delete") => format!("Delete {path}"),
             (None, _) => format!("Edit {path}"),
-        });
-        let diff = change.get("diff").and_then(Value::as_str).unwrap_or("");
-        let (old, new) = match kind {
-            "add" => (String::new(), diff.to_owned()),
-            "delete" => (diff.to_owned(), String::new()),
-            _ => (patch_side(diff, '-'), patch_side(diff, '+')),
         };
-        push_pending_change(&mut text, &old, &new);
+        if !names.is_empty() {
+            shown_changes.push('\n');
+        }
+        shown_changes.push_str(&name);
+        names.push(name);
+        let diff = change.get("diff").and_then(Value::as_str).unwrap_or("");
+        let raw_path = raw_path.as_str()?;
+        match kind {
+            "add" => push_pending_change(&mut shown_changes, raw_path, "", diff),
+            "delete" => push_pending_change(&mut shown_changes, raw_path, diff, ""),
+            _ => push_pending_patch(&mut shown_changes, raw_path, diff),
+        }
     }
-    Some(text)
-}
-
-pub(in crate::incoming) fn file_names(files: &str) -> String {
-    let names = files
-        .lines()
-        .filter(|line| !line.starts_with([' ', '-', '+']));
-    names.collect::<Vec<_>>().join("\n")
-}
-
-fn patch_side(patch: &str, sign: char) -> String {
-    let hunks = patch
-        .split_inclusive('\n')
-        .skip_while(|line| !line.starts_with("@@"));
-    hunks
-        .filter_map(|line| match line.chars().next()? {
-            '@' => Some("…\n"),
-            first if first == ' ' || first == sign => Some(&line[1..]),
-            '\n' => Some(line),
-            _ => None,
-        })
-        .skip(1)
-        .collect()
+    Some(FilesToApprove {
+        names: names.join(", "),
+        shown_changes,
+    })
 }
 
 fn permissions(params: &Map<String, Value>, workspace_roots: &[&Path]) -> Option<String> {

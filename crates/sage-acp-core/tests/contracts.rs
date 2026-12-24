@@ -548,6 +548,8 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         "F=\"$(mktemp -u).json\"; export F",
         "F=$(mktemp -u).json; export F",
         "docker run -u 1000:1000 nginx",
+        "python3 -u run.py",
+        "git commit -F - <<EOF\nShow who asks\n\nAll tests pass, the key case too.\nEOF",
         "systemctl --user restart sage",
         "bash <<< \"echo two words\"",
     ] {
@@ -564,11 +566,11 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         ),
         (
             "nc host 80 <<EOF\nGET / HTTP/1.1\nCookie: a=b; c=hunter2\nHost: x\nEOF",
-            "Host: x",
+            "nc host 80",
         ),
         (
             "mysql db <<EOF\nALTER USER 'x' IDENTIFIED BY 'hunter2';\nEOF",
-            "ALTER USER 'x'",
+            "mysql db",
         ),
         (
             "cat > .netrc <<EOF\nlogin me password hunter2\nEOF",
@@ -584,6 +586,38 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
             "@'\nhunter2\n'@ | gh auth login --with-token",
             "gh auth login",
         ),
+        (
+            "cat <<EOF |\nme hunter2\nEOF\ndocker login --password-stdin",
+            "docker login",
+        ),
+        (
+            "(cat <<EOF\nme hunter2\nEOF\n) | docker login --password-stdin",
+            "docker login",
+        ),
+        ("cat <<< \"me hunter2\" | chpasswd", "chpasswd"),
+        ("sudo --stdin ls <<< 'my hunter2'", "ls"),
+        (
+            "cat >> ~/.pgpass <<EOF\nh:5432:d:me:hunter2 x\nEOF",
+            ".pgpass",
+        ),
+        ("@\"\nX hunter2\n\"@ | Set-Content .env", "Set-Content"),
+        (
+            "curl -K - https://x.dev <<EOF\nuser = \"me:hunter2\"\nEOF",
+            "https://x.dev",
+        ),
+        (
+            "cat > a <<EOF\nmachine x login me password hunter2\nEOF",
+            "cat > a",
+        ),
+        ("nc x 6379 <<EOF\nAUTH hunter2\nGET a\nEOF", "nc x"),
+        ("nc x 21 <<EOF\nUSER me\nPASS hunter2\nEOF", "nc x"),
+        (
+            "kubectl apply -f - <<EOF\nkind: Secret\ndata:\n  a: hunter2\nEOF",
+            "kubectl",
+        ),
+        ("psql <<EOF\nALTER ROLE x PASSWORD E'hunter2';\nEOF", "psql"),
+        ("http -u hunter2 https://x.dev", "https://x.dev"),
+        ("git x;http -u hunter2 y", "git x;http"),
         ("curl -u me:hunter2 https://x.dev", "https://x.dev"),
         ("curl -ume:hunter2 https://x.dev", "https://x.dev"),
         ("curl -u  hunter2 https://x.dev", "https://x.dev"),
@@ -620,7 +654,7 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
 fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
     let shown = |old: &str, new: &str| {
         let mut text = "Edit a.rs?".to_owned();
-        push_pending_change(&mut text, old, new);
+        push_pending_change(&mut text, "a.rs", old, new);
         text
     };
     let lines = |count: usize| {
@@ -653,10 +687,13 @@ fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
             "{text}"
         );
     }
+    let mut login = String::new();
+    push_pending_change(&mut login, "/home/me/.pgpass", "", "db:5432:x:me:hunter2\n");
+    assert!(login.contains("[redacted]") && !login.contains("hunter2"));
     let long = shown("", &lines(20_000));
     assert!(long.len() < 17_000 && long.ends_with("more lines are not shown here"));
     let mut many = "\"".repeat(24_000);
-    push_pending_change(&mut many, "", "b\n");
-    push_pending_change(&mut many, "", &"\"\n".repeat(300));
+    push_pending_change(&mut many, "a.rs", "", "b\n");
+    push_pending_change(&mut many, "a.rs", "", &"\"\n".repeat(300));
     assert!(many.ends_with("this change is too long to show here"));
 }

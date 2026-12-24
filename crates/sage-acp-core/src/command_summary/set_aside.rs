@@ -3,25 +3,41 @@ use std::{collections::HashMap, path::Path, sync::LazyLock};
 use regex::{Captures, Regex};
 
 use super::exact::{is_forbidden_path_word, is_sensitive_path_segment};
-use super::token_redaction::last_command_start;
 use super::{CommandSummaryError, MAX_COMMAND_BYTES};
+use crate::prompt_secrets::is_secret;
 use crate::redaction::text::{
-    Mode,
-    credentials::{contains_token, sensitive_header, sensitive_key},
-    redact_complete_arguments,
-    secrets::REDACTED,
+    credentials::sensitive_key, redact_complete_arguments, secrets::REDACTED,
 };
 
-const USER_FLAGS: [&str; 3] = ["--user", "-u", "-U"];
-const LOGIN_CLIS: [&str; 7] = [
-    "curl",
-    "hurl",
-    "wget",
-    "lftp",
-    "ncftp",
-    "smbclient",
-    "redis-cli",
+const SEPARATORS: [char; 5] = ['(', '`', ';', '|', '&'];
+const PLAIN_USER_CLIS: [&str; 13] = [
+    "date",
+    "diff",
+    "docker",
+    "git",
+    "id",
+    "journalctl",
+    "mktemp",
+    "pip",
+    "podman",
+    "ps",
+    "python",
+    "sort",
+    "systemctl",
 ];
+const LOGIN_READERS: [&str; 10] = [
+    "chpasswd",
+    "cryptsetup",
+    "ftp",
+    "htpasswd",
+    "kinit",
+    "lftp",
+    "login",
+    "smbclient",
+    "su",
+    "telnet",
+];
+const PROSE_WORDS: [&str; 5] = ["auth", "key", "p", "pass", "session"];
 
 pub(super) struct SetAside<'a> {
     command: &'a str,
@@ -60,30 +76,34 @@ impl<'a> SetAside<'a> {
 
     pub(super) fn plain_user_flags(&mut self, command: &str) -> String {
         let mut shown = String::with_capacity(command.len());
-        let mut takes_login = false;
-        let mut position = 0;
+        let mut program = String::new();
         for chunk in command.split_inclusive(char::is_whitespace) {
-            position += chunk.len();
             let word = chunk.trim_end();
-            let lower = word.to_ascii_lowercase();
-            takes_login |= LOGIN_CLIS.iter().any(|cli| lower.contains(cli));
-            let bare = word.trim_start_matches(['"', '\'', '(', '$', '`', '{']);
-            let flag = USER_FLAGS.iter().find(|flag| bare.starts_with(**flag));
-            match flag {
-                Some(flag) if !takes_login && is_plain_user(bare, flag, &command[position..]) => {
-                    let start = word.len() - bare.len();
-                    shown.push_str(&chunk[..start]);
-                    shown.push_str(&self.put(flag));
-                    shown.push_str(&chunk[start + flag.len()..]);
-                }
-                _ => shown.push_str(chunk),
+            let core = word.trim_end_matches(SEPARATORS);
+            let bare = core.rsplit(SEPARATORS).next().unwrap_or(core);
+            let bare = bare.trim_start_matches(['"', '\'', '{']);
+            if core.contains(SEPARATORS) {
+                program.clear();
             }
-            let line_goes_on = is_line_continuation(word);
-            if word.ends_with(';')
-                || matches!(word, "&&" | "||" | "|" | "&")
-                || (chunk.ends_with('\n') && !line_goes_on && !word.is_empty())
-            {
-                takes_login = false;
+            let flag = match bare {
+                "--user" => bare,
+                _ if bare.starts_with("-u") || bare.starts_with("-U") => &bare[..2],
+                _ => "",
+            };
+            if !flag.is_empty() && PLAIN_USER_CLIS.contains(&program.as_str()) {
+                let start = core.len() - bare.len();
+                shown.push_str(&chunk[..start]);
+                shown.push_str(&self.put(flag));
+                shown.push_str(&chunk[start + flag.len()..]);
+            } else {
+                shown.push_str(chunk);
+            }
+            if program.is_empty() && !bare.contains('=') {
+                program = program_name(bare);
+            }
+            let line_goes_on = word.ends_with(['\\', '`', '^']);
+            if !line_goes_on && (chunk.ends_with('\n') || word.ends_with(SEPARATORS)) {
+                program.clear();
             }
         }
         shown
@@ -105,7 +125,7 @@ impl<'a> SetAside<'a> {
         while let Some(line) = lines.get(index) {
             shown.push_str(line);
             index += 1;
-            for (opened_at, closing) in here_text_openings(line) {
+            for closing in here_text_closings(line) {
                 if last_lines.get(closing).is_none_or(|last| *last < index) {
                     if closing.bytes().all(|byte| byte.is_ascii_digit()) {
                         continue;
@@ -117,43 +137,28 @@ impl<'a> SetAside<'a> {
                     .take_while(|line| closing_word(line) != closing)
                     .count();
                 let body = lines[index..index + length].concat();
-                let closing_line = lines[index + length];
-                let command_start = last_command_start(&line[..opened_at]);
                 if !body.trim().is_empty() {
-                    let secret = reads_secret(&line[command_start..]) || reads_secret(closing_line);
-                    let body = shown_here_text(&body, secret, workspace_roots);
                     shown.push_str(&self.put(&body));
                     shown.push('\n');
                 }
-                shown.push_str(closing_line);
+                shown.push_str(lines[index + length]);
                 index += length + 1;
             }
+        }
+        let is_secret = !self.pieces.is_empty() && reads_secret(&shown);
+        for (_, body) in &mut self.pieces {
+            *body = shown_here_text(body, is_secret, workspace_roots);
         }
         Ok(shown)
     }
 }
 
-fn is_line_continuation(word: &str) -> bool {
-    word.ends_with(['\\', '`', '^'])
-}
-
-fn is_plain_user(word: &str, flag: &str, rest: &str) -> bool {
-    let attached = &word[flag.len()..];
-    if flag == "--user" && attached.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '-')
-    {
-        return false;
-    }
-    let value = if attached.trim_matches(['"', '\'']).is_empty() {
-        rest.split_whitespace()
-            .find(|word| !matches!(*word, "\\" | "`" | "^"))
-            .unwrap_or_default()
-    } else {
-        attached
-    };
-    let is_id_pair = value
-        .split(':')
-        .all(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
-    is_id_pair || !(value.contains([':', '%', '=']) || contains_token(value))
+fn program_name(word: &str) -> String {
+    let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    let name = name.trim_matches(['"', '\'', ';']).to_ascii_lowercase();
+    name.trim_end_matches(".exe")
+        .trim_end_matches(|ch: char| ch.is_ascii_digit())
+        .to_owned()
 }
 
 fn closing_word(line: &str) -> &str {
@@ -164,19 +169,19 @@ fn closing_word(line: &str) -> &str {
         .unwrap_or(word)
 }
 
-fn here_text_openings(line: &str) -> Vec<(usize, &str)> {
+fn here_text_closings(line: &str) -> Vec<&str> {
     static HEREDOC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?:^|[^<])(<<)-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;|&<>()'"`$\\]+))"#)
+        Regex::new(r#"(?:^|[^<])<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;|&<>()'"`$\\]+))"#)
             .expect("valid heredoc pattern")
     });
     let closing = |found: Captures<'_>| {
-        let word = (2..=4).find_map(|group| found.get(group))?;
-        Some((found.get(1)?.start(), &line[word.range()]))
+        let word = (1..=3).find_map(|group| found.get(group))?;
+        Some(&line[word.range()])
     };
     let opened = line.trim_end();
     let powershell = [("@'", "'@"), ("@\"", "\"@")]
         .into_iter()
-        .find_map(|(open, close)| Some((opened.strip_suffix(open)?.len(), close)));
+        .find_map(|(open, close)| opened.ends_with(open).then_some(close));
     HEREDOC
         .captures_iter(line)
         .filter_map(closing)
@@ -184,65 +189,55 @@ fn here_text_openings(line: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
-fn shown_here_text(body: &str, secret: bool, workspace_roots: &[&Path]) -> String {
-    if secret || is_lone_word(body) {
+fn shown_here_text(body: &str, is_secret: bool, workspace_roots: &[&Path]) -> String {
+    let mut words = body.split_whitespace();
+    if is_secret
+        || names_secret(body)
+        || words.any(|word| is_forbidden_path_word(word, workspace_roots))
+    {
         return REDACTED.to_owned();
     }
-    let visible: String = body
-        .split_inclusive('\n')
-        .map(without_secret_line)
-        .collect::<String>()
-        .split_inclusive(char::is_whitespace)
-        .map(|chunk| {
-            let word = chunk.trim_end();
-            if is_forbidden_path_word(word, workspace_roots) {
-                format!("{REDACTED}{}", &chunk[word.len()..])
-            } else {
-                chunk.to_owned()
-            }
-        })
-        .collect();
-    redact_complete_arguments("permissionCommand", &visible, MAX_COMMAND_BYTES)
+    redact_complete_arguments("permissionCommand", body, MAX_COMMAND_BYTES)
         .map_or_else(|_| REDACTED.to_owned(), |shown| shown.trim_end().to_owned())
 }
 
-fn without_secret_line(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    let secret_start = ["identified by ", "password '"]
-        .into_iter()
-        .find_map(|words| Some(lower.find(words)? + words.trim_end_matches('\'').len()))
-        .or_else(|| {
-            let header = lower.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric());
-            sensitive_header(header, Mode::Permission)
-                .then(|| Some(lower.len() - header.len() + header.find(':')? + 1))?
-        });
-    match secret_start {
-        Some(start) => format!("{}{REDACTED}\n", &line[..start]),
-        None => line.to_owned(),
-    }
-}
-
-pub(super) fn is_lone_word(text: &str) -> bool {
-    let text = text.trim();
-    !text.is_empty() && !text.contains(|ch: char| ch.is_whitespace() || ch == '$')
+pub(super) fn names_secret(text: &str) -> bool {
+    let is_lone_word = text.split_whitespace().nth(1).is_none() && !text.contains('$');
+    let names = |line: &str| {
+        let words = line.split(|ch: char| !ch.is_ascii_alphanumeric() && !"_-.".contains(ch));
+        let mut words = words.filter(|word| !word.is_empty()).enumerate();
+        words.any(|(index, word)| {
+            let lower = word.trim_end_matches('.').to_ascii_lowercase();
+            let is_prose = index > 0 && PROSE_WORDS.contains(&lower.as_str());
+            !is_prose && sensitive_key(&lower)
+        })
+    };
+    !text.trim().is_empty()
+        && (is_lone_word
+            || text.to_ascii_lowercase().contains("identified by")
+            || text.lines().any(names))
 }
 
 pub(super) fn reads_secret(command: &str) -> bool {
-    let unquoted = command
-        .split(['"', '\''])
-        .enumerate()
-        .filter(|(index, piece)| index % 2 == 0 || !piece.contains(char::is_whitespace));
-    let words: Vec<&str> = unquoted
-        .flat_map(|(_, piece)| piece.split_whitespace())
-        .map(|word| word.trim_matches(['(', ')', '`', ';', ',', '|', '&', '<', '>', '$']))
+    let words: Vec<&str> = command
+        .split(|ch: char| ch.is_whitespace() || "()`;,|&<>$'\"@=".contains(ch))
+        .filter(|word| !word.is_empty())
         .collect();
-    let has_sudo = words.contains(&"sudo");
-    words.iter().any(|word| {
-        let is_short_flag = word.starts_with('-') && !word.starts_with("--");
-        word.split(['/', '\\']).any(is_sensitive_path_segment)
-            || (has_sudo && is_short_flag && word.contains('S'))
-            || (!matches!(*word, "-p" | "-P")
-                && (word.starts_with('-') || !word.contains(['.', '/', '\\']))
-                && sensitive_key(word))
-    })
+    let runs = |names: &[&str]| {
+        words
+            .iter()
+            .any(|word| names.contains(&&*program_name(word)))
+    };
+    let (has_sudo, has_curl) = (runs(&["sudo"]), runs(&["curl"]));
+    runs(&LOGIN_READERS)
+        || words.iter().any(|word| {
+            let is_short_flag = word.starts_with('-') && !word.starts_with("--");
+            word.split(['/', '\\'])
+                .any(|name| is_sensitive_path_segment(name) || is_secret(name, false))
+                || (has_sudo && (*word == "--stdin" || is_short_flag && word.contains('S')))
+                || (has_curl && (*word == "--config" || is_short_flag && word.contains('K')))
+                || (!matches!(*word, "-p" | "-P")
+                    && (word.starts_with('-') || !word.contains(['.', '/', '\\']))
+                    && sensitive_key(word))
+        })
 }

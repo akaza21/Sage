@@ -260,7 +260,12 @@ impl PiRuntime {
                                     _ => "overwrite",
                                 };
                                 let mut text = format!("Allow Pi to {verb} {}?", edit.relative);
-                                push_pending_change(&mut text, &edit.old, &edit.new);
+                                push_pending_change(
+                                    &mut text,
+                                    &edit.relative,
+                                    &edit.old,
+                                    &edit.new,
+                                );
                                 text
                             }
                             Some(Prepared::Shell(shell)) => {

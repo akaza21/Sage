@@ -362,7 +362,8 @@ pub(super) fn pending_file_change(
         .and_then(|file| resources.read_diff_context(&file));
     for diff in &spec.diffs {
         let old = diff.old_text.as_ref().or(before.as_ref());
-        push_pending_change(&mut text, old.map_or("", String::as_str), &diff.new_text);
+        let old = old.map_or("", String::as_str);
+        push_pending_change(&mut text, &diff.path, old, &diff.new_text);
     }
     Some(text)
 }

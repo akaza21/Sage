@@ -96,8 +96,8 @@ pub fn sanitize_permission_command_with_roots(
         .replace('\r', "\n");
     let unescaped = collapse_windows_path_backslashes(&neutral);
     let mut aside = SetAside::new(unescaped.as_ref());
-    let flagged = aside.plain_user_flags(unescaped.as_ref());
-    let staged = aside.here_texts(&flagged, workspace_roots)?;
+    let staged = aside.here_texts(unescaped.as_ref(), workspace_roots)?;
+    let staged = aside.plain_user_flags(&staged);
     if staged
         .split_whitespace()
         .any(|word| is_forbidden_path_word(word, workspace_roots))

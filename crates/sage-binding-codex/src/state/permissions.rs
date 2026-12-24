@@ -10,7 +10,9 @@ pub(crate) const USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
 
 const FILE_CHANGES_AWAITING_APPROVAL_MAX: usize = 16;
 
-use super::{AdapterError, CodexAdapter, ExternalKind, PermissionRegistration, always};
+use super::{
+    AdapterError, CodexAdapter, ExternalKind, FilesToApprove, PermissionRegistration, always,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PermissionRequestEntry {
@@ -45,7 +47,7 @@ impl CodexAdapter {
         &mut self,
         thread: &str,
         item: &str,
-        files: Option<String>,
+        files: Option<FilesToApprove>,
     ) {
         let change = (thread.to_owned(), item.to_owned());
         (self.files_awaiting_approval).retain(|(known, _)| *known != change);
@@ -57,10 +59,14 @@ impl CodexAdapter {
         }
     }
 
-    pub(crate) fn files_awaiting_approval(&self, thread: &str, item: &str) -> Option<&str> {
+    pub(crate) fn files_awaiting_approval(
+        &self,
+        thread: &str,
+        item: &str,
+    ) -> Option<&FilesToApprove> {
         (self.files_awaiting_approval.iter())
             .find(|((of, id), _)| of == thread && id == item)
-            .map(|(_, files)| files.as_str())
+            .map(|(_, files)| files)
     }
 
     pub(crate) fn asks_from_helper(&self, thread: &str) -> bool {

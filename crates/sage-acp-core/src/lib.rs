@@ -203,7 +203,7 @@ pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
 pub use payload::{PayloadMeasurement, PayloadWriter, hex, permission_payload_fits};
-pub use pending_change::push_pending_change;
+pub use pending_change::{push_pending_change, push_pending_patch};
 pub use process::EntryPointKind;
 #[cfg(any(
     debug_assertions,
