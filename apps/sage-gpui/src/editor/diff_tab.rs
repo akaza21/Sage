@@ -279,6 +279,24 @@ impl DiffTabView {
         !self.surface.comment_input.read(cx).value().is_empty()
     }
 
+    pub(super) fn add_comment_of(
+        &mut self,
+        other: &Entity<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let other = &other.read(cx).surface;
+        let text = other.comment_input.read(cx).value();
+        let line = other.comment.as_ref().map(|comment| comment.line);
+        self.surface.comment_input.update(cx, |input, cx| {
+            let text = match line {
+                Some(line) => format!("{} Line {line}: {text}", input.value()),
+                None => format!("{} {text}", input.value()),
+            };
+            input.set_value(text, window, cx);
+        });
+    }
+
     pub(super) fn is_review(&self) -> bool {
         self.tab_id == EditorTab::REVIEW_ID
     }

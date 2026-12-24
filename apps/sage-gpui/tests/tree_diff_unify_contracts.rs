@@ -413,6 +413,25 @@ fn artifact_comment_targets_and_unified_inline_comment_submission(cx: &mut TestA
         "the shared inline comment box must attach the commented diff line"
     );
     assert!(vcx.debug_bounds("diff-comment-submit").is_none());
+
+    let run = |vcx: &mut VisualTestContext, command| {
+        fx.state
+            .update(vcx, |state, cx| state.run_side_command(command, cx));
+        draw_settle(vcx);
+    };
+    for (left, sent) in [("", "right"), ("left", "left Line 2: right")] {
+        if !left.is_empty() {
+            click(vcx, "diff-cmt-1");
+            vcx.simulate_input(left);
+        }
+        run(vcx, SideCommand::SplitRight);
+        click(vcx, "diff-cmt-1");
+        vcx.simulate_input("right");
+        run(vcx, SideCommand::Join);
+        click(vcx, "diff-comment-submit");
+        let kept = chips(vcx).last().map(|(_, text)| text.clone());
+        assert_eq!(kept, Some(format!("src/lib.rs:2\n{sent}")));
+    }
     let _ = fs::remove_dir_all(&fx.base);
 }
 
