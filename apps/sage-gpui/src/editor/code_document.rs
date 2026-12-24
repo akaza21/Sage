@@ -64,6 +64,14 @@ pub(super) struct CodeDocument {
     _state_sub: Subscription,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum FileChange {
+    Indent { size: usize, spaces: bool },
+    LineEnding(&'static str),
+    Encoding(TextEncoding),
+    Language(&'static str),
+}
+
 #[derive(Default)]
 pub(super) struct ChosenForFile {
     pub(super) indent: Option<(usize, bool)>,
