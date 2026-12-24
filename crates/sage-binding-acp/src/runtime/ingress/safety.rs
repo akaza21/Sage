@@ -13,7 +13,6 @@ use sage_acp_protocol::{
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, map_translation};
 use super::created_file::attach_completed_created_file;
-use super::own_files::is_plan_file;
 use super::{MapperBridge, unsupported};
 
 impl StandardAcpRuntime {
@@ -135,12 +134,15 @@ impl StandardAcpRuntime {
             .map(|turn| turn.request_id);
         self.observe_artifact_tool_update(&value);
         attach_completed_created_file(&mut value, &self.permissions, turn_request_id);
-        let own_file = self.own_file_of_update(&value);
+        let named_files = self.files_named_by_tool(&value);
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
         let events = active
             .translator
             .translate_notification_value(value, &MapperBridge(resources))
             .map_err(map_translation)?;
+        if let Some((turn, files)) = active.turn.as_mut().zip(named_files) {
+            turn.remember_files(files);
+        }
         let events = if self.profile.capability_ceiling.coalesce_streaming_deltas {
             active.coalescer.push(events, std::time::Instant::now())
         } else {
@@ -202,8 +204,11 @@ impl StandardAcpRuntime {
                     && self.elicitations.values().any(|intent| {
                         intent.admits_tool_completion(external_key.as_str(), turn_request_id)
                     });
-            let writes_own_file =
-                own_file.is_some() && matches!(category, ToolCategory::Edit | ToolCategory::Create);
+            let writes_own_file = matches!(category, ToolCategory::Edit | ToolCategory::Create)
+                && active
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.own_file_of(external_key.as_str()).is_some());
             let has_written_approval =
                 has_written_permission || has_written_elicitation || writes_own_file;
             let unapproved_bound_request = self.permissions.values().any(|record| {
@@ -332,11 +337,8 @@ impl StandardAcpRuntime {
                 vec![cancel],
             );
         }
-        if let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut())
-            && turn.access_mode == sage_acp_protocol::access_mode::SessionAccessMode::Plan
-            && let Some(plan) = own_file.filter(|file| is_plan_file(file))
-        {
-            turn.plan_file = Some(plan);
+        if let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut()) {
+            turn.remember_plan(&events);
         }
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(events);

@@ -469,18 +469,21 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
 fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() {
     use sage_acp_protocol::intent::NormalizedPayload;
 
-    let write = |fix: &mut AgyAccessFixture, location: &str, written: &str| {
+    let write = |fix: &mut AgyAccessFixture, status: &str, named: Value| {
+        let mut update = json!({"sessionUpdate":if status == "completed" { "tool_call_update" } else { "tool_call" },"toolCallId":"call-plan","name":"write_file",
+            "kind":"edit","status":status,"title":"File implementation_plan.md"});
+        update
+            .as_object_mut()
+            .unwrap()
+            .extend(named.as_object().unwrap().clone());
         fix.runtime
             .ingest(
-                &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":{
-                    "sessionUpdate":"tool_call","toolCallId":"call-plan","name":"write_file","kind":"edit",
-                    "status":"completed","title":"File implementation_plan.md",
-                    "locations":[{"path":location}],"rawInput":{"Path":written,"Content":"x"}
-                }}})),
+                &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
                 &Mapper,
             )
             .unwrap()
     };
+    let at = |path: &str| json!({"locations":[{"path":path}],"rawInput":{"Path":path}});
     let stopped = |events: &[AdapterEvent]| {
         events.iter().any(|event| {
             matches!(event, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == "planSafetyViolation")
@@ -500,7 +503,8 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
     let plan = brain(&fix, SESSION).join("implementation_plan.md");
     std::fs::write(&plan, "# Fix both tests\n").unwrap();
     let plan = text(plan);
-    assert!(!stopped(write(&mut fix, &plan, &plan).events()));
+    write(&mut fix, "in_progress", at(&plan));
+    assert!(!stopped(write(&mut fix, "completed", json!({})).events()));
     let ended = fix
         .runtime
         .ingest(
@@ -514,7 +518,15 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
             if summary.as_str().trim() == "# Fix both tests"
     )));
 
-    for case in ["other-session", "parent", "project", "mixed", "link"] {
+    for case in [
+        "other-session",
+        "parent",
+        "project",
+        "nested",
+        "earlier",
+        "link",
+        "linked-session",
+    ] {
         let mut fix = agy_runtime(case, false, false);
         open_agy_session(&mut fix);
         begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, case);
@@ -522,25 +534,40 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
         let other = brain(&fix, "another-session");
         let own_plan = text(own.join("implementation_plan.md"));
         let project = text(fix.root.join("implementation_plan.md"));
-        let (location, written) = match case {
-            "other-session" => {
-                let path = text(other.join("implementation_plan.md"));
-                (path.clone(), path)
+        let first = at(if case == "earlier" {
+            &project
+        } else {
+            &own_plan
+        });
+        let named = match case {
+            "other-session" => at(&text(other.join("implementation_plan.md"))),
+            "parent" => at(&text(
+                own.join("..").join("another-session").join("plan.md"),
+            )),
+            "project" => at(&project),
+            "nested" => {
+                json!({"locations":[{"path":own_plan}],"rawInput":{"edits":[{"TargetFile":project}]}})
             }
-            "parent" => {
-                let path = text(own.join("..").join("another-session").join("plan.md"));
-                (path.clone(), path)
-            }
-            "project" => (project.clone(), project),
-            "mixed" => (own_plan, project),
-            _ => {
+            "earlier" => at(&own_plan),
+            "link" => {
                 std::fs::write(&project, "code").unwrap();
                 std::fs::hard_link(&project, &own_plan).unwrap();
-                (own_plan.clone(), own_plan)
+                at(&own_plan)
+            }
+            _ => {
+                std::fs::remove_dir(&own).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&fix.root, &own).unwrap();
+                #[cfg(windows)]
+                if std::os::windows::fs::symlink_dir(&fix.root, &own).is_err() {
+                    continue;
+                }
+                at(&own_plan)
             }
         };
+        write(&mut fix, "in_progress", first);
         assert!(
-            stopped(write(&mut fix, &location, &written).events()),
+            stopped(write(&mut fix, "completed", named).events()),
             "{case}"
         );
     }
