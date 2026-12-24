@@ -93,6 +93,7 @@ impl GitRailState {
             .map(|root| self.render_repository(root, name(root), palette, cx))
             .collect::<Vec<_>>();
         v_flex()
+            .track_focus(&self.focus)
             .flex_1()
             .min_h_0()
             .child(
@@ -232,8 +233,9 @@ impl GitRailState {
         if root.changes.is_empty() {
             section.child(note("No changes.", p))
         } else if nothing_shown {
+            let which = if is_cut { "listed" } else { "changed" };
             section.child(note(
-                format!("No changed files match \"{}\".", look.filter),
+                format!("No {which} files match \"{}\".", look.filter),
                 p,
             ))
         } else {

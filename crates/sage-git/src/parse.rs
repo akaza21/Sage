@@ -114,7 +114,14 @@ pub(crate) fn parse_status(
         if changes.len() == max_changes {
             truncated = true;
             overflowed = true;
-            break;
+            if !record.starts_with("u ") {
+                continue;
+            }
+            let Some(least_needed) = changes.iter().rposition(|change| !is_conflicted(change))
+            else {
+                break;
+            };
+            changes.remove(least_needed);
         }
 
         let change = if let Some(path) = record.strip_prefix("? ") {
@@ -160,6 +167,10 @@ pub(crate) fn parse_status(
         truncated,
         overflowed,
     })
+}
+
+pub(crate) fn is_conflicted(change: &FileChange) -> bool {
+    change.index_status == "conflicted" || change.worktree_status == "conflicted"
 }
 
 fn parse_ordinary_change(root_id: &str, record: &str) -> AppResult<Option<FileChange>> {

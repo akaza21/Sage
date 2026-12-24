@@ -90,6 +90,8 @@ pub async fn mutate_file_with_process_policy(
     crate::ensure_success(&output)
 }
 
+const HAS_CONFLICT: &str = "This file has a conflict. Resolve it first.";
+
 /// Empty when the file already is as `action` would leave it, because the list that a person sees
 /// can be older than the folder.
 pub(crate) fn mutation_paths(
@@ -97,10 +99,8 @@ pub(crate) fn mutation_paths(
     change: &FileChange,
     action: GitFileMutationAction,
 ) -> AppResult<Vec<String>> {
-    if change.index_status == "conflicted" || change.worktree_status == "conflicted" {
-        return Err(AppError::InvalidRequest(
-            "conflicted files require the later conflict workflow".into(),
-        ));
+    if crate::parse::is_conflicted(change) {
+        return Err(AppError::InvalidRequest(HAS_CONFLICT.into()));
     }
     let mut paths = vec![change.resource.relative_path.clone()];
     if let Some(original) = &change.original_resource {
@@ -147,9 +147,7 @@ pub(crate) fn mutation_paths(
         GitFileMutationAction::KeepOurs
         | GitFileMutationAction::KeepTheirs
         | GitFileMutationAction::MarkResolved => {
-            return Err(AppError::InvalidRequest(
-                "conflicted files require the later conflict workflow".into(),
-            ));
+            return Err(AppError::InvalidRequest(HAS_CONFLICT.into()));
         }
     }
     Ok(paths)
@@ -180,9 +178,7 @@ pub(crate) async fn path_mutation_arguments<'a>(
         }
         GitFileMutationAction::Discard => vec!["restore", "--worktree", "--"],
         _ => {
-            return Err(AppError::InvalidRequest(
-                "conflicted files require the later conflict workflow".into(),
-            ));
+            return Err(AppError::InvalidRequest(HAS_CONFLICT.into()));
         }
     };
     arguments.extend(paths.iter().map(String::as_str));
