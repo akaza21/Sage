@@ -4,7 +4,7 @@ use gpui::{Action, App, Context};
 use sage_domain::editor::TextEncoding;
 
 use super::EditorView;
-use super::code_document::{CodeDocument, SaveReason};
+use super::code_document::{CodeDocument, FileChange, SaveReason};
 use super::code_options::CodeOptions;
 use super::code_tab_bar::{LANGUAGES, infer_language};
 use crate::state::FileOption;
@@ -12,14 +12,6 @@ use crate::state::FileOption;
 #[derive(Debug, Clone, Copy, PartialEq, Action)]
 #[action(namespace = sage_editor, no_json)]
 pub struct PickFileOption(pub FileOption);
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum FileChange {
-    Indent { size: usize, spaces: bool },
-    LineEnding(&'static str),
-    Encoding(TextEncoding),
-    Language(&'static str),
-}
 
 pub(crate) struct FileChoice {
     pub(crate) label: String,
