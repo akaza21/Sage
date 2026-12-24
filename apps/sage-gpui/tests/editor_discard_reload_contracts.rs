@@ -544,6 +544,53 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_unchanged_merge_message_gives_way_to_the_next_merge(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, _, state, mut vcx) =
+        setup_repo_workbench(cx, "next-merge", &[("a.txt", "one\n")]);
+    let start_merge = |branch: &str| {
+        git(&repo, &["checkout", "-qb", branch, "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", branch]);
+        git(&repo, &["checkout", "-q", "main"]);
+        git(&repo, &["merge", "-q", "--no-ff", "--no-commit", branch]);
+    };
+    let shows = |vcx: &mut VisualTestContext, message: &str| {
+        wait_until(vcx, message, |vcx| {
+            click(vcx, "scm-message");
+            vcx.simulate_keystrokes(&format!("{} {}", CHORDS.0, CHORDS.1));
+            let shown = vcx.read_from_clipboard().and_then(|item| item.text());
+            shown.as_deref() == Some(message)
+        });
+    };
+    start_merge("clash");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    shows(&mut vcx, "Merge branch 'clash'");
+
+    git(&repo, &["commit", "-qm", "finished elsewhere"]);
+    start_merge("side");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    shows(&mut vcx, "Merge branch 'side'");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    let saved = |body: &str| {
+        let rows = rt.settings().unsent_work().unwrap();
+        rows.iter().any(|row| row.body.as_deref() == Some(body))
+    };
+    assert!(
+        !saved("Merge branch 'side'"),
+        "Git offers it again after a restart"
+    );
+
+    vcx.simulate_input("Typed by a person");
+    git(&repo, &["commit", "-qm", "finished elsewhere"]);
+    start_merge("last");
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    shows(&mut vcx, "Typed by a person");
+    assert!(saved("Typed by a person"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     cx: &mut TestAppContext,
 ) {
@@ -1473,6 +1520,18 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     focus_code_editor(&mut vcx);
     vcx.simulate_keystrokes(UNDO);
     settle(&mut vcx);
+    let set_read_only = |read_only: bool| {
+        let mut permissions = fs::metadata(repo.join("a.txt")).unwrap().permissions();
+        permissions.set_readonly(read_only);
+        fs::set_permissions(repo.join("a.txt"), permissions).unwrap();
+    };
+    set_read_only(true);
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "Undo is still offered", |vcx| {
+        vcx.debug_bounds("search-skipped-a.txt").is_some()
+            && vcx.debug_bounds("search-undo-replace").is_some()
+    });
+    set_read_only(false);
     click(&mut vcx, "search-undo-replace");
     wait_until(&mut vcx, "Undo puts the file back", |_| {
         on_disk("a.txt") == files[0].1

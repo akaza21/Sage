@@ -87,6 +87,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The commit box no longer offers the message of an older merge when that merge was finished outside Sage and another one started. Text you typed stays.
+- Undo after Replace in files can be pressed again for files that could not be put back the first time.
 - Source Control can commit again after a rebase that stopped at a conflict and was then finished.
 - The model menu ticks only the chosen model, and its tabs stay in place when another agent is picked. The message box keeps a gray frame while an agent works. In Agent's Changes, the file names and line counts are right after the wide view closes.
 - Several very large diagrams or SVG pictures in view at once no longer make a chat redraw without end.
