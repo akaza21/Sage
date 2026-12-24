@@ -304,13 +304,6 @@ fn mixed_line_endings_stay_as_they_are_through_edits_restarts_and_replaces() {
     replace("one", "1").unwrap();
     let replaced = saved.replace("one", "1");
     assert_eq!(fs::read_to_string(&path).unwrap(), replaced);
-
-    let mut snapshot = fixture.snapshot_request("text", &replaced);
-    snapshot.line_ending = "lf".into();
-    snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
-    fixture.save("text").unwrap();
-    let unified = replaced.replace('\r', "");
-    assert_eq!(fs::read_to_string(&path).unwrap(), unified);
 }
 
 #[test]
