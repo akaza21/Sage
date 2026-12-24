@@ -2,8 +2,6 @@ use gpui::{Action, App, Context};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::EditorChatPopoverMode;
 
-use super::entries::{Entry, EntryIcon, Run};
-use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::shell::{ToggleRightPane, ToggleSidebar, ToggleTerminal, keys_of};
 use crate::state::WorkbenchState;
 
@@ -16,7 +14,7 @@ pub(in crate::shell::notch) enum LayoutPart {
     SideBarOnRight(bool),
 }
 
-const SHOWN: [(&str, LayoutPart); 6] = [
+pub(super) const SHOWN: [(&str, LayoutPart); 6] = [
     ("Primary Side Bar", LayoutPart::SideBar),
     ("Panel", LayoutPart::Panel),
     ("Chat", LayoutPart::Chat),
@@ -27,7 +25,7 @@ const SHOWN: [(&str, LayoutPart); 6] = [
     ("Breadcrumbs", LayoutPart::Option("breadcrumbs.enabled")),
     ("Status Bar", LayoutPart::Option("editor.statusBar")),
 ];
-const PLACED: [(&str, LayoutPart); 2] = [
+pub(super) const PLACED: [(&str, LayoutPart); 2] = [
     ("Side Bar on the Left", LayoutPart::SideBarOnRight(false)),
     ("Side Bar on the Right", LayoutPart::SideBarOnRight(true)),
 ];
@@ -66,7 +64,7 @@ impl LayoutPart {
         }
     }
 
-    fn keys(self, cx: &App) -> String {
+    pub(super) fn keys(self, cx: &App) -> String {
         let action: &dyn Action = match self {
             Self::SideBar => &ToggleSidebar,
             Self::Panel => &ToggleTerminal,
@@ -75,28 +73,4 @@ impl LayoutPart {
         };
         keys_of(action, cx)
     }
-}
-
-pub(super) fn layout_entries(query: &str, state: &WorkbenchState, cx: &App) -> Vec<Entry> {
-    let wanted = query.to_lowercase();
-    let has_chat = state.editor_chat().is_some();
-    let groups: [(&str, &[_]); 2] = [("visibility", &SHOWN), ("side bar position", &PLACED)];
-    let entries = groups.into_iter().flat_map(|(group, parts)| {
-        parts
-            .iter()
-            .filter(|(label, part)| {
-                (has_chat || *part != LayoutPart::Chat) && label.to_lowercase().contains(&wanted)
-            })
-            .enumerate()
-            .map(move |(index, (label, part))| Entry {
-                icon: Some(EntryIcon::Layout(*part)),
-                label: (*label).to_owned(),
-                matches: find_case_insensitive_match_ranges(label, query),
-                group: (index == 0).then(|| group.into()),
-                shortcut: part.keys(cx),
-                run: Some(Run::ChangeLayout(*part)),
-                ..Default::default()
-            })
-    });
-    entries.collect()
 }

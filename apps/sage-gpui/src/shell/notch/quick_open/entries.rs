@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use gpui::{Action, SharedString, Window};
+use gpui::{Action, App, SharedString, Window};
 use gpui_component::RopeExt as _;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::error::AppError;
@@ -11,7 +11,7 @@ use sage_ui_model::HarnessMark;
 use sage_workspace::path_index::query::Ranked;
 
 use super::branches::BranchStep;
-use super::layout::LayoutPart;
+use super::layout::{LayoutPart, PLACED, SHOWN};
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
@@ -109,6 +109,31 @@ impl Entry {
             label: thread.hit.title,
             ..Default::default()
         }
+    }
+
+    pub(super) fn layout(query: &str, state: &WorkbenchState, cx: &App) -> Vec<Self> {
+        let wanted = query.to_lowercase();
+        let has_chat = state.editor_chat().is_some();
+        let groups: [(&str, &[_]); 2] = [("visibility", &SHOWN), ("side bar position", &PLACED)];
+        let entries = groups.into_iter().flat_map(|(group, parts)| {
+            parts
+                .iter()
+                .filter(|(label, part)| {
+                    (has_chat || *part != LayoutPart::Chat)
+                        && label.to_lowercase().contains(&wanted)
+                })
+                .enumerate()
+                .map(move |(index, (label, part))| Self {
+                    icon: Some(EntryIcon::Layout(*part)),
+                    label: (*label).to_owned(),
+                    matches: find_case_insensitive_match_ranges(label, query),
+                    group: (index == 0).then(|| group.into()),
+                    shortcut: part.keys(cx),
+                    run: Some(Run::ChangeLayout(*part)),
+                    ..Default::default()
+                })
+        });
+        entries.collect()
     }
 
     pub(super) fn commands(

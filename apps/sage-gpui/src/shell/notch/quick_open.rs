@@ -18,7 +18,6 @@ use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
 use self::entries::{Entry, MAX_ROWS, Run};
-use self::layout::layout_entries;
 use super::search::Rails;
 use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
@@ -210,7 +209,7 @@ impl QuickOpen {
                 first = self.find_file_options(option, text.trim(), cx);
             }
             ActiveOverlay::CustomizeLayout => {
-                self.entries = layout_entries(text.trim(), self.state.read(cx), cx);
+                self.entries = Entry::layout(text.trim(), self.state.read(cx), cx);
             }
             ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
