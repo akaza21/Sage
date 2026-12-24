@@ -327,7 +327,7 @@ fn spawn_refresh<V: 'static>(
                                 sage_core::error::AppError::Io(io)
                                     if io.kind() == std::io::ErrorKind::NotFound
                             );
-                            (e.to_string(), not_found)
+                            (e.public_message(), not_found)
                         });
                         ((rid, rel), res)
                     })

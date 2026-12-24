@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -114,7 +115,8 @@ fn seed_item(
                origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
                payload_digest,revision,created_at,updated_at,terminal_at)
              SELECT ?1,project_id,id,?3,?4,1,?8,'primary',json_extract(?6,'$.kind'),?5,
-               IIF(?5='started','waitingForApproval',NULL),?1,?6,length(CAST(?6 AS BLOB)),?7,0,
+               CASE WHEN ?5='started' THEN 'waitingForApproval'
+                 WHEN json_extract(?6,'$.kind')='toolCall' THEN 'failed' END,?1,?6,length(CAST(?6 AS BLOB)),?7,0,
                ?8,?8,IIF(?5='started',NULL,?8) FROM chats WHERE id=?2",
         (
             &id,
@@ -1114,6 +1116,45 @@ fn another_default_agent_counts_for_new_chats_only(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_status_bar_opens_the_chat_that_works_in_the_folder(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let [_, turn] = seed_turn(&rt, &project, &chat, "running", 10);
+    let show_editor = |now: &mut NowBench| {
+        now.state.update(now.cx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+            let changed = BackendEvent::ProjectionChanged {
+                project_id: project.clone(),
+                chat_id: chat.clone(),
+            };
+            s.handle_backend_event(changed, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+    };
+    show_editor(&mut now);
+    now.click("editor-status-agent");
+    now.settle(0);
+    now.state.read_with(now.cx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_deref(), Some(&*chat));
+    });
+
+    let finish = "UPDATE turns SET state='completed',terminal_at=11,updated_at=11 WHERE id=?1";
+    let changed = rt
+        .database()
+        .write_connection()
+        .unwrap()
+        .execute(finish, [turn]);
+    assert_eq!(changed.unwrap(), 1);
+    show_editor(&mut now);
+    assert!(!now.shows("editor-status-agent"));
+}
+
+#[gpui::test]
 fn a_double_click_on_reopen_stays_in_the_chat(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, _) = finished_chat(&mut now, &"One more line.\\n\\n".repeat(80));
@@ -1205,6 +1246,30 @@ fn work_waits_for_its_subagents_and_not_for_a_side_thread(cx: &mut TestAppContex
     seed_subagent(&rt, &project, &chat, &child);
     seed_turn(&rt, &project, &child, "running", 30);
     assert!(!offers_review_after_change(&mut now, child));
+}
+
+#[gpui::test]
+fn a_refused_subagent_is_one_of_the_actions_and_not_a_subagent(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let (rt, project_id) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let refused = r#"{"kind":"toolCall","payload":{"category":"mcp","label":"sage_spawn_subthread","inputSummary":"{\"title\":\"Count\"}","outputSummary":"{\"error\":{\"message\":\"Four are running.\"}}"}}"#;
+    let item_id = seed_item(&rt, &chat, &ids, "completed", refused, 14);
+    let changed = BackendEvent::ProjectionChanged {
+        project_id,
+        chat_id: chat,
+    };
+    (now.state).update(now.cx, |s, cx| s.handle_backend_event(changed, cx));
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let turn = &ids[1];
+    let row: &'static str = format!("sub-tool-primary-{item_id}").leak();
+    now.click("turn-work-hdr:closed:Worked · 2 actions");
+    now.settle(1_000);
+    assert!(now.shows(row));
+    assert!(!now.shows(format!("subagents-primary-{turn}").leak()));
 }
 
 #[gpui::test]
@@ -1305,6 +1370,20 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
         now.state.read_with(now.cx, mode),
         WorkbenchWindowMode::Editor
     );
+    now.state.update(now.cx, |s, cx| {
+        let file = ResourceRef {
+            root_id: s.active_project.as_ref().unwrap().roots[0].id.clone(),
+            relative_path: "src/login.rs".into(),
+        };
+        s.open_file_tab(file, cx);
+    });
+    now.settle(0);
+    now.click("editor-original-request");
+    now.settle(0);
+    assert!(now.shows("original-request"));
+    now.click("original-request-close");
+    now.settle(0);
+    assert!(!now.shows("original-request"));
 
     now.state.update(now.cx, |s, cx| {
         s.set_done(&chat, true, cx);
@@ -1322,11 +1401,29 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     install_every_agent(&mut now);
     let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
     let folders = [temp_dir("chosen"), temp_dir("other")];
-    let [chosen, other] =
-        (folders.each_ref()).map(|dir| runtime.create_project(dir).unwrap().project.unwrap().id);
+    let file = "mentioned.rs";
+    for dir in &folders {
+        std::fs::write(dir.join(file), "").unwrap();
+    }
+    let create = |dir: &PathBuf| runtime.create_project(dir).unwrap().project.unwrap().id;
+    let chosen = create(&folders[0]);
+    let shared = runtime.add_project_root(&chosen, &folders[1]).unwrap();
+    let shared = format!("{}:{file}", shared.roots[1].name);
+    let other = create(&folders[1]);
     now.state.update(now.cx, |s, cx| {
+        s.reload_bootstrap();
+        assert_eq!(s.active_project.as_ref().unwrap().id, other);
         s.choose_new_thread_project(Some(&chosen), cx);
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    now.cx.simulate_input(&format!(" @{shared}"));
+    now.settle(0);
+    now.cx.simulate_keystrokes("tab");
+    now.settle(0);
+    now.state.update(now.cx, |s, cx| {
+        let mentioned = format!("an idea @{shared} ");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
     now.settle(1_500);
@@ -2087,7 +2184,7 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
     bench.ask(0, PERMISSION);
     for overlay in [ActiveOverlay::ChatSearch, ActiveOverlay::ConfirmQuit] {
         bench.state.update(bench.vcx, |s, cx| {
-            s.confirm_quit_active_turns = 1;
+            s.confirm_quit_running = 1;
             s.overlay = Some(overlay);
             cx.notify();
         });
@@ -2160,7 +2257,15 @@ fn a_request_beside_the_code_takes_the_keyboard_only_from_its_chat(cx: &mut Test
         bench.play(SETTLED);
         let has_moved = bench.vcx.update(|w, cx| w.focused(cx)) != focus;
         assert_eq!(has_moved, is_writing);
+        let counted = bench.vcx.debug_bounds("notch-count").is_some();
+        assert_eq!(counted, is_writing, "only the other chat waits unseen");
     }
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Floating, cx);
+    });
+    bench.play(SETTLED);
+    let mut bounds = |part| bench.vcx.debug_bounds(part).unwrap();
+    assert!(bounds("perm-actions").bottom() <= bounds("composer-editor").top());
 }
 
 #[gpui::test]
@@ -3251,16 +3356,17 @@ fn ask_in_a_new_turn(turns: &mut Vec<TurnProjection>, command: &str) {
     turns.insert(0, next);
 }
 
-fn open_chat_with_a_request(
-    cx: &mut TestAppContext,
-) -> (Entity<WorkbenchState>, String, &mut VisualTestContext) {
+fn open_chat_with_a_request<'a>(
+    cx: &'a mut TestAppContext,
+    payload: &str,
+) -> (Entity<WorkbenchState>, String, &'a mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
     let (profile, repo) = (temp_dir("profile"), temp_dir("asked-again"));
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&project.id).unwrap();
-    seed_request(&rt, &project.id, &chat, PERMISSION, 10);
+    seed_request(&rt, &project.id, &chat, payload, 10);
     let state = cx.new(|cx| {
         let mut s = WorkbenchState::new(rt);
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
@@ -3284,7 +3390,7 @@ fn open_chat_with_a_request(
 fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_composer_alone(
     cx: &mut TestAppContext,
 ) {
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
 
     let refusal = vcx
         .debug_bounds("perm-writein-idle")
@@ -3326,8 +3432,34 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
 }
 
 #[gpui::test]
+fn a_click_never_answers_a_request_that_was_not_drawn_yet(cx: &mut TestAppContext) {
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    vcx.executor().advance_clock(Duration::from_millis(350));
+    let allow = vcx.debug_bounds("perm-opt-allow-selected").unwrap();
+    let (position, modifiers) = (allow.center(), Modifiers::none());
+    vcx.simulate_mouse_down(position, gpui::MouseButton::Left, modifiers);
+    vcx.update(|window, cx| {
+        state.update(cx, |s, _| {
+            let loaded = s.chat_pages.get_mut(&chat).unwrap();
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            ask_in_a_new_turn(&mut turns, "rm -rf everything");
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+        });
+        let release = gpui::MouseUpEvent {
+            position,
+            modifiers,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseUp(release), cx);
+    });
+    settle(vcx);
+    assert!(state.read_with(vcx, |s, _| s.toasts.is_empty()));
+}
+
+#[gpui::test]
 fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     let next_card = |vcx: &mut VisualTestContext, closed, command: &str| {
         change_turns(&state, &chat, vcx, |turns| {
             close_request(turns, closed);
@@ -3390,9 +3522,48 @@ fn typing_as_a_card_appears_never_approves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut TestAppContext) {
+    let (state, _, vcx) = open_chat_with_a_request(cx, LASTING);
+    let tries = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+        state.read_with(vcx, |s, _| s.toasts.len())
+    };
+    assert_eq!(tries(vcx), 0);
+    vcx.simulate_keystrokes("2");
+    assert_eq!(tries(vcx), 0, "a lasting choice waits for Enter");
+    assert!(vcx.debug_bounds("perm-opt-always-selected").is_some());
+    assert!(vcx.debug_bounds("confirm-with-enter").is_some());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(tries(vcx), 1);
+    vcx.simulate_keystrokes("1");
+    assert_eq!(tries(vcx), 2, "a number answers");
+    vcx.simulate_keystrokes("1");
+    vcx.simulate_input("x");
+    assert_eq!(tries(vcx), 2, "typing on after a number takes it back");
+    let deny = vcx.debug_bounds("perm-opt-deny-idle").expect("deny");
+    vcx.simulate_click(deny.center(), Modifiers::none());
+    assert_eq!(tries(vcx), 3, "a click answers");
+}
+
+#[gpui::test]
+fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
+    let (state, _, vcx) = open_chat_with_a_request(cx, QUESTION);
+    let second = vcx.debug_bounds("perm-opt-answer-1-idle").expect("B");
+    vcx.simulate_click(second.center(), Modifiers::none());
+    settle(vcx);
+    let tries = |vcx: &mut VisualTestContext| state.read_with(vcx, |s, _| s.toasts.len());
+    assert_eq!(tries(vcx), 0, "a click as the card appears is ignored");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.simulate_click(second.center(), Modifiers::none());
+    settle(vcx);
+    assert_eq!(tries(vcx), 1);
+}
+
+#[gpui::test]
 fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
-    let (state, chat, vcx) = open_chat_with_a_request(cx);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     vcx.simulate_keystrokes("2 ctrl-j");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !vcx.update(|w, _| w.context_stack().iter().any(|c| c.contains("Terminal"))) {
@@ -3442,15 +3613,20 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
         rows.any(|row| row.thread.thread_id == chat)
     });
     assert!(listed);
+    now.state.update(now.cx, |s, cx| s.toggle_sidebar(cx));
+    now.settle(350);
+    assert!(now.shows("surface-rail-now-count"));
     now.settle(350);
     now.click("now-card-open");
     now.settle(0);
     let open = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
-    assert_eq!(open, Some(chat));
+    assert_eq!(open.as_ref(), Some(&chat));
+    let status = now.state.read_with(now.cx, |s, _| s.thread_status(&chat));
+    assert_eq!(status, Some(Status::Failed), "Inbox on Threads lists it");
 }
 
 #[test]
-fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
+fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit() {
     let (profile, repo) = (temp_dir("edits"), temp_dir("edits-repo"));
     let rt = BackendRuntime::open_in(profile).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap();
@@ -3459,7 +3635,8 @@ fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    for (chat, times) in [(&first, vec![20, 40]), (&second, vec![30])] {
+    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {
             let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
@@ -3481,5 +3658,33 @@ fn a_file_lists_each_thread_that_edited_it_once_with_the_last_time() {
         .iter()
         .map(|edit| (edit.chat_id.as_str(), edit.edited_at))
         .collect();
-    assert_eq!(edits, [(first.as_str(), 40), (second.as_str(), 30)]);
+    assert_eq!(edits, [(first.as_str(), late), (second.as_str(), middle)]);
+
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.args(["-c", "user.name=Sage", "-c", "user.email=test@sage.local"]);
+        assert!(
+            command
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/a.rs"), "fn a() {}\n").unwrap();
+    git(&["init", "-q"]);
+    let changed = HashSet::from([file.relative_path.clone()]);
+    let marked = || {
+        let edits = rt.uncommitted_agent_edits(&project.id, &file.root_id, &changed);
+        let edits = edits.unwrap().into_iter();
+        edits
+            .map(|(path, edit)| (path, edit.chat_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(), [(file.relative_path.clone(), first)]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Commit the edit"]);
+    assert!(marked().is_empty());
 }

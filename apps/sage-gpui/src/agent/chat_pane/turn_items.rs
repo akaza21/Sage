@@ -22,6 +22,7 @@ use super::error_format::format_turn_error_for_harness;
 use super::format::{format_work_duration, turn_work_bounds};
 use super::header::FindMatch;
 use super::image_cache::CollectedImage;
+use super::images_strip::images_sent_with;
 use super::items::{
     AssistantMdProps, FindHighlight, WorkingMdProps, render_assistant_footer,
     render_assistant_markdown, render_info_pill, render_working_markdown,
@@ -141,7 +142,12 @@ pub(super) fn render_working_item(
                     rewind_menu_open: false,
                     has_unloaded_newer: false,
                     hl,
-                    attached_images: &[],
+                    attached_images: &images_sent_with(
+                        item,
+                        ctx.turn_items,
+                        ctx.resolved_attachments,
+                        ctx.resolved_attachment_names,
+                    ),
                 },
                 pane,
                 pane_ref.state.clone(),

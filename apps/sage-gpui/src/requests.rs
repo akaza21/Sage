@@ -12,8 +12,9 @@ use sage_acp_store::{ItemContent, OpenRequest};
 use sage_ui_model::HarnessMark;
 
 use crate::agent::chat_pane::approval::{
-    build_approval_options_for_request, build_user_input_answers, deny_with_instruction,
-    extract_plan_markdown_body, is_hidden_command_summary, is_plan_approval_card,
+    ApprovalOptionSpec, build_approval_options_for_request, build_user_input_answers,
+    deny_with_instruction, extract_plan_markdown_body, is_hidden_command_summary,
+    is_plan_approval_card,
 };
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
@@ -28,6 +29,7 @@ pub(crate) const SHOW_TICK: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestChoice {
+    pub name: String,
     pub label: String,
     pub detail: String,
     pub decision: PermissionDecision,
@@ -121,11 +123,7 @@ impl RequestCard {
             *is_plan_approval,
         )
         .into_iter()
-        .map(|option| RequestChoice {
-            label: option.label,
-            detail: String::new(),
-            decision: option.decision,
-        })
+        .map(RequestChoice::from)
         .collect();
         Some(card)
     }
@@ -149,6 +147,7 @@ impl RequestCard {
                 _ => String::new(),
             };
             self.choices = vec![RequestChoice {
+                name: "deny".to_owned(),
                 label: "Dismiss".to_owned(),
                 detail: String::new(),
                 decision: PermissionDecision::DENY,
@@ -157,27 +156,43 @@ impl RequestCard {
             self.takes_reply = false;
             return;
         };
-        let options = question
-            .options
-            .as_ref()
-            .map_or(&[][..], |options| options.as_slice());
-        self.choices = options
-            .iter()
-            .filter_map(|option| {
-                let picked = vec![option.label.as_str().to_owned()];
-                let picked = HashMap::from([(question.id.as_str().to_owned(), picked)]);
-                let answers = build_user_input_answers(input, &picked, &HashMap::new()).ok()?;
-                Some(RequestChoice {
-                    label: option.label.as_str().to_owned(),
-                    detail: option.description.as_str().to_owned(),
-                    decision: PermissionDecision::Answer(answers),
-                })
-            })
-            .collect();
+        self.choices = question_choices(input, question);
     }
 }
 
-fn single_question(input: &UserInputRequest) -> Option<&UserInputQuestion> {
+impl From<ApprovalOptionSpec> for RequestChoice {
+    fn from(option: ApprovalOptionSpec) -> Self {
+        Self {
+            name: option.suffix,
+            label: option.label,
+            detail: String::new(),
+            decision: option.decision,
+        }
+    }
+}
+
+pub(crate) fn question_choices(
+    input: &UserInputRequest,
+    question: &UserInputQuestion,
+) -> Vec<RequestChoice> {
+    let options = question.options.iter().flat_map(|o| o.as_slice());
+    options
+        .enumerate()
+        .filter_map(|(index, option)| {
+            let picked = vec![option.label.as_str().to_owned()];
+            let picked = HashMap::from([(question.id.as_str().to_owned(), picked)]);
+            let answers = build_user_input_answers(input, &picked, &HashMap::new()).ok()?;
+            Some(RequestChoice {
+                name: format!("answer-{index}"),
+                label: option.label.as_str().to_owned(),
+                detail: option.description.as_str().to_owned(),
+                decision: PermissionDecision::Answer(answers),
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn single_question(input: &UserInputRequest) -> Option<&UserInputQuestion> {
     match input.questions.as_slice() {
         [question] if input.url.is_none() && !question.secret && !question.multi_select => {
             Some(question)

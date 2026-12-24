@@ -24,9 +24,7 @@ pub async fn sync_listed_remote(ws: &Workspace, requested: &str) -> AppResult<()
         status.ahead > 0 || status.upstream.is_none(),
         status.behind > 0,
     ) {
-        (true, true) => Err(AppError::InvalidRequest(format!(
-            "Your branch and {requested} both have new commits. Merge or rebase in a terminal, then sync again."
-        ))),
+        (true, true) => Err(crate::pull::both_have_new_commits(requested)),
         (false, true) => crate::pull::pull_fast_forward(ws).await,
         (true, false) => push_listed_remote(ws, requested).await,
         (false, false) => Ok(()),

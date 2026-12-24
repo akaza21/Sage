@@ -1,10 +1,19 @@
-use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity};
-use sage_domain::editor::{DocumentVersion, FileDiff};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
+};
+use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::code_tab::CodeTabView;
+use super::symbols::{DocumentSymbol, document_symbols};
+
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
 pub(super) enum DocumentEvent {
     Edited,
@@ -17,16 +26,23 @@ pub(super) struct CodeDocument {
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
     pub(super) text: SharedString,
+    pub(super) symbols: Option<Vec<DocumentSymbol>>,
+    symbols_task: Option<Task<()>>,
     pub(super) loads: u64,
     pub(super) last_edited_in: WeakEntity<CodeTabView>,
     pub(super) saved_content: String,
     pub(super) doc_base: Option<DocumentVersion>,
     pub(super) conflict_disk: Option<DocumentVersion>,
     pub(super) doc_line_ending: String,
+    pub(super) encoding: TextEncoding,
+    pub(super) next_encoding: Option<TextEncoding>,
+    pub(super) is_saved_with_crlf: bool,
+    pub(super) chosen: ChosenForFile,
     pub(super) doc_revision: u64,
     pub(super) edit_seq: u64,
     pub(super) conflict_message: Option<String>,
     pub(super) confirm_revert: bool,
+    pub(super) is_deleted: bool,
     pub(super) dirty: bool,
     pub(super) saving: bool,
     pub(super) next_save: Option<SaveReason>,
@@ -43,9 +59,47 @@ pub(super) struct CodeDocument {
     pub(super) disk_sync_task: Option<Task<()>>,
     pub(super) auto_save_task: Option<Task<()>>,
     pub(super) auto_save_failed: bool,
+    pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
     auto_save_rules: (u64, bool),
     _state_sub: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum FileChange {
+    Indent { size: usize, spaces: bool },
+    LineEnding(&'static str),
+    Encoding(TextEncoding),
+    Language(&'static str),
+}
+
+#[derive(Default)]
+pub(super) struct ChosenForFile {
+    pub(super) indent: Option<(usize, bool)>,
+    pub(super) language: Option<&'static str>,
+    pub(super) revision: u64,
+}
+
+#[derive(Default)]
+pub(super) struct UnsavedCopy {
+    pub(super) latest_revision: Arc<AtomicU64>,
+    pub(super) waiting_since: Option<Instant>,
+    pub(super) task: Option<Task<()>>,
+    pub(super) exists: bool,
+    pub(super) told_failure: bool,
+}
+
+impl UnsavedCopy {
+    pub(super) fn loaded(&mut self, revision: u64, exists: bool) {
+        self.latest_revision.fetch_max(revision, Ordering::AcqRel);
+        self.exists = exists;
+    }
+
+    pub(super) fn next_revision(&mut self) -> u64 {
+        self.task = None;
+        self.waiting_since = None;
+        self.latest_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -90,16 +144,23 @@ impl CodeDocument {
             project_id,
             resource,
             text: SharedString::default(),
+            symbols: None,
+            symbols_task: None,
             loads: 0,
             last_edited_in: WeakEntity::new_invalid(),
             saved_content: String::new(),
             doc_base: None,
             conflict_disk: None,
             doc_line_ending: "none".into(),
+            encoding: TextEncoding::default(),
+            next_encoding: None,
+            is_saved_with_crlf: false,
+            chosen: ChosenForFile::default(),
             doc_revision: 0,
             edit_seq: 0,
             conflict_message: None,
             confirm_revert: false,
+            is_deleted: false,
             dirty: false,
             saving: false,
             next_save: None,
@@ -116,6 +177,7 @@ impl CodeDocument {
             disk_sync_task: None,
             auto_save_task: None,
             auto_save_failed: false,
+            copy: UnsavedCopy::default(),
             asked_to_close: false,
             auto_save_rules: seen_rules,
             _state_sub: state_sub,
@@ -125,9 +187,27 @@ impl CodeDocument {
         document
     }
 
-    pub(super) fn replace_text(&mut self, text: String) {
+    pub(super) fn replace_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.text = text.into();
         self.loads += 1;
+        self.read_symbols(cx);
+    }
+
+    fn read_symbols(&mut self, cx: &mut Context<Self>) {
+        let (text, path) = (self.text.clone(), self.resource.relative_path.clone());
+        let is_typing = self.symbols.is_some();
+        self.symbols_task = Some(cx.spawn(async move |this, cx| {
+            if is_typing {
+                cx.background_executor().timer(TYPING_PAUSE).await;
+            }
+            let symbols = cx
+                .background_spawn(async move { document_symbols(&text, &path) })
+                .await;
+            let _ = this.update(cx, |document, cx| {
+                document.symbols = Some(symbols);
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn edit(
@@ -141,8 +221,17 @@ impl CodeDocument {
         }
         self.text = text;
         self.last_edited_in = edited_in;
+        self.note_change(cx);
+        self.read_symbols(cx);
+        cx.emit(DocumentEvent::Edited);
+        cx.notify();
+    }
+
+    pub(super) fn note_change(&mut self, cx: &mut Context<Self>) {
         self.confirm_revert = false;
-        let dirty = self.conflict_message.is_some() || self.text != self.saved_content;
+        let dirty = self.conflict_message.is_some()
+            || self.text != self.saved_content
+            || self.has_other_line_ending();
         if dirty || self.dirty {
             self.edit_seq = self.edit_seq.wrapping_add(1);
             self.disk_sync_task = None;
@@ -152,8 +241,7 @@ impl CodeDocument {
             self.sync_tab_dirty(dirty, cx);
         }
         self.auto_save_soon(cx);
-        cx.emit(DocumentEvent::Edited);
-        cx.notify();
+        self.keep_copy_soon(cx);
     }
 
     pub(super) fn follow_moved_file(
@@ -165,6 +253,7 @@ impl CodeDocument {
         self.tab_id = tab_id;
         let old = std::mem::replace(&mut self.resource, resource);
         self.disk_sync_task = None;
+        self.read_symbols(cx);
         self.refresh_git_gutter(cx);
         if self.loading || self.load_error.is_some() {
             self.spawn_load_document(cx);
@@ -174,6 +263,7 @@ impl CodeDocument {
             return;
         }
         self.forget_stored_text(old, cx);
+        self.keep_copy_soon(cx);
         if self.conflict_message.take().is_some() {
             self.conflict_disk = None;
             self.save(SaveReason::Asked, cx);

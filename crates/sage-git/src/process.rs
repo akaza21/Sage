@@ -30,6 +30,7 @@ mod submodule_isolation;
 mod test_support;
 mod turns;
 use execution::run_admitted;
+pub(crate) use policy::CloneProgress;
 use readers::{ReaderTasks, read_bounded};
 use sage_process::process_tree::{GitChild, ProcessTree};
 
@@ -87,9 +88,26 @@ pub async fn run_cancellable(
 ) -> AppResult<GitOutput> {
     let mut policy = GitProcessPolicy::read(budget::READ);
     policy.stdin = input;
-    cancellation::CANCELLED
-        .scope(cancelled, run(root, args, stdout_limit, policy))
-        .await
+    cancellable(cancelled, run(root, args, stdout_limit, policy)).await
+}
+
+pub(crate) async fn cancellable<T>(
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    git: impl Future<Output = T>,
+) -> T {
+    cancellation::CANCELLED.scope(cancelled, git).await
+}
+
+/// `folder` was just created and is empty, so there is no repository config to check in it,
+/// and Git may not look for one above it.
+pub(crate) async fn run_in_new_folder(
+    folder: &Path,
+    args: &[&str],
+    stdout_limit: usize,
+    progress: CloneProgress,
+) -> AppResult<GitOutput> {
+    let policy = GitProcessPolicy::clone_into_new_folder(progress);
+    run_admitted(folder, args, stdout_limit, policy, None, None).await
 }
 
 pub(crate) async fn run_with_authority(
@@ -160,7 +178,8 @@ fn configured_command(
     args: &[&str],
     root_authority: Option<&GitRootAuthority>,
     repository: Option<&repository_config::AdmittedRepository>,
-    remote_helpers: Option<&[&'static str]>,
+    remote_helpers: Option<&[String]>,
+    is_clone: bool,
 ) -> Command {
     let mut command = Command::new("git");
     if args.first() != Some(&"update-index") {
@@ -177,6 +196,9 @@ fn configured_command(
     for s in BASE_CFG.split(' ').chain(submodule_isolation::CONFIG) {
         command.args(["-c", s]);
     }
+    if cfg!(windows) {
+        command.args(["-c", "core.fscache=true"]);
+    }
     for s in repository
         .into_iter()
         .flat_map(repository_config::AdmittedRepository::config_overrides)
@@ -188,7 +210,7 @@ fn configured_command(
     {
         command.args(["-c", "credential.helper="]);
         for h in helpers {
-            command.args(["-c", &format!("credential.helper={h}")]);
+            command.args(["-c", h]);
         }
     }
     if let Some(root_authority) = root_authority {
@@ -209,8 +231,16 @@ fn configured_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if is_clone && let Some(parent) = root.parent() {
+        command.env(
+            "GIT_CEILING_DIRECTORIES",
+            repository_config::os_path(parent),
+        );
+    }
     if let Some(helpers) = remote_helpers {
-        command.envs([("GCM_INTERACTIVE", "never"), ("GCM_GUI_PROMPT", "false")]);
+        if !is_clone {
+            command.envs([("GCM_INTERACTIVE", "never"), ("GCM_GUI_PROMPT", "false")]);
+        }
         if !helpers.is_empty() {
             command.envs(credential_helpers::env_pairs(
                 credential_helpers::REMOTE_ENV,

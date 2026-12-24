@@ -8,6 +8,7 @@ use crate::agent::format_relative_age;
 use crate::editor::BranchAction;
 use crate::editor::git_rules::admit_local_branch_name;
 use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
+use crate::state::WorkbenchState;
 use sage_core::time::now_millis;
 
 #[derive(Clone, Default)]
@@ -25,16 +26,25 @@ pub(super) enum BranchStep {
 pub(super) struct BranchList {
     pub(super) step: BranchStep,
     all: Option<Vec<BranchDetail>>,
+    place: String,
 }
 
 impl BranchList {
-    pub(super) const fn hint(&self) -> &'static str {
-        match self.step {
+    pub(super) fn name_repository(&mut self, state: &WorkbenchState) {
+        let root = state.branch_repository();
+        let root = root.filter(|_| state.has_multiple_roots());
+        let name = root.and_then(|root| Some(state.root_display_name(&root)?.to_owned()));
+        self.place = name.map_or_else(String::new, |name| format!(" in {name}"));
+    }
+
+    pub(super) fn hint(&self) -> String {
+        let hint = match self.step {
             BranchStep::Switch => "Select a branch to switch to",
             BranchStep::Base => "Select the branch to start from",
             BranchStep::Name { .. } => "Type the name of the new branch",
             BranchStep::Delete => "Select a branch to delete",
-        }
+        };
+        format!("{hint}{}", self.place)
     }
 
     fn entries(&self, query: &str) -> Vec<Entry> {
@@ -96,7 +106,12 @@ impl BranchList {
                     entry(branch, Run::Branch(action))
                 }));
                 if let Some(first) = entries.get_mut(first) {
-                    first.group = Some("branches".into());
+                    first.group = Some(format!("branches{}", self.place).into());
+                }
+                let is_new = !all.iter().any(|branch| branch.name == query);
+                let is_name = is_new && admit_local_branch_name(query);
+                if !query.is_empty() && (is_name || entries.is_empty()) {
+                    entries.push(name_entry(query, None, all));
                 }
                 entries
             }

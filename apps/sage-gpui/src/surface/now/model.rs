@@ -302,7 +302,7 @@ impl NowModel {
     }
 }
 
-fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
+pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
     let threads = s.thread_list();
     let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
     let count = threads.rows().iter().filter(waiting).count();

@@ -256,7 +256,7 @@ impl PiTranslator {
                 turn_key,
                 instructions,
             } => self.begin_compact(turn_key, instructions),
-            Operation::Steer { message } => self.begin_steer(message),
+            Operation::Steer { message, images } => self.begin_steer(message, images),
             Operation::ClearQueue => self.one(PendingKind::ClearQueue, Map::new()),
             Operation::Abort => {
                 if self

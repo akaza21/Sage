@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
@@ -11,11 +11,17 @@ use gpui_component::{Disableable as _, Sizable as _, h_flex};
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
+use super::code_document::SaveReason;
 use super::code_options::CodeOptions;
 use super::code_tab::CodeTabView;
+use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
 use super::relative_numbers::{hidden_numbers, relative_numbers};
 
-pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &App) -> AnyElement {
+pub(super) fn render_code_body(
+    view: &CodeTabView,
+    palette: SagePalette,
+    cx: &Context<CodeTabView>,
+) -> AnyElement {
     let document = view.document.read(cx);
     if let Some(err) = &document.load_error {
         div()
@@ -52,6 +58,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &Ap
             .w_full()
             .overflow_hidden()
             .bg(palette.card)
+            .pr(px(LANE_WIDTH_PX))
             .font_family(options.font_family.clone())
             .text_size(px(options.font_size))
             .line_height(options.line_height)
@@ -70,6 +77,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette, cx: &Ap
             .when(options.relative_numbers, |body| {
                 body.child(relative_numbers(&view.editor, options.folding))
             })
+            .child(marks_lane(palette, cx))
             .into_any_element()
     }
 }
@@ -121,6 +129,28 @@ pub(super) fn render_conflict_banner(
         palette.warning.opacity(0.30),
         palette.warning.opacity(0.90),
         actions,
+        &palette,
+    )
+}
+
+pub(super) fn render_deleted_banner(
+    palette: SagePalette,
+    cx: &mut Context<CodeTabView>,
+) -> AnyElement {
+    let write = Button::new(("code-write-again", cx.entity_id()))
+        .debug_selector(|| "code-write-again".into())
+        .xsmall()
+        .ghost()
+        .label("Write File Again")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.document
+                .update(cx, |document, cx| document.save(SaveReason::Asked, cx));
+        }));
+    render_calm_banner_strip(
+        "This file was deleted outside Sage. Its text is still here.".to_owned(),
+        palette.warning.opacity(0.30),
+        palette.warning.opacity(0.90),
+        write.into_any_element(),
         &palette,
     )
 }
@@ -187,24 +217,27 @@ pub(super) fn infer_language(relative_path: &str) -> &'static str {
     }
 }
 
+pub(super) const LANGUAGES: [(&str, &str); 15] = [
+    ("css", "CSS"),
+    ("go", "Go"),
+    ("html", "HTML"),
+    ("javascript", "JavaScript"),
+    ("json", "JSON"),
+    ("markdown", "Markdown"),
+    ("text", "Plain Text"),
+    ("python", "Python"),
+    ("rust", "Rust"),
+    ("bash", "Shell Script"),
+    ("sql", "SQL"),
+    ("toml", "TOML"),
+    ("tsx", "TypeScript JSX"),
+    ("typescript", "TypeScript"),
+    ("yaml", "YAML"),
+];
+
 pub(super) fn language_name(language: &str) -> &'static str {
-    match language {
-        "rust" => "Rust",
-        "typescript" => "TypeScript",
-        "tsx" => "TypeScript JSX",
-        "javascript" => "JavaScript",
-        "json" => "JSON",
-        "toml" => "TOML",
-        "markdown" => "Markdown",
-        "css" => "CSS",
-        "html" => "HTML",
-        "python" => "Python",
-        "bash" => "Shell Script",
-        "yaml" => "YAML",
-        "go" => "Go",
-        "sql" => "SQL",
-        _ => "Plain Text",
-    }
+    let known = LANGUAGES.iter().find(|(known, _)| *known == language);
+    known.map_or("Plain Text", |(_, name)| name)
 }
 
 pub(super) fn file_basename(path: &str) -> &str {
@@ -235,13 +268,23 @@ pub(super) fn sync_editor_settings_and_line(
                 .update(cx, |editor, cx| editor.focus(window, cx)),
         }
     }
-    let settings_rev = view.state.read(cx).editor_settings_revision;
-    if view.applied_settings_rev == settings_rev {
+    let document = view.document.read(cx);
+    let revisions = (
+        view.state.read(cx).editor_settings_revision,
+        document.chosen.revision,
+    );
+    if view.applied_revisions == revisions {
         return;
     }
-    view.applied_settings_rev = settings_rev;
+    view.applied_revisions = revisions;
+    let language = document.language();
+    let indent = document.chosen.indent;
+    view.language = language;
     view.options = CodeOptions::read(&view.state.read(cx).editor_settings, cx);
-    let (options, language) = (view.options.clone(), view.language);
+    if let Some((size, spaces)) = indent {
+        (view.options.tab_size, view.options.insert_spaces) = (size, spaces);
+    }
+    let options = view.options.clone();
     view.editor.update(cx, |editor, cx| {
         options.apply(editor, window, cx);
         editor.set_highlighter(language, cx);

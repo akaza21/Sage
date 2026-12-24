@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{Context, Entity, Task, Window};
+use gpui::{Context, Entity, Focusable as _, Task, Window};
 use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
 use sage_workbench_store::EditorPlace;
 
@@ -8,6 +8,7 @@ use crate::state::{EditorSideAt, WorkbenchState};
 
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
+use super::symbols::symbol_at;
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
 
@@ -73,7 +74,7 @@ impl CodeTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_old_text(cx) {
+        if self.has_old_text(cx) || self.editor.read(cx).line_height().is_none() {
             self.pending_jump = Some(target);
             cx.notify();
             return;
@@ -91,6 +92,7 @@ impl CodeTabView {
         let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
         let pos = Position::new(line_idx as u32, col as u32);
         self.editor.update(cx, |ed, cx| {
+            show_line_in_the_middle(ed, line_idx, cx);
             ed.set_cursor_position(pos, window, cx);
         });
         if !self.find.read(cx).is_open() {
@@ -112,8 +114,33 @@ impl CodeTabView {
         let next = (line_idx + 1, col + 1);
         self.last_cursor = next;
         self.mark_around_cursor_soon(cx);
+        self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
         cx.notify();
+    }
+
+    pub(super) fn show_symbol(&self, cx: &mut Context<Self>) {
+        let symbols = self.document.read(cx).symbols.as_deref();
+        let place = match symbols.unwrap_or_default() {
+            [] => None,
+            symbols => Some(symbol_at(symbols, self.last_cursor.0).cloned()),
+        };
+        self.path_bar
+            .update(cx, |bar, cx| bar.show_symbol(place, cx));
+    }
+
+    pub(super) fn show_cursor_before<A>(
+        &mut self,
+        _: &A,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.update(cx, |editor, cx| {
+            let line = editor.cursor_position().line as usize;
+            if editor.focus_handle(cx).is_focused(window) {
+                show_line_in_the_middle(editor, line, cx);
+            }
+        });
     }
 
     pub(super) fn sync_cursor_position(
@@ -129,6 +156,20 @@ impl CodeTabView {
         }
         self.last_cursor = next;
         self.mark_around_cursor_soon(cx);
+        self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
+}
+
+fn show_line_in_the_middle(editor: &mut EditorState, line: usize, cx: &mut Context<EditorState>) {
+    let (Some(shown), Some(height)) = (editor.visible_row_range(), editor.line_height()) else {
+        return;
+    };
+    if shown.contains(&line) {
+        return;
+    }
+    let row = editor.display_map().buffer_line_to_display_row(line) as f32;
+    let middle = editor.input_bounds().size.height / 2.0 - height * row;
+    let away = f64::from(f32::from(middle)) - editor.scroll_y_f64();
+    editor.scroll_by_y_f64(away, cx);
 }

@@ -232,7 +232,7 @@ pub(crate) fn render_voice_launch_card(
                 )
                 .child(div().text_size(px(12.0)).text_color(palette.text_muted).child(
                     format!(
-                        "Offline speech model ({size_mb}). Dictate directly into the composer with zero cloud audio; you can download later in Settings -> Voice."
+                        "Offline speech model ({size_mb}). Dictate directly into the composer with zero cloud audio; you can download later in Settings, Voice."
                     ),
                 ))
                 .when_some(

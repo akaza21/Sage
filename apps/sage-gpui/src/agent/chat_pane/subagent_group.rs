@@ -7,7 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
-use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
+use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_ui_model::{SubagentOrigin, SubagentUiState, transcript_subagents};
 
 use super::ChatPane;
@@ -21,9 +21,20 @@ pub(super) fn is_grouped_subagent_item(item: &ItemProjection) -> bool {
     match &item.content {
         ItemContent::Collaboration { .. } => true,
         ItemContent::ToolCall {
-            presentation: ToolPresentation::Subagent { label, .. },
+            presentation:
+                ToolPresentation::Subagent {
+                    label,
+                    activity_id,
+                    origin,
+                    ..
+                },
             ..
-        } => !is_follow_up(label.as_str()),
+        } => {
+            let child = activity_id.as_ref().map(|id| id.as_str());
+            let never_started = *origin == SubagentPresentationOrigin::SageRun
+                && SubagentUiState::of_sage_run_call(child, item) == SubagentUiState::NotStarted;
+            !never_started && !is_follow_up(label.as_str())
+        }
         _ => false,
     }
 }

@@ -10,12 +10,12 @@ use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
 use super::outdated_banner::{
-    outdated_harness_prompt_for, render_notice, render_outdated_harness_banner,
-    render_send_error_banner,
+    outdated_harness_prompt_for, render_access_notice_banner, render_notice,
+    render_outdated_harness_banner, render_send_error_banner,
 };
 use super::pill::{PillProps, render_composer_pill};
 use super::popover_router::{ActivePopoverCtx, render_active_popover};
-use super::queued::render_popover_anchor;
+use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
 use super::{ComposerPopover, ComposerView};
@@ -318,22 +318,13 @@ impl Render for ComposerView {
         );
 
         let pop_kind = self.active_popover;
-        let suppress_hero_project =
-            pop_kind == Some(ComposerPopover::Project) && self.project_anchor_hero;
-        let is_footer_pop = matches!(
-            pop_kind,
-            Some(
-                ComposerPopover::Device
-                    | ComposerPopover::Project
-                    | ComposerPopover::Branch
-                    | ComposerPopover::Access
-            )
-        );
-        let (pill_pop, footer_pop) = match popover_el {
-            Some(_) if suppress_hero_project => (None, None),
-            Some(el) if is_footer_pop => (None, Some(el)),
-            Some(el) => (Some(el), None),
-            None => (None, None),
+        let popover_el = popover_el
+            .filter(|_| pop_kind != Some(ComposerPopover::Project) || !self.project_anchor_hero);
+        let edge = footer_menu_edge(pop_kind, self.slot, s, window);
+        let (pill_pop, footer_pop) = if opens_from_footer(pop_kind) {
+            (None, popover_el)
+        } else {
+            (popover_el, None)
         };
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
         let send_error = s.last_send_errors.get(&chat_key).cloned();
@@ -378,7 +369,7 @@ impl Render for ComposerView {
                 render_notice(message, &palette).debug_selector(|| "target-gone".to_owned())
             }))
             .when_some(access_notice, |col, msg| {
-                col.child(super::outdated_banner::render_access_notice_banner(
+                col.child(render_access_notice_banner(
                     msg, slot_tag, &this_ent, &palette,
                 ))
             })
@@ -389,7 +380,13 @@ impl Render for ComposerView {
                     .child(pill)
                     .when_some(pill_pop, |d, pop| {
                         d.child(render_popover_anchor(
-                            slot_tag, pop_kind, 6.0, narrow, pop, &this_ent, cx,
+                            slot_tag,
+                            pop_kind,
+                            above_message(6.0),
+                            narrow,
+                            pop,
+                            &this_ent,
+                            cx,
                         ))
                     }),
             )
@@ -400,7 +397,7 @@ impl Render for ComposerView {
                     .child(footer)
                     .when_some(footer_pop, |d, pop| {
                         d.child(render_popover_anchor(
-                            slot_tag, pop_kind, 4.0, narrow, pop, &this_ent, cx,
+                            slot_tag, pop_kind, edge, narrow, pop, &this_ent, cx,
                         ))
                     }),
             )

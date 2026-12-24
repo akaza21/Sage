@@ -31,7 +31,7 @@ pub use activation_pump::{
 };
 #[cfg(any(test, feature = "fixture"))]
 pub use adapter_pump::normalized_payload_bytes;
-pub use adapter_pump::steer::steered_prompt_item;
+pub use adapter_pump::steer::steered_prompt_items;
 pub use adapter_pump::{
     AdapterBatchJournal, AdapterPump, AdapterPumpError, CompletedPumpParts, DurableActivityItem,
     DurableAdapterEvent, FlushDisposition, JournalReceipt, JournalRejectReason, NonfatalRefusal,

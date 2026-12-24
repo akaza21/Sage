@@ -87,6 +87,9 @@ pub(super) fn resolve_launch_effort_choice(
         );
         return Ok(None);
     };
+    if model.effort_levels.is_none() {
+        return Ok(None);
+    }
     let choice = admitted
         .launch_effort_choice(&model, effort)
         .ok_or_else(|| {
@@ -126,7 +129,7 @@ pub(super) fn format_activation_error(
             (false, false) => format!("Sign-in required: run `{cmd}` ({hint})"),
             (false, true) => format!("Sign-in required: run `{cmd}`"),
             (true, false) => format!("Sign-in required: {hint}"),
-            (true, true) => "Sign-in required in Settings -> Harnesses.".to_owned(),
+            (true, true) => "Sign-in required in Settings, Harnesses.".to_owned(),
         };
         return AppError::InvalidRequest(detail);
     }
@@ -287,7 +290,7 @@ pub(super) async fn resolve_launch_model_for_session(
 fn model_discovery_failed(error: impl std::fmt::Debug) -> AppError {
     tracing::warn!(raw_error = ?error, "Codex model discovery failed");
     AppError::InvalidRequest(
-        "Codex stopped or did not answer while starting. Try again, or check Settings -> Harnesses."
+        "Codex stopped or did not answer while starting. Try again, or check Settings, Harnesses."
             .into(),
     )
 }

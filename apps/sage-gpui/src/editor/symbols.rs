@@ -45,6 +45,22 @@ impl DocumentSymbol {
     }
 }
 
+pub fn symbol_at(symbols: &[DocumentSymbol], line: usize) -> Option<&DocumentSymbol> {
+    let before = &symbols[..symbols.partition_point(|symbol| symbol.line <= line)];
+    let mut found = before.last()?;
+    while found.line != line
+        && found.depth > 0
+        && matches!(found.kind, "const" | "let" | "var" | "static")
+        && let Some(outer) = before
+            .iter()
+            .rev()
+            .find(|it| it.depth < found.depth && it.line < found.line)
+    {
+        found = outer;
+    }
+    Some(found)
+}
+
 type Words = &'static [(&'static str, &'static str)];
 
 const RUST: Words = &[

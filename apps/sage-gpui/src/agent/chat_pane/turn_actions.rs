@@ -13,7 +13,7 @@ use sage_acp_protocol::intent::{RewindCapability, RewindTargets};
 use sage_acp_protocol::lifecycle::TurnState;
 
 use super::ChatPane;
-use crate::state::WorkbenchState;
+use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
@@ -82,7 +82,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     } else if !input.harness_available {
         (
             false,
-            Some("Install or enable this harness in Settings -> Harnesses to fork."),
+            Some("Install or enable this harness in Settings, Harnesses to fork."),
         )
     } else if !input.session_is_hot && !input.session_can_resume {
         (false, Some("This session cannot be resumed right now."))
@@ -161,7 +161,7 @@ fn action_icon_btn(id: String, icon: impl Into<gpui_component::Icon>, tip: &'sta
 /// Shared Retry button (`O4`, `P1-2`): rewinds in place on the latest turn only, otherwise resends.
 pub(super) fn retry_turn_button(
     id: String,
-    prompt_text: String,
+    prompt: SentPrompt,
     chat_id: String,
     session_id: String,
     turn_id: String,
@@ -174,17 +174,17 @@ pub(super) fn retry_turn_button(
         "Retry prompt"
     };
     action_icon_btn(id, AssetIcon::RefreshCw, tip).on_click(move |_, _, cx| {
-        let (text, cid, sid, tid) = (
-            prompt_text.clone(),
+        let (prompt, cid, sid, tid) = (
+            prompt.clone(),
             chat_id.clone(),
             session_id.clone(),
             turn_id.clone(),
         );
         st.update(cx, |s, cx| {
             if use_rewind {
-                s.rewind_chat_to_turn(cid, sid, tid, false, Some(text), cx);
+                s.rewind_chat_to_turn(cid, sid, tid, false, Some(prompt), cx);
             } else {
-                s.retry_turn(cid, sid, tid, text, cx);
+                s.retry_turn(cid, sid, tid, prompt, cx);
             }
         });
     })

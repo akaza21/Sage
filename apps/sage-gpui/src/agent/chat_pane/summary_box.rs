@@ -108,10 +108,12 @@ impl SummaryBox {
                         .child((*text).to_owned())
                 }
             });
+        let note_height = if cut { 26.0 } else { 0.0 };
+        let warning_height = if is_hidden_cmd { 44.0 } else { 0.0 };
         v_flex()
             .w_full()
             .min_w_0()
-            .min_h(px(36.0))
+            .min_h(px(36.0 + note_height + warning_height))
             .gap(px(6.0))
             .child(
                 v_flex()

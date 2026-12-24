@@ -19,7 +19,7 @@ use super::turn_actions::{
     rewind_turn_control,
 };
 use super::user_bubble_body::render_user_bubble_body;
-use crate::state::{LightboxImageItem, QueuedPrompt, WorkbenchState};
+use crate::state::{LightboxImageItem, QueuedPrompt, SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct UserImageChip {
@@ -74,7 +74,7 @@ pub(super) fn render_user_bubble(
         .map(|cid| {
             retry_turn_button(
                 format!("retry-u-{}-{}", props.slot_tag, props.item_id),
-                props.text.to_owned(),
+                SentPrompt::new(props.item_id, props.text),
                 cid.to_owned(),
                 props.session_id.to_owned(),
                 props.turn_id.to_owned(),

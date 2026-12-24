@@ -66,7 +66,7 @@ impl AgentRightPane {
         }
     }
 
-    /// Keeps the file of an open comment selected until the person picks another one.
+    /// Keeps the shown file selected until the person picks another one.
     pub(super) fn select_commented_file(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
         self.move_comments_of_draft(cx);
         let picked = std::mem::take(&mut self.unsent.picked_file);
@@ -79,12 +79,21 @@ impl AgentRightPane {
             });
             self.unsent.open_in = shown.and_then(|file| self.commented_file(&file, cx));
         }
-        if !picked && let Some(open_in) = &self.unsent.open_in {
-            let mut files = changes.iter();
+        if picked {
+            return;
+        }
+        let mut files = changes.iter();
+        if let Some(open_in) = &self.unsent.open_in {
             if let Some(index) = files.position(|change| change.resource == open_in.resource) {
                 self.selected_change_idx = index;
                 self.last_change_count = changes.len();
             }
+        } else if let Some((shown, _)) = &self.diff_cache
+            && let Some(index) = files.position(|change| {
+                (&change.resource.root_id, &change.resource.relative_path) == (&shown.1, &shown.2)
+            })
+        {
+            self.selected_change_idx = index;
         }
     }
 

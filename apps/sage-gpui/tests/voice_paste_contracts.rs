@@ -4,7 +4,7 @@
 //! 1. 0ms `PendingSendTurn` creation on Enter/Send (both existing chat and `DRAFT_CHAT_KEY`),
 //!    flicker-free survival across intermediate empty `ProjectionChanged`, seamless reconciliation
 //!    without duplicate turn once persisted, `SendFailed` draft/attachment restore, and cold-start cancel.
-//! 2. Voice dictation speaking lifecycle: `Settings -> Voice` deep-link when models are missing,
+//! 2. Voice dictation speaking lifecycle: `Settings, Voice` deep-link when models are missing,
 //!    rolling 96-sample `waveform_samples` ring buffer, live partial tracking, `Stop & Keep`
 //!    committing finalized + interim text for editing, `Stop & Send` immediately dispatching a 0ms
 //!    `PendingSendTurn`, and `Cancel` restoring the pre-dictation draft cleanly.
@@ -427,7 +427,7 @@ fn the_whole_draft_returns_after_a_failure_and_retry_sends_it_once(cx: &mut Test
                 s.attachments_for(&chat),
                 s.context_chips_for(&chat),
             );
-            s.retry_sent_prompt(chat.clone(), sent, cx);
+            s.retry_sent_prompt(chat.clone(), sent, Vec::new(), cx);
             assert!(s.pending_send_turns.contains_key(&chat));
             assert!(!s.composer_drafts.contains_key(&chat));
             assert!(s.attachments_for(&chat).is_empty() && s.context_chips_for(&chat).is_empty());
@@ -467,14 +467,19 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         turns[0].terminal_at = Some(sage_core::time::now_millis());
         stopped.turns = BoundedVec::new("turns", turns).unwrap();
         s.chat_pages.insert(chat.clone(), loaded_chat(stopped));
-        s.retry_sent_prompt(chat.clone(), "Fix this".into(), cx);
+        s.retry_sent_prompt(chat.clone(), "Fix this".into(), Vec::new(), cx);
         assert!(s.pending_send_turns.is_empty(), "too soon after the stop");
         let just_stopped = s.chat_pages.remove(&chat).unwrap();
         s.chat_pages.insert("stopped".into(), just_stopped);
         s.chat_pages
             .insert(chat.clone(), loaded_chat(synthetic_page(&pid, &chat, &[])));
         for _ in 0..2 {
-            s.retry_sent_prompt(chat.clone(), "Fix this\n\nComment on main.rs".into(), cx);
+            s.retry_sent_prompt(
+                chat.clone(),
+                "Fix this\n\nComment on main.rs".into(),
+                Vec::new(),
+                cx,
+            );
         }
         assert_eq!(s.composer_drafts[&chat], "Half typed");
         assert_eq!(
@@ -497,7 +502,8 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         cx.notify();
     });
     vcx.run_until_parked();
-    for (resend, refused) in [(Some("Fix this".into()), 0), (None, 1)] {
+    for (resend, refused) in [(true, 0), (false, 1)] {
+        let resend = resend.then(|| sage_gpui::state::SentPrompt::new("gone", "Fix this"));
         state.update(vcx, |s, cx| {
             s.toasts.clear();
             let (chat, session, turn) = ("stopped".into(), "gone".into(), "stopped".into());
@@ -528,7 +534,7 @@ fn a_retry_leaves_the_box_alone_and_a_queued_message_shows_before_the_first_turn
         };
         s.handle_backend_event(failed, cx);
         assert_eq!(s.attachments_for(&chat).len(), 1, "the picture is back");
-        s.retry_sent_prompt(chat.clone(), String::new(), cx);
+        s.retry_sent_prompt(chat.clone(), String::new(), Vec::new(), cx);
         assert_eq!(s.pending_send_turns[&chat].images.len(), 1);
 
         s.active_chat_id = None;
@@ -642,7 +648,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     runtime.stop_voice_dictation(true);
     assert!(!runtime.has_active_voice_worker());
 
-    // 1. Missing voice models deep-links directly to Settings -> Voice (not Appearance).
+    // 1. Missing voice models deep-links directly to Settings, Voice (not Appearance).
     vcx.update(|_, cx| {
         state.update(cx, |s, cx| {
             s.select_chat(cid.clone(), cx);
@@ -652,7 +658,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             assert!(
                 s.toasts
                     .last()
-                    .is_some_and(|t| t.message.contains("Settings -> Voice"))
+                    .is_some_and(|t| t.message.contains("Settings, Voice"))
             );
         });
     });

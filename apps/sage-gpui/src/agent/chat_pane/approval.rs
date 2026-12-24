@@ -17,7 +17,6 @@ use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalOptionSpec {
-    pub num: &'static str,
     pub suffix: String,
     pub label: String,
     pub decision: PermissionDecision,
@@ -102,7 +101,6 @@ pub(crate) fn build_approval_options_for_request(
     scopes: &[AlwaysAllowScope],
     is_plan_approval: bool,
 ) -> Vec<ApprovalOptionSpec> {
-    const NUMS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
     let offer_once = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowOnce));
     let offer_always = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowAlways));
     let mut out = Vec::with_capacity(6);
@@ -116,7 +114,6 @@ pub(crate) fn build_approval_options_for_request(
                     raw.to_owned()
                 };
                 out.push(ApprovalOptionSpec {
-                    num: NUMS[out.len()],
                     suffix: format!("always-{idx}"),
                     label: lbl,
                     decision: PermissionDecision::AllowAlways(Some(scope.id.clone())),
@@ -125,14 +122,12 @@ pub(crate) fn build_approval_options_for_request(
         }
         if offer_once {
             out.push(ApprovalOptionSpec {
-                num: NUMS[out.len()],
                 suffix: "allow".to_owned(),
                 label: "Start, ask before edits".to_owned(),
                 decision: PermissionDecision::AllowOnce,
             });
         }
         out.push(ApprovalOptionSpec {
-            num: NUMS[out.len()],
             suffix: "deny".to_owned(),
             label: "Keep planning".to_owned(),
             decision: PermissionDecision::DENY,
@@ -141,7 +136,6 @@ pub(crate) fn build_approval_options_for_request(
     }
     if offer_once {
         out.push(ApprovalOptionSpec {
-            num: NUMS[out.len()],
             suffix: "allow".to_owned(),
             label: "Allow once".to_owned(),
             decision: PermissionDecision::AllowOnce,
@@ -150,7 +144,6 @@ pub(crate) fn build_approval_options_for_request(
     if offer_always {
         if scopes.is_empty() {
             out.push(ApprovalOptionSpec {
-                num: NUMS[out.len()],
                 suffix: "always".to_owned(),
                 label: "Allow similar actions".to_owned(),
                 decision: PermissionDecision::ALLOW_ALWAYS,
@@ -163,7 +156,6 @@ pub(crate) fn build_approval_options_for_request(
                     scope.label.as_str().to_owned()
                 };
                 out.push(ApprovalOptionSpec {
-                    num: NUMS[out.len()],
                     suffix: format!("always-{idx}"),
                     label: lbl,
                     decision: PermissionDecision::AllowAlways(Some(scope.id.clone())),
@@ -172,7 +164,6 @@ pub(crate) fn build_approval_options_for_request(
         }
     }
     out.push(ApprovalOptionSpec {
-        num: NUMS[out.len()],
         suffix: "deny".to_owned(),
         label: "Deny".to_owned(),
         decision: PermissionDecision::DENY,
@@ -259,10 +250,6 @@ pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&Ite
             .rev()
             .find(|item| PermissionTarget::from_item(item).is_some())
     })
-}
-
-pub(super) fn latest_pending_permission(loaded: &LoadedChat) -> Option<PermissionTarget> {
-    latest_pending_permission_item(loaded).and_then(PermissionTarget::from_item)
 }
 
 fn question_title(q: &UserInputQuestion) -> &str {

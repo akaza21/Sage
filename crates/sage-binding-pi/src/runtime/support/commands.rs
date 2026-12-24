@@ -12,6 +12,17 @@ use crate::Operation;
 const COMPACT: &str = "compact";
 const SESSION: &str = "session";
 
+pub(super) fn prompt_images(prompt: &Prompt) -> Result<Vec<Value>, AdapterRuntimeError> {
+    let images = prompt.images.echoed();
+    let images = images.map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
+    Ok(images
+        .into_iter()
+        .map(|(media_type, data)| {
+            serde_json::json!({"type": "image", "data": data, "mimeType": media_type})
+        })
+        .collect())
+}
+
 fn command(value: &Value) -> Result<AvailableCommand, AdapterRuntimeError> {
     let wire = CommandSource::from_wire(value["source"].as_str());
     let dispatch = match wire {
@@ -152,15 +163,7 @@ impl PiRuntime {
             (None, _) => Operation::Prompt {
                 turn_key,
                 message: prompt.resources.inline(prompt.as_str()),
-                images: prompt
-                    .images
-                    .echoed()
-                    .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?
-                    .into_iter()
-                    .map(|(media_type, data)| {
-                        serde_json::json!({"type": "image", "data": data, "mimeType": media_type})
-                    })
-                    .collect(),
+                images: prompt_images(prompt)?,
             },
         };
         let egress = self.begin_one(operation, RequestKind::Prompt)?;

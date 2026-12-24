@@ -52,7 +52,7 @@ fn abort_args(kind: ExclusiveSequence) -> &'static [&'static str] {
 pub async fn abort_in_progress(workspace: &Workspace) -> AppResult<()> {
     abort_in_progress_with_policy(
         workspace,
-        crate::GitProcessPolicy::mutation(budget::MUTATION),
+        crate::GitProcessPolicy::mutation(budget::UNTIL_DONE),
     )
     .await
 }

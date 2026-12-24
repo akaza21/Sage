@@ -17,9 +17,11 @@ use sage_workbench_store::EditorValue;
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-use super::git_rules::{Transport, current_local_branch, push_remote};
+use super::git_rules::{Transport, message_placeholder, push_remote};
 use super::rail::{EditorRail, project_and_runtime};
+use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_graph::CommitGraph;
+use super::rail_git_groups::say_when_work_takes_long;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::ScmViewMode;
@@ -29,6 +31,7 @@ use crate::popover::BoundsCell;
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
     pub(super) button_bounds: BoundsCell,
+    pub(super) more_button_bounds: BoundsCell,
     branch: Option<String>,
     _events: Subscription,
 }
@@ -45,6 +48,7 @@ pub(super) struct GitRailState {
     pub(super) changes_open: bool,
     pub(super) open_parts: HashSet<(String, RepositoryPart)>,
     pub(super) stash_lists: HashMap<String, StashList>,
+    pub(super) agent_marks: AgentMarks,
     pub(super) stash_read: Option<Task<()>>,
     pub(super) worktrees: WorktreesState,
     pub(super) stash_message: Entity<InputState>,
@@ -67,7 +71,10 @@ pub(super) struct GitRailState {
     pub(super) question_focus: FocusHandle,
     pub(super) focus_before_question: Option<FocusHandle>,
     refill_messages: Vec<String>,
+    pub(super) merge_messages: HashMap<String, String>,
     git_task: Option<Task<()>>,
+    pub(super) takes_long: bool,
+    long_work: Option<Task<()>>,
 }
 
 impl GitRailState {
@@ -99,6 +106,7 @@ impl GitRailState {
             changes_open: true,
             open_parts: HashSet::new(),
             stash_lists: HashMap::new(),
+            agent_marks: AgentMarks::default(),
             stash_read: None,
             worktrees: WorktreesState::new(window, cx),
             stash_message,
@@ -121,7 +129,10 @@ impl GitRailState {
             question_focus: cx.focus_handle(),
             focus_before_question: None,
             refill_messages: Vec::new(),
+            merge_messages: HashMap::new(),
             git_task: None,
+            takes_long: false,
+            long_work: None,
         }
     }
 
@@ -133,6 +144,7 @@ impl GitRailState {
         self.commit_menu_root = None;
         self.recent_commits_root = None;
         self.stash_lists.clear();
+        self.agent_marks = AgentMarks::default();
         self.stash_read = None;
     }
 
@@ -177,6 +189,7 @@ impl GitRailState {
                     _events: cx.subscribe_in(&message, window, on_event),
                     message,
                     button_bounds: BoundsCell::default(),
+                    more_button_bounds: BoundsCell::default(),
                     branch: branch.clone(),
                 }
             });
@@ -218,12 +231,15 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.busy = true;
+        self.long_work = Some(say_when_work_takes_long(cx));
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx.background_executor().spawn(async move { work() }).await;
             let _ = this.update(cx, |rail, cx| {
                 rail.git.busy = false;
                 rail.git.committing = false;
                 rail.git.git_task = None;
+                rail.git.long_work = None;
+                rail.git.takes_long = false;
                 match outcome {
                     Ok(result) => {
                         then(rail, result, cx);
@@ -234,10 +250,13 @@ impl GitRailState {
                             cx.notify();
                         });
                     }
-                    Err(err) => rail.state.update(cx, |st, cx| {
-                        st.push_toast(format!("{}: {err}", meta.err_prefix), true);
-                        cx.notify();
-                    }),
+                    Err(err) => {
+                        rail.git.question_opens = rail.git.question.is_some();
+                        rail.state.update(cx, |st, cx| {
+                            st.push_toast(format!("{}: {err}", meta.err_prefix), true);
+                            cx.notify();
+                        });
+                    }
                 }
                 cx.notify();
             });
@@ -395,13 +414,5 @@ impl EditorRail {
             state.set_commit_message(root_id, message, cx);
         });
         self.git.refill_messages.push(root_id.to_owned());
-    }
-}
-
-fn message_placeholder(branch: Option<&str>) -> String {
-    let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
-    match current_local_branch(branch) {
-        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
-        None => format!("Message ({keys} to commit)"),
     }
 }

@@ -1,5 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use sage_acp_core::ChatRuntimeRelease;
 use sage_acp_protocol::contract::SageProjectId;
@@ -19,6 +22,20 @@ use sage_workbench_store::{
 use super::BackendRuntime;
 
 pub const AGENT_IS_WORKING: &str = "An agent is still working in it. Stop the chat first.";
+const CLONE_CANCEL_LIMIT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(super) struct RunningClones {
+    cancels: Mutex<Vec<Arc<AtomicBool>>>,
+    ended: Condvar,
+}
+
+impl RunningClones {
+    fn list(&self) -> MutexGuard<'_, Vec<Arc<AtomicBool>>> {
+        let running = self.cancels.lock();
+        running.unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 #[derive(Clone)]
 pub struct ProjectWorktree {
@@ -34,6 +51,32 @@ pub struct WorktreeUsers {
 }
 
 impl BackendRuntime {
+    pub fn clone_repository(
+        &self,
+        address: &str,
+        parent: &Path,
+        cancelled: Arc<AtomicBool>,
+        progress: impl Fn(&str) + Send + Sync + 'static,
+    ) -> AppResult<PathBuf> {
+        let cancel = Arc::clone(&cancelled);
+        let clone = sage_git::clone::clone_repository(address, parent, cancelled, progress);
+        self.inner.clones.list().push(Arc::clone(&cancel));
+        let cloned = self.inner.tokio.block_on(clone);
+        let mut running = self.inner.clones.list();
+        running.retain(|other| !Arc::ptr_eq(other, &cancel));
+        self.inner.clones.ended.notify_all();
+        cloned
+    }
+
+    pub(super) fn cancel_clones(&self) {
+        let running = self.inner.clones.list();
+        for cancelled in running.iter() {
+            cancelled.store(true, Ordering::Release);
+        }
+        let ended = &self.inner.clones.ended;
+        let _ = ended.wait_timeout_while(running, CLONE_CANCEL_LIMIT, |list| !list.is_empty());
+    }
+
     pub fn git_worktrees(
         &self,
         project_id: &str,
@@ -72,6 +115,15 @@ impl BackendRuntime {
         Ok(worktrees)
     }
 
+    pub(super) fn git_writer(&self) -> Arc<()> {
+        self.inner.git_writers.clone()
+    }
+
+    /// Git actions that write files at this moment, which quitting would stop half way.
+    pub fn running_git_writers(&self) -> usize {
+        Arc::strong_count(&self.inner.git_writers) - 1
+    }
+
     pub fn git_add_worktree(
         &self,
         project_id: &str,
@@ -80,6 +132,7 @@ impl BackendRuntime {
         folder: &str,
     ) -> AppResult<()> {
         let (branch, folder) = (branch.to_owned(), folder.to_owned());
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, |workspace| async move {
             add_worktree(&workspace, &branch, &folder).await
         })
@@ -97,6 +150,7 @@ impl BackendRuntime {
             self.end_idle_agents(project_id)?;
         }
         let path = shown.worktree.path.clone();
+        let _writer = self.git_writer();
         self.git_side_work(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
         })
@@ -194,7 +248,7 @@ fn refuse<T>(why: String) -> AppResult<T> {
     Err(AppError::InvalidRequest(why))
 }
 
-fn folder_key(folder: &Path) -> PathBuf {
+pub(super) fn folder_key(folder: &Path) -> PathBuf {
     let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
     conservative_overlap_key(&folder).into()
 }

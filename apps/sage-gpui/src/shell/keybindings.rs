@@ -42,6 +42,8 @@ actions!(
         SearchAllText,
         SearchInFiles,
         ShowQuickAccess,
+        ShowWelcome,
+        CloneRepository,
     ]
 );
 

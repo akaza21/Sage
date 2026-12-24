@@ -9,7 +9,7 @@ use super::command_counts;
 use super::{
     BoundedBytes, GitOutput, GitProcessPolicy, GitRootAuthority, PostSpawnFailure, cancellation,
     configured_command, containment, credential_helpers,
-    readers::{ReaderTask, ReaderTasks, read_bounded},
+    readers::{ReaderTask, ReaderTasks, read_bounded, read_progress},
     repository_config,
 };
 
@@ -41,11 +41,10 @@ pub(super) async fn run_admitted(
             return Err(AppError::UnsafeRepositoryConfig(msg.to_owned()));
         }
         let res = tokio::select! {
-            found = Box::pin(credential_helpers::discover_host_helpers()) => found,
+            found = Box::pin(credential_helpers::discover_host_helpers(root)) => found,
             () = cancellation::cancelled() => return Err(cancellation::error()),
         };
-        let err = res.as_ref().err().copied();
-        (Some(res.unwrap_or_default()), err)
+        (Some(res.settings), res.failure)
     } else {
         (None, None)
     };
@@ -75,6 +74,7 @@ pub(super) async fn run_admitted(
         root_authority.as_ref(),
         repository,
         remote_helpers.as_deref(),
+        policy.clone.is_some(),
     );
     if policy.stdin.is_some() {
         command.stdin(Stdio::piped());
@@ -109,7 +109,10 @@ pub(super) async fn run_admitted(
     let missing_pipe = match (child.stdout.take(), child.stderr.take()) {
         (Some(stdout), Some(stderr)) => {
             readers.stdout = Some(tokio::spawn(read_bounded(stdout, stdout_limit)));
-            readers.stderr = Some(tokio::spawn(read_bounded(stderr, MAX_STDERR_BYTES)));
+            readers.stderr = Some(match policy.clone.clone() {
+                Some(progress) => tokio::spawn(read_progress(stderr, MAX_STDERR_BYTES, progress)),
+                None => tokio::spawn(read_bounded(stderr, MAX_STDERR_BYTES)),
+            });
             None
         }
         (None, _) => Some("Git stdout was not captured"),

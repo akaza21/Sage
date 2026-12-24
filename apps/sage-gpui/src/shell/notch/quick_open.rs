@@ -1,5 +1,6 @@
 mod branches;
 mod entries;
+mod file_options;
 mod files;
 mod view;
 
@@ -22,7 +23,7 @@ use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
 use crate::shell::commands::CommandPlaces;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, WorkbenchState, prompt_clone_folder};
 
 const MAX_RECENT_COMMANDS: usize = 6;
 const KINDS: [(&str, ActiveOverlay); 5] = [
@@ -159,11 +160,9 @@ impl QuickOpen {
 
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        let picks_branch = self.state.read(cx).overlay == Some(ActiveOverlay::Branches);
-        let overlay = if picks_branch {
-            ActiveOverlay::Branches
-        } else {
-            overlay_of(&text)
+        let overlay = match self.state.read(cx).overlay {
+            Some(list) if list.keeps_its_list() => list,
+            _ => overlay_of(&text),
         };
         self.state.update(cx, |state, _| {
             if state.overlay.is_some_and(ActiveOverlay::is_in_notch) {
@@ -177,14 +176,17 @@ impl QuickOpen {
             self.files.clear();
             self.entries.clear();
         }
-        let hint = if picks_branch {
-            self.branches.hint()
-        } else {
-            SEARCH_HINT
+        self.branches.name_repository(self.state.read(cx));
+        let hint = match overlay {
+            ActiveOverlay::Branches => self.branches.hint(),
+            ActiveOverlay::FileOption(option) => file_options::hint(option).into(),
+            ActiveOverlay::CloneRepository => "Type the address of a Git repository".into(),
+            _ => SEARCH_HINT.into(),
         };
         self.input
             .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         let rest = text.get(1..).unwrap_or_default();
+        let mut first = 0;
         match overlay {
             ActiveOverlay::CommandPalette => {
                 self.entries = self.places(window, cx).map_or_else(Vec::new, |places| {
@@ -201,11 +203,15 @@ impl QuickOpen {
                     .map_or_else(Vec::new, |places| Entry::help(&places, window));
             }
             ActiveOverlay::Branches => self.find_branches(text.trim(), window, cx),
+            ActiveOverlay::FileOption(option) => {
+                first = self.find_file_options(option, text.trim(), cx);
+            }
+            ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
         }
-        self.pick(0, cx);
+        self.pick(first, cx);
     }
 
     fn places(&self, window: &Window, cx: &Context<Self>) -> Option<CommandPlaces> {
@@ -368,6 +374,12 @@ impl QuickOpen {
                         editor.run_branch_action(root_id, action, window, cx);
                     });
                 }
+            }
+            Run::ChangeFile(change) => self
+                .editor
+                .update(cx, |editor, cx| editor.change_active_file(change, cx)),
+            Run::Clone { address, name } => {
+                prompt_clone_folder(self.state.clone(), address, name, cx);
             }
             Run::GoToLine(line) => self
                 .editor

@@ -62,11 +62,9 @@ pub fn prepare_prompt_images(
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         let preview = if normalized.bytes.len() <= IMAGE_PREVIEW_BYTES {
             ImagePreview::Full
-        } else if let Ok(thumb) = sage_images::normalize_image(
-            normalized.media_type,
-            &normalized.bytes,
-            sage_images::PREVIEW_IMAGE_BOUNDS,
-        ) {
+        } else if let Ok(thumb) =
+            sage_images::transcript_copy(normalized.media_type, &normalized.bytes)
+        {
             ImagePreview::Thumbnail(thumb.media_type, thumb.bytes)
         } else {
             ImagePreview::Unavailable

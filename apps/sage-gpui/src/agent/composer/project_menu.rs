@@ -1,4 +1,4 @@
-//! Searchable Workspace folder picker (`Workspace folder`, enlarged borderless search across
+//! Searchable Workspace folder picker (enlarged borderless search across
 //! all configured projects by name and path, `+ New project`, `Don't work in a project`).
 
 use gpui::{
@@ -11,12 +11,12 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
-use super::location_menus::popover_header;
 use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
+use crate::ui::project_mark;
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],
@@ -89,15 +89,7 @@ pub(super) fn render_project_popover(
                         c.close_popover(win, cx);
                     });
                 })
-                .child(
-                    Icon::new(IconName::Folder)
-                        .size(px(14.0))
-                        .text_color(if on {
-                            palette.text_primary
-                        } else {
-                            palette.text_muted
-                        }),
-                )
+                .child(project_mark(&proj.name, px(20.0), palette))
                 .child(
                     v_flex()
                         .flex_1()
@@ -154,12 +146,6 @@ pub(super) fn render_project_popover(
         .w(px(304.0))
         .max_w_full()
         .gap(px(3.0))
-        .child(popover_header(
-            "Workspace folder",
-            format!("proj-close-{slot_tag}"),
-            palette,
-            composer,
-        ))
         .child(
             h_flex()
                 .h(px(34.0))

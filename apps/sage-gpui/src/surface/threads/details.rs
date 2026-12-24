@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use sage_acp_service::SubthreadView;
-use sage_acp_store::{ItemContent, OpenRequest};
 use sage_core::text::clip_utf8;
 use sage_ui_model::SubagentUiState;
 
@@ -59,21 +58,6 @@ impl ThreadDetails {
     }
 }
 
-pub(super) fn open_question(requests: &[OpenRequest], chat_ids: &[String]) -> Option<SharedString> {
-    let request = requests.iter().find(|request| {
-        chat_ids
-            .iter()
-            .any(|id| id == request.item.chat_id.as_str() || id == request.thread_chat_id.as_str())
-    })?;
-    let ItemContent::PermissionRequest { label, summary, .. } = &request.item.content else {
-        return None;
-    };
-    let text = [summary.as_str(), label.as_str()]
-        .into_iter()
-        .find(|text| !text.trim().is_empty())?;
-    Some(one_line(text))
-}
-
 fn state_reason(agent: &SubthreadView) -> Option<&str> {
     match agent.state_reason.as_deref()? {
         "appClosed" => Some("Interrupted when Sage closed"),
@@ -84,6 +68,6 @@ fn state_reason(agent: &SubthreadView) -> Option<&str> {
     }
 }
 
-fn one_line(text: &str) -> SharedString {
+pub(super) fn one_line(text: &str) -> SharedString {
     clean_search_snippet_markdown(clip_utf8(text.trim(), MAX_LINE_BYTES)).into()
 }

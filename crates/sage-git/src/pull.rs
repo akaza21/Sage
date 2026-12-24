@@ -20,12 +20,35 @@ pub(crate) async fn pull_fast_forward_with_policy(
     let branch = admit_fast_forward_pull(workspace).await?;
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
-        &["pull", "-q", "--ff-only"],
+        &["fetch", "-q"],
         MAX_GIT_PULL_OUTPUT_BYTES,
         process_policy,
     )
     .await?;
-    remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output).await
+    remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output)
+        .await?;
+    let status = crate::status(workspace).await?;
+    if status.behind == 0 {
+        return Ok(());
+    }
+    if status.ahead > 0 {
+        let upstream = status.upstream.as_deref().unwrap_or("the remote");
+        return Err(both_have_new_commits(upstream));
+    }
+    let merge = crate::cli::run_git_with_policy(
+        workspace.root(),
+        &["merge", "-q", "--ff-only", "@{upstream}"],
+        MAX_GIT_PULL_OUTPUT_BYTES,
+        GitProcessPolicy::mutation(budget::UNTIL_DONE),
+    )
+    .await?;
+    crate::ensure_success(&merge)
+}
+
+pub(crate) fn both_have_new_commits(remote: &str) -> AppError {
+    AppError::InvalidRequest(format!(
+        "Your branch and {remote} both have new commits. Merge or rebase in a terminal, then sync again."
+    ))
 }
 
 async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<String> {
@@ -34,22 +57,16 @@ async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<String> {
     let status = crate::status(workspace).await?;
     if status.truncated || !status.changes.is_empty() {
         return Err(AppError::InvalidRequest(
-            "Git pull requires no local changes and a complete repository projection".into(),
+            "Commit or stash your changes first, then pull again".into(),
         ));
     }
     let branch = branches::named_branch(status.branch.as_deref())
         .filter(|_| status.upstream.is_some())
         .ok_or_else(|| {
             AppError::InvalidRequest(
-                "Git pull requires a current named branch with an upstream".into(),
+                "This branch is not connected to a branch on a remote. Publish it first".into(),
             )
         })?
         .to_owned();
-    if status.behind == 0 || status.ahead != 0 {
-        return Err(AppError::InvalidRequest(
-            "Git pull requires a branch that is behind its upstream without local divergence"
-                .into(),
-        ));
-    }
     Ok(branch)
 }

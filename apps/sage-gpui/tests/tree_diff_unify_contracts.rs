@@ -19,7 +19,8 @@ use std::process::Command;
 
 use gpui::{
     AppContext as _, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div, px,
+    ParentElement as _, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
+    div, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
@@ -376,6 +377,10 @@ fn artifact_comment_targets_and_unified_inline_comment_submission(cx: &mut TestA
             "src/lib.rs:3\ntighten this".to_owned()
         )]
     );
+    let sent = state.read_with(cx, |s, _| {
+        sage_gpui::state::compose_prompt("", &[], s.context_chips_for(&chat))
+    });
+    assert_eq!(sent, "tighten this\n(Comment on `src/lib.rs:3`)");
 
     // Rendered Editor Diff tab: gutter `+` opens the shared box; Comment attaches the chip.
     fs::write(
@@ -655,6 +660,75 @@ fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext
         }
         let _ = fs::remove_dir_all(&fx.base);
     }
+}
+
+#[gpui::test]
+fn a_changed_file_opens_in_place_between_the_other_files(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    let long: String = (0..200).map(|n| format!("line {n}\n")).collect();
+    fs::write(fx.repo_a.join("README.md"), "# b\n").unwrap();
+    fs::write(fx.repo_a.join("src/lib.rs"), &long).unwrap();
+    for n in 10..70 {
+        fs::write(fx.repo_a.join(format!("z{n}.rs")), "z\n").unwrap();
+    }
+    let resource = ResourceRef {
+        root_id: fx.proj_a.roots[0].id.clone(),
+        relative_path: "README.md".into(),
+    };
+    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    refresh_repo(&fx, vcx);
+    fx.state.update(vcx, |s, cx| {
+        s.set_overview_open(false, cx);
+        s.open_diff_in_right_pane(resource, cx);
+    });
+    draw_settle(vcx);
+    let top = |vcx: &mut VisualTestContext, part| vcx.debug_bounds(part).map(|b| b.top());
+    let (first, line, second) = ("rp-chg-0", "diff-cmt-0", "rp-chg-1");
+    assert!(top(vcx, first) < top(vcx, line) && top(vcx, line) < top(vcx, second));
+
+    let place = top(vcx, second);
+    click(vcx, second);
+    assert!(top(vcx, second) <= place && top(vcx, second) < top(vcx, line));
+    assert!(
+        top(vcx, first).is_some(),
+        "the other files stay in the list"
+    );
+    let below = vcx.debug_bounds(second).unwrap().center() + point(px(0.0), px(300.0));
+    let scroll = |vcx: &mut VisualTestContext| {
+        vcx.simulate_event(ScrollEvent {
+            position: below,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-500.0))),
+            ..Default::default()
+        });
+        draw_settle(vcx);
+    };
+    scroll(vcx);
+    assert!(top(vcx, line).is_none() && top(vcx, first).is_none());
+    let name = vcx.debug_bounds(second).unwrap();
+    let arrow = point(name.left() + px(6.0), name.center().y);
+    vcx.simulate_click(arrow, Modifiers::default());
+    draw_settle(vcx);
+    assert!(
+        top(vcx, "rp-chg-2").is_some(),
+        "the name stays on top and folds the file"
+    );
+    assert!(top(vcx, "diff-cmt-150").is_none());
+    click(vcx, second);
+    assert!(top(vcx, "diff-comment-submit").is_none());
+    click(vcx, "rp-next-file");
+    assert!(top(vcx, "rp-chg-2") < top(vcx, line));
+
+    click(vcx, "rp-prev-file");
+    let place = (0..40).find_map(|_| {
+        scroll(vcx);
+        top(vcx, "rp-chg-50")
+    });
+    let longer = long + &"more\n".repeat(8);
+    fs::write(fx.repo_a.join("src/lib.rs"), longer).unwrap();
+    refresh_repo(&fx, vcx);
+    draw_settle(vcx);
+    assert!(place.is_some() && top(vcx, "rp-chg-50") == place);
+    let _ = fs::remove_dir_all(&fx.base);
 }
 
 #[gpui::test]

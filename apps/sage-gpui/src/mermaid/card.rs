@@ -53,6 +53,17 @@ impl DiagramEntryState {
 
 struct CachedEntry(DiagramCacheKey, u64, DiagramEntryState);
 
+impl CachedEntry {
+    fn evictable(&self, cutoff: u64) -> bool {
+        self.1 < cutoff
+            && match &self.2 {
+                DiagramEntryState::Pending => false,
+                DiagramEntryState::Ready(Ok(d)) => Arc::strong_count(&d.render_image) == 1,
+                _ => true,
+            }
+    }
+}
+
 /// Byte- and frame-bounded LRU raster cache shared across inline diagram views.
 pub struct DiagramCache {
     entries: VecDeque<CachedEntry>,
@@ -152,9 +163,8 @@ impl DiagramCache {
         while self.entries.len() > max_len || self.total_bytes > max_bytes {
             let need_bytes = self.entries.len() <= max_len;
             let pos = self.entries.iter().position(|e| {
-                e.1 < cutoff
+                e.evictable(cutoff)
                     && protect != Some((e.0.0, e.0.1, e.0.2, e.0.3))
-                    && !matches!(e.2, DiagramEntryState::Pending)
                     && (!need_bytes || e.2.byte_size() > 0)
             });
             let Some(pos) = pos else { break };
@@ -244,16 +254,9 @@ impl DiagramCache {
 
     fn fallback_same_content(&self, key: DiagramCacheKey) -> Option<DiagramEntryState> {
         self.entries.iter().rev().find_map(|e| {
-            let same_content = e.0.0 == key.0
-                && e.0.1 == key.1
-                && e.0.2 == key.2
-                && e.0.3 == key.3
-                && e.0.4 == key.4;
-            if same_content && let DiagramEntryState::Ready(Ok(ref d)) = e.2 {
-                Some(DiagramEntryState::Ready(Ok(d.clone())))
-            } else {
-                None
-            }
+            let same_content =
+                (e.0.0, e.0.1, e.0.2, e.0.3, e.0.4) == (key.0, key.1, key.2, key.3, key.4);
+            (same_content && matches!(e.2, DiagramEntryState::Ready(Ok(_)))).then(|| e.2.clone())
         })
     }
 
@@ -294,7 +297,7 @@ impl DiagramCache {
             let evictable_bytes: usize = self
                 .entries
                 .iter()
-                .filter(|e| e.1 < gen_id && !matches!(e.2, DiagramEntryState::Pending))
+                .filter(|e| e.evictable(gen_id))
                 .map(|e| e.2.byte_size())
                 .sum();
             let can_fit = self
@@ -439,9 +442,7 @@ pub(super) fn cached_diagram(
                 let dropped = st.finish_within(key, out, budget);
                 drop(st);
                 drop_all(dropped, cx);
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(cx, |_, cx| cx.notify());
-                }
+                weak.update(cx, |_, cx| cx.notify()).ok();
             });
         })
         .detach();

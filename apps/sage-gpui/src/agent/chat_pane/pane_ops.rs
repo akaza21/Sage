@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{App, Context, Window};
 
 use super::ChatPane;
-use super::approval::{deny_and_send_alternative, latest_pending_permission};
+use super::approval::deny_and_send_alternative;
 use super::find_cache::collect_find_pass_zero_clone;
 use super::find_registry::RenderedFindRegistry;
 use super::header::FindMatch;
@@ -13,7 +13,7 @@ use super::items::FindHighlight;
 use super::pending_turn::chat_has_live_work;
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, resolve_slot_chat_id};
-use crate::state::WorkbenchState;
+use crate::state::{PermissionTarget, WorkbenchState};
 
 pub(super) fn resolve_pane_harness_brand(
     s: &crate::state::WorkbenchState,
@@ -51,15 +51,8 @@ impl ChatPane {
         if self.submit_pending_question_answer(win, cx) {
             return;
         }
-        let target = {
-            let s = self.state.read(cx);
-            let chat_id = resolve_slot_chat_id(s, self.slot);
-            chat_id
-                .as_deref()
-                .and_then(|id| s.chat_pages.get(id))
-                .and_then(latest_pending_permission)
-        };
-        if let Some(target) = target {
+        let target = self.drawn_request(cx);
+        if let Some(target) = target.and_then(PermissionTarget::from_item) {
             deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
         }
     }
@@ -128,7 +121,8 @@ impl ChatPane {
         self.question_choices.clear();
         self.question_inputs.clear();
         self.question_input_subs.clear();
-        self.selected_approval_idx = 0;
+        self.answering.selected = 0;
+        self.answering.picked = None;
         self.last_approval_request_id = None;
         self.selection.clear();
         self.follow_bottom.reset();

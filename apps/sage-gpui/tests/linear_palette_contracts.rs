@@ -21,6 +21,7 @@ use sage_gpui::theme::{
     ACCENT_SWATCHES, DarkThemePreset, SagePalette, apply_sage_theme_preset,
     reset_appearance_tokens, swatch_for_hex, sync_appearance_tokens,
 };
+use sage_gpui::ui::project_letter_and_color;
 use sage_workbench_store::{UiAppearance, UiTheme};
 
 static APPEARANCE_TOKENS: Mutex<()> = Mutex::new(());
@@ -237,6 +238,22 @@ fn linear_charcoal_and_light_pass_wcag_aa_contrast() {
             ratio >= 4.5,
             "light {fg_name} on card contrast {ratio:.2}:1 must be >= 4.5:1"
         );
+    }
+}
+
+#[test]
+fn a_project_mark_comes_from_the_name_and_is_readable_in_every_theme() {
+    let _tokens = lock_default_appearance_tokens();
+    let dark = SagePalette::linear_charcoal();
+    let mark = |name| project_letter_and_color(name, &dark);
+    assert_eq!(mark(".émile"), mark(".émile"));
+    assert_eq!((mark(".émile").0, mark("🎉").0), ("É".into(), "#".into()));
+    assert_ne!(mark("Relay").1, mark("Atlas").1);
+    for palette in [dark, SagePalette::original_dark(), SagePalette::light()] {
+        for color in palette.project_marks {
+            let tile = palette.row_selected.blend(palette.fill_soft);
+            assert!(contrast_ratio(color, tile) >= 4.5);
+        }
     }
 }
 

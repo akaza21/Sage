@@ -492,7 +492,12 @@ fn the_editor_settings_tab_finds_changes_and_resets_an_option(cx: &mut TestAppCo
     bench.vcx.simulate_input("tab size");
     bench.settle();
     assert!(!bench.shows("option-editor.fontSize-false"));
-    bench.click("option-choice-editor.tabSize");
+    let field = "option-choice-editor.tabSize";
+    bench.click(field);
+    let field = bench.vcx.debug_bounds(field).unwrap();
+    let menu = bench.vcx.debug_bounds("editor-option-choices").unwrap();
+    assert!((menu.left() - field.left()).abs() <= px(1.0));
+    assert!(menu.top() >= field.bottom());
     bench.press("up enter");
     assert!(tab_size(&mut bench));
 

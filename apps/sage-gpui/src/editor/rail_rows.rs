@@ -6,6 +6,8 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::resource::ResourceRef;
+use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
@@ -138,8 +140,7 @@ pub(super) fn render_no_folder_empty_state(
 impl ExplorerState {
     pub(super) fn render_tree_row(
         &self,
-        idx: usize,
-        row: TreeRow,
+        row: &TreeRow,
         is_active: bool,
         has_focus: bool,
         palette: SagePalette,
@@ -149,7 +150,10 @@ impl ExplorerState {
         let resource = &row.entry.resource;
         let is_active = !is_dir && is_active;
         let is_selected = self.selected_resource.as_ref() == Some(resource);
-        let is_cut = self.cut_file.as_ref() == Some(resource);
+        let is_cut = self
+            .held_file
+            .as_ref()
+            .is_some_and(|held| !held.is_copy && held.file == *resource);
         let folder = if is_dir {
             resource.clone()
         } else {
@@ -192,8 +196,15 @@ impl ExplorerState {
             render_file_icon(&row.entry.resource.relative_path, 14.0, &palette)
         };
         let rel_for_dbg = row.entry.resource.relative_path.clone();
+        let id = |part| {
+            let ResourceRef {
+                root_id,
+                relative_path,
+            } = &row.entry.resource;
+            SharedString::from(format!("explorer-{part}-{root_id}:{relative_path}"))
+        };
         h_flex()
-            .id(("explorer-row", idx))
+            .id(id("row"))
             .debug_selector(move || format!("explorer-entry-{rel_for_dbg}"))
             .relative()
             .h(px(22.0))
@@ -204,7 +215,6 @@ impl ExplorerState {
             } else {
                 gpui::transparent_black()
             })
-            .mx(px(4.0))
             .pl(px(6.0 + row.depth as f32 * INDENT_PER_FOLDER))
             .pr_1()
             .gap(px(5.0))
@@ -236,8 +246,9 @@ impl ExplorerState {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    window.focus(&this.explorer.focus, cx);
                     this.explorer.selected_resource = Some(for_menu.clone());
                     cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
                         target: MenuTarget::TreeEntry {
@@ -250,8 +261,8 @@ impl ExplorerState {
                 }),
             )
             .when(!is_dir, |this| {
-                this.on_drag(EditorDrag::File(dragged), move |_, _, _, cx| {
-                    cx.new(|cx| DraggedTitle::new(title.clone(), palette, cx))
+                this.on_drag(EditorDrag::File(dragged), move |_, grabbed_at, _, cx| {
+                    cx.new(|cx| DraggedTitle::new(title.clone(), grabbed_at, palette, cx))
                 })
             })
             .children((0..row.depth).map(|level| {
@@ -277,7 +288,7 @@ impl ExplorerState {
                     .min_w_0()
                     .text_color(color)
                     .truncate()
-                    .child(row.entry.name),
+                    .child(row.entry.name.clone()),
             )
             .when_some(change, |this, (badge, tone)| {
                 let color = tone.color(&palette);
@@ -293,20 +304,25 @@ impl ExplorerState {
             })
             .when(is_selected && !is_dir, |this| {
                 this.child(
-                    panel_icon_button(("exp-ren", idx), IconName::Settings2, "Rename file")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    panel_icon_button(id("rename"), IconName::Settings2, "Rename file").on_click(
+                        cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
-                        })),
+                        }),
+                    ),
                 )
             })
             .when(is_selected, |this| {
                 this.child(
-                    panel_icon_button(("exp-trash", idx), IconName::Delete, "Move to Trash")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.explorer
-                                .request_trash(&this.state, res_trash.clone(), is_dir, cx);
-                        })),
+                    panel_icon_button(
+                        id("trash"),
+                        AssetIcon::Trash,
+                        format!("Move to {TRASH_NAME}"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.explorer
+                            .request_trash(&this.state, res_trash.clone(), is_dir, cx);
+                    })),
                 )
             })
             .into_any_element()

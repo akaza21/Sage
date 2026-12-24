@@ -7,6 +7,7 @@ use alacritty_terminal::Term;
 use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
 use gpui::{Context, Task};
+use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
 
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
@@ -79,13 +80,21 @@ impl TerminalDock {
         focus_after: bool,
         cx: &mut Context<Self>,
     ) {
-        self.spawn_shell(None, queued_command, focus_after, cx);
+        self.spawn_shell(None, queued_command, None, focus_after, cx);
+    }
+
+    pub(crate) fn open_in_folder(&mut self, folder: ResourceRef, cx: &mut Context<Self>) {
+        self.output_feed = None;
+        self.spawn_shell(None, None, Some(folder), true, cx);
+        self.state
+            .update(cx, |state, cx| state.open_terminal_surface(cx));
     }
 
     pub(super) fn spawn_shell(
         &mut self,
         chosen_shell: Option<String>,
         queued_command: Option<String>,
+        folder: Option<ResourceRef>,
         focus_after: bool,
         cx: &mut Context<Self>,
     ) {
@@ -144,6 +153,7 @@ impl TerminalDock {
             self.viewport_cols,
             self.viewport_rows,
             shell_override,
+            folder,
         );
         cx.spawn(async move |weak, cx| {
             let result = rx.recv().await;

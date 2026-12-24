@@ -3,6 +3,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
 use super::keybindings::{CloseEditorTab, OpenMenuBar, ToggleWindowMode};
+use super::tray::TrayController;
 
 impl WorkbenchView {
     pub(super) fn on_toggle_mode(
@@ -20,6 +21,22 @@ impl WorkbenchView {
             };
             s.set_window_mode(next, cx);
         });
+    }
+
+    pub(super) fn show_active_turns_in_tray(
+        &mut self,
+        turn_sig: (u64, u64, usize),
+        cx: &Context<Self>,
+    ) {
+        if std::mem::replace(&mut self.last_tray_turn_sig, turn_sig) == turn_sig {
+            return;
+        }
+        let active = self.state.read(cx).active_turn_count();
+        if std::mem::replace(&mut self.last_tray_active_turns, active) != active
+            && let Some(tray) = cx.try_global::<TrayController>()
+        {
+            tray.0.update_active_turns(active);
+        }
     }
 
     pub(super) fn switch_mode(&self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {

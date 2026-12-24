@@ -111,6 +111,32 @@ pub fn partition_root_changes(changes: &[FileChange]) -> PartitionedChanges<'_> 
     }
 }
 
+/// The names of the two sides of a conflict, and which version each one keeps.
+pub const fn conflict_sides(
+    sequence: Option<ExclusiveSequence>,
+) -> [(&'static str, &'static str); 2] {
+    let ours = "the version of your branch";
+    match sequence {
+        Some(ExclusiveSequence::Merge) => [
+            ("Ours", ours),
+            ("Theirs", "the version of the other branch"),
+        ],
+        Some(ExclusiveSequence::Rebase) => [
+            ("Base", "the version of the branch you rebase onto"),
+            ("My Commit", "the version of your commit"),
+        ],
+        Some(ExclusiveSequence::CherryPick) => [
+            ("Current", ours),
+            ("Picked", "the version of the picked commit"),
+        ],
+        Some(ExclusiveSequence::Revert) => [
+            ("Current", ours),
+            ("Reverted", "the version from before the reverted commit"),
+        ],
+        None => [("Current", ours), ("Stash", "the version from the stash")],
+    }
+}
+
 pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
     let mut active = None;
     let flags = [
@@ -170,6 +196,14 @@ pub fn can_change_last_commit(root: &RootRepositoryStatus) -> bool {
 pub fn current_local_branch(branch: Option<&str>) -> Option<&str> {
     let b = branch?;
     (!b.is_empty() && !b.ends_with(" (detached)")).then_some(b)
+}
+
+pub(super) fn message_placeholder(branch: Option<&str>) -> String {
+    let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
+    match current_local_branch(branch) {
+        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
+        None => format!("Message ({keys} to commit)"),
+    }
 }
 
 pub fn visible_remotes(remotes: &[String]) -> Vec<String> {
@@ -237,6 +271,10 @@ pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTr
         }),
         None => (!root.truncated).then_some(PrimaryTransport::Publish { remote }),
     }
+}
+
+pub fn can_sync(root: &RootRepositoryStatus) -> bool {
+    exclusive_sequence(root).is_none() && !has_conflicts(root) && push_remote(root).is_some()
 }
 
 pub fn push_remote(root: &RootRepositoryStatus) -> Option<String> {

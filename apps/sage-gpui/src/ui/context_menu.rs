@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, KeystrokeEvent, Pixels, Point, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, KeystrokeEvent, SharedString, Subscription, Window, div, prelude::*,
+    px,
 };
 
 use crate::popover::{
@@ -11,7 +11,7 @@ use crate::popover::{
 };
 use crate::theme::SagePalette;
 
-use super::{MenuRow, context_menu_separator, context_menu_surface};
+use super::{MenuRow, context_menu_separator, context_menu_surface, first_click};
 
 const ROW_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 11.0;
@@ -94,7 +94,7 @@ pub struct ContextMenu<'a> {
     pub id: &'static str,
     pub width: f32,
     pub groups: Vec<Vec<ContextMenuItem>>,
-    pub at: Point<Pixels>,
+    pub at: PopoverAnchor,
     pub host_bounds: &'a BoundsCell,
 }
 
@@ -112,19 +112,23 @@ impl ContextMenu<'_> {
         let separators = groups.len().saturating_sub(1);
         let viewport = window.viewport_size();
         let host = self.host_bounds.get().unwrap_or_default();
+        let height = rows as f32 * ROW_HEIGHT + separators as f32 * SEPARATOR_HEIGHT + EDGE_HEIGHT;
         let position = clamp_popover_rect(PopoverPlacement {
-            anchor: PopoverAnchor::Cursor(f32::from(self.at.x), f32::from(self.at.y)),
+            anchor: self.at,
             width: self.width,
-            height: rows as f32 * ROW_HEIGHT + separators as f32 * SEPARATOR_HEIGHT + EDGE_HEIGHT,
+            height,
             viewport_w: f32::from(viewport.width),
             viewport_h: f32::from(viewport.height),
             container_origin: (f32::from(host.origin.x), f32::from(host.origin.y)),
-            min_left: 8.0,
+            min_left: 8.0 - f32::from(host.origin.x),
             prefer_below: true,
             center_horizontally: false,
             gap_above: 2.0,
             gap_below: 2.0,
         });
+        let top_edge = 8.0 - f32::from(host.origin.y);
+        let lowest_top = f32::from(viewport.height) - height - 8.0 - f32::from(host.origin.y);
+        let top = position.top.min(lowest_top).max(top_edge);
         let keys = window.use_keyed_state(menu_id, cx, |_, cx| MenuKeys::new(cx));
         let highlighted = keys.read(cx).highlighted;
         let mut commands: Vec<Command> = Vec::new();
@@ -151,20 +155,17 @@ impl ContextMenu<'_> {
                         .build_compact(&palette)
                         .when(is_highlighted, |row| row.bg(palette.row_pressed))
                         .when(item.enabled, |row| {
-                            row.on_click(move |_, window, cx| {
+                            row.on_click(first_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 command(window, cx);
-                            })
+                            }))
                         })
                 }));
         }
         keys.update(cx, |keys, _| keys.commands = commands);
         render_anchored_popover(
             menu_id,
-            div()
-                .absolute()
-                .left(px(position.left))
-                .top(px(position.top)),
+            div().absolute().left(px(position.left)).top(px(top)),
             card.into_any_element(),
             move |cx| {
                 on_close(cx);

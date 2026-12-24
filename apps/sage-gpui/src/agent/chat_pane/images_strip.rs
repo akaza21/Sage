@@ -9,6 +9,8 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::intent::ImageSource as SentImage;
+use sage_acp_store::{ItemContent, ItemProjection, TextRole};
 
 use super::ChatPane;
 use super::image_cache::CollectedImage;
@@ -16,32 +18,50 @@ use super::user_bubble::UserImageChip;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
-pub(super) fn collect_attached_user_images(
-    attachment_item_ids: &[sage_acp_protocol::contract::SageItemId],
-    by_id: &std::collections::HashMap<&str, (usize, &sage_acp_store::ItemProjection)>,
-    resolved_names: &[Option<String>],
-    resolved_images: &[Option<Arc<Image>>],
+fn is_user_message(item: &ItemProjection) -> bool {
+    matches!(
+        item.content,
+        ItemContent::UserPrompt { .. }
+            | ItemContent::Text {
+                role: TextRole::User,
+                ..
+            }
+    )
+}
+
+pub(super) fn images_sent_with(
+    message: &ItemProjection,
+    turn_items: &[ItemProjection],
+    pictures: &[Option<Arc<Image>>],
+    names: &[Option<String>],
 ) -> Vec<UserImageChip> {
-    attachment_item_ids
+    let next_message = (turn_items.iter())
+        .filter(|item| item.ordinal > message.ordinal && is_user_message(item))
+        .map(|item| item.ordinal)
+        .min();
+    turn_items
         .iter()
-        .enumerate()
-        .filter_map(|(idx, aid)| {
-            let sage_acp_store::ItemContent::Image {
+        .filter_map(|item| match &item.content {
+            ItemContent::Image {
                 media_type,
                 data_url,
-                ..
-            } = &by_id.get(aid.as_str())?.1.content
-            else {
-                return None;
-            };
+                source: SentImage::User,
+            } => Some((item.ordinal, media_type, data_url)),
+            _ => None,
+        })
+        .enumerate()
+        .filter(|(_, (ordinal, ..))| {
+            *ordinal > message.ordinal && next_message.is_none_or(|next| *ordinal < next)
+        })
+        .map(|(idx, (_, media_type, data_url))| {
             let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
-            let label = resolved_names
+            let label = names
                 .get(idx)
                 .cloned()
                 .flatten()
                 .unwrap_or_else(|| format!("image-{}.{ext}", idx + 1));
-            let decoded = resolved_images.get(idx).cloned().flatten();
-            Some(UserImageChip {
+            let decoded = pictures.get(idx).cloned().flatten();
+            UserImageChip {
                 lightbox: LightboxImageItem {
                     label: label.clone(),
                     caption: "Attached image".to_owned(),
@@ -55,7 +75,7 @@ pub(super) fn collect_attached_user_images(
                 },
                 label,
                 decoded,
-            })
+            }
         })
         .collect()
 }

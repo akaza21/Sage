@@ -268,7 +268,9 @@ impl EditorRail {
         let name = shown.name();
         if let Some(why) = self.window_use_of_worktree(&shown, cx) {
             let words = format!("“{name}” can't be deleted. {why}");
+            self.git.question_opens = asked;
             toast(&self.state, words, true, cx);
+            cx.notify();
             return;
         }
         let meta = GitWorkMeta {

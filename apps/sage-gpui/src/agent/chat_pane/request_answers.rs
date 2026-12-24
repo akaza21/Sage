@@ -1,0 +1,212 @@
+use gpui::{App, Context, Entity, KeyDownEvent, Task, Window};
+use gpui_component::input::InputState;
+use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
+use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::{ItemContent, ItemProjection};
+
+use super::ChatPane;
+use super::approval::{
+    build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
+    latest_pending_permission_item, resolve_permission,
+};
+use super::summary_box::SummaryBox;
+use crate::agent::resolve_slot_chat_id;
+use crate::requests::{
+    RequestChoice, allows, answer_tick, lasts, question_choices, single_question,
+};
+use crate::state::PermissionTarget;
+
+#[derive(Default)]
+pub(super) struct Answering {
+    pub(super) selected: usize,
+    pub(super) picked: Option<Task<()>>,
+    pub(super) summary: SummaryBox,
+}
+
+pub(super) struct Offer {
+    pub(super) target: PermissionTarget,
+    pub(super) choices: Vec<RequestChoice>,
+    pub(super) asks_question: bool,
+    hidden: bool,
+}
+
+impl Offer {
+    pub(super) fn of(item: &ItemProjection) -> Option<Self> {
+        let ItemContent::PermissionRequest {
+            summary,
+            offered_option_kinds,
+            always_allow_scopes,
+            user_input,
+            is_plan_approval,
+            ..
+        } = &item.content
+        else {
+            return None;
+        };
+        let asked = user_input
+            .as_deref()
+            .filter(|input| !input.is_confirmation());
+        let choices = match asked {
+            Some(input) => one_step_question(input)
+                .map(|question| question_choices(input, question))
+                .unwrap_or_default(),
+            None => build_approval_options_for_request(
+                offered_option_kinds.as_ref().map(|kinds| kinds.as_slice()),
+                always_allow_scopes.as_slice(),
+                *is_plan_approval,
+            )
+            .into_iter()
+            .map(RequestChoice::from)
+            .collect(),
+        };
+        Some(Self {
+            target: PermissionTarget::from_item(item)?,
+            choices,
+            asks_question: asked.is_some(),
+            hidden: is_hidden_command_summary(summary.as_str()),
+        })
+    }
+
+    pub(super) fn waits_for_enter(&self, decision: &PermissionDecision, text_is_cut: bool) -> bool {
+        lasts(decision) || allows(decision) && (self.hidden || text_is_cut)
+    }
+}
+
+pub(super) fn one_step_question(input: &UserInputRequest) -> Option<&UserInputQuestion> {
+    single_question(input)
+        .filter(|question| !question.optional && question.other_answer_id.is_none())
+}
+
+impl ChatPane {
+    pub(super) fn drawn_request<'a>(&self, cx: &'a App) -> Option<&'a ItemProjection> {
+        let state = self.state.read(cx);
+        let chat_id = resolve_slot_chat_id(state, self.slot)?;
+        let open = latest_pending_permission_item(state.chat_pages.get(&chat_id)?);
+        open.filter(|item| self.last_approval_request_id.as_deref() == Some(item.id.as_str()))
+    }
+
+    fn offer(&self, cx: &App) -> Option<Offer> {
+        self.drawn_request(cx).and_then(Offer::of)
+    }
+
+    pub(super) fn reply_field(&self, asks_question: bool) -> Option<&Entity<InputState>> {
+        match self.question_inputs.len() {
+            _ if !asks_question => Some(&self.approval_input),
+            1 => self.question_inputs.values().next(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn choose(
+        &mut self,
+        index: usize,
+        by_number: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(offer) = self.offer(cx) else {
+            return;
+        };
+        let Some(choice) = offer.choices.get(index) else {
+            return;
+        };
+        let typing = by_number && !self.state.read(cx).open_requests.numbers.counts();
+        let picking = by_number && self.answering.picked.is_some();
+        if picking || typing || self.too_soon_to_answer(cx) {
+            return;
+        }
+        self.select(index, &offer, window, cx);
+        let decision = choice.decision.clone();
+        if !by_number {
+            self.answering.picked = None;
+            return resolve_permission(&self.state, &offer.target, decision, cx);
+        }
+        if offer.waits_for_enter(&decision, self.answering.summary.hides_text()) {
+            return;
+        }
+        let tick = answer_tick(by_number, cx);
+        self.answering.picked = Some(cx.spawn(async move |pane, cx| {
+            cx.background_executor().timer(tick).await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.answering.picked = None;
+                cx.notify();
+                if !pane.state.read(cx).open_requests.numbers.typed_over() {
+                    resolve_permission(&pane.state, &offer.target, decision, cx);
+                }
+            });
+        }));
+    }
+
+    fn select(&mut self, index: usize, offer: &Offer, window: &mut Window, cx: &mut Context<Self>) {
+        self.answering.selected = index;
+        if let Some(field) = self.reply_field(offer.asks_question).cloned() {
+            field.update(cx, |field, cx| {
+                if !field.value().is_empty() {
+                    field.set_value("", window, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn request_card_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(offer) = self.offer(cx) else {
+            return false;
+        };
+        let field = self.reply_field(offer.asks_question).cloned();
+        if let Some(field) = &field
+            && self.write_refusal(field, event, window, cx)
+        {
+            return true;
+        }
+        let key = event.keystroke.key.as_str();
+        if event.is_held || event.keystroke.modifiers.modified() {
+            return false;
+        }
+        let last = offer.choices.len().saturating_sub(1);
+        let selected = self.answering.selected.min(last);
+        let number = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+        match (key, number) {
+            (_, Some(index)) if index < offer.choices.len() => {
+                self.choose(index, true, window, cx);
+            }
+            (_, Some(index)) if index == offer.choices.len() => {
+                if self.too_soon_to_answer(cx) {
+                    return true;
+                }
+                let Some(field) = field else {
+                    return false;
+                };
+                field.update(cx, |field, cx| field.focus(window, cx));
+            }
+            _ if self.answering.picked.is_some() || self.too_soon_to_answer(cx) => return false,
+            ("up" | "left", _) => self.select(selected.saturating_sub(1), &offer, window, cx),
+            ("down" | "right", _) => {
+                self.select((selected + 1).min(last), &offer, window, cx);
+            }
+            ("enter", _) => {
+                let replies = field.filter(|field| !field.read(cx).value().trim().is_empty());
+                match (replies, offer.choices.get(selected)) {
+                    (Some(_), _) if offer.asks_question => {
+                        self.submit_pending_question_answer(window, cx);
+                    }
+                    (Some(field), _) => {
+                        deny_and_send_alternative(&self.state, &offer.target, &field, window, cx);
+                    }
+                    (None, Some(choice)) => {
+                        let decision = choice.decision.clone();
+                        resolve_permission(&self.state, &offer.target, decision, cx);
+                    }
+                    (None, None) => return false,
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}

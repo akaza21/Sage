@@ -8,6 +8,7 @@
 //!    worktree checkouts, and give none for a folder nested in a repository.
 //! 5. A ref moved by an outside Git refreshes a watched checkout and a watched
 //!    linked worktree, whose refs live outside its own folder.
+//! 6. Another program switches branches while Sage reads the repository, and Sage follows.
 
 use std::{
     collections::HashMap,
@@ -24,6 +25,7 @@ use sage_repo_state::{
     GhConfig, RefreshReason, RepoStateConfig, RepoStateEvent, RepoStateService, RootSpec,
     branch_hint,
 };
+use sage_test_support::test_wait;
 
 fn service(
     runtime: &tokio::runtime::Runtime,
@@ -253,6 +255,30 @@ fn refs_moved_outside_reach_a_checkout_and_its_linked_worktree() {
         assert!(noticed, "a new branch never reached {}", root.display());
         service.watch_project(None);
     }
+}
+
+#[test]
+fn another_program_can_switch_branches_while_sage_reads_and_follows() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-switches");
+    git(&root, &["branch", "other"]);
+    let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    service.watch_project(Some("p"));
+    let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
+    let reads = runtime.spawn(async move {
+        loop {
+            sage_git::status(&workspace).await.unwrap();
+        }
+    });
+    for round in 0..40 {
+        git(&root, &["switch", "-q", ["other", "main"][round % 2]]);
+    }
+    reads.abort();
+    git(&root, &["switch", "-q", "other"]);
+    test_wait::until("the last branch", || {
+        let snapshot = service.snapshot("p");
+        snapshot.is_some_and(|seen| seen.status.roots[0].branch.as_deref() == Some("other"))
+    });
 }
 
 #[test]

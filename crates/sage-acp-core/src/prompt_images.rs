@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-use sage_acp_protocol::intent::{CapabilitySnapshotV1, ImageMediaType};
+use sage_acp_protocol::contract::{ContractError, SafeText};
+use sage_acp_protocol::intent::{
+    CapabilitySnapshotV1, ImageMediaType, ImageSource, NormalizedPayload,
+};
 use sage_core::limits::{PROMPT_IMAGE_COUNT, PROMPT_IMAGE_EDGE_PX, PROMPT_IMAGE_TOTAL_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,16 @@ impl PromptImage {
             ImagePreview::Thumbnail(media_type, bytes) => Some((*media_type, bytes)),
             ImagePreview::Unavailable => None,
         }
+    }
+
+    pub fn transcript_payload(&self) -> Option<Result<NormalizedPayload, ContractError>> {
+        let (media_type, bytes) = self.preview()?;
+        let data = SafeText::new("imageData", STANDARD.encode(bytes));
+        Some(data.map(|data| NormalizedPayload::Image {
+            media_type,
+            data,
+            source: ImageSource::User,
+        }))
     }
 }
 

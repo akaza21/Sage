@@ -1,4 +1,7 @@
-use gpui::{App, Context, Entity, FocusHandle, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Entity, FocusHandle, Pixels, StyleRefinement, Subscription, Window, div,
+    prelude::*, px,
+};
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{EditorChatPopoverMode, HarnessMark};
@@ -8,6 +11,10 @@ use crate::agent::{ChatPane, ChatSlot, EDITOR_CHAT_WIDTH};
 use crate::state::WorkbenchState;
 use crate::theme::harness_mark;
 use crate::ui::ghost_icon_button;
+
+const FLOATING_HEIGHT: Pixels = px(420.0);
+const FLOATING_HEIGHT_WITH_REQUEST: Pixels = px(640.0);
+const AROUND_FLOATING_CHAT: Pixels = px(100.0);
 
 pub(super) struct ReviewPopover {
     state: Entity<WorkbenchState>,
@@ -41,13 +48,19 @@ impl ReviewPopover {
 }
 
 impl Render for ReviewPopover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = self.state.read(cx);
         let palette = st.palette();
         let Some((chat_id, mode)) = st.editor_chat() else {
             return div().into_any_element();
         };
         let title = st.shown_chat_title(chat_id);
+        let mut requests = st.open_requests.list().iter();
+        let floating_height = if requests.any(|open| open.item.chat_id.as_str() == chat_id) {
+            FLOATING_HEIGHT_WITH_REQUEST
+        } else {
+            FLOATING_HEIGHT
+        };
         let mark = st.harness_for_chat(chat_id).map_or_else(
             || HarnessMark::from_harness(None, &title, None),
             |harness| HarnessMark::from_harness(harness.brand, &harness.name, Some(&harness.id)),
@@ -122,7 +135,13 @@ impl Render for ReviewPopover {
             .overflow_hidden()
             .border_1()
             .child(header)
-            .child(div().flex_1().min_h_0().child(self.chat.clone()));
+            .child(
+                div().flex_1().min_h_0().child(
+                    self.chat
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                ),
+            );
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))
@@ -131,7 +150,7 @@ impl Render for ReviewPopover {
                 .into_any_element()
         } else {
             card.w(px(EDITOR_CHAT_WIDTH))
-                .h(px(420.0))
+                .h(floating_height.min(window.viewport_size().height - AROUND_FLOATING_CHAT))
                 .rounded(px(10.0))
                 .bg(palette.popover)
                 .border_color(palette.hairline_strong)

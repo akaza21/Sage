@@ -1,4 +1,6 @@
-//! Bounded Editor tab strip (`File | Diff | Settings | Review`) and `EditorReviewState` bridge.
+//! Bounded Editor tab strip (`File | Diff | Settings | Welcome | Review`) and `EditorReviewState` bridge.
+
+mod pages;
 
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -23,7 +25,7 @@ impl WorkbenchState {
             Some(tab.id.as_str()) != active
                 && match &tab.kind {
                     EditorTabKind::File { dirty, .. } => !dirty,
-                    EditorTabKind::Diff { .. } => true,
+                    EditorTabKind::Diff { .. } | EditorTabKind::Welcome => true,
                     EditorTabKind::Settings | EditorTabKind::Review { .. } => false,
                 }
         });
@@ -80,6 +82,8 @@ impl WorkbenchState {
                 },
                 place: EditorPlace::default(),
             });
+        } else {
+            self.editor_folders.opened_again = Some(id.clone());
         }
         self.activate_resource_tab(id, cx);
         true
@@ -163,7 +167,7 @@ impl WorkbenchState {
 
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.window_mode == WorkbenchWindowMode::Editor {
-            self.open_editor_settings_tab(cx);
+            self.open_tab_once(EditorTab::settings(), cx);
         } else {
             self.open_settings_page(cx);
         }
@@ -177,22 +181,6 @@ impl WorkbenchState {
     pub(super) fn open_settings_page(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
         self.open_surface_page(SurfacePage::Settings, cx);
-    }
-
-    pub(super) fn open_editor_settings_tab(&mut self, cx: &mut Context<Self>) {
-        self.use_side_of_tab("settings");
-        if !self.editor_tabs.iter().any(|t| t.id == "settings") {
-            if !self.ensure_editor_tab_slot() {
-                cx.notify();
-                return;
-            }
-            self.editor_tabs.push(EditorTab::settings());
-        }
-        self.active_editor_tab_id = Some("settings".to_owned());
-        self.ask_editor_focus();
-        self.show_editor_code();
-        self.save_editor_tabs_soon(cx);
-        cx.notify();
     }
 
     /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.

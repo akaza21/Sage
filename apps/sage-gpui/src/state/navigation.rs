@@ -1,21 +1,36 @@
 //! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
 //! and Done/Undo archive transitions.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
+mod clone_repository;
+
+pub use clone_repository::prompt_clone_folder;
+
 use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
 
 /// Opens a native folder picker and registers the chosen directory as a Sage project.
 pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
+    pick_folder(state, "Open project folder", cx, |state, folder, cx| {
+        state.open_new_folder(&folder, cx);
+    });
+}
+
+pub(super) fn pick_folder(
+    state: Entity<WorkbenchState>,
+    prompt: &'static str,
+    cx: &mut App,
+    on_picked: impl FnOnce(&mut WorkbenchState, PathBuf, &mut Context<WorkbenchState>) + 'static,
+) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
         multiple: false,
-        prompt: Some("Open project folder".into()),
+        prompt: Some(prompt.into()),
     });
     cx.spawn(async move |cx| {
         let Ok(result) = receiver.await else {
@@ -25,9 +40,7 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
             Ok(Some(paths)) => {
                 if let Some(folder) = paths.into_iter().next() {
                     cx.update(|cx| {
-                        state.update(cx, |s, cx| {
-                            s.open_new_folder(&folder, cx);
-                        });
+                        state.update(cx, |state, cx| on_picked(state, folder, cx));
                     });
                 }
             }
@@ -35,7 +48,7 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
             Err(err) => {
                 cx.update(|cx| {
                     state.update(cx, |s, cx| {
-                        s.push_toast(format!("Open folder failed: {err}"), true);
+                        s.push_toast(format!("The folder could not be chosen: {err}"), true);
                         cx.notify();
                     });
                 });
@@ -167,6 +180,7 @@ impl WorkbenchState {
                     .is_none_or(|l| l.page.sessions.as_slice().is_empty())
             });
         cx.notify();
+        let shown = self.active_project.as_ref().map(|p| p.id.clone());
         let snap = match self.runtime.create_project(folder) {
             Ok(snap) => snap,
             Err(err) => {
@@ -178,7 +192,7 @@ impl WorkbenchState {
         if let (Some(cid), Some(pid)) = (attach_private, new_pid.as_deref()) {
             let _ = self.runtime.set_private_chat_project(&cid, Some(pid));
             self.reload_bootstrap_selecting(Some(cid));
-        } else {
+        } else if new_pid != shown {
             self.active_chat_id = None;
             self.reload_bootstrap();
         }

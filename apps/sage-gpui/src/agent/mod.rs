@@ -13,7 +13,7 @@ mod widgets;
 
 use gpui::{
     Context, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Render, Styled, Subscription, Window, div, hsla, prelude::*, px,
+    Render, StyleRefinement, Styled, Subscription, Window, div, hsla, prelude::*, px,
 };
 use gpui_component::h_flex;
 use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
@@ -235,7 +235,7 @@ impl Render for AgentView {
         let right_expanded = matches!(right_mode, AgentRightPaneMode::Expanded);
         let joined_right = matches!(right_mode, AgentRightPaneMode::Inline { .. });
 
-        let chat_card = |child: gpui::AnyElement| {
+        let chat_card = |chat: &Entity<ChatPane>| {
             div()
                 .h_full()
                 .min_w_0()
@@ -244,7 +244,7 @@ impl Render for AgentView {
                 .border_1()
                 .border_color(palette.hairline)
                 .overflow_hidden()
-                .child(child)
+                .child(chat.clone().cached(StyleRefinement::default().size_full()))
         };
 
         let mut root = h_flex()
@@ -294,7 +294,7 @@ impl Render for AgentView {
                 let secondary_grow = f32::from(100u8.saturating_sub(split_pct).max(1));
                 root = root
                     .child(
-                        chat_card(self.primary_chat.clone().into_any_element())
+                        chat_card(&self.primary_chat)
                             .flex_grow(primary_grow)
                             .flex_basis(px(0.0)),
                     )
@@ -305,7 +305,7 @@ impl Render for AgentView {
                         palette,
                     ))
                     .child(
-                        chat_card(self.secondary_chat.clone().into_any_element())
+                        chat_card(&self.secondary_chat)
                             .flex_grow(secondary_grow)
                             .flex_basis(px(0.0)),
                     );
@@ -313,11 +313,11 @@ impl Render for AgentView {
                 // S-111: keep each split pane bound to its own chat so collapsing/restoring a split
                 // never swaps `last_chat_id` or wipes expanded turns, scroll, Find, or approval text.
                 let active_pane = if active_in_secondary {
-                    self.secondary_chat.clone()
+                    &self.secondary_chat
                 } else {
-                    self.primary_chat.clone()
+                    &self.primary_chat
                 };
-                root = root.child(chat_card(active_pane.into_any_element()).flex_1());
+                root = root.child(chat_card(active_pane).flex_1());
             }
         }
 

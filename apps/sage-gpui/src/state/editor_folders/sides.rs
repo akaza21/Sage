@@ -2,7 +2,6 @@ use gpui::Context;
 
 use super::{EditorSide, FolderTabs, close_tab_in};
 use crate::state::{EditorTab, MAX_EDITOR_TABS, WorkbenchState};
-
 pub(super) const EVEN_SHARE: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -117,6 +116,14 @@ impl WorkbenchState {
 
     pub(crate) const fn editor_focus_requests(&self) -> u64 {
         self.editor_folders.focus_requests
+    }
+
+    pub(crate) fn is_tab_opened_again(&self, tab_id: &str) -> bool {
+        self.editor_folders.opened_again.as_deref() == Some(tab_id)
+    }
+
+    pub(crate) fn forget_tab_opened_again(&mut self) {
+        self.editor_folders.opened_again = None;
     }
 
     pub(crate) const fn ask_editor_focus(&mut self) {
@@ -241,6 +248,7 @@ impl WorkbenchState {
     }
 
     pub(crate) fn close_tab_on_active_side(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        self.remember_closed_tab(tab_id);
         let active = &mut self.active_editor_tab_id;
         if close_tab_in(&mut self.editor_tabs, active, tab_id) {
             self.end_review_out_of_sight();

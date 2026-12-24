@@ -323,7 +323,6 @@ pub fn load_earlier_snapshot(
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          JOIN items i ON i.id=b.item_id
          JOIN agent_sessions s ON s.id=b.session_id
-         JOIN chat_session_heads h ON h.project_id=b.project_id AND h.chat_id=b.chat_id
          JOIN session_runtime_epochs e ON e.project_id=b.project_id AND e.chat_id=b.chat_id
            AND e.session_id=b.session_id AND e.runtime_epoch=b.runtime_epoch
          WHERE b.item_id=?1 AND b.project_id=?2 AND b.chat_id=?3 AND b.session_id=?4
@@ -335,13 +334,10 @@ pub fn load_earlier_snapshot(
            AND i.session_id=b.session_id AND i.turn_id=b.turn_id
            AND i.runtime_epoch=b.runtime_epoch AND i.kind='collaboration'
            AND s.project_id=b.project_id AND s.chat_id=b.chat_id
-           AND s.external_session_id=?7 AND s.state IN ('ready','active')
-           AND h.session_id=b.session_id AND e.state='exited'
+           AND s.external_session_id=?7 AND e.state<>'running'
            AND t.project_id=b.project_id AND t.chat_id=b.chat_id
            AND t.session_id=b.session_id AND t.runtime_epoch=b.runtime_epoch
-           AND t.parent_thread_id=?7
-           AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs later
-             WHERE later.session_id=b.session_id AND later.runtime_epoch>b.runtime_epoch)",
+           AND t.parent_thread_id=?7",
             params![
                 scope.item_id,
                 scope.owner.project_id.as_str(),

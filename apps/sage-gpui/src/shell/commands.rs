@@ -6,7 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode::Editor;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
-use crate::editor::{RunSideCommand, SwitchBranch};
+use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
 pub(super) struct CommandPlaces {
@@ -16,16 +16,24 @@ pub(super) struct CommandPlaces {
 }
 
 impl CommandPlaces {
-    pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
+    fn places_of(
+        &self,
+        action: &dyn Action,
+        window: &Window,
+    ) -> impl Iterator<Item = &FocusHandle> {
         let others = self.open_file.iter().chain([&self.window]);
         let others = others.take(if is_text_action(action) { 0 } else { 2 });
-        let mut places = self.field_in_use.iter().chain(others);
-        places.find(|place| window.is_action_available_in(action, place))
+        let places = self.field_in_use.iter().chain(others);
+        places.filter(|place| window.is_action_available_in(action, place))
+    }
+
+    pub(super) fn place_of(&self, action: &dyn Action, window: &Window) -> Option<&FocusHandle> {
+        self.places_of(action, window).next()
     }
 
     pub(super) fn shortcut_of(&self, action: &dyn Action, window: &Window) -> String {
-        self.place_of(action, window)
-            .and_then(|place| window.highest_precedence_binding_for_action_in(action, place))
+        self.places_of(action, window)
+            .find_map(|place| window.highest_precedence_binding_for_action_in(action, place))
             .and_then(|binding| binding_text(&binding))
             .unwrap_or_default()
     }
@@ -38,12 +46,18 @@ pub(super) fn commands_for(state: &WorkbenchState) -> impl Iterator<Item = &'sta
             && (has_right_side || !ToggleRightPane.partial_eq(command.action))
             && (state.shows_composer() || !ToggleDictation.partial_eq(command.action))
             && side_of(command).is_none_or(|side| state.can_run_side_command(side))
+            && editor_command(command).is_none_or(|command| command.can_run(state))
     })
 }
 
 fn side_of(command: &Command) -> Option<SideCommand> {
     let action: &dyn Any = command.action;
     Some(action.downcast_ref::<RunSideCommand>()?.0)
+}
+
+fn editor_command(command: &Command) -> Option<EditorCommand> {
+    let action: &dyn Any = command.action;
+    action.downcast_ref().copied()
 }
 
 pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str)> {
@@ -81,6 +95,19 @@ impl WorkbenchView {
         if self.state.read(cx).window_mode == Editor {
             self.editor_view
                 .update(cx, |editor, cx| editor.search_in_files(window, cx));
+        }
+    }
+
+    pub(super) fn on_editor_command(
+        &mut self,
+        command: &EditorCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if state.window_mode == Editor && command.can_run(state) {
+            self.editor_view
+                .update(cx, |editor, cx| editor.run_command(*command, window, cx));
         }
     }
 
@@ -128,6 +155,42 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         prompt_open_project_folder(self.state.clone(), cx);
+    }
+
+    pub(super) fn on_open_settings(
+        &mut self,
+        _: &OpenSettings,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| state.open_settings(cx));
+    }
+
+    pub(super) fn on_show_welcome(
+        &mut self,
+        _: &ShowWelcome,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| state.open_welcome(cx));
+    }
+
+    pub(super) fn on_toggle_theme(
+        &mut self,
+        _: &ToggleTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        super::titlebar::toggle_theme(&self.state, window, cx);
+    }
+
+    pub(super) fn on_clone_repository(
+        &mut self,
+        _: &CloneRepository,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(ActiveOverlay::CloneRepository, cx);
     }
 
     pub(super) fn on_search_all_text(

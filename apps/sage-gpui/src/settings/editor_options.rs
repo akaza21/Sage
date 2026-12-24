@@ -1,8 +1,8 @@
 //! Code-editing options: the Settings tab of Editor, and the Editor page of Sage's own settings.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Point, ScrollHandle, Subscription, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
@@ -11,7 +11,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::{EditorSettings, EditorValue, default_editor_settings};
 
 use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
-use crate::popover::{BoundsCell, bounds_tracker};
+use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem};
@@ -47,7 +47,7 @@ pub struct EditorOptions {
     pub(super) state: Entity<WorkbenchState>,
     defaults: EditorSettings,
     pub(super) patterns: Entity<InputState>,
-    menu: Option<(OpenMenu, Point<Pixels>)>,
+    menu: Option<(OpenMenu, PopoverAnchor)>,
     bounds: BoundsCell,
     pub(super) tab: Option<TabParts>,
     shown_revision: u64,
@@ -131,7 +131,10 @@ impl EditorOptions {
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = &self.tab {
-            tab.search.update(cx, |search, cx| search.focus(window, cx));
+            tab.search.update(cx, |search, cx| {
+                search.focus(window, cx);
+                search.select_all(window, cx);
+            });
         }
     }
 
@@ -205,7 +208,7 @@ impl EditorOptions {
         }
     }
 
-    pub(super) fn open_menu(&mut self, menu: OpenMenu, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn open_menu(&mut self, menu: OpenMenu, at: PopoverAnchor, cx: &mut Context<Self>) {
         self.menu = Some((menu, at));
         cx.notify();
     }
