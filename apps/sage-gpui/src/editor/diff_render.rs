@@ -126,7 +126,7 @@ pub(crate) fn render_diff_list(
     let measure = canvas(
         move |b, window, _| {
             if (viewport_w.replace(b.size.width.into()) - f32::from(b.size.width)).abs() > 0.5 {
-                window.refresh();
+                window.request_animation_frame();
             }
         },
         |_, _, _, _| {},

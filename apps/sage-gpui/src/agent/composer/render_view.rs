@@ -9,6 +9,7 @@ use gpui_component::v_flex;
 use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
+use super::model_menu::most_model_rows;
 use super::outdated_banner::{
     outdated_harness_prompt_for, render_access_notice_banner, render_notice,
     render_outdated_harness_banner, render_send_error_banner,
@@ -211,6 +212,8 @@ impl Render for ComposerView {
                     disabled_harnesses: &s.disabled_harnesses,
                     selected_harness_id: browse_hid,
                     models: browse_models,
+                    most_model_rows: most_model_rows(s, browse_hid),
+                    is_chosen_harness: !browsing_other,
                     models_loading: browse_hid
                         .is_some_and(|id| s.models_fetch_tasks.contains_key(id)),
                     selected_model_id: if browsing_other {

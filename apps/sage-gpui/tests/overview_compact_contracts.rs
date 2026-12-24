@@ -456,13 +456,18 @@ fn choosing_an_effort_under_another_harness_tab_switches_the_chat_to_it(cx: &mut
         s.harnesses = vec![harness("h-one"), harness("h-two")];
         s.selected_harness_id = Some("h-one".into());
         s.cache_harness_models("h-one".into(), vec![model("one", true)]);
-        s.cache_harness_models("h-two".into(), vec![model("two", true)]);
+        let two = ["two", "b", "c", "d"].map(|id| model(id, id == "two"));
+        s.cache_harness_models("h-two".into(), two.into());
         cx.notify();
     });
     settle(vcx);
 
     click(vcx, "comp-model-primary");
+    let tabs = vcx.debug_bounds("h-tab-primary-h-one");
+    assert!(vcx.debug_bounds("m-most-primary-0-check").is_some());
     click(vcx, "h-tab-primary-h-two");
+    assert_eq!(vcx.debug_bounds("h-tab-primary-h-one"), tabs);
+    assert!(vcx.debug_bounds("m-most-primary-0-check").is_none());
     click(vcx, "m-effort-row-primary");
     click(vcx, "m-eff-primary-high");
 
