@@ -23,6 +23,8 @@ pub trait EditorBufferStore {
         to: &ResourceRef,
     ) -> AppResult<()>;
 
+    fn roots_with_interrupted_saves(&self) -> AppResult<Vec<(String, String)>>;
+
     fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()>;
 
     fn persist_editor_buffer(
@@ -177,6 +179,20 @@ impl EditorBufferStore for Database {
             )
             .db()?;
         Ok(())
+    }
+
+    fn roots_with_interrupted_saves(&self) -> AppResult<Vec<(String, String)>> {
+        let connection = self.connection();
+        let mut statement = connection
+            .prepare(
+                "SELECT DISTINCT project_id, root_id FROM editor_buffers
+                 WHERE pending_temp_path IS NOT NULL",
+            )
+            .db()?;
+        let roots = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .db()?;
+        roots.collect::<Result<_, _>>().db()
     }
 
     fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()> {

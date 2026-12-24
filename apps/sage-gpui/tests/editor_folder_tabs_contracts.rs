@@ -1581,3 +1581,27 @@ fn an_untitled_file_outlasts_quitting_and_is_saved_where_you_choose(cx: &mut Tes
     });
     assert_eq!(kept().len(), 12);
 }
+
+#[gpui::test]
+fn a_save_cut_off_by_a_crash_leaves_the_text_and_no_stray_file(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    type_text("kept", &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    let unsaved = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    wait_until(&mut vcx, "the copy", |_| unsaved().len() == 1);
+
+    let stray = ".one.txt.sage-cut-off.tmp";
+    fs::write(api.path.join(stray), "half").unwrap();
+    rt.database()
+        .set_editor_pending_temp(&api.project_id, &api.file("one.txt"), stray)
+        .unwrap();
+    let on_disk = fs::read(api.path.join("one.txt")).unwrap();
+
+    rt.finish_interrupted_saves();
+
+    assert!(!api.path.join(stray).exists());
+    assert_eq!(unsaved(), [api.file("one.txt")]);
+    assert_eq!(fs::read(api.path.join("one.txt")).unwrap(), on_disk);
+    assert_eq!(rt.database().roots_with_interrupted_saves().unwrap(), []);
+}
