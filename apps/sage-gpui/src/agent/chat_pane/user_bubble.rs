@@ -109,6 +109,7 @@ pub(super) fn render_user_bubble(
                 session_id: props.session_id.to_owned(),
                 turn_id: props.turn_id.to_owned(),
                 can_rewind_files: props.actions.can_rewind_files,
+                files_stay_changed: props.actions.files_stay_changed,
                 turns_removed: props.actions.turns_removed,
                 has_unloaded_newer: props.has_unloaded_newer,
                 menu_open: props.rewind_menu_open,

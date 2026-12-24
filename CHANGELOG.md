@@ -103,6 +103,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository, and edits you make between two commands stay yours.
+- Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
+- Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
+- When a rewind cannot restore the files, the message names the file that changed.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.

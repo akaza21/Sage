@@ -237,7 +237,7 @@ fn undo_refuses_a_file_changed_since_the_agent_wrote_it_and_leaves_it_untouched(
     assert!(matches!(
         outcome,
         Err(SessionControlError::Refused(Some(text)))
-            if text.as_str().starts_with("1 of the files changed since the agent wrote them")
+            if text.as_str().starts_with("“a.rs” changed since the agent's last edit")
     ));
     assert_eq!(steps, ["dry run"]);
     assert_eq!(written.on_disk(), "fn user() {}\n");
@@ -328,11 +328,11 @@ fn assert_refused(outcome: &Outcome, reason: &str) {
 }
 
 fn assert_refused_as_changed(outcome: &Outcome) {
-    assert_refused(outcome, "1 of the files changed since the agent wrote them");
+    assert_refused(outcome, "“c.rs” changed since the agent's last edit");
 }
 
 fn assert_unverified(outcome: &Outcome) {
-    assert_refused(outcome, "Sage can't verify 1 of the files");
+    assert_refused(outcome, "Sage can't verify “c.rs”");
 }
 
 const FROM_HERE: Rewind = Rewind::Conversation { files: true };

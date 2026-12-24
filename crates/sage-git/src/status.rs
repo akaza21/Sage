@@ -129,13 +129,6 @@ async fn status_inner(
     name_as_on_disk(workspace, &mut changes);
     let worktree_stat_hash =
         status_cache::enrich_blob_hashes_and_stat_key(workspace.root(), &mut changes).await;
-    status_cache::record_status_baseline(
-        workspace.root(),
-        stamp,
-        branch_oid.clone(),
-        parser_truncated,
-        &changes,
-    );
 
     let metadata = if let Some(cached) = status_cache::get_ref_metadata(
         workspace.root(),

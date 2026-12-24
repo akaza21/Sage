@@ -227,14 +227,12 @@ pub use store::turn_undo::{
 };
 pub use store::workspace_queries::{
     ActiveWorkspaceCapture, PendingWorkspaceCaptureRow, TurnEditScopeInputs,
-    discard_terminal_workspace_staging_scopes, load_turn_workspace_context,
-    pending_workspace_captures, pending_workspace_captures_for_active_turn,
-    save_terminal_workspace_json, turn_edit_scope_inputs,
+    discard_terminal_workspace_staging_scopes, pending_workspace_captures,
+    pending_workspace_captures_for_active_turn, save_terminal_workspace_json,
 };
 pub use store::workspace_settle::{
-    MAX_ACTIVE_BASELINES, TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
-    forget_unprepared, invalidate_active, load_workspace_changes, publish_baseline_failure,
-    publish_baseline_serialized, remember_serialized, settle_terminal,
+    TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation, invalidate_active,
+    settle_terminal,
 };
 pub use store::{
     AcpStore, BeginCancelCommand, EntityMutation, MutationDisposition, PrepareTurnCommand,

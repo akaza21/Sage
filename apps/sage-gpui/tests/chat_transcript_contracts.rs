@@ -2650,6 +2650,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             can_rewind_conversation: true,
             rewind_disabled_reason: None,
             can_rewind_files: true,
+            files_stay_changed: false,
             retry_uses_rewind: true,
             turns_removed: 1,
             in_flight: false,
@@ -2697,13 +2698,13 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         .can_rewind_files,
         "a session that cannot be resumed cannot restore files"
     );
+    let cannot_restore = resolve_turn_message_actions(TurnActionInput {
+        rewind: claude_no_preview,
+        ..base_in
+    });
     assert!(
-        !resolve_turn_message_actions(TurnActionInput {
-            rewind: claude_no_preview,
-            ..base_in
-        })
-        .can_rewind_files,
-        "P3-1: file_preview=false must NOT offer Restore files"
+        !cannot_restore.can_rewind_files && cannot_restore.files_stay_changed,
+        "P3-1: file_preview=false must NOT offer Restore files, and says that files stay changed"
     );
     let inherited = resolve_turn_message_actions(TurnActionInput {
         turn_in_current_session: false,

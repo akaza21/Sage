@@ -257,6 +257,7 @@ pub use release_version::{ReleaseVersion, characterise_against, characterise_flo
 pub use resource_mapper::validate_native_path_bytes;
 pub use resource_mapper::{
     ConfiguredResourceRoot, ContentProbe, ContentState, NativeResourceMapper, ResourceMapError,
+    read_diff_text,
 };
 pub use rewind::OLDER_MESSAGES;
 pub use runtime::{
