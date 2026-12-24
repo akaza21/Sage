@@ -18,6 +18,7 @@ use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
 use super::welcome::render_welcome;
+use crate::ui::cached_unless_screen_reader;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
 
@@ -282,7 +283,7 @@ impl EditorView {
                     indent: Some((code.options.tab_size, code.options.insert_spaces)),
                     line_col: Some(code.cursor_line_col()),
                 };
-                (view.cached(full_size).into_any_element(), meta)
+                (cached_unless_screen_reader(view, full_size, window), meta)
             }
             EditorTabKind::Diff {
                 project_id,
@@ -320,7 +321,7 @@ impl EditorView {
                     self.focused_diff_tab = Some(key);
                 }
                 (
-                    view.clone().cached(full_size).into_any_element(),
+                    cached_unless_screen_reader(view.clone(), full_size, window),
                     ActiveTabMeta::default(),
                 )
             }

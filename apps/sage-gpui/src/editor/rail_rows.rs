@@ -206,6 +206,17 @@ impl ExplorerState {
         h_flex()
             .id(id("row"))
             .debug_selector(move || format!("explorer-entry-{rel_for_dbg}"))
+            .role(Role::TreeItem)
+            .aria_label(match change {
+                Some((badge, _)) if badge != CHANGE_INSIDE => {
+                    format!("{}, {badge}", row.entry.name)
+                }
+                _ => row.entry.name.clone(),
+            })
+            .aria_level(row.depth + 1)
+            .aria_selected(is_selected)
+            .when(is_dir, |this| this.aria_expanded(row.expanded))
+            .when(is_selected, |this| this.aria_active_descendant())
             .relative()
             .h(px(22.0))
             .flex_shrink_0()

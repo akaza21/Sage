@@ -159,8 +159,15 @@ impl EditorView {
                     }
                 }
             }
-            EditorCommand::ShowExplorer => self.show_side_bar(EditorRailTab::Explorer, cx),
-            EditorCommand::ShowSourceControl => self.show_side_bar(EditorRailTab::Git, cx),
+            EditorCommand::ShowExplorer => {
+                self.show_side_bar(EditorRailTab::Explorer, cx);
+                self.rail
+                    .update(cx, |rail, cx| rail.focus_files(window, cx));
+            }
+            EditorCommand::ShowSourceControl => {
+                self.show_side_bar(EditorRailTab::Git, cx);
+                self.rail.update(cx, |rail, cx| rail.git.focus_changes(cx));
+            }
             EditorCommand::ShowPullRequest => self.show_side_bar(EditorRailTab::PullRequest, cx),
             EditorCommand::ReopenClosedTab => {
                 self.state
@@ -195,6 +202,14 @@ impl EditorView {
             EditorCommand::LargerCode => self.change_font_size(true, cx),
             EditorCommand::SmallerCode => self.change_font_size(false, cx),
         }
+    }
+
+    pub(crate) fn return_to_text(&self, cx: &mut Context<Self>) {
+        self.show_center(cx);
+        self.state.update(cx, |state, cx| {
+            state.ask_editor_focus();
+            cx.notify();
+        });
     }
 
     fn show_side_bar(&self, tab: EditorRailTab, cx: &mut Context<Self>) {

@@ -48,6 +48,7 @@ impl GitRailState {
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) -> AnyElement {
+        self.list.begin();
         let state = rail.state.read(cx);
         let active_res = active_tab_resource(state);
         let labels = state
@@ -69,11 +70,7 @@ impl GitRailState {
         let view_mode = resolve_scm_view_mode(self.view_mode_override.or(default_mode), &changes);
         let filter = self.filter_input.read(cx).value().trim().to_owned();
 
-        let mut body = v_flex()
-            .flex_grow(3.0)
-            .flex_basis(px(0.0))
-            .min_h(px(92.0))
-            .pb_2();
+        let mut body = v_flex().pb_2();
         if roots.is_empty() {
             body = body.child(note(
                 "No Git repository detected in the active project.",
@@ -139,7 +136,20 @@ impl GitRailState {
                     let input = field(&self.filter_input, false, palette, window, cx);
                     view.child(h_flex().pl(px(12.0)).pr(px(8.0)).pb(px(4.0)).child(input))
                 })
-                .child(body.overflow_y_scrollbar().id("rail-git-scroll"))
+                .child(
+                    v_flex()
+                        .relative()
+                        .flex_grow(3.0)
+                        .flex_basis(px(0.0))
+                        .min_h(px(92.0))
+                        .child(
+                            body.id("rail-git-scroll")
+                                .size_full()
+                                .track_scroll(&self.list.scroll)
+                                .overflow_y_scroll(),
+                        )
+                        .vertical_scrollbar(&self.list.scroll),
+                )
             })
             .child(self.graph.clone())
             .into_any_element()

@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, div, prelude::*, px,
     uniform_list,
 };
 use gpui_component::scroll::ScrollableElement as _;
@@ -221,6 +221,9 @@ impl ExplorerState {
             .as_ref()
             .is_some_and(|root| cx.has_active_drag() && self.is_landing_on(root));
         v_flex()
+            .id("file-tree")
+            .role(Role::Tree)
+            .aria_label("Explorer")
             .track_focus(&self.focus)
             .key_context("FileTree")
             .on_action(cx.listener(|this, _: &OpenToTheSide, _, cx| {

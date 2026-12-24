@@ -266,7 +266,7 @@ impl EditorMenus {
                 }),
             );
         match title {
-            Some(title) => button.child(TITLES[title]),
+            Some(title) => button.aria_label(TITLES[title]).child(TITLES[title]),
             None => button
                 .labeled("Application menu")
                 .child(Icon::new(IconName::Menu).size(px(16.0))),

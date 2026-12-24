@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window,
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role, Subscription, Task, Window,
     actions, prelude::*,
 };
 use gpui_component::highlighter::HighlightTheme;
@@ -403,6 +403,9 @@ impl Render for DiffTabView {
         v_flex()
             .size_full()
             .overflow_hidden()
+            .id("diff-tab")
+            .role(Role::Document)
+            .aria_label(format!("Changes in {}", self.comment_label(cx)))
             .track_focus(&self.focus)
             .key_context(DIFF_EDITOR_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &NextChange, _, cx| this.step_change(true, cx)))

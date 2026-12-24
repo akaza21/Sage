@@ -156,7 +156,7 @@ impl WorkbenchView {
             }
             false
         });
-        if !closed {
+        if !closed && !self.leave_side_bar(window, cx) {
             cx.propagate();
         }
     }

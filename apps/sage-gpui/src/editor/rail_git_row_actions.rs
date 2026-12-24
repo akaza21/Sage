@@ -1,6 +1,6 @@
 //! What can be done with a changed file or folder, and the question before a discard.
 
-use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, Div, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, IconName, Sizable as _, v_flex};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -46,10 +46,14 @@ impl ChangeRows<'_> {
             files.iter().map(|change| change.resource.clone()).collect();
         let change = |button: Button, action| {
             let (root_id, resources) = (self.root_id.to_owned(), resources.clone());
+            let row = id.to_owned();
             button
                 .disabled(self.git.busy)
-                .on_click(first_click(cx.listener(move |rail, _, _, cx| {
+                .on_click(first_click(cx.listener(move |rail, event, window, cx| {
                     cx.stop_propagation();
+                    if ClickEvent::is_keyboard(event) {
+                        rail.git.list.select(&row, window, cx);
+                    }
                     let (root_id, resources) = (root_id.clone(), resources.clone());
                     rail.git
                         .change_files(&rail.state, root_id, resources, action, cx);

@@ -1,4 +1,4 @@
-use gpui::{Context, Entity, KeyDownEvent, ScrollStrategy};
+use gpui::{Context, Entity, KeyDownEvent, ScrollStrategy, Window};
 use sage_domain::project::WorkspaceEntry;
 
 use crate::state::WorkbenchState;
@@ -9,6 +9,22 @@ use super::rail_explorer_move::folder_of;
 use super::rail_explorer_view::ExplorerRow;
 
 const ROWS_PER_PAGE_KEY: usize = 10;
+
+impl EditorRail {
+    pub(super) fn focus_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.explorer.focus, cx);
+        if self.explorer.selected_entry(&self.state, cx).is_none() {
+            self.reveal_active_file(cx);
+        }
+        self.explorer.files_open = true;
+        if self.explorer.selected_resource.is_none() {
+            let rows = self.explorer.rows(self.state.read(cx)).into_iter();
+            let first = rows.filter_map(ExplorerRow::into_entry).next();
+            self.explorer.selected_resource = first.map(|row| row.entry.resource);
+        }
+        cx.notify();
+    }
+}
 
 impl ExplorerState {
     pub(super) fn selected_entry(

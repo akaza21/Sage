@@ -1,7 +1,7 @@
 //! File and folder rows of the change groups, with their actions and the question before a discard.
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
     transparent_black,
 };
 use gpui_component::button::Button;
@@ -132,7 +132,7 @@ impl ChangeRows<'_> {
             folder.dir.clone(),
         );
         let row = self
-            .row_shell(&id, depth, false)
+            .row_shell(&id, depth, false, cx)
             .labeled(folder.dir.clone())
             .aria_expanded(!collapsed)
             .on_click(cx.listener(move |rail, _, _, cx| {
@@ -176,10 +176,13 @@ impl ChangeRows<'_> {
             None => path.clone(),
         };
         let row = self
-            .row_shell(&id, depth, selected)
+            .row_shell(&id, depth, selected, cx)
             .labeled(label)
-            .on_click(cx.listener(move |rail, _, _, cx| {
+            .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
                 let resource = resource.clone();
+                if event.is_keyboard() {
+                    rail.state.update(cx, |state, _| state.ask_editor_focus());
+                }
                 if scope.is_some() {
                     cx.emit(EditorRailEvent::OpenScopedDiff(resource, scope.clone()));
                 } else {
@@ -227,10 +230,10 @@ impl ChangeRows<'_> {
         self.with_actions(row, &id, &[change], Some(&change.resource), selected, cx)
     }
 
-    fn row_shell(&self, id: &str, depth: usize, selected: bool) -> Stateful<Div> {
+    fn row_shell(&self, id: &str, depth: usize, selected: bool, cx: &mut Cx) -> Stateful<Div> {
         let p = self.palette;
         let selector = id.to_owned();
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(id.to_owned()))
             .debug_selector(move || selector)
             .group(SharedString::from(id.to_owned()))
@@ -254,7 +257,8 @@ impl ChangeRows<'_> {
                 } else {
                     row.hover(move |row| row.bg(p.row_hover))
                 }
-            })
+            });
+        self.git.list.follow_keys(row, id, cx)
     }
 
     fn with_actions(
