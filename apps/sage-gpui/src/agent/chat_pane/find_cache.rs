@@ -13,9 +13,7 @@ use super::header::FindMatch;
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::user_bubble_body::count_user_bubble_find_matches;
-use crate::mermaid::{
-    MarkdownSegment, has_mermaid_blocks, may_contain_diagram, split_mermaid_blocks,
-};
+use crate::mermaid::{MarkdownSegment, may_contain_diagram, needs_segments, split_mermaid_blocks};
 
 pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut gpui::Context<ChatPane>) {
     let weak = cx.weak_entity();
@@ -117,11 +115,15 @@ impl UnmountedFindParseCache {
 
         let prose_segs: Vec<(usize, String)> = if may_contain_diagram(raw_text) {
             let segs = split_mermaid_blocks(raw_text);
-            if has_mermaid_blocks(&segs) {
+            if needs_segments(&segs) {
                 segs.into_iter()
                     .enumerate()
                     .filter_map(|(idx, seg)| match seg {
-                        MarkdownSegment::Prose(p) if !p.trim().is_empty() => Some((idx, p)),
+                        MarkdownSegment::Prose(p) | MarkdownSegment::Drawing(p)
+                            if !p.trim().is_empty() =>
+                        {
+                            Some((idx, p))
+                        }
                         _ => None,
                     })
                     .collect()
