@@ -262,13 +262,22 @@ impl EditorRail {
             self.revealed_resource = active;
         }
 
+        let dirty_explorer = pid.as_deref().is_some_and(|p| {
+            self.state
+                .read(cx)
+                .runtime
+                .repo_state()
+                .has_dirty_explorer_dirs(p)
+        });
         if pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
             self.git.reset_ephemeral();
             self.explorer
                 .reset_for_project(&self.state, pid.clone(), cx);
-        } else if in_editor && (entered_editor || repo_changed || settings_changed) && !reveal {
-            // T3+T4 hook: also refresh when `pid.as_deref().is_some_and(|p| self.state.read(cx).runtime.repo_state().has_dirty_explorer_dirs(p))`.
+        } else if in_editor
+            && (entered_editor || repo_changed || settings_changed || dirty_explorer)
+            && !reveal
+        {
             self.explorer.refresh(&self.state, cx);
         }
         self.sync_git_rail(pid.as_deref(), git_rail_visible, repo_changed, cx);

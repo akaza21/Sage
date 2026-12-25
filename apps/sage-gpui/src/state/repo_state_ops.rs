@@ -124,8 +124,11 @@ impl WorkbenchState {
             return false;
         };
         if snapshot.generation <= self.async_refresh.repo_generation {
-            // T3+T4 hook: also check `self.runtime.repo_state().has_dirty_explorer_dirs(project_id)` when merging T4 after T3.
-            let files_changed = !self.refreshes_git_itself();
+            let files_changed = !self.refreshes_git_itself()
+                || self
+                    .runtime
+                    .repo_state()
+                    .has_dirty_explorer_dirs(project_id);
             self.git_revision += u64::from(files_changed);
             return files_changed;
         }

@@ -1,5 +1,5 @@
 {
-  "total": 114,
+  "total": 113,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -23,7 +23,7 @@
       "pairs": []
     },
     "sage-acp-runtime": {
-      "count": 17,
+      "count": 16,
       "pairs": [
         "sage_acp_runtime::activation_pump::egress <-> sage_acp_runtime::activation_pump::ingress",
         "sage_acp_runtime::activation_pump::egress <-> sage_acp_runtime::activation_pump::models",
@@ -36,7 +36,6 @@
         "sage_acp_runtime::journal::execution <-> sage_acp_runtime::journal::workspace_capture",
         "sage_acp_runtime::notifier <-> sage_acp_runtime::projection_publisher",
         "sage_acp_runtime::process_driver::activation_parts <-> sage_acp_runtime::process_driver::live_worker::retained",
-        "sage_acp_runtime::process_driver::activation_parts::harness_turn <-> sage_acp_runtime::process_driver::activation_parts::prepare",
         "sage_acp_runtime::process_driver::live_worker::session_config <-> sage_acp_runtime::process_driver::live_worker::terminal_state",
         "sage_acp_runtime::process_driver::mailbox <-> sage_acp_runtime::process_driver::types",
         "sage_acp_runtime::process_driver::mailbox <-> sage_acp_runtime::process_driver::worker_command",
@@ -189,6 +188,10 @@
       "pairs": []
     },
     "sage-images": {
+      "count": 0,
+      "pairs": []
+    },
+    "sage-lsp": {
       "count": 0,
       "pairs": []
     },
