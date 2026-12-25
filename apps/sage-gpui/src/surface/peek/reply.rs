@@ -51,10 +51,12 @@ impl Peek {
         if let (Some(held), Some(thread)) = (held, self.thread.clone())
             && let Some(text) = held.typed_text()
         {
+            let request = Some(&held.request);
+            let asked_in = self.state.read(cx).chat_to_open(&thread.thread_id, request);
+            self.is_typed = false;
+            self.aim_reply(&asked_in, window, cx);
+            self.show_draft(window, cx);
             let text = join_texts(text, &self.reply.read(cx).value());
-            self.set_reply("", window, cx);
-            let state = self.state.read(cx);
-            self.reply_to = Some(state.chat_to_open(&thread.thread_id, Some(&held.request)));
             self.set_reply(&text, window, cx);
             self.is_typed = true;
         }

@@ -2427,9 +2427,22 @@ fn a_reply_in_peek_goes_to_the_chat_it_was_started_for(cx: &mut TestAppContext) 
     assert_eq!(bench.held(), 0, "the text was not meant for the fork");
     assert_eq!(bench.draft(0), "a");
 
+    seed_item(&bench.rt, &main, &ids, "completed", RESULT, 50);
+    bench.requests_changed();
+    bench.play(SETTLED);
     bench.press("b enter");
-    bench.play(Duration::from_millis(200));
+    bench.play(Duration::from_millis(400));
     assert_eq!(bench.held(), 1, "it answers what the fork asks");
+    let drafts = |bench: &mut NotchBench<'_>| {
+        let draft = |s: &WorkbenchState, chat| s.composer_drafts.get(chat).cloned();
+        let both = |s: &WorkbenchState, _: &gpui::App| [draft(s, &main), draft(s, &fork)];
+        bench.state.read_with(bench.vcx, both)
+    };
+    let unsent = Some("a".to_owned());
+    assert_eq!(drafts(&mut bench), [unsent.clone(), None]);
+    bench.click("peek-undo");
+    bench.play(Duration::from_millis(400));
+    assert_eq!(drafts(&mut bench), [unsent, Some("b".to_owned())]);
 }
 
 #[gpui::test]
