@@ -34,7 +34,11 @@ impl AcpService {
         host_config: ServiceHostConfig,
     ) -> Result<Self, StoreError> {
         let (supervisor, delegation) =
-            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
+            crate::delegation::supervisor_handle::DelegationSupervisor::new(
+                database.clone(),
+                None,
+                None,
+            );
         sage_core::rt::spawn(supervisor.run());
         let observed = Arc::new(crate::delegation::observer::DelegationObserver::new(
             sink,
@@ -62,7 +66,11 @@ impl AcpService {
         registry: Arc<BindingRegistry>,
     ) -> Result<Self, StoreError> {
         let (_supervisor, delegation) =
-            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
+            crate::delegation::supervisor_handle::DelegationSupervisor::new(
+                database.clone(),
+                None,
+                None,
+            );
         Self::build(
             database,
             Arc::new(sage_acp_runtime::ProjectionMailbox::default()),
@@ -90,7 +98,11 @@ impl AcpService {
         publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
     ) -> Result<Self, StoreError> {
         let (_supervisor, delegation) =
-            crate::delegation::supervisor::DelegationSupervisor::new(database.clone(), None, None);
+            crate::delegation::supervisor_handle::DelegationSupervisor::new(
+                database.clone(),
+                None,
+                None,
+            );
         Self::build(
             database,
             publisher,

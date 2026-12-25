@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use sage_core::error::AppResult;
@@ -11,7 +10,7 @@ use sage_workbench_store::{
 };
 
 use super::runner::{
-    AdmittedHarness, ChildRunner, ChildSteerRequest, ChildTurnRequest, RunnerError,
+    AdmittedHarness, ChildRunner, ChildSteerRequest, ChildTurnRequest, RunnerError, find_harness,
 };
 
 pub const WAKE_BATCH_WINDOW: Duration = Duration::from_secs(2);
@@ -110,13 +109,7 @@ pub fn prepare_pending_subagent_updates(
     if pending.is_empty() {
         return None;
     }
-    let refs: Vec<ChildGenerationRef> = pending
-        .iter()
-        .map(|c| ChildGenerationRef {
-            child_chat_id: c.child_chat_id.clone(),
-            generation: c.settle_generation,
-        })
-        .collect();
+    let refs = generations(&pending);
     let harnesses = runner.map(|r| r.admitted_harnesses()).unwrap_or_default();
     let items = build_notice_items(&pending, &harnesses);
     let preamble = format_attached_updates(&items);
@@ -133,36 +126,31 @@ pub fn commit_pending_subagent_updates(
     commit_attached_updates(database, project_id, chat_id, children)
 }
 
+fn generations(children: &[PendingWakeChild]) -> Vec<ChildGenerationRef> {
+    children
+        .iter()
+        .map(|child| ChildGenerationRef {
+            child_chat_id: child.child_chat_id.clone(),
+            generation: child.settle_generation,
+        })
+        .collect()
+}
+
 pub fn build_notice_items(
     children: &[PendingWakeChild],
     harnesses: &[AdmittedHarness],
 ) -> Vec<WakeNoticeItem> {
-    let by_id: HashMap<&str, &AdmittedHarness> = harnesses
-        .iter()
-        .map(|h| (h.harness_id.as_str(), h))
-        .collect();
     children
         .iter()
         .map(|child| {
-            let harness = child
-                .binding_id
-                .as_deref()
-                .and_then(|id| by_id.get(id).copied());
+            let harness = find_harness(harnesses, child.binding_id.as_deref());
+            let model = harness.and_then(|harness| harness.model(child.model_id.as_deref()));
             let harness_display = harness
-                .map(|h| h.display_name.clone())
+                .map(|harness| harness.display_name.clone())
                 .or_else(|| child.binding_id.clone())
                 .unwrap_or_else(|| "Sub-agent".into());
-            let model_display = child
-                .model_id
-                .as_deref()
-                .and_then(|mid| {
-                    harness.and_then(|h| {
-                        h.models
-                            .iter()
-                            .find(|m| m.model_id == mid)
-                            .map(|m| m.display_name.clone())
-                    })
-                })
+            let model_display = model
+                .map(|model| model.display_name.clone())
                 .or_else(|| child.model_id.clone())
                 .unwrap_or_else(|| "default".into());
             WakeNoticeItem {
@@ -198,187 +186,111 @@ pub fn execute_parent_delivery(
     });
     let parent_idle = !parent_turn_active && !snap.has_pending_approval && !snap.queue_non_empty;
     let harnesses = runner.admitted_harnesses();
-    let runner_steer = snap
-        .session_binding_id
-        .as_deref()
-        .and_then(|id| harnesses.iter().find(|h| h.harness_id == id))
-        .is_some_and(|h| h.active_turn_steer);
+    let runner_steer = find_harness(&harnesses, snap.session_binding_id.as_deref())
+        .is_some_and(|harness| harness.active_turn_steer);
     let can_steer = (snap.active_turn_steer || runner_steer)
         && parent_turn_active
         && !snap.has_pending_approval
         && !snap.queue_non_empty;
 
     // 1. Check for an existing deferred wake first.
-    if let Some(deferred) = load_deferred_wake(database, project_id, parent_chat_id)? {
-        let items = load_items_for_refs(database, project_id, &deferred.children, &harnesses)?;
-        if items.is_empty() {
-            mark_wake_lost(database, &deferred.wake_id)?;
-            return Ok(DeliveryOutcome::NothingPending);
-        }
-        let notice = format_wake_notice(deferred.wake_number, &items);
-        return dispatch_wake(
-            database,
-            runner,
-            WakeDispatch {
+    let (wake_id, wake_number, items) =
+        if let Some(deferred) = load_deferred_wake(database, project_id, parent_chat_id)? {
+            let items = load_items_for_refs(database, project_id, &deferred.children, &harnesses)?;
+            if items.is_empty() {
+                mark_wake_lost(database, &deferred.wake_id)?;
+                return Ok(DeliveryOutcome::NothingPending);
+            }
+            (deferred.wake_id, deferred.wake_number, items)
+        } else {
+            // 2. Collect fresh pending children, or check for a single re-offerable lost wake.
+            let pending = collect_pending_wake_children(database, project_id, parent_chat_id, 8)?;
+            let (root_chat_id, refs, items, reoffer_of) = if let Some(first) = pending.first() {
+                let items = build_notice_items(&pending, &harnesses);
+                (
+                    first.root_chat_id.clone(),
+                    generations(&pending),
+                    items,
+                    None,
+                )
+            } else {
+                let lost = if parent_idle {
+                    find_lost_reofferable_wake(database, project_id, parent_chat_id)?
+                } else {
+                    None
+                };
+                let Some(lost) = lost else {
+                    return Ok(DeliveryOutcome::NothingPending);
+                };
+                let items = load_items_for_refs(database, project_id, &lost.children, &harnesses)?;
+                if items.is_empty() {
+                    return Ok(DeliveryOutcome::NothingPending);
+                }
+                (lost.root_chat_id, lost.children, items, Some(lost.wake_id))
+            };
+            let initial_mode = if parent_idle {
+                WakeDeliveryMode::StartedTurn
+            } else if can_steer {
+                WakeDeliveryMode::Steered
+            } else {
+                WakeDeliveryMode::Deferred
+            };
+            match offer_wake(
+                database,
                 project_id,
                 parent_chat_id,
-                binding_id: &snap.session_binding_id,
-                model_id: &snap.session_model_id,
-                wake_id: &deferred.wake_id,
-                notice,
-                parent_idle,
-                can_steer,
-            },
-        );
-    }
-
-    // 2. Collect fresh pending children, or check for a single re-offerable lost wake.
-    let mut reoffer_of: Option<String> = None;
-    let pending = collect_pending_wake_children(database, project_id, parent_chat_id, 8)?;
-    let (root_chat_id, refs, notice_items) = if !pending.is_empty() {
-        let root = pending[0].root_chat_id.clone();
-        let refs: Vec<ChildGenerationRef> = pending
-            .iter()
-            .map(|c| ChildGenerationRef {
-                child_chat_id: c.child_chat_id.clone(),
-                generation: c.settle_generation,
-            })
-            .collect();
-        let items = build_notice_items(&pending, &harnesses);
-        (root, refs, items)
-    } else if parent_idle {
-        let Some(lost) = find_lost_reofferable_wake(database, project_id, parent_chat_id)? else {
-            return Ok(DeliveryOutcome::NothingPending);
+                &root_chat_id,
+                &refs,
+                initial_mode,
+                reoffer_of.as_deref(),
+            )? {
+                OfferWakeOutcome::Capped { wake_id, .. } => {
+                    return Ok(DeliveryOutcome::Capped { wake_id });
+                }
+                OfferWakeOutcome::Offered {
+                    wake_id,
+                    wake_number,
+                } => (wake_id, wake_number, items),
+            }
         };
-        reoffer_of = Some(lost.wake_id.clone());
-        let items = load_items_for_refs(database, project_id, &lost.children, &harnesses)?;
-        if items.is_empty() {
-            return Ok(DeliveryOutcome::NothingPending);
-        }
-        (lost.root_chat_id, lost.children, items)
-    } else {
-        return Ok(DeliveryOutcome::NothingPending);
-    };
 
-    let initial_mode = if parent_idle {
-        WakeDeliveryMode::StartedTurn
-    } else if can_steer {
-        WakeDeliveryMode::Steered
-    } else {
-        WakeDeliveryMode::Deferred
-    };
-
-    match offer_wake(
-        database,
-        project_id,
-        parent_chat_id,
-        &root_chat_id,
-        &refs,
-        initial_mode,
-        reoffer_of.as_deref(),
-    )? {
-        OfferWakeOutcome::Capped { wake_id, .. } => Ok(DeliveryOutcome::Capped { wake_id }),
-        OfferWakeOutcome::Offered {
-            wake_id,
-            wake_number,
-        } => {
-            let notice = format_wake_notice(wake_number, &notice_items);
-            dispatch_wake(
-                database,
-                runner,
-                WakeDispatch {
-                    project_id,
-                    parent_chat_id,
-                    binding_id: &snap.session_binding_id,
-                    model_id: &snap.session_model_id,
-                    wake_id: &wake_id,
-                    notice,
-                    parent_idle,
-                    can_steer,
-                },
-            )
-        }
-    }
-}
-
-struct WakeDispatch<'a> {
-    project_id: &'a str,
-    parent_chat_id: &'a str,
-    binding_id: &'a Option<String>,
-    model_id: &'a Option<String>,
-    wake_id: &'a str,
-    notice: String,
-    parent_idle: bool,
-    can_steer: bool,
-}
-
-fn dispatch_wake(
-    database: &Database,
-    runner: &dyn ChildRunner,
-    dispatch: WakeDispatch<'_>,
-) -> AppResult<DeliveryOutcome> {
-    let WakeDispatch {
-        project_id,
-        parent_chat_id,
-        binding_id,
-        model_id,
-        wake_id,
-        notice,
-        parent_idle,
-        can_steer,
-    } = dispatch;
+    let notice = format_wake_notice(wake_number, &items);
     if parent_idle {
-        let req = ChildTurnRequest {
+        let request = ChildTurnRequest {
             project_id: project_id.to_owned(),
             chat_id: parent_chat_id.to_owned(),
-            binding_id: binding_id.clone(),
-            model_id: model_id.clone(),
+            binding_id: snap.session_binding_id,
+            model_id: snap.session_model_id,
             effort: None,
             access_mode: None,
             prompt: notice,
-            client_intent_id: wake_id.to_owned(),
+            client_intent_id: wake_id.clone(),
         };
-        return match runner.start_turn(req) {
+        match runner.start_turn(request) {
             Ok(_) => {
-                mark_wake_accepted(database, wake_id, WakeDeliveryMode::StartedTurn)?;
-                Ok(DeliveryOutcome::StartedTurn {
-                    wake_id: wake_id.to_owned(),
-                })
+                mark_wake_accepted(database, &wake_id, WakeDeliveryMode::StartedTurn)?;
+                return Ok(DeliveryOutcome::StartedTurn { wake_id });
             }
-            Err(RunnerError::Busy) => {
-                mark_wake_deferred(database, wake_id)?;
-                Ok(DeliveryOutcome::Deferred {
-                    wake_id: wake_id.to_owned(),
-                })
-            }
+            Err(RunnerError::Busy) => {}
             Err(_) => {
-                mark_wake_lost(database, wake_id)?;
-                Ok(DeliveryOutcome::Lost {
-                    wake_id: wake_id.to_owned(),
-                })
+                mark_wake_lost(database, &wake_id)?;
+                return Ok(DeliveryOutcome::Lost { wake_id });
             }
-        };
-    }
-
-    if can_steer {
-        let req = ChildSteerRequest {
+        }
+    } else if can_steer {
+        let request = ChildSteerRequest {
             project_id: project_id.to_owned(),
             chat_id: parent_chat_id.to_owned(),
             prompt: notice,
-            client_message_id: wake_id.to_owned(),
+            client_message_id: wake_id.clone(),
         };
-        if runner.steer(req).is_ok() {
-            mark_wake_accepted(database, wake_id, WakeDeliveryMode::Steered)?;
-            return Ok(DeliveryOutcome::Steered {
-                wake_id: wake_id.to_owned(),
-            });
+        if runner.steer(request).is_ok() {
+            mark_wake_accepted(database, &wake_id, WakeDeliveryMode::Steered)?;
+            return Ok(DeliveryOutcome::Steered { wake_id });
         }
     }
-
-    mark_wake_deferred(database, wake_id)?;
-    Ok(DeliveryOutcome::Deferred {
-        wake_id: wake_id.to_owned(),
-    })
+    mark_wake_deferred(database, &wake_id)?;
+    Ok(DeliveryOutcome::Deferred { wake_id })
 }
 
 fn load_items_for_refs(

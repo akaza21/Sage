@@ -54,17 +54,18 @@ pub(crate) fn validate_prompt(raw: &str) -> Result<(), DelegationError> {
 }
 
 pub(crate) fn validate_role(raw: Option<&str>) -> Result<&'static str, DelegationError> {
-    match raw.unwrap_or("general") {
-        "implementation" => Ok("implementation"),
-        "research" => Ok("research"),
-        "review" => Ok("review"),
-        "design" => Ok("design"),
-        "test" => Ok("test"),
-        "general" => Ok("general"),
-        other => Err(DelegationError::invalid_arguments(format!(
-            "Unsupported role '{other}'"
-        ))),
-    }
+    let wanted = raw.unwrap_or("general");
+    [
+        "implementation",
+        "research",
+        "review",
+        "design",
+        "test",
+        "general",
+    ]
+    .into_iter()
+    .find(|role| *role == wanted)
+    .ok_or_else(|| DelegationError::invalid_arguments(format!("Unsupported role '{wanted}'")))
 }
 
 pub(crate) fn args_sha256<T: Serialize>(value: &T) -> [u8; 32] {
