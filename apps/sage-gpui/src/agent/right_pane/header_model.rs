@@ -52,18 +52,13 @@ pub(super) struct RightPaneFocusTracker {
 }
 
 impl RightPaneFocusTracker {
-    pub(super) fn new(
-        open: bool,
-        lens: RightPaneLens,
-        artifacts_rev: u64,
-        chat_id: Option<String>,
-    ) -> Self {
+    pub(super) fn new(s: &WorkbenchState) -> Self {
         Self {
             unread_artifacts: false,
-            last_open: open,
-            last_lens: lens,
-            last_artifacts_rev: artifacts_rev,
-            last_chat_id: chat_id,
+            last_open: s.right_pane_open,
+            last_lens: s.right_pane_lens,
+            last_artifacts_rev: s.artifacts_revision,
+            last_chat_id: s.active_chat_id.clone(),
         }
     }
 }

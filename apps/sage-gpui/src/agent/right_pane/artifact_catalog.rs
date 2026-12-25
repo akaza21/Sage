@@ -189,7 +189,7 @@ pub fn merge_chat_artifacts(
     older_artifacts: &[ChatArtifact],
 ) -> Vec<ChatArtifact> {
     let mut transcript = loaded.map_or_else(Vec::new, |l| {
-        collect_artifacts_from_turns(l.page.turns.as_slice(), 0)
+        collect_artifacts_from_turns(l.page.turns.as_slice())
     });
     let (older_files, older_drawings): (Vec<_>, Vec<_>) = older_artifacts
         .iter()

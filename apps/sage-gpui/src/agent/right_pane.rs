@@ -50,7 +50,6 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
 use crate::editor::diff_surface::{DiffSurface, comment_enter_subscription};
-use crate::mermaid::viewers::HtmlLivePreview;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -108,7 +107,7 @@ pub struct AgentRightPane {
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
     /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
-    html_live: Option<(u64, Result<HtmlLivePreview, String>)>,
+    html_live: artifact_sync::HtmlLiveSlot,
     /// Lazily mounted read-only host for Subagent tabs; dropped once no Subagent tab remains.
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
@@ -220,14 +219,8 @@ impl AgentRightPane {
 
         let (focus_tracker, start_on_new_tab) = {
             let s = state.read(cx);
-            let tracker = header_model::RightPaneFocusTracker::new(
-                s.right_pane_open,
-                s.right_pane_lens,
-                s.artifacts_revision,
-                s.active_chat_id.clone(),
-            );
             (
-                tracker,
+                header_model::RightPaneFocusTracker::new(s),
                 s.right_pane_open && s.right_pane_lens == RightPaneLens::NewTab,
             )
         };

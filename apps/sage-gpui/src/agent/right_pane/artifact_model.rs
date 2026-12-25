@@ -209,28 +209,19 @@ pub fn compose_revision_prompt(
     if !comments.is_empty() {
         out.push_str("\nInline review notes:\n");
         for (idx, c) in comments.iter().enumerate() {
-            let n = idx + 1;
             let q = c.quote.replace('`', "'");
+            let tag = match (c.line, c.side) {
+                (0, _) if q.is_empty() => "[General]".to_owned(),
+                (0, _) => "[Selection]".to_owned(),
+                (line, CommentSide::Old) => format!("[Removed L{line}]"),
+                (line, CommentSide::New) => format!("[L{line}]"),
+            };
             let snippet = if q.is_empty() {
-                String::new()
+                q
             } else {
                 format!("`{q}` — ")
             };
-            if c.line == 0 {
-                let tag = if q.is_empty() {
-                    "[General]"
-                } else {
-                    "[Selection]"
-                };
-                out.push_str(&format!("{n}. {tag} {snippet}{}\n", c.body));
-                continue;
-            }
-            let tag = if c.side == CommentSide::Old {
-                format!("[Removed L{}]", c.line)
-            } else {
-                format!("[L{}]", c.line)
-            };
-            out.push_str(&format!("{n}. {tag} {snippet}{}\n", c.body));
+            out.push_str(&format!("{}. {tag} {snippet}{}\n", idx + 1, c.body));
         }
     }
     out.push_str("\nPlease update the artifact to incorporate this feedback.");
@@ -369,11 +360,10 @@ pub(super) fn plan_title(plan: &str, turn_num: usize) -> String {
 }
 
 pub(super) fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
-    let label = if is_supported_mermaid_header(src) {
-        detect_mermaid_kind(src).unwrap_or("Mermaid")
-    } else {
-        "Mermaid"
-    };
+    let label = Some(src)
+        .filter(|src| is_supported_mermaid_header(src))
+        .and_then(detect_mermaid_kind)
+        .unwrap_or("Mermaid");
     format!("Turn {turn_num} {label}")
 }
 
@@ -387,14 +377,11 @@ pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
         _ => "md",
     };
     let mut slug = String::new();
-    let mut prev_dash = false;
     for ch in title.chars() {
         if ch.is_ascii_alphanumeric() {
             slug.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !slug.is_empty() {
+        } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
-            prev_dash = true;
         }
         if slug.len() >= 36 {
             break;
@@ -403,32 +390,6 @@ pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
     let clean = slug.trim_matches('-');
     let stem = if clean.is_empty() { "artifact" } else { clean };
     format!("docs/{stem}.{ext}")
-}
-
-pub(crate) fn comment_badge_label(
-    side: CommentSide,
-    line: usize,
-    has_quote: bool,
-    composer: bool,
-) -> String {
-    if line == 0 {
-        match (composer, has_quote) {
-            (true, true) => "Selection comment".into(),
-            (true, false) => "Comment".into(),
-            (false, true) => "Quote".into(),
-            (false, false) => "Note".into(),
-        }
-    } else if side == CommentSide::Old {
-        if composer {
-            format!("Removed L{line}")
-        } else {
-            format!("-L{line}")
-        }
-    } else if composer {
-        format!("Line L{line}")
-    } else {
-        format!("L{line}")
-    }
 }
 
 pub fn hash_artifact_text(text: &str) -> u64 {
