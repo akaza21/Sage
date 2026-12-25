@@ -328,6 +328,48 @@ fn the_picture_view_closes_step_by_step_and_frees_its_picture(cx: &mut TestAppCo
     assert!(!is_open(vcx), "another window came to the front");
 }
 
+#[gpui::test]
+fn a_late_picture_never_replaces_the_next_one(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let folder = TestTempDir::new("sage-late-picture");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let source = "flowchart LR\nA[Request] --> B[Router]";
+    let item = LightboxImageItem {
+        label: "Flowchart".into(),
+        caption: String::new(),
+        data_url: None,
+        resource: None,
+        decoded: None,
+        render_image: None,
+        diagram_source: Some((source.into(), false)),
+        text_overlay: None,
+        hit_index: None,
+    };
+    let spec = ViewportRasterSpec::default_fit(1.);
+    let plan = compute_viewport_raster_plan(400., 100., spec);
+    let first = (
+        0,
+        DiagramId::of(source, false, true),
+        ViewportKey::of(spec, plan),
+    );
+    for steps_before_the_next in 0..8 {
+        state.update(cx, |state, cx| {
+            state.open_lightbox(vec![item.clone(), item.clone()], 0, cx);
+            state.request_lightbox_hi_res(first, spec, false, cx);
+        });
+        for _ in 0..steps_before_the_next {
+            cx.background_executor.tick();
+        }
+        state.update(cx, |state, cx| state.step_lightbox(1, cx));
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            let shown = &state.lightbox.as_ref().unwrap().hi_res_diagram;
+            assert!(shown.is_none(), "after {steps_before_the_next} steps");
+        });
+    }
+}
+
 struct WideCodeInTranscript(ScrollHandle);
 
 impl Render for WideCodeInTranscript {
