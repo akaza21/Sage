@@ -37,6 +37,8 @@ use environment::{checked_cmd_local_dos_path, environment_block, resolve_windows
 
 const DESCENDANT_LIMIT: u32 = 128;
 const SETTLE_DEADLINE: Duration = Duration::from_secs(3);
+const CTRL_L: &[u8] = b"\x0c";
+const CTRL_END_CTRL_HOME_CLS: &[u8] = b"\x1b[1;5F\x1b[1;5Hcls\r";
 
 pub(crate) struct ConPtyFactory;
 
@@ -268,6 +270,20 @@ impl TerminalProcess for ConPtyProcess {
         } else {
             Ok(())
         }
+    }
+
+    fn clear_at_prompt(&mut self) -> Result<(), TerminalError> {
+        let running = self.job.active_processes(DESCENDANT_LIMIT);
+        if running.map_err(|_| TerminalError::Backend)? != 1 {
+            return Ok(());
+        }
+        let shell = Path::new(&self.shell_path).file_stem();
+        let is_cmd = shell.is_some_and(|name| name.eq_ignore_ascii_case("cmd"));
+        self.write(if is_cmd {
+            CTRL_END_CTRL_HOME_CLS
+        } else {
+            CTRL_L
+        })
     }
 
     fn terminate(&mut self) -> Result<(), TerminalError> {
