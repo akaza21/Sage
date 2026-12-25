@@ -27,6 +27,7 @@ use super::super::{AdapterPump, batch_journal::AdapterBatchJournal};
 use crate::turn_workspace::{CAPTURE_DEADLINE, CommandFileChange, FileText, FolderBeforeCommand};
 
 const RUNNING_COMMANDS: usize = 64;
+const RETRIES_IN_A_ROW: usize = 3;
 const FILES_PER_TURN: usize = LIMITS.wire.items_per_turn as usize / 2;
 
 type Compared = Vec<(FolderBeforeCommand, Vec<CommandFileChange>)>;
@@ -46,7 +47,7 @@ pub(in crate::adapter_pump) struct CommandFiles {
     running: Vec<(ExternalId, SystemTime)>,
     waiting: Option<(AdapterIdentity, SystemTime)>,
     comparing: Option<AdapterIdentity>,
-    taking_again: bool,
+    retries: usize,
     edits: HashMap<(PathBuf, String), FileText>,
     reported: usize,
 }
@@ -91,12 +92,21 @@ impl CommandFiles {
             return;
         };
         if let Trees::Ready(trees) = std::mem::take(&mut self.trees) {
-            self.comparing = trees.iter().any(FolderBeforeCommand::is_read).then_some(id);
-            self.taking_again = self.comparing.is_none();
+            let is_any_read = trees.iter().any(FolderBeforeCommand::is_read);
+            self.retries = if is_any_read { 0 } else { self.retries + 1 };
+            if self.retries > RETRIES_IN_A_ROW {
+                self.trees = Trees::Stopped;
+                return;
+            }
+            self.comparing = is_any_read.then_some(id);
             self.trees = Trees::Working(tokio::spawn(async move {
                 let mut compared = Vec::new();
                 for tree in trees {
-                    compared.extend(tree.changes_since(started).await);
+                    if is_any_read && !tree.is_read() {
+                        compared.push((tree, Vec::new()));
+                    } else {
+                        compared.extend(tree.changes_since(started).await);
+                    }
                 }
                 compared
             }));
@@ -181,7 +191,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             self.command_files.compare_waiting();
             let files = &self.command_files;
             let wait = deadline.filter(|_| {
-                files.comparing.is_some() || files.waiting.is_some() && !files.taking_again
+                files.comparing.is_some() || files.waiting.is_some() && files.retries == 0
             });
             let Some(compared) = self.command_files.compared(wait).await else {
                 return batches;
