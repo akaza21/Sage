@@ -11,6 +11,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
 use crate::agent::error_banner::render_sign_in_button;
+use crate::settings::{HarnessCardState, classify_harness_readiness};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::copy_and_toast;
@@ -186,25 +187,28 @@ pub(super) fn render_outdated_harness_banner(
 
 /// Dismissible inline error banner above the composer when an async send fails (`FF1`).
 pub(super) fn render_send_error_banner(
-    error: String,
-    needs_sign_in: bool,
-    chat_key: String,
+    s: &WorkbenchState,
+    harness: Option<&HarnessDefinition>,
+    chat_key: &str,
     slot_tag: &str,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
-) -> AnyElement {
+) -> Option<AnyElement> {
+    let error = s.last_send_errors.get(chat_key)?.clone();
+    let needs_sign_in =
+        harness.map(classify_harness_readiness) == Some(HarnessCardState::NeedsSignIn);
     let sign_in = needs_sign_in.then(|| {
         render_sign_in_button(
             format!("comp-send-err-signin-{slot_tag}"),
-            &chat_key,
+            chat_key,
             state,
             palette,
         )
     });
     let dismiss_st = state.clone();
-    let dismiss_key = chat_key;
+    let dismiss_key = chat_key.to_owned();
     let dbg_root = format!("send-error-banner-{slot_tag}");
-    h_flex()
+    let banner = h_flex()
         .id(SharedString::from(format!("comp-send-err-{slot_tag}")))
         .debug_selector(move || dbg_root.clone())
         .mb(px(6.0))
@@ -246,7 +250,8 @@ pub(super) fn render_send_error_banner(
                 });
             }),
         )
-        .into_any_element()
+        .into_any_element();
+    Some(banner)
 }
 
 pub(super) fn render_notice(msg: impl Into<SharedString>, palette: &SagePalette) -> Div {
