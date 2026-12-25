@@ -85,6 +85,7 @@ impl ThreadsPage {
             return;
         };
         let index = index.min(last);
+        self.take_keyboard(cx);
         if self.peeked(cx).is_some() {
             self.peek_at(self.table.items[index].thread(), window, cx);
         } else {

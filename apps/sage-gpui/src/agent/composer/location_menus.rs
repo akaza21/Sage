@@ -13,7 +13,7 @@ use super::popovers::{name_and_detail, picker_row};
 use crate::popover::popover_surface;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, ghost_icon_button, picks};
+use crate::ui::{KeyboardStop as _, MenuRow, ghost_icon_button, picks};
 
 fn os_platform_label() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -104,6 +104,7 @@ pub(super) fn render_device_popover(
         ))
         .child(
             picker_row(format!("dev-local-{slot_tag}"), palette)
+                .menu_stop(local_name.clone(), palette)
                 .h(px(40.0))
                 .px(px(8.0))
                 .bg(palette.row_selected)
@@ -152,6 +153,7 @@ pub(super) fn render_device_popover(
                 .on_pick(palette, composer, |c, _, cx| {
                     c.open_settings(SettingsSection::Appearance, cx);
                 })
+                .keyboard_stop(palette)
                 .child(
                     div()
                         .flex_shrink_0()

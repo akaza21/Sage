@@ -101,7 +101,7 @@ type Enter = fn(&mut WorkbenchState, &mut gpui::Context<WorkbenchState>);
 #[cfg(windows)]
 fn surfaces() -> Vec<(String, Enter)> {
     use sage_domain::chat::WorkbenchWindowMode as M;
-    use sage_gpui::state::{RightPaneLens as L, SettingsSection as S};
+    use sage_gpui::state::{RightPaneLens as L, SettingsSection as S, SurfacePage as P};
     let mut out: Vec<(String, Enter)> = vec![
         ("agent".into(), |_, _| {}),
         ("agent/changes".into(), |s, cx| {
@@ -143,6 +143,15 @@ fn surfaces() -> Vec<(String, Enter)> {
         ("Editor", |s, cx| s.open_settings_section(S::Editor, cx)),
     ];
     out.push(("surface".into(), |s, cx| s.set_window_mode(M::Surface, cx)));
+    out.push(("surface/threads".into(), |s, cx| {
+        s.open_surface_page(P::Threads, cx)
+    }));
+    out.push(("surface/projects".into(), |s, cx| {
+        s.open_surface_page(P::Projects, cx)
+    }));
+    out.push(("surface/recents".into(), |s, cx| {
+        s.open_surface_page(P::Recents, cx)
+    }));
     out.push(("agent/return".into(), |s, cx| {
         s.set_window_mode(M::Agent, cx)
     }));
@@ -168,6 +177,30 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
             "{surface}: AccessKit tree has no buttons (not rendered?)"
         )];
     }
+    let expected: &[(&str, &str)] = match surface {
+        "agent" | "surface" => &[
+            ("Button", "Add to message"),
+            ("Button", "Model: "),
+            ("Button", "Access: "),
+        ],
+        "surface/threads" | "surface/projects" | "surface/recents" => &[("ListBoxOption", "")],
+        "settings/Appearance" => &[
+            ("Tab", "Keyboard Shortcuts"),
+            ("RadioButton", "Linear Charcoal"),
+            ("Switch", "Reduce Motion"),
+        ],
+        _ => &[],
+    };
+    let is_missing = |(role, name): &&(&str, &str)| {
+        !nodes.values().any(|n| {
+            let label = n["aria"]["label"].as_str().unwrap_or_default();
+            n["aria"]["role"] == *role && !label.is_empty() && label.starts_with(name)
+        })
+    };
+    let missing = expected
+        .iter()
+        .filter(is_missing)
+        .map(|(role, name)| format!("{surface}: no {role} named {name:?}"));
     nodes
         .values()
         .filter(|n| n["aria"]["role"] == "Button")
@@ -177,6 +210,7 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
                 .is_none_or(|l| l.trim().is_empty())
         })
         .map(|n| format!("{surface}: {} @ {}", n["element_id"], n["source_location"]))
+        .chain(missing)
         .collect()
 }
 

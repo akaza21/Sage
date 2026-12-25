@@ -12,7 +12,7 @@ use super::rows::{muted_text, row_title, rows_card};
 use super::ui::{card_section, inline_pill, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{KeyboardStop as _, copy_and_toast};
 
 pub(super) fn render_provider_card(
     view: &SettingsView,
@@ -62,6 +62,7 @@ pub(super) fn render_provider_card(
             .cursor_pointer()
             .when(selected, |el| el.bg(palette.row_selected))
             .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
+            .choice_stop(provider.label(), selected, &palette)
             .on_click(cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)))
             .child(
                 h_flex()
@@ -129,6 +130,7 @@ pub(super) fn render_delete_all(
             .text_color(p.danger)
             .cursor_pointer()
             .hover(move |s| s.bg(p.danger_surface))
+            .button_stop("Delete All", &p)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_delete_all_passwords = true;
                 cx.notify();
@@ -149,6 +151,7 @@ pub(super) fn render_delete_all(
                 .text_color(p.danger)
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.danger).text_color(gpui::white()))
+                .button_stop("Confirm Delete All", &p)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.run_vault_op(
                         |rt| rt.passwords().delete_all().map_err(|e| e.to_string()),
@@ -161,13 +164,14 @@ pub(super) fn render_delete_all(
         )
         .child(
             inline_pill()
-                .id("passwords-delete-all-cancel")
+                .id("passwords-delete-all")
                 .bg(p.row_selected)
                 .border_1()
                 .border_color(p.hairline_strong)
                 .text_color(p.text_secondary)
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.fill_soft).text_color(p.text_primary))
+                .button_stop("Cancel", &p)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_delete_all_passwords = false;
                     cx.notify();
@@ -221,6 +225,7 @@ pub(super) fn render_credential_row(
                         .text_color(p.text_secondary)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.row_hover).text_color(p.text_primary))
+                        .button_stop("Copy user", &p)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             copy_and_toast(&this.state, username.clone(), "Copied username.", cx);
                         }))
@@ -233,6 +238,7 @@ pub(super) fn render_credential_row(
                         .text_color(p.text_secondary)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.row_hover).text_color(p.text_primary))
+                        .button_stop("Copy password", &p)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.copy_credential_password(id_copy.clone(), window, cx)
                         }))
@@ -256,6 +262,7 @@ fn render_row_delete(
             .text_color(p.text_muted)
             .cursor_pointer()
             .hover(move |s| s.bg(p.danger_surface).text_color(p.danger))
+            .button_stop("Delete password", &p)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.confirm_delete_credential = Some(id_del.clone());
                 cx.notify();
@@ -273,6 +280,7 @@ fn render_row_delete(
                 .border_color(p.danger)
                 .text_color(p.danger)
                 .cursor_pointer()
+                .button_stop("Confirm", &p)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = id_del.clone();
                     this.run_vault_op(
@@ -286,12 +294,13 @@ fn render_row_delete(
         )
         .child(
             inline_pill()
-                .id(SharedString::from(format!("pw-del-cancel-{idx}")))
+                .id(SharedString::from(format!("pw-del-{idx}")))
                 .bg(p.row_selected)
                 .border_1()
                 .border_color(p.hairline_strong)
                 .text_color(p.text_secondary)
                 .cursor_pointer()
+                .button_stop("Cancel", &p)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_delete_credential = None;
                     cx.notify();

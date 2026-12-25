@@ -1,14 +1,14 @@
 //! Cascading flyout cards (`More models`, `Older models`, `Effort`) for `model_menu.rs`.
 
 use gpui::{
-    Div, Entity, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    Div, Entity, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
+use super::model_menu::{MORE_ORDER, OLDER_ORDER};
 use super::model_menu_parts::{
     RowMark, chosen_row, menu_row_hover, model_menu_row, on_enter, opens_more,
 };
@@ -16,7 +16,7 @@ use super::popovers::ActivePopoverCtx;
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::picks;
+use crate::ui::{KeyboardStop as _, MenuScroll, picks};
 
 pub fn composer_bar_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
@@ -98,6 +98,10 @@ pub(super) fn render_harness_bar(
                 .justify_center()
                 .rounded(px(8.0))
                 .cursor_pointer()
+                .role(Role::Tab)
+                .aria_label(h.name.clone())
+                .aria_selected(is_sel)
+                .keyboard_stop(palette)
                 .when(is_sel, |d| d.bg(palette.row_selected))
                 .when(!is_avail, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover))
@@ -174,6 +178,7 @@ impl ShownModels<'_> {
         &self,
         prefix: &str,
         models: &[&ModelOption],
+        order: isize,
         palette: &SagePalette,
         composer: &Entity<ComposerView>,
     ) -> Vec<Stateful<Div>> {
@@ -189,21 +194,30 @@ impl ShownModels<'_> {
             };
             let check = format!("{id}-check");
             let (chat_key, model_id) = (self.ctx.chat_key.to_owned(), model.id.clone());
-            model_menu_row(id, RowMark::Model, model.name.clone(), color, palette)
-                .on_click(picks(composer, move |c, window, cx| {
-                    c.commit_model_selection(&chat_key, model_id.clone(), window, cx);
-                }))
-                .when_some(model.context_window, |row, tokens| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(palette.text_dim)
-                            .child(fmt_window_hint(tokens)),
-                    )
-                })
-                .when(is_selected, |row| chosen_row(row, check, palette))
+            model_menu_row(
+                id,
+                RowMark::Model,
+                model.name.clone(),
+                color,
+                order,
+                palette,
+            )
+            .role(Role::MenuItemRadio)
+            .aria_toggled(Toggled::from(is_selected))
+            .on_click(picks(composer, move |c, window, cx| {
+                c.commit_model_selection(&chat_key, model_id.clone(), window, cx);
+            }))
+            .when_some(model.context_window, |row, tokens| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(palette.text_dim)
+                        .child(fmt_window_hint(tokens)),
+                )
+            })
+            .when(is_selected, |row| chosen_row(row, check, palette))
         })
         .collect()
     }
@@ -216,7 +230,8 @@ impl ShownModels<'_> {
         };
         let id = format!("m-older-btn-{}", self.ctx.slot_tag);
         let mark = RowMark::Dot.when(self.has_selected(self.older));
-        model_menu_row(id, mark, "Older models", color, palette)
+        model_menu_row(id, mark, "Older models", color, MORE_ORDER, palette)
+            .aria_expanded(is_open)
             .when(is_open, |row| row.bg(palette.row_selected))
             .child(opens_more(palette))
     }
@@ -229,7 +244,7 @@ pub(super) fn render_more_models_card(
     composer: &Entity<ComposerView>,
 ) -> Div {
     let slot_tag = shown.ctx.slot_tag;
-    let rows = shown.rows("m-more", shown.more, palette, composer);
+    let rows = shown.rows("m-more", shown.more, MORE_ORDER, palette, composer);
     let rows = rows.into_iter().enumerate().map(|(at, row)| {
         div()
             .id(SharedString::from(format!("m-more-wrap-{slot_tag}-{at}")))
@@ -264,11 +279,7 @@ pub(super) fn render_older_models_card(
     composer: &Entity<ComposerView>,
 ) -> Div {
     let id = format!("m-older-scroll-{}", shown.ctx.slot_tag);
-    let list = v_flex()
-        .id(SharedString::from(id))
-        .max_h(px(210.0))
-        .gap(px(1.0))
-        .overflow_y_scrollbar()
-        .children(shown.rows("m-older", shown.older, palette, composer));
+    let rows = shown.rows("m-older", shown.older, OLDER_ORDER, palette, composer);
+    let list = MenuScroll::new(id, px(210.0)).children(rows);
     card_shell(192.0, palette).child(list)
 }

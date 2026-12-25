@@ -18,7 +18,8 @@ use super::super::menus::SAVED_VIEWS;
 use super::Rename;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::shell::DismissOverlay;
-use crate::surface::row_list::{ListPage as _, menu_id};
+use crate::surface::page_menu::menu_id;
+use crate::surface::row_list::ListPage as _;
 use crate::theme::SagePalette;
 use crate::ui::{action_button, confirm_buttons, icon_button};
 

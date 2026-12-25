@@ -50,8 +50,13 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `ContextMenu`, `ContextMenuItem` | A whole menu, at the pointer or below its button: rows in groups with icons, check marks, shortcuts, and submenus, kept inside the window. It closes on a choice, an outside click, `Tab`, or Escape. It holds the keyboard while it is open and gives it back when it closes, before the chosen command runs. Arrows, `Enter`, and `Space` move and choose, and screen readers hear the highlighted row. |
 | `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
 | `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach and access menus keep their own rows and captions, and the model menu shares `model_menu_row`. |
+| `KeyboardStop` | Makes a control that Sage draws itself reachable with `Tab` and pressed with `Enter` or `Space`, with the accent ring on keyboard focus only. A mouse click leaves the keyboard where it was. `button_stop`, `choice_stop` and `menu_stop` also give the screen reader name. |
+| `follow_keyboard` | A scrolling area that moves until the control the keyboard reached is in view. Settings and `MenuScroll` use it. A control with its own Tab stop joins in with `show_when_reached`; text fields do by themselves. |
+| `MenuScroll` | The scrolling rows of a menu, on `follow_keyboard`. |
 | `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
 | `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
+
+Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access and the rest), except in the `@` and `/` lists, where it takes the marked row. A menu opened from there takes the keyboard, arrows move in it, and closing it goes back to the text. Threads, Projects, Recents and the Archive are one `Tab` stop each: arrows pick a row, the next `Tab` goes to its buttons, and an arrow on a button goes back to the rows. Choosing one of these pages in the side bar gives its list the keyboard, also when the page is already open. A focus handle passed to `track_focus` needs its own `tab_stop(true)`, because GPUI ignores `tab_index` on the element then.
 
 "Reduce Motion" in Settings stops springs, spinners, pulses and the chat shimmer. When it is off, Sage follows the operating system's animation setting.
 

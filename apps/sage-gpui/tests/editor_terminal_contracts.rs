@@ -98,19 +98,26 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
         let copied = vcx.read_from_clipboard().and_then(|copied| copied.text());
         copied.unwrap_or_default()
     };
-    vcx.simulate_input("echo old");
-    vcx.simulate_keystrokes("enter");
-    wait_until(vcx, "a prompt after the output", |vcx| {
-        let text = shown(vcx);
-        let after = text.trim().rsplit_once("\nold");
-        after.is_some_and(|(_, prompt)| !prompt.is_empty())
-    });
+    let echo = |vcx: &mut VisualTestContext, word: &str| {
+        vcx.simulate_input(&format!("echo {word}"));
+        vcx.simulate_keystrokes("enter");
+        wait_until(vcx, "a prompt after the output", |vcx| {
+            let text = shown(vcx);
+            let after = text.trim().rsplit_once(&format!("\n{word}"));
+            after.is_some_and(|(_, prompt)| !prompt.is_empty())
+        });
+    };
+    echo(vcx, "old");
     vcx.simulate_mouse_down(terminal, MouseButton::Right, Modifiers::default());
     settle(vcx);
     vcx.simulate_keystrokes("up enter");
     release_enter(vcx);
     let left = shown(vcx);
     assert!(!left.trim().is_empty() && !left.contains("old"), "{left:?}");
+    echo(vcx, "new");
+    let after = shown(vcx);
+    let blank_top = after.starts_with(['\r', '\n']);
+    assert!(!blank_top && !after.contains("old"), "{after:?}");
     let _ = rt.terminals().shutdown();
 }
 
