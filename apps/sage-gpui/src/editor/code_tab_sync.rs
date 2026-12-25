@@ -1,6 +1,6 @@
 //! Disk reload synchronization on repository changes for `CodeDocument`.
 
-use gpui::Context;
+use gpui::{Context, SharedString};
 use sage_domain::editor::{EditorDocument, FileDiff};
 
 use super::code_document::{CodeDocument, DocumentEvent};
@@ -139,12 +139,13 @@ impl CodeDocument {
                 let base_eq = self.doc_base.as_ref().is_some_and(|b| {
                     b.fingerprint == doc.base.fingerprint && b.byte_len == doc.base.byte_len
                 });
+                let content = SharedString::from(doc.buffer.content);
                 let changed = !base_eq
-                    || self.saved_content != doc.buffer.content
+                    || self.saved_content != content
                     || (doc.line_ending != "none" && self.doc_line_ending != doc.line_ending);
                 self.doc_base = Some(doc.base);
                 if changed {
-                    self.saved_content = doc.buffer.content.clone();
+                    self.saved_content = content.clone();
                     self.saved_line_ending.clone_from(&doc.line_ending);
                     self.encoding = doc.encoding;
                     if doc.line_ending != "none" {
@@ -153,7 +154,7 @@ impl CodeDocument {
                     self.doc_revision = doc.buffer.revision;
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;
-                    self.replace_text(doc.buffer.content, cx);
+                    self.replace_text(content, cx);
                 }
             }
         }

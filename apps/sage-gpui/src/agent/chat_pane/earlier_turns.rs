@@ -82,10 +82,6 @@ pub enum PendingScrollRestore {
     AfterBottomAppendTrimTop {
         keep_live_slot: bool,
     },
-    AfterTopEvict {
-        prev_max_y: f32,
-        prev_offset_y: f32,
-    },
 }
 
 /// One loaded earlier transcript page together with the cursor that fetched it.
@@ -390,32 +386,12 @@ impl EarlierTurnsState {
                     }
                 }
                 PendingScrollRestore::AfterBottomAppendTrimTop { keep_live_slot } => {
-                    let prev_max_y = f32::from(handle.max_offset().y).abs();
-                    let prev_offset_y = f32::from(handle.offset().y);
                     trim_pane.update(cx, |this, cx| {
-                        if this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
-                            this.earlier_turns.pending_scroll_restore =
-                                Some(PendingScrollRestore::AfterTopEvict {
-                                    prev_max_y,
-                                    prev_offset_y,
-                                });
-                            cx.notify();
+                        if !this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
+                            return;
                         }
-                    });
-                }
-                PendingScrollRestore::AfterTopEvict {
-                    prev_max_y,
-                    prev_offset_y,
-                } => {
-                    let new_max_y = f32::from(handle.max_offset().y).abs();
-                    if (new_max_y - prev_max_y).abs() > 0.5 {
-                        let cur_y = f32::from(handle.offset().y);
-                        let next_y = compensated_top_change_offset(
-                            prev_max_y,
-                            new_max_y,
-                            prev_offset_y,
-                            cur_y,
-                        );
+                        let gone = this.height_above_oldest_turn(cx).unwrap_or_default();
+                        let next_y = f32::from(handle.offset().y + gone);
                         super::scroll_owner::TranscriptScrollOwner::apply_offset(
                             scope,
                             &handle,
@@ -423,7 +399,8 @@ impl EarlierTurnsState {
                             next_y,
                             cx,
                         );
-                    }
+                        cx.notify();
+                    });
                 }
             }
         });
