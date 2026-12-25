@@ -1,21 +1,11 @@
 use crate::AdapterBatchJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::ProcessAdapterDriver;
 use crate::process_driver::{
-    DispatchSource, DriverError, DriverMailbox, DriverProgress, ProcessTreeControl, StdinTransport,
-    TreeLeaseOwner,
+    DispatchSource, DriverError, DriverMailbox, DriverProgress, HarnessProcess, TreeLeaseOwner,
 };
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(crate) async fn read_handoff_stdout(
         &mut self,
         mailbox: &DriverMailbox,

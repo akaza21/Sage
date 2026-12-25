@@ -326,7 +326,7 @@ struct ControlState {
 struct FakeControl(Arc<Mutex<ControlState>>);
 
 impl ProcessTreeControl for FakeControl {
-    type ZeroProof = u64;
+    type ZeroProof = ();
 
     fn request_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
         let mut state = self.0.lock().expect("control");
@@ -358,7 +358,7 @@ impl ProcessTreeControl for FakeControl {
         let mut state = self.0.lock().expect("control");
         state.waits += 1;
         if state.zero {
-            Ok((TreeExit::ProtocolFailure, 7))
+            Ok((TreeExit::ProtocolFailure, ()))
         } else {
             Err(LaunchError::Deadline)
         }
@@ -388,8 +388,11 @@ impl DriverClock for FakeClock {
     }
 }
 
-type TestDriver =
-    ProcessAdapterDriver<FakeAdapter, FakeJournal, Mapper, FakeTransport, FakeControl, FakeLease>;
+type TestDriver = ProcessAdapterDriver<
+    ProcessOf<FakeAdapter, Mapper, FakeTransport, FakeControl>,
+    FakeJournal,
+    FakeLease,
+>;
 
 async fn drive_to_teardown(driver: &mut TestDriver, mailbox: &DriverMailbox) -> DriverError {
     for _ in 0..8 {
@@ -426,7 +429,7 @@ fn build_driver(
     clock.set(100);
     let control = Arc::new(Mutex::new(ControlState::default()));
     let owner = owner();
-    let driver = ProcessAdapterDriver::new(
+    let driver = TestDriver::new(
         pump,
         FakeTransport {
             outcomes,
@@ -1914,7 +1917,6 @@ fn zero_process_handoff_never_releases_without_convergence_proof() {
         let handoff = driver
             .take_zero_process_handoff()
             .expect("exact zero proof");
-        assert_eq!(handoff.proof, 7);
         assert_eq!(handoff.lease.runtime_owner(), &owner());
         assert!(matches!(
             driver.take_zero_process_handoff(),

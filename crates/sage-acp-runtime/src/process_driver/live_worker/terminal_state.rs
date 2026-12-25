@@ -1,14 +1,8 @@
 use super::*;
+use crate::HarnessProcess;
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) fn has_durable_completed_cursor(&self) -> bool {
         self.durable_cursor_is(TurnState::Completed)
     }

@@ -1,24 +1,16 @@
+use crate::{ProcessTreeControl, StdinTransport};
 use std::time::{Duration, Instant};
 
 use crate::AdapterBatchJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_core::TreeExit;
 use sage_core::limits::LIMITS;
 
 use super::ProcessAdapterDriver;
 use crate::process_driver::{
-    DriverError, PendingExit, ProcessTreeControl, StdinTransport, TeardownCause, TeardownDetail,
-    TreeLeaseOwner,
+    DriverError, HarnessProcess, PendingExit, TeardownCause, TeardownDetail, TreeLeaseOwner,
 };
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(super) fn record_exit(&mut self, exit: TreeExit, now_millis: i64) {
         if let Some(pending) = self.pending_exit.as_mut() {
             if pending.exit.is_some() {

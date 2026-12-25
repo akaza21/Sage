@@ -1,14 +1,8 @@
 use super::*;
+use crate::HarnessProcess;
 use sage_acp_protocol::session_config::ConfigIntent;
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) fn request_command_refresh(&mut self) -> Result<(), HostError> {
         match self {
             Self::Idle(idle) => idle.parts.request_command_refresh(),

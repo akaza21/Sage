@@ -1,13 +1,12 @@
 use super::*;
+use crate::HarnessProcess;
 
-impl<A: HarnessAdapter, R: ResourceMapper, T: StdinTransport, C: ProcessTreeControl>
-    CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>
-{
+impl<H: HarnessProcess> CompletedActivationDriverParts<H> {
     pub(crate) async fn prepare_first_harness_turn<Auth: ProjectIntentAuthority>(
         self,
         coordinator: &SendCoordinator<Auth>,
         now_millis: i64,
-    ) -> Result<PreparedActivationTurn<A, R, T, C>, Box<PrepareActivationTurnFailure<Self>>> {
+    ) -> Result<PreparedActivationTurn<H>, Box<PrepareActivationTurnFailure<Self>>> {
         let mode = self.parts.harness_turn_authority();
         let dispatch = match self
             .parts

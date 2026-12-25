@@ -1,13 +1,15 @@
+use super::close::RetainedProof;
 use crate::{
-    ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff, CoordinatorActivationJournal,
-    IdleActivationParts, SessionTreeLease, ZeroProcessProof,
+    ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff, IdleActivationParts,
+    SessionTreeLease,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use crate::{ProcessTreeControl, StdinTransport};
+use sage_acp_core::TreeExit;
 use sage_acp_store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation};
 
 use super::{
-    CompletedActivationDriverParts, CoordinatorZeroToken, PreparedActivationTurn,
-    ProcessTreeControl, StdinTransport, WorkerZeroProof,
+    CompletedActivationDriverParts, HarnessProcess, PreparedActivationTurn, WorkerZeroProof,
+    ZeroProofOf,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -35,24 +37,18 @@ pub(crate) struct IdleCloseFailure<S> {
     clippy::large_enum_variant,
     reason = "transient idle-close handoff enum; ReplyLane adds ~96B to PreparedActivationTurn"
 )]
-pub(crate) enum IdleCloseBeginState<A, R, T, C>
-where
-    C: ProcessTreeControl,
-{
-    Activation(CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>),
-    Prepared(PreparedActivationTurn<A, R, T, C>),
-    Candidate(IdleCloseCandidate<A, R, T, C>),
+pub(crate) enum IdleCloseBeginState<H: HarnessProcess> {
+    Activation(CompletedActivationDriverParts<H>),
+    Prepared(PreparedActivationTurn<H>),
+    Candidate(IdleCloseCandidate<H>),
 }
 
-pub(crate) struct IdleCloseCandidate<A, R, T, C>
-where
-    C: ProcessTreeControl,
-{
-    _adapter: A,
-    _resources: R,
+pub(crate) struct IdleCloseCandidate<H: HarnessProcess> {
+    _adapter: H::Adapter,
+    _resources: H::Resources,
     _session: ActivatedSession,
-    transport: T,
-    control: C,
+    transport: H::Input,
+    control: H::Tree,
     lease: SessionTreeLease,
     dispatch: Option<ActiveDispatch>,
     command: CloseSessionCommand,
@@ -60,49 +56,29 @@ where
     stdin_closed: bool,
 }
 
-pub(crate) struct IdleClosingState<A, R, T, C>
-where
-    C: ProcessTreeControl,
-{
-    candidate: IdleCloseCandidate<A, R, T, C>,
+pub(crate) struct IdleClosingState<H: HarnessProcess> {
+    candidate: IdleCloseCandidate<H>,
 }
 
-pub(crate) struct IdleZeroState<A, R, T, C>
-where
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    candidate: IdleCloseCandidate<A, R, T, C>,
-    proof: Option<IdleProof<C::ZeroProof>>,
+pub(crate) struct IdleZeroState<H: HarnessProcess> {
+    candidate: IdleCloseCandidate<H>,
+    proof: Option<RetainedProof<ZeroProofOf<H>>>,
     receipt: WorkerZeroProof,
 }
 
-enum IdleProof<P> {
-    Native(P),
-    Validated(ZeroProcessProof),
-}
-
-impl<A, R, T, C> IdleCloseBeginState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
-    pub(crate) fn activation(
-        parts: CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
-    ) -> Self {
+impl<H: HarnessProcess> IdleCloseBeginState<H> {
+    pub(crate) fn activation(parts: CompletedActivationDriverParts<H>) -> Self {
         Self::Activation(parts)
     }
 
-    pub(crate) fn prepared(turn: PreparedActivationTurn<A, R, T, C>) -> Self {
+    pub(crate) fn prepared(turn: PreparedActivationTurn<H>) -> Self {
         Self::Prepared(turn)
     }
 
     pub(crate) async fn begin(
         self,
         command: CloseSessionCommand,
-    ) -> Result<IdleClosingState<A, R, T, C>, Box<IdleCloseFailure<Self>>> {
+    ) -> Result<IdleClosingState<H>, Box<IdleCloseFailure<Self>>> {
         let mut candidate = match self {
             Self::Candidate(candidate) => {
                 if candidate.command != command {
@@ -160,14 +136,7 @@ where
     }
 }
 
-impl<A, R, T, C> IdleClosingState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> IdleClosingState<H> {
     pub(crate) fn owner(&self) -> &sage_acp_protocol::scheduler::RuntimeOwner {
         self.candidate.lease.owner()
     }
@@ -175,7 +144,7 @@ where
     pub(crate) fn converge_zero(
         self,
         token: u64,
-    ) -> Result<IdleZeroState<A, R, T, C>, Box<IdleCloseFailure<Self>>> {
+    ) -> Result<IdleZeroState<H>, Box<IdleCloseFailure<Self>>> {
         let receipt = match WorkerZeroProof::new(self.owner().clone(), token) {
             Ok(receipt) => receipt,
             Err(_) => return Err(failure(self, IdleCloseError::Proof)),
@@ -186,20 +155,13 @@ where
         };
         Ok(IdleZeroState {
             candidate: self.candidate,
-            proof: Some(IdleProof::Native(proof)),
+            proof: Some(RetainedProof::Native(proof)),
             receipt,
         })
     }
 }
 
-impl<A, R, T, C> IdleZeroState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> IdleZeroState<H> {
     pub(crate) fn receipt(&self) -> &WorkerZeroProof {
         &self.receipt
     }
@@ -216,16 +178,11 @@ where
             Some(proof) => proof,
             None => return Err(failure(self, IdleCloseError::Proof)),
         };
-        let proof = match retained {
-            IdleProof::Validated(proof) => proof,
-            IdleProof::Native(native) => {
-                match native.try_into_coordinator_proof(self.candidate.lease.owner().clone()) {
-                    Ok(proof) => proof,
-                    Err((native, _)) => {
-                        self.proof = Some(IdleProof::Native(native));
-                        return Err(failure(self, IdleCloseError::Driver));
-                    }
-                }
+        let proof = match retained.validate(self.candidate.lease.owner()) {
+            Ok(proof) => proof,
+            Err((retained, _)) => {
+                self.proof = Some(retained);
+                return Err(failure(self, IdleCloseError::Driver));
             }
         };
         match self
@@ -241,27 +198,17 @@ where
         {
             Ok(_) => Ok(()),
             Err((error, proof)) => {
-                self.proof = Some(IdleProof::Validated(proof));
+                self.proof = Some(RetainedProof::Validated(proof));
                 Err(failure(self, error.into()))
             }
         }
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "spells out the generic driver types used only at this site"
-)]
-fn candidate_from_source<A, R, T, C>(
-    source: IdleCloseBeginState<A, R, T, C>,
+fn candidate_from_source<H: HarnessProcess>(
+    source: IdleCloseBeginState<H>,
     command: CloseSessionCommand,
-) -> Result<IdleCloseCandidate<A, R, T, C>, Box<IdleCloseFailure<IdleCloseBeginState<A, R, T, C>>>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+) -> Result<IdleCloseCandidate<H>, Box<IdleCloseFailure<IdleCloseBeginState<H>>>> {
     let (parts, dispatch, active_turn) = match source {
         IdleCloseBeginState::Activation(parts) => (parts, None, None),
         IdleCloseBeginState::Prepared(prepared) => {
@@ -341,13 +288,12 @@ where
     })
 }
 
-fn rebuild_source<A, R, T, C>(
-    parts: CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
+fn rebuild_source<H: HarnessProcess>(
+    parts: CompletedActivationDriverParts<H>,
     dispatch: Option<ActiveDispatch>,
     active_turn: Option<sage_acp_core::ActiveTurnIntent>,
-) -> IdleCloseBeginState<A, R, T, C>
+) -> IdleCloseBeginState<H>
 where
-    C: ProcessTreeControl,
 {
     match (dispatch, active_turn) {
         (Some(dispatch), Some(active_turn)) => {

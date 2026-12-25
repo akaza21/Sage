@@ -1,15 +1,11 @@
 use std::sync::Arc;
 
-use crate::{
-    CoordinatorActivationJournal, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal,
-};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{HostError, ProjectIntentAuthority};
 
 use super::super::{
-    ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts,
-    CoordinatorZeroToken, DriverError, IdleCloseBeginState, PreparedActivationTurn,
-    PreparedProcessWrite, ProcessTreeControl, ReusableCloseBeginState, StdinTransport,
-    WorkerCommand, WorkerEnvelope, WorkerReply,
+    ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts, DriverError,
+    HarnessProcess, IdleCloseBeginState, PreparedActivationTurn, PreparedProcessWrite,
+    ReusableCloseBeginState, WorkerCommand, WorkerEnvelope, WorkerReply,
 };
 use super::write_recovery::{
     classify_begin_send_failure, classify_observe_failure, durable_commit_unknown, map_write,
@@ -20,21 +16,11 @@ use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerStat
 #[path = "turn/prepare_error.rs"]
 mod prepare_error;
 
-pub(super) async fn handle_reusable<A, R, T, C, Auth>(
-    parts: Box<
-        CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, crate::SessionTreeLease>,
-    >,
+pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    parts: Box<CompletedDriverParts<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let (command, responder) = envelope.into_parts();
     match command {
         WorkerCommand::PreparePrompt(intent) => {
@@ -84,19 +70,11 @@ where
         }
     }
 }
-pub(super) async fn handle_idle<A, R, T, C, Auth>(
-    parts: Box<CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>>,
+pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    parts: Box<CompletedActivationDriverParts<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let (command, responder) = envelope.into_parts();
     match command {
         WorkerCommand::PreparePrompt(intent) => {
@@ -142,20 +120,13 @@ where
     }
 }
 
-pub(super) async fn handle_prepared<A, R, T, C, Auth>(
-    turn: Box<PreparedActivationTurn<A, R, T, C>>,
+pub(super) async fn handle_prepared<H: HarnessProcess, Auth>(
+    turn: Box<PreparedActivationTurn<H>>,
     prompt: sage_acp_core::Prompt,
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     match &envelope.command {
         WorkerCommand::DispatchPrompt { owner, turn_id }
             if owner == &context.owner && turn_id == turn.dispatch.turn_id() => {}
@@ -194,18 +165,11 @@ where
     .await
 }
 
-pub(super) async fn handle_active<A, R, T, C, Auth>(
-    mut active: Box<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
+pub(super) async fn handle_active<H: HarnessProcess, Auth>(
+    mut active: Box<PreparedProcessWrite<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     match &envelope.command {
         WorkerCommand::ResolvePermission {
             owner,
@@ -357,18 +321,11 @@ where
     }
 }
 
-async fn write_once<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+async fn write_once<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let owner = context.owner.clone();
     let turn_id = active.turn.dispatch.turn_id().clone();
     match active.dispatch_once(context.clock.now_millis()).await {

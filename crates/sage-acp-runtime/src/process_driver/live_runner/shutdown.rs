@@ -1,15 +1,14 @@
 use std::time::{Duration, Instant};
 
-use crate::{BoundedThread, ProjectIntentAuthority, RunnerProcessControl};
+use crate::{BoundedThread, ProcessTreeControl, ProjectIntentAuthority, RunnerProcessControl};
 use sage_acp_core::{
-    EXIT_GRACE, HarnessAdapter, ResourceMapper, TreeExit, close_budget, observed_exit,
-    output_settle_deadline, runtime_lost,
+    EXIT_GRACE, TreeExit, close_budget, observed_exit, output_settle_deadline, runtime_lost,
 };
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 
 use super::{
-    DriverMailbox, FirstTurnWorkerContext, FirstTurnWorkerState, RetainedRunnerRecovery,
-    RunnerExit, StdinTransport,
+    DriverMailbox, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess,
+    RetainedRunnerRecovery, RunnerExit,
     observability::{
         ShutdownObservability, ZeroProcessDisposition, shutdown_observability,
         zero_process_disposition, zero_process_terminalized,
@@ -17,22 +16,18 @@ use super::{
 };
 use crate::process_driver::WorkerReply;
 
-pub(super) fn finish<A, R, T, Auth, C>(
-    exit: RunnerExit<A, R, T, C>,
+pub(super) fn finish<H, Auth>(
+    exit: RunnerExit<H>,
     mailbox: &DriverMailbox,
-    control: &C,
+    control: &H::Tree,
     reader: &mut BoundedThread,
     watcher: &mut BoundedThread,
     _cleanup_deadline: Instant,
     context: &FirstTurnWorkerContext<Auth>,
 ) -> (Option<RetainedRunnerRecovery>, bool)
 where
-    A: HarnessAdapter,
-    R: ResourceMapper + Send + 'static,
-    T: StdinTransport + Send + 'static,
-    A: Send + 'static,
+    H: HarnessProcess<Tree: RunnerProcessControl>,
     Auth: ProjectIntentAuthority,
-    C: RunnerProcessControl + 'static,
 {
     let already_closed = matches!(exit.state, FirstTurnWorkerState::Closed);
     let mut exit = exit;
@@ -170,17 +165,11 @@ where
     )
 }
 
-fn runtime_loss<A, R, T, C>(
-    exit: &RunnerExit<A, R, T, C>,
+fn runtime_loss<H: HarnessProcess<Tree: RunnerProcessControl>>(
+    exit: &RunnerExit<H>,
     root_exit: TreeExit,
     control: &impl RunnerProcessControl,
-) -> TurnTerminalOutcome
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: RunnerProcessControl,
-{
+) -> TurnTerminalOutcome {
     lost_runtime_outcome(
         exit.reason,
         exit.state.teardown_outcome(),

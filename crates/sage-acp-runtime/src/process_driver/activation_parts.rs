@@ -1,22 +1,23 @@
+use super::ZeroProofOf;
+use crate::CoordinatorActivationJournal;
 use std::sync::Arc;
 
 use crate::{
     ActiveDispatch, AdapterPump, AdapterPumpError, CoordinatorActivationHandoff,
-    CoordinatorActivationJournal, IdleActivationParts, JournalHandle, PrepareDispatch,
-    PrepareRecovery, ProjectIntentAuthority, ProjectionPublisher, RecoveryActivationParts,
-    SendCoordinator, SessionPumpIntent, SessionTreeLease, SqliteAdapterBatchJournal,
-    TeardownActivationParts,
+    IdleActivationParts, JournalHandle, PrepareDispatch, PrepareRecovery, ProjectIntentAuthority,
+    ProjectionPublisher, RecoveryActivationParts, SendCoordinator, SessionPumpIntent,
+    SessionTreeLease, SqliteAdapterBatchJournal, TeardownActivationParts,
 };
 use sage_acp_core::ActiveTurnIntent;
-use sage_acp_core::{HarnessAdapter, IncrementalFrameDecoder, ResourceMapper};
+use sage_acp_core::IncrementalFrameDecoder;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::PrepareTurnCommand;
 
 #[cfg(test)]
 use super::FirstDeliveryUnknown;
 use super::{
-    ActivationDriverError, DriverClock, DriverError, PreparedDriverTurn, ProcessAdapterDriver,
-    ProcessTreeControl, StdinTransport, live_worker::RetainedRecoveryGuard,
+    ActivationDriverError, DriverClock, DriverError, HarnessProcess, PreparedDriverTurn,
+    ProcessAdapterDriver, live_worker::RetainedRecoveryGuard,
 };
 
 pub struct ActivationRebindFailure<D> {
@@ -24,13 +25,14 @@ pub struct ActivationRebindFailure<D> {
     pub error: ActivationDriverError,
 }
 
-pub(super) type ActivationDriverHandoff<T, D> = Result<T, Box<ActivationRebindFailure<D>>>;
+pub(super) type ActivationDriverHandoff<Handoff, D> =
+    Result<Handoff, Box<ActivationRebindFailure<D>>>;
 
-pub struct CompletedActivationDriverParts<A, J, R, T, C> {
-    pub parts: IdleActivationParts<A, J, R>,
+pub struct CompletedActivationDriverParts<H: HarnessProcess, J = CoordinatorActivationJournal> {
+    pub parts: IdleActivationParts<H::Adapter, J, H::Resources>,
     pub idle_decoder: IncrementalFrameDecoder,
-    pub transport: T,
-    pub control: C,
+    pub transport: H::Input,
+    pub control: H::Tree,
     pub owner: RuntimeOwner,
     pub clock: Arc<dyn DriverClock>,
 }
@@ -56,8 +58,8 @@ pub struct PrepareActivationTurnFailure<D> {
     pub error: PrepareActivationTurnError,
 }
 
-pub struct PreparedActivationTurn<A, R, T, C> {
-    pub parts: CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
+pub struct PreparedActivationTurn<H: HarnessProcess> {
+    pub parts: CompletedActivationDriverParts<H>,
     pub dispatch: ActiveDispatch,
     pub active_turn: ActiveTurnIntent,
 }
@@ -74,27 +76,15 @@ pub enum FirstTurnBindError {
     Driver(DriverError),
 }
 
-pub struct FirstTurnBindFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+pub struct FirstTurnBindFailure<H: HarnessProcess> {
     pub error: FirstTurnBindError,
-    pub(crate) retained: RetainedRecoveryGuard<A, R, T, C>,
+    pub(crate) retained: RetainedRecoveryGuard<H>,
 }
 
-impl<A, R, T, C> FirstTurnBindFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess> FirstTurnBindFailure<H> {
     pub(crate) fn retained(
         phase: &'static str,
-        prepared: PreparedActivationTurn<A, R, T, C>,
+        prepared: PreparedActivationTurn<H>,
         error: FirstTurnBindError,
     ) -> Box<Self> {
         Box::new(Self {
@@ -109,11 +99,11 @@ where
     )]
     fn recovery(
         phase: &'static str,
-        adapter: A,
-        resources: R,
+        adapter: H::Adapter,
+        resources: H::Resources,
         lease: SessionTreeLease,
-        transport: T,
-        control: C,
+        transport: H::Input,
+        control: H::Tree,
         dispatch: ActiveDispatch,
         error: FirstTurnBindError,
     ) -> Box<Self> {
@@ -126,24 +116,16 @@ where
     }
 }
 
-pub(super) type FirstTurnDriverResult<A, R, T, C> = Result<
-    PreparedDriverTurn<A, SqliteAdapterBatchJournal, R, T, C>,
-    Box<FirstTurnBindFailure<A, R, T, C>>,
->;
+pub(super) type FirstTurnDriverResult<H> =
+    Result<PreparedDriverTurn<H>, Box<FirstTurnBindFailure<H>>>;
 
-impl<A, R, T, C> PreparedActivationTurn<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess> PreparedActivationTurn<H> {
     fn bind_driver_for(
         self,
         journal: JournalHandle,
         publisher: Arc<dyn ProjectionPublisher>,
         started_by_harness: bool,
-    ) -> FirstTurnDriverResult<A, R, T, C> {
+    ) -> FirstTurnDriverResult<H> {
         if started_by_harness != self.parts.parts.turn_started()
             || !(started_by_harness || self.parts.ready_to_bind())
             || (self.parts.parts.config_pending()
@@ -168,7 +150,9 @@ where
         }
         .bind_turn(self.active_turn.clone());
         let pump_admission =
-            match AdapterPump::<A, SqliteAdapterBatchJournal, R>::admit(&pump_intent) {
+            match AdapterPump::<H::Adapter, SqliteAdapterBatchJournal, H::Resources>::admit(
+                &pump_intent,
+            ) {
                 Ok(admission) => admission,
                 Err(error) => {
                     return Err(FirstTurnBindFailure::retained(
@@ -235,15 +219,7 @@ where
                 FirstTurnBindError::ActivationState(handoff),
             ));
         }
-        let driver_admission = match ProcessAdapterDriver::<
-            A,
-            SqliteAdapterBatchJournal,
-            R,
-            T,
-            C,
-            SessionTreeLease,
-        >::admit(&lease, &owner)
-        {
+        let driver_admission = match ProcessAdapterDriver::<H>::admit(&lease, &owner) {
             Ok(admission) => admission,
             Err(error) => {
                 return Err(FirstTurnBindFailure::recovery(
@@ -284,14 +260,15 @@ where
     }
 }
 
-pub struct ActivationZeroProcessHandoff<A, J, R, P> {
-    pub parts: TeardownActivationParts<A, J, R>,
-    pub proof: P,
+pub struct ActivationZeroProcessHandoff<H: HarnessProcess, J = CoordinatorActivationJournal> {
+    pub parts: TeardownActivationParts<H::Adapter, J, H::Resources>,
+    pub proof: ZeroProofOf<H>,
     #[cfg(test)]
     pub(crate) _first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }
 
-pub struct ActivationProjectionRecoveryHandoff<A, J, R, P> {
-    pub parts: RecoveryActivationParts<A, J, R>,
-    pub proof: P,
+pub struct ActivationProjectionRecoveryHandoff<H: HarnessProcess, J = CoordinatorActivationJournal>
+{
+    pub parts: RecoveryActivationParts<H::Adapter, J, H::Resources>,
+    pub proof: ZeroProofOf<H>,
 }

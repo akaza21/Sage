@@ -4,15 +4,13 @@ use std::{
 };
 
 use crate::{
-    ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationTransport,
-    ActivationZeroProcessHandoff, BlockingStdout, CoordinatorActivationJournal,
-    ProjectIntentAuthority, RunnerControl, RunnerProcessControl, RuntimeHost,
+    ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationZeroProcessHandoff,
+    BlockingStdout, ProjectIntentAuthority, RunnerProcessControl, RuntimeHost,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use crate::{
     ActivationStartupStep,
-    process_driver::{DriverMailbox, FirstTurnWorkerContext, StdinTransport},
+    process_driver::{DriverMailbox, FirstTurnWorkerContext, HarnessProcess},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,33 +49,17 @@ impl From<ActivationStartupStep> for RunnerStartSubstep {
     clippy::large_enum_variant,
     reason = "short-lived value moved once; boxing would only add an allocation"
 )]
-pub enum ActivationStartFailure<A, R, T, C = RunnerControl>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: RunnerProcessControl,
-{
+pub enum ActivationStartFailure<H: HarnessProcess<Tree: RunnerProcessControl>> {
     Teardown {
-        handoff: ActivationZeroProcessHandoff<
-            A,
-            CoordinatorActivationJournal,
-            R,
-            sage_acp_core::ZeroProcessToken,
-        >,
+        handoff: ActivationZeroProcessHandoff<H>,
         substep: RunnerStartSubstep,
     },
     Projection {
-        handoff: ActivationProjectionRecoveryHandoff<
-            A,
-            CoordinatorActivationJournal,
-            R,
-            sage_acp_core::ZeroProcessToken,
-        >,
+        handoff: ActivationProjectionRecoveryHandoff<H>,
         substep: RunnerStartSubstep,
     },
     Retained {
-        driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+        driver: ActivationProcessDriver<H>,
         substep: RunnerStartSubstep,
     },
     OwnedByRunner {
@@ -85,20 +67,16 @@ where
     },
 }
 
-pub(crate) struct RunInput<A, R, T, Auth, Out = sage_acp_core::StdoutEndpoint, C = RunnerControl>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
+pub(crate) struct RunInput<
+    H: HarnessProcess<Tree: RunnerProcessControl>,
     Auth: ProjectIntentAuthority,
-    Out: BlockingStdout + Send + 'static,
-    C: RunnerProcessControl,
-{
+    Out: BlockingStdout + Send + 'static = sage_acp_core::StdoutEndpoint,
+> {
     pub context: FirstTurnWorkerContext<Auth>,
     pub stdout: Out,
     pub host: Weak<RuntimeHost>,
     pub mailbox: Arc<DriverMailbox>,
-    pub ready: mpsc::SyncSender<Result<(), ActivationStartFailure<A, R, T, C>>>,
+    pub ready: mpsc::SyncSender<Result<(), ActivationStartFailure<H>>>,
     pub cleanup_deadline: Instant,
 }
 

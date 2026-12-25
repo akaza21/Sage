@@ -1,34 +1,20 @@
-use crate::{
-    CoordinatorActivationJournal, CoordinatorError, HostError, JournalError, PrepareRecovery,
-    SessionTreeLease, SqliteAdapterBatchJournal,
-};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{CoordinatorError, HostError, JournalError, PrepareRecovery};
 use sage_acp_store::StoreError;
 
 use super::super::super::{
-    CompletedActivationDriverParts, CompletedDriverParts, CoordinatorZeroToken,
-    FirstTurnBindFailure, PrepareActivationTurnError, PrepareActivationTurnFailure,
-    PrepareDriverTurnError, PrepareDriverTurnFailure, ProcessTreeControl, StdinTransport,
-    worker_command::WorkerResponder,
+    CompletedActivationDriverParts, CompletedDriverParts, FirstTurnBindFailure, HarnessProcess,
+    PrepareActivationTurnError, PrepareActivationTurnFailure, PrepareDriverTurnError,
+    PrepareDriverTurnFailure, worker_command::WorkerResponder,
 };
 use super::super::{FirstTurnWorkerRecovery, FirstTurnWorkerState, RetainedRecoveryGuard};
 
-type ReusableParts<A, R, T, C> =
-    CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, SessionTreeLease>;
-type ActivationParts<A, R, T, C> =
-    CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>;
+type ReusableParts<H> = CompletedDriverParts<H>;
+type ActivationParts<H> = CompletedActivationDriverParts<H>;
 
-pub(super) fn settle_first<A, R, T, C>(
-    failure: PrepareActivationTurnFailure<ActivationParts<A, R, T, C>>,
+pub(super) fn settle_first<H: HarnessProcess>(
+    failure: PrepareActivationTurnFailure<ActivationParts<H>>,
     responder: WorkerResponder,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let reply = Err(map_prepare(&failure.error));
     tracing::warn!(
         error = %failure.error,
@@ -41,17 +27,10 @@ where
     ))))
 }
 
-pub(super) fn settle_next<A, R, T, C>(
-    failure: Box<PrepareDriverTurnFailure<ReusableParts<A, R, T, C>>>,
+pub(super) fn settle_next<H: HarnessProcess>(
+    failure: Box<PrepareDriverTurnFailure<ReusableParts<H>>>,
     responder: WorkerResponder,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if let Some(pause) = repository_busy(&failure) {
         responder.respond(Err(HostError::RepositoryBusy(pause)));
         return FirstTurnWorkerState::Reusable(Box::new(failure.parts));
@@ -69,17 +48,10 @@ where
     ))))
 }
 
-pub(super) fn settle_bind<A, R, T, C>(
-    failure: FirstTurnBindFailure<A, R, T, C>,
+pub(super) fn settle_bind<H: HarnessProcess>(
+    failure: FirstTurnBindFailure<H>,
     responder: WorkerResponder,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     tracing::warn!(
         error = %failure.error,
         "ACP worker halted after failing to bind first prepared Turn"

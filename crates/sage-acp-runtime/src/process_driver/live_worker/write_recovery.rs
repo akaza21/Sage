@@ -1,10 +1,6 @@
-use crate::{HostError, SqliteAdapterBatchJournal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::HostError;
 
-use super::super::{
-    CoordinatorZeroToken, PreparedProcessWrite, PreparedWriteError, ProcessTreeControl,
-    StdinTransport, WorkerEnvelope,
-};
+use super::super::{HarnessProcess, PreparedProcessWrite, PreparedWriteError, WorkerEnvelope};
 use super::{FirstTurnWorkerRecovery, FirstTurnWorkerState};
 
 pub(super) fn map_write(error: &PreparedWriteError) -> HostError {
@@ -21,24 +17,12 @@ pub(super) fn map_write(error: &PreparedWriteError) -> HostError {
 
 #[expect(
     clippy::boxed_local,
-    clippy::type_complexity,
     reason = "forwards the caller's boxed failure and spells out its generic driver types"
 )]
-pub(super) fn retain_active_after_write_error<A, R, T, C>(
-    failure: Box<
-        super::super::PreparedWriteFailure<
-            PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-        >,
-    >,
+pub(super) fn retain_active_after_write_error<H: HarnessProcess>(
+    failure: Box<super::super::PreparedWriteFailure<PreparedProcessWrite<H>>>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     envelope.respond(Err(map_write(&failure.error)));
     let active = if durable_commit_unknown(&failure.error) {
         failure.state.mark_durable_mutation_unknown()
@@ -48,27 +32,12 @@ where
     FirstTurnWorkerState::Active(Box::new(active))
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "spells out the generic driver types used only at this site"
-)]
-pub(super) fn classify_begin_send_failure<A, R, T, C>(
-    failure: Box<
-        super::super::PreparedWriteFailure<
-            PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-        >,
-    >,
+pub(super) fn classify_begin_send_failure<H: HarnessProcess>(
+    failure: Box<super::super::PreparedWriteFailure<PreparedProcessWrite<H>>>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     envelope.respond(Err(map_write(&failure.error)));
     if failure.state.projection_retry_pending() {
         FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::BeginSend {
@@ -92,28 +61,13 @@ where
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "spells out the generic driver types used only at this site"
-)]
-pub(super) fn classify_observe_failure<A, R, T, C>(
-    failure: Box<
-        super::super::PreparedWriteFailure<
-            PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-        >,
-    >,
+pub(super) fn classify_observe_failure<H: HarnessProcess>(
+    failure: Box<super::super::PreparedWriteFailure<PreparedProcessWrite<H>>>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
     observation: sage_acp_store::SendObservation,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     envelope.respond(Err(map_write(&failure.error)));
     if failure.state.projection_retry_pending() {
         FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Observe {

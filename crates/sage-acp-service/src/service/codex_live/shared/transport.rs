@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::service::codex_operation::CodexOperationCancellation;
 use sage_acp_core::EgressTransport;
 use sage_acp_core::{FrameWriteOutcome, OutboundFrame, StdinEndpoint, StdoutEndpoint, TreeExit};
-use sage_acp_runtime::{ActivationTransport, BlockingStdout, RunnerControl, StdinTransport};
+use sage_acp_runtime::{BlockingStdout, RunnerControl, StdinTransport};
 use sage_binding_codex::CodexDiscoveryRunError;
 use sage_process::error::LaunchError;
 
@@ -36,15 +36,6 @@ impl EgressTransport for CodexStdin {
 impl StdinTransport for CodexStdin {
     fn close(&mut self) {
         CodexStdin::close(self);
-    }
-}
-
-impl ActivationTransport for CodexStdin {
-    fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
-        match self {
-            Self::Direct(stdin) => stdin.write_frame(frame),
-            Self::Shared(stdin) => stdin.write_frame(frame),
-        }
     }
 }
 
