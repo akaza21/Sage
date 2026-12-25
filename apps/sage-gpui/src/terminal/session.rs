@@ -40,7 +40,6 @@ pub(super) struct TerminalTab {
     pub(super) rows: u16,
     pub(super) ended: bool,
     pub(super) bell_active: bool,
-    pub(super) cleared_rows: usize,
     _reader_task: Task<()>,
 }
 
@@ -352,7 +351,6 @@ impl TerminalDock {
                 rows,
                 ended: false,
                 bell_active: false,
-                cleared_rows: 0,
                 _reader_task: reader_task,
             },
         );
