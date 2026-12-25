@@ -262,10 +262,11 @@ fn curated_themes_and_harnesses_model_without_uninstalled_robots_contract() {
         .collect();
     assert_eq!(selector_ids, vec!["claude-code", "codex", "my-acp"]);
 
-    let (ready, attention, not_installed) = visible_harnesses_grouped(&defs);
+    let (ready, attention, not_installed, not_supported) = visible_harnesses_grouped(&defs);
     assert_eq!(ready.len(), 3);
-    assert_eq!(attention.len(), 1);
+    assert!(attention.is_empty());
     assert_eq!(not_installed.len(), 1);
+    assert_eq!(not_supported.len(), 1);
     assert!(
         ready
             .iter()
@@ -524,7 +525,7 @@ fn harness_readiness_default_consistency_resources_and_modal_dimensions_contract
         HarnessSummaryCounts {
             ready: 1,
             detecting: 0,
-            needs_attention: 2,
+            needs_attention: 1,
             not_installed: 1,
         }
     );

@@ -13,6 +13,7 @@ pub(super) use crate::settings::onboarding_ui::{
     OnboardingVoiceProbe, onboarding_pill_btn as pill_btn, render_capability_grid,
     render_voice_launch_card, render_welcome_hero,
 };
+use crate::settings::{HarnessCardState, card_status_summary};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::copy_and_toast;
@@ -30,7 +31,9 @@ pub(super) fn render_harness_row(
     let hid = harness.id.clone();
     let is_ready = harness.install_state == "available";
     let is_detecting = harness.install_state == "detecting" || harness.version_checking;
-    let is_not_installed = harness.install_state == "notInstalled";
+    let is_not_supported =
+        harness.unavailable_reason == Some(HarnessUnavailableReason::ObservationOnly);
+    let is_not_installed = !is_not_supported && harness.install_state == "notInstalled";
     let needs_sign_in = is_ready
         && harness.sign_in.as_ref().is_some_and(|si| {
             si.offered_methods
@@ -41,7 +44,13 @@ pub(super) fn render_harness_row(
         harness.unavailable_reason,
         Some(HarnessUnavailableReason::VersionTooOld)
     );
-    let (badge, bg, fg) = if is_detecting {
+    let (badge, bg, fg) = if is_not_supported {
+        (
+            "Not supported yet",
+            palette.row_selected,
+            palette.text_muted,
+        )
+    } else if is_detecting {
         ("Checking…", palette.row_selected, palette.text_muted)
     } else if needs_sign_in {
         ("Needs sign-in", palette.row_selected, palette.warning)
@@ -54,11 +63,15 @@ pub(super) fn render_harness_row(
     } else {
         ("Needs setup", palette.danger_surface, palette.danger)
     };
-    let subtitle = harness
-        .resolved_path
-        .clone()
-        .or_else(|| harness.install_command.clone())
-        .unwrap_or_else(|| harness.description.clone());
+    let subtitle = if is_not_supported {
+        card_status_summary(harness, HarnessCardState::NotSupported)
+    } else {
+        harness
+            .resolved_path
+            .clone()
+            .or_else(|| harness.install_command.clone())
+            .unwrap_or_else(|| harness.description.clone())
+    };
 
     h_flex()
         .w_full()
@@ -240,30 +253,32 @@ pub(super) fn render_harness_row(
                         },
                     ))
                 })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("onboard-enable-{hid}")))
-                        .w(px(30.0))
-                        .h(px(17.0))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .p(px(2.5))
-                        .bg(if enabled {
-                            palette.accent
-                        } else {
-                            palette.hairline_strong
-                        })
-                        .flex()
-                        .items_center()
-                        .when(enabled, |el| el.justify_end())
-                        .cursor_pointer()
-                        .on_click(on_toggle_enable)
-                        .child(div().size(px(12.0)).rounded_full().bg(if enabled {
-                            palette.text_inverse
-                        } else {
-                            palette.text_secondary
-                        })),
-                ),
+                .when(!is_not_supported, |row| {
+                    row.child(
+                        div()
+                            .id(SharedString::from(format!("onboard-enable-{hid}")))
+                            .w(px(30.0))
+                            .h(px(17.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .p(px(2.5))
+                            .bg(if enabled {
+                                palette.accent
+                            } else {
+                                palette.hairline_strong
+                            })
+                            .flex()
+                            .items_center()
+                            .when(enabled, |el| el.justify_end())
+                            .cursor_pointer()
+                            .on_click(on_toggle_enable)
+                            .child(div().size(px(12.0)).rounded_full().bg(if enabled {
+                                palette.text_inverse
+                            } else {
+                                palette.text_secondary
+                            })),
+                    )
+                }),
         )
         .into_any_element()
 }
