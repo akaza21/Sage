@@ -1,13 +1,13 @@
-use gpui::{Context, KeyDownEvent, ScrollStrategy, Window, px};
+use gpui::{Context, KeyDownEvent, ScrollStrategy, Window};
 
 use super::ThreadsPage;
-use super::menus::OpenMenu;
 use super::table::Item;
-use crate::surface::page_menu::{anchor_under_row, asks_for_menu};
+use crate::surface::page_menu::asks_for_menu;
 use crate::surface::peek::Peek;
+use crate::surface::row_list::ListPage as _;
 
 impl ThreadsPage {
-    pub(super) fn on_key_down(
+    pub(super) fn on_page_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -23,7 +23,7 @@ impl ThreadsPage {
             return;
         }
         let modifiers = &event.keystroke.modifiers;
-        if self.menu.is_some()
+        if self.list.menu.is_some()
             || modifiers.control
             || modifiers.alt
             || modifiers.platform
@@ -42,7 +42,7 @@ impl ThreadsPage {
                 self.search
                     .update(cx, |search, cx| search.set_value("", window, cx));
                 self.show_from_top(cx);
-                window.focus(&self.list_focus, cx);
+                window.focus(&self.list.focus, cx);
                 cx.stop_propagation();
             }
             return;
@@ -60,31 +60,22 @@ impl ThreadsPage {
             }
             return;
         }
-        let last = self.table.items.len().saturating_sub(1);
-        let current = self.selected_index();
         let page = self.visible.len().saturating_sub(2).max(1);
         match key {
             "/" => self
                 .search
                 .update(cx, |search, cx| search.focus(window, cx)),
-            "down" => self.select(current.map_or(0, |index| index + 1), window, cx),
-            "up" => self.select(
-                current.map_or(last, |index| index.saturating_sub(1)),
-                window,
-                cx,
-            ),
-            "pagedown" => self.select(current.unwrap_or(0) + page, window, cx),
-            "pageup" => self.select(current.unwrap_or(0).saturating_sub(page), window, cx),
-            "home" => self.select(0, window, cx),
-            "end" => self.select(last, window, cx),
             "right" | "left" => self.fold_selected(key == "right", cx),
-            "enter" if self.list_focus.is_focused(window) => {
-                let Some(key) = self.selected.clone() else {
+            "enter" if self.list.focus.is_focused(window) => {
+                let Some(key) = self.list.selected.clone() else {
                     return;
                 };
-                self.open_item(&key, cx);
+                self.activate(&key, cx);
             }
-            _ => return,
+            _ => match self.list.target_of(event, page) {
+                Some(index) => self.select(index, window, cx),
+                None => return,
+            },
         }
         cx.stop_propagation();
     }
@@ -102,45 +93,24 @@ impl ThreadsPage {
     }
 
     pub(super) fn show_selected(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.selected = Some(self.table.key(index).to_owned());
-        if self.board.shown {
-            self.reveal_selected_card(cx);
-        } else {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-        }
+        self.list.selected = Some(self.table.key(index).to_owned());
+        self.reveal(index, cx);
         cx.notify();
     }
 
-    fn open_selected_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.menu.is_some() || !self.list_focus.is_focused(window) {
-            return false;
-        }
-        let Some(index) = self.selected_index() else {
-            return false;
-        };
-        if !matches!(self.table.items[index], Item::Thread(_)) {
-            return false;
-        }
-        self.show_selected(index, cx);
-        let anchor = if self.board.shown {
-            self.anchor_under_selected_card()
+    pub(super) fn reveal(&self, index: usize, cx: &mut Context<Self>) {
+        if self.board.shown {
+            self.reveal_selected_card(cx);
         } else {
-            let (top, bottom) = (self.table.top_of(index), self.table.top_of(index + 1));
-            Some(anchor_under_row(&self.scroll, px(bottom), px(bottom - top)))
-        };
-        let Some(anchor) = anchor else {
-            return false;
-        };
-        let menu = OpenMenu::Thread {
-            thread_id: self.table.key(index).to_owned(),
-            anchor,
-        };
-        self.toggle_menu(menu, window, cx);
-        true
+            self.list
+                .scroll
+                .scroll_to_item(index, ScrollStrategy::Nearest);
+        }
     }
 
     fn fold_selected(&mut self, expand: bool, cx: &mut Context<Self>) {
         let Some(item) = self
+            .list
             .selected_index()
             .and_then(|index| self.table.items.get(index))
         else {
@@ -152,7 +122,7 @@ impl ThreadsPage {
             .thread_id
             .clone();
         if !expand && matches!(item, Item::Subagent { .. }) {
-            self.selected = Some(thread_id.clone());
+            self.list.selected = Some(thread_id.clone());
         }
         self.set_expanded(&thread_id, expand, cx);
     }

@@ -135,7 +135,7 @@ impl Bench<'_> {
 
     fn click_on_thread(&mut self, chat_id: &str, action: &str) {
         self.hover_thread(chat_id);
-        self.click(format!("thread-{action}-{chat_id}").leak());
+        self.click(format!("{action}-{chat_id}").leak());
     }
 
     fn row_top(&mut self, chat_id: &str) -> Option<f32> {
@@ -760,29 +760,29 @@ fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) 
     bench.open_threads();
     assert_eq!(bench.row_top(&agent), None);
     let folded = bench.row_top(&below).unwrap();
-    bench.click_on_thread(&parent, "expand");
+    bench.click_on_thread(&parent, "thread-expand");
     assert!(bench.row_top(&agent).is_some());
     assert_eq!(bench.row_top(&below), Some(folded + 45.0));
 
-    bench.click_on_thread(&below, "done");
+    bench.click_on_thread(&below, "surface-done");
     assert_eq!(bench.row_top(&below), None);
     assert!(bench.read(|s| s.done_chat_ids.contains(&below)));
     bench.click("threads-filter-done");
     assert!(bench.row_top(&below).is_some());
     assert_eq!(bench.row_top(&parent), None);
-    bench.click_on_thread(&below, "more");
+    bench.click_on_thread(&below, "surface-more");
     bench.click("threads-menu-reopen");
     assert_eq!(bench.row_top(&below), None);
     bench.click("threads-filter-all");
     assert!(bench.row_top(&below).is_some());
     assert!(bench.row_top(&agent).is_some());
 
-    let menu: &'static str = format!("threads-pop-{gone}").leak();
-    bench.click_on_thread(&gone, "more");
+    let menu: &'static str = format!("surface-pop-{gone}").leak();
+    bench.click_on_thread(&gone, "surface-more");
     assert!(bench.vcx.debug_bounds(menu).is_some());
     bench.press("escape");
     assert!(bench.vcx.debug_bounds(menu).is_none());
-    bench.click_on_thread(&gone, "more");
+    bench.click_on_thread(&gone, "surface-more");
     bench.click("threads-menu-archive");
     bench
         .vcx
@@ -820,7 +820,7 @@ fn double_click_on_done_marks_one_thread(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 3);
     bench.open_threads();
     bench.hover_thread("t-3");
-    bench.double_click("thread-done-t-3");
+    bench.double_click("surface-done-t-3");
     assert_eq!(bench.done(), ["t-3"]);
     assert!(bench.row_top("t-2").is_some());
 }
@@ -839,19 +839,19 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
     bench.open_threads();
 
     for (end, title) in [("escape", "t 2"), ("enter", "t 2 1 / x")] {
-        bench.click_on_thread("t-2", "more");
+        bench.click_on_thread("t-2", "surface-more");
         bench.click("threads-menu-rename");
         bench.press("end");
         bench.press("space 1 space / space x");
         bench.press(end);
-        assert!(!bench.shows("threads-pop-t-2"));
+        assert!(!bench.shows("surface-pop-t-2"));
         assert_eq!(bench.listed("t-2").0, title);
     }
     bench.press("home");
     bench.tab_and_press_enter(2);
     assert_eq!(bench.done(), ["t-3"], "the list has the keyboard again");
 
-    bench.click_on_thread("t-2", "more");
+    bench.click_on_thread("t-2", "surface-more");
     bench.click("threads-menu-move");
     bench.click(format!("threads-move-{project_id}").leak());
     bench.click("threads-menu-back");
@@ -860,7 +860,7 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
     bench.chat_changed(&project_id, "t-2");
     bench.click("threads-menu-move");
     bench.click(format!("threads-move-{other}").leak());
-    assert!(!bench.shows("threads-pop-t-2"));
+    assert!(!bench.shows("surface-pop-t-2"));
     assert_eq!(bench.listed("t-2").1, other);
     let thread_of_side = |s: &WorkbenchState| {
         let thread = &s.thread_of_chat(&side_thread)?.thread;
@@ -1402,7 +1402,7 @@ fn row_detail_switches_change_threads_and_peek_after_a_restart(cx: &mut TestAppC
         cx.notify();
     });
     bench.open_threads();
-    bench.click_on_thread("t-2", "peek");
+    bench.click_on_thread("t-2", "thread-peek");
     let details = [
         "thread-unread-t-2",
         "peek-pull-request-7",
@@ -1871,7 +1871,7 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
     bench.open_threads();
     assert_eq!(in_thread(&mut bench), Some(3));
     let archive_thread = |bench: &mut Bench<'_>| {
-        bench.click_on_thread("t-1", "more");
+        bench.click_on_thread("t-1", "surface-more");
         bench.click("threads-menu-archive");
         assert_eq!(in_thread(bench), None);
         let archived = bench.read(|s| {

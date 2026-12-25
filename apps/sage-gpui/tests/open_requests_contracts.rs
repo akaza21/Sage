@@ -1915,7 +1915,7 @@ impl NotchBench<'_> {
         let at = self.vcx.debug_bounds(row).expect(row).center();
         self.vcx.simulate_mouse_move(at, None, Modifiers::default());
         self.play(SETTLED);
-        self.click(format!("thread-more-{chat}").leak());
+        self.click(format!("surface-more-{chat}").leak());
         self.play(SETTLED);
     }
 
@@ -3207,7 +3207,7 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     bench.play(SETTLED);
     assert!(!bench.shows(dot), "it finished while it was open");
 
-    bench.click(format!("thread-more-{chat}").leak());
+    bench.click(format!("surface-more-{chat}").leak());
     bench.play(SETTLED);
     bench.click("threads-menu-unread");
     bench.play(SETTLED);
