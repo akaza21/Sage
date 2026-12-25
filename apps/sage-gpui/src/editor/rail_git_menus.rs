@@ -46,15 +46,14 @@ pub(super) fn render_more_menu(
         "scm-m-pull",
         "Pull (Fast-Forward)",
         can_pull,
-        move |rail, _, cx| rail.git.pull_root(&rail.state, root_id.clone(), cx),
+        move |rail, _, cx| rail.pull_root(root_id.clone(), cx),
     )];
     let transport = |remote: String, name: &str, can_run, transport: Transport| {
         let (id, label) = (format!("scm-{name}-{remote}"), format!("{name} {remote}"));
         let root_id = rid.clone();
         item(&rail, id, label, can_run, move |rail, _, cx| {
             let (root_id, remote) = (root_id.clone(), remote.clone());
-            rail.git
-                .remote_transport(&rail.state, root_id, remote, transport, cx);
+            rail.remote_transport(root_id, remote, transport, cx);
         })
     };
     for remote in visible_remotes(&root.remotes) {
@@ -77,7 +76,7 @@ pub(super) fn render_more_menu(
         let can_run = is_free && !files.is_empty();
         item(&rail, label, label, can_run, move |rail, _, cx| {
             let (root_id, files) = (root_id.clone(), files.clone());
-            rail.git.change_all(&rail.state, root_id, files, action, cx);
+            rail.change_all(root_id, files, action, cx);
         })
     };
     let root_id = rid.clone();
@@ -119,8 +118,7 @@ pub(super) fn render_more_menu(
             is_free && latest.is_some(),
             move |rail, _, cx| {
                 if let Some(oid) = latest.clone() {
-                    rail.git
-                        .restore_stash(&rail.state, pop_root.clone(), oid, false, cx);
+                    rail.restore_stash(pop_root.clone(), oid, false, cx);
                 }
             },
         ),
@@ -136,8 +134,7 @@ pub(super) fn render_more_menu(
             is_free && last.is_some() && can_change_last_commit(root),
             move |rail, _, cx| {
                 if let Some(sha) = last.clone() {
-                    rail.git
-                        .undo_last_commit(&rail.state, undo_root.clone(), sha, cx);
+                    rail.undo_last_commit(undo_root.clone(), sha, cx);
                 }
             },
         ),

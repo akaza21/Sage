@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, Role, ScrollStrategy,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, Role, ScrollStrategy,
     Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
@@ -205,17 +205,7 @@ impl Outline {
                         .map(|index| this.render_symbol(index, palette, cx))
                         .collect::<Vec<_>>()
                 });
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        uniform_list("rail-outline-rows", self.symbols.len(), rows)
-                            .size_full()
-                            .track_scroll(&self.scroll),
-                    )
-                    .child(Scrollbar::vertical(&self.scroll))
-                    .into_any_element()
+                scrolled_rows("rail-outline-rows", self.symbols.len(), &self.scroll, rows)
             }
             None => notice_text(
                 "The active editor cannot provide outline information.".into(),
@@ -281,6 +271,24 @@ pub(super) fn pane_below_tree(open: bool, palette: SagePalette) -> Div {
         .when(open, |pane| {
             pane.flex_grow(1.0).flex_basis(px(0.0)).pb(px(4.0))
         })
+}
+
+pub(super) fn scrolled_rows<R: IntoElement>(
+    id: &'static str,
+    count: usize,
+    scroll: &UniformListScrollHandle,
+    rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+) -> AnyElement {
+    let list = uniform_list(id, count, rows)
+        .size_full()
+        .track_scroll(scroll);
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(list)
+        .child(Scrollbar::vertical(scroll))
+        .into_any_element()
 }
 
 pub(super) fn file_name(file: &ResourceRef) -> &str {

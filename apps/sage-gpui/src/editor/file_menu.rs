@@ -194,7 +194,7 @@ impl EditorView {
         let holds_file = explorer.held_file.is_some();
         moving.push(
             in_rail("file-ctx-paste", "Paste", |rail, _, cx| {
-                rail.explorer.paste(&rail.state, cx);
+                rail.paste(cx);
             })
             .keys(keys_of(&PasteFile, cx))
             .only_if(holds_file),
@@ -211,8 +211,7 @@ impl EditorView {
             editing.push(
                 in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
                     let is_dir = rail.explorer.tree.is_dir(entry);
-                    rail.explorer
-                        .request_trash(&rail.state, entry.clone(), is_dir, cx);
+                    rail.request_trash(entry.clone(), is_dir, cx);
                 })
                 .keys(keys_of(&DeleteEntry, cx)),
             );

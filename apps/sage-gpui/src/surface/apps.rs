@@ -9,8 +9,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::PinnedAppRecord;
 
-use super::page::{page_column, page_error, page_frame, page_note, row_action};
+use super::page::{page_column, page_error, page_frame, page_note};
 use super::rail_width;
+use super::row_parts::row_action;
 use crate::browser::{BrowserPane, format_display_url};
 use crate::state::{HoveredRailPinnedApp, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;

@@ -46,7 +46,8 @@ pub(crate) fn archived_chats_in(
 pub(crate) fn require_tab_room(open_tabs: usize) -> AppResult<()> {
     if open_tabs >= MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
+            "This project is full. It can hold {MAX_RESTORED_TABS} chats and open files. \
+             Archive a thread or close a file you no longer need, then try again."
         )));
     }
     Ok(())

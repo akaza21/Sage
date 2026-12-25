@@ -128,3 +128,22 @@ pub fn chromium_binary_candidates(
     }
     out
 }
+
+/// Pure startup window presentation policy: a fresh launch must never remain
+/// minimized (`IsIconic`) or hidden, while preserving a visible normal/maximized window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchWindowAction {
+    KeepVisible,
+    RestoreFromMinimized,
+    ShowNormal,
+}
+
+pub fn decide_launch_window_action(is_iconic: bool, is_visible: bool) -> LaunchWindowAction {
+    if is_iconic {
+        LaunchWindowAction::RestoreFromMinimized
+    } else if !is_visible {
+        LaunchWindowAction::ShowNormal
+    } else {
+        LaunchWindowAction::KeepVisible
+    }
+}

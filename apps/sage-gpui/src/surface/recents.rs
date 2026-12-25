@@ -10,11 +10,10 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
-use super::page::{
-    page_column, page_error, page_frame, page_note, row_text, selectable_row, threads_error,
-};
+use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
 use super::row_details::RowDetails;
 use super::row_list::{ListPage, RowList};
+use super::row_parts::selectable_row;
 use super::thread_menu::{MENU_W, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::ThreadDetails;
@@ -253,7 +252,7 @@ impl RecentsPage {
         };
         let pin = listed.clone();
         div().child(
-            self.row_with_menu(id, ROW_PX, window, cx)
+            self.row_with_menu(id, thread.title.clone(), ROW_PX, window, cx)
                 .child(div().size(px(14.0)).flex_shrink_0().children(status))
                 .child(row_text(
                     thread_title(thread, details, &palette),
@@ -289,6 +288,7 @@ impl RecentsPage {
         h_flex().h(px(ARCHIVE_PX)).pt(px(16.0)).child(
             selectable_row(
                 "surface-archive-link".to_owned(),
+                "Archived threads",
                 32.0,
                 selected,
                 focused,
@@ -407,6 +407,6 @@ impl Render for RecentsPage {
         page_frame("recents", "Recents", None::<Div>, palette)
             .on_key_down(cx.listener(Self::on_key_down))
             .children(notice.map(|notice| page_column(notice).flex_shrink_0()))
-            .child(self.render_list("surface-recents", menu, cx))
+            .child(self.render_list("surface-recents", "Recents", menu, cx))
     }
 }

@@ -17,7 +17,7 @@ use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, secti
 use super::ui::{card_row, icon_action_button};
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
@@ -127,6 +127,7 @@ fn render_visit_row(
         .rounded(px(5.0))
         .cursor_pointer()
         .hover(move |row| row.bg(palette.row_hover))
+        .button_stop(group.title.clone(), &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.open_history_url_in_browser(opened_url.clone(), cx);
         }))

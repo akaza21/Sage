@@ -221,6 +221,7 @@ impl OnboardingView {
             buttons.push(
                 switch_control(
                     format!("onboard-enable-{id}"),
+                    format!("Use {}", harness.name),
                     enabled,
                     palette,
                     cx.listener(move |this, _, _, cx| this.set_enabled(&id, !enabled, cx)),

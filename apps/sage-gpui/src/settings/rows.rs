@@ -1,8 +1,8 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Pixels,
-    SharedString, Stateful, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, SharedString,
+    Stateful, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, input::Input, v_flex};
 
 use super::SettingsView;
 use super::ui::{
@@ -10,6 +10,7 @@ use super::ui::{
     segment_pill, segmented_bar, setting_row, status_badge, subsection_header_with_right,
     switch_control,
 };
+pub(crate) use super::ui_metrics::{muted_text, row_title};
 use crate::popover::filter_chip;
 use crate::theme::SagePalette;
 use crate::ui::{confirm_buttons, copy_and_toast};
@@ -86,7 +87,7 @@ pub(super) fn switch_row(
         title,
         detail,
         palette,
-        switch_control(id, on, palette, on_click),
+        switch_control(id, title, on, palette, on_click),
     )
 }
 
@@ -135,25 +136,6 @@ pub(super) fn choice_row<T: Clone + PartialEq + 'static>(
         palette,
         segmented_bar(palette).children(pills),
     )
-}
-
-pub(crate) fn row_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
-    div()
-        .text_size(px(13.0))
-        .font_medium()
-        .text_color(palette.text_primary)
-        .child(text.into())
-}
-
-pub(crate) fn muted_text(
-    size: impl Into<Pixels>,
-    text: impl Into<SharedString>,
-    palette: SagePalette,
-) -> Div {
-    div()
-        .text_size(size.into())
-        .text_color(palette.text_muted)
-        .child(text.into())
 }
 
 pub(super) fn title_and_detail(

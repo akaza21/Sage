@@ -14,6 +14,7 @@ use super::rows::{
 use super::ui::{action_button, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn render_provider_card(
     view: &SettingsView,
@@ -64,6 +65,7 @@ pub(super) fn render_provider_card(
             .cursor_pointer()
             .when(selected, |el| el.bg(palette.row_selected))
             .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
+            .choice_stop(provider.label(), selected, &palette)
             .on_click(cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)))
             .child(
                 h_flex()

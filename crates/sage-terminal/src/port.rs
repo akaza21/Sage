@@ -255,6 +255,16 @@ impl TerminalSessionPort {
         .await
     }
 
+    pub async fn clear_at_prompt(
+        &self,
+        authority: &dyn TerminalAuthority,
+        scope: &TerminalScope,
+        handle: TerminalHandle,
+    ) -> Result<(), TerminalError> {
+        self.with_session(authority, scope, handle, |s| s.process.clear_at_prompt())
+            .await
+    }
+
     pub async fn read_output(
         &self,
         authority: &dyn TerminalAuthority,

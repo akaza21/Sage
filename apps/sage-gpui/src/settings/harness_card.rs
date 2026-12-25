@@ -23,6 +23,7 @@ use super::ui::{
     action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
 };
 use crate::theme::{SagePalette, harness_icon};
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn render_harness_row(
     view: &SettingsView,
@@ -275,6 +276,7 @@ pub(super) fn render_harness_row(
                                         let sw_on = !unavailable && enabled;
                                         let sw = switch_control(
                                             format!("hc-enable-{}", harness.id),
+                                            format!("Use {}", harness.name),
                                             sw_on,
                                             palette,
                                             cx.listener(move |this, _, _, cx| {
@@ -365,6 +367,7 @@ pub(super) fn harness_pill(
                         .text_color(palette.text_primary)
                 })
         })
+        .choice_stop(harness.name.clone(), active, &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_harness(target_id.clone(), cx);
         }))

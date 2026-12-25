@@ -6,7 +6,7 @@ use sage_git::commit_graph::GraphCommit;
 
 use crate::theme::SagePalette;
 
-use super::rail_git_graph::ROW_HEIGHT;
+use super::rail_rows::ROW_HEIGHT;
 
 const LANE_WIDTH: f32 = 11.0;
 const LAST_LANE: usize = 7;

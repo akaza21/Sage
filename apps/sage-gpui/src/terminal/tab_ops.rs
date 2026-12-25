@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::grid::{Dimensions as _, Scroll};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{ClearMode, Handler as _};
 use gpui::{Action, ClickEvent, Context, Window};
@@ -16,6 +16,7 @@ use crate::state::RightPaneLens;
 use super::TerminalDock;
 use super::header_menu::HeaderMenu;
 use super::registry::TerminalCapacityError;
+use super::session::TerminalTab;
 use crate::ui::toast;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
@@ -27,6 +28,15 @@ pub enum TerminalCommand {
     Rename,
     MoveUp,
     MoveDown,
+}
+
+impl TerminalTab {
+    pub(super) fn drop_cleared_rows(&mut self) {
+        let scrolled_off = self.term.history_size();
+        if scrolled_off > 0 && scrolled_off <= std::mem::take(&mut self.cleared_rows) {
+            self.term.clear_screen(ClearMode::Saved);
+        }
+    }
 }
 
 impl TerminalDock {
@@ -252,8 +262,14 @@ impl TerminalDock {
             if !tab.term.mode().contains(TermMode::ALT_SCREEN) {
                 let prompt = tab.term.line_search_left(tab.term.grid().cursor.point);
                 let above = usize::try_from(prompt.line.0).unwrap_or_default();
-                tab.term.scroll_up(above);
-                tab.term.move_up(above);
+                if cfg!(windows) {
+                    tab.term.grid_mut().reset_region(..prompt.line);
+                    tab.cleared_rows = above + 1;
+                    tab.pty.clear_at_prompt();
+                } else {
+                    tab.term.scroll_up(above);
+                    tab.term.move_up(above);
+                }
                 tab.term.clear_screen(ClearMode::Saved);
             }
             tab.term.scroll_display(Scroll::Bottom);

@@ -78,25 +78,6 @@ fn quit(window: &Window, cx: &App) {
     .detach();
 }
 
-/// Pure startup window presentation policy: a fresh launch must never remain
-/// minimized (`IsIconic`) or hidden, while preserving a visible normal/maximized window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LaunchWindowAction {
-    KeepVisible,
-    RestoreFromMinimized,
-    ShowNormal,
-}
-
-pub fn decide_launch_window_action(is_iconic: bool, is_visible: bool) -> LaunchWindowAction {
-    if is_iconic {
-        LaunchWindowAction::RestoreFromMinimized
-    } else if !is_visible {
-        LaunchWindowAction::ShowNormal
-    } else {
-        LaunchWindowAction::KeepVisible
-    }
-}
-
 /// Startup guard ensuring a fresh desktop launch is visible, active, never minimized,
 /// and preserves maximized state when restored from saved placement.
 pub fn ensure_window_visible_on_launch_with_state(window: &mut Window, want_maximized: bool) {

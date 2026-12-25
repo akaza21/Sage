@@ -136,10 +136,8 @@ impl WorkbenchState {
     }
 
     fn save_right_pane_tabs(&mut self, chat_id: String) {
-        let kept =
-            |l: &RightPaneLens| !matches!(l, RightPaneLens::Browser(_) | RightPaneLens::NewTab);
-        let tabs = self.right_pane_tabs.iter().copied().filter(kept).collect();
-        let lens = Some(self.right_pane_lens).filter(kept);
+        let tabs = std::mem::take(&mut self.right_pane_tabs);
+        let lens = Some(self.right_pane_lens).filter(|l| *l != RightPaneLens::NewTab);
         self.chat_right_pane_tabs
             .saved
             .retain(|(id, _, _)| *id != chat_id);

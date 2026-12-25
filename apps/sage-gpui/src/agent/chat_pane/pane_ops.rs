@@ -236,11 +236,16 @@ impl ChatPane {
             self.find_jump_nonce = self.find_jump_nonce.wrapping_add(1);
             let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
             let chat_id = self.last_chat_id.as_deref();
+            let s = self.state.read(cx);
             let row = chat_id
-                .and_then(|id| self.state.read(cx).chat_pages.get(id))
+                .and_then(|id| s.chat_pages.get(id))
                 .map_or(found.turn_idx, |chat| {
                     let turns = self.earlier_turns.chronological_turns(chat);
-                    super::folded_attempts::row_of_turn(&turns, found.turn_idx)
+                    super::folded_attempts::row_of_turn(
+                        &turns,
+                        found.turn_idx,
+                        s.transcript_display,
+                    )
                 });
             if found.is_user_prompt {
                 super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_item(

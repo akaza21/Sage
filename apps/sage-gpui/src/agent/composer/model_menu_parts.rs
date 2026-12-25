@@ -9,10 +9,11 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
+use super::model_menu::{EFFORT_ORDER, MANAGE_ORDER};
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
 use crate::theme::SagePalette;
-use crate::ui::{copy_and_toast, ghost_icon_button, picks};
+use crate::ui::{KeyboardStop as _, copy_and_toast, ghost_icon_button, picks};
 
 pub(super) fn on_enter<V: 'static>(
     view: &Entity<V>,
@@ -92,6 +93,7 @@ pub(super) fn render_model_empty_state(
             .text_color(color)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
+            .menu_stop(label, palette)
             .child(label)
     };
     if empty_state == crate::settings::ModelMenuEmptyState::NotInstalled {
@@ -164,8 +166,10 @@ pub(super) fn model_menu_row(
     mark: RowMark,
     label: impl Into<SharedString>,
     color: Hsla,
+    order: isize,
     palette: &SagePalette,
 ) -> Stateful<Div> {
+    let label = label.into();
     let selector = id.clone();
     let slot = h_flex().w(px(14.0)).justify_center().flex_shrink_0();
     let slot = match mark {
@@ -180,6 +184,8 @@ pub(super) fn model_menu_row(
     popover_menu_row_shell(SharedString::from(id), palette)
         .debug_selector(move || selector.clone())
         .rounded(px(8.0))
+        .menu_stop(label.clone(), palette)
+        .tab_index(order)
         .children(slot)
         .child(
             div()
@@ -188,7 +194,7 @@ pub(super) fn model_menu_row(
                 .truncate()
                 .text_size(px(12.5))
                 .text_color(color)
-                .child(label.into()),
+                .child(label),
         )
 }
 
@@ -228,6 +234,7 @@ fn empty_state_button(id: String, label: String, palette: &SagePalette) -> State
         .text_color(palette.text_inverse)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .menu_stop(label.clone(), palette)
         .child(label)
 }
 
@@ -254,8 +261,12 @@ pub(super) fn render_effort_bar(
                 } else {
                     palette.text_dim
                 },
+                EFFORT_ORDER,
                 palette,
             )
+            .aria_label(format!("Effort: {effort_label}"))
+            .aria_expanded(effort_open)
+            .tab_stop(supports_effort)
             .when(effort_open, |d| d.bg(palette.row_selected))
             .when(!supports_effort, |d| d.cursor_default())
             .when(supports_effort && hover_opens, |d| {
@@ -316,6 +327,8 @@ pub(super) fn render_manage_bar(
                 .rounded(px(7.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .menu_stop("Manage harnesses", palette)
+                .tab_index(MANAGE_ORDER)
                 .on_click(picks(composer, ComposerView::manage_harnesses))
                 .child(div().w(px(14.0)).flex_shrink_0())
                 .child(
@@ -331,6 +344,7 @@ pub(super) fn render_manage_bar(
                 AssetIcon::RefreshCw,
                 "Refresh harnesses",
             )
+            .tab_index(MANAGE_ORDER)
             .on_click(picks(composer, move |c, _, cx| {
                 c.state.update(cx, |s, cx| {
                     s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);

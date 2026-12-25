@@ -27,6 +27,12 @@ use crate::ui::picks;
 
 const MOST_USED_CAP: usize = 3;
 const MORE_MODELS_CAP: usize = 4;
+pub(super) const MOST_USED_ORDER: isize = 0;
+pub(super) const MORE_ORDER: isize = 1;
+pub(super) const OLDER_ORDER: isize = 2;
+pub(super) const EFFORT_ORDER: isize = 3;
+pub(super) const EFFORT_LEVELS_ORDER: isize = 4;
+pub(super) const MANAGE_ORDER: isize = 5;
 const HEADING_PX: f32 = 38.0;
 const MODEL_ROW_PX: f32 = 31.0;
 const EFFORT_PX: f32 = 43.0;
@@ -111,7 +117,7 @@ pub(super) fn render_model_popover(
             composer,
         ));
     }
-    let most = shown.rows("m-most", shown.most, palette, composer);
+    let most = shown.rows("m-most", shown.most, MOST_USED_ORDER, palette, composer);
     models_sec = models_sec.children(most.into_iter().map(|row| {
         row.when(close_flyout_on_hover, |row| {
             row.on_hover(on_enter(composer, |c, cx| {
@@ -128,25 +134,33 @@ pub(super) fn render_model_popover(
         };
         let mark = RowMark::Dot.when(shown.has_selected(&ranked[most_end..]));
         models_sec = models_sec.child(
-            model_menu_row(more_id, mark, "More models", color, palette)
-                .when(more_open, |d| d.bg(palette.row_selected))
-                .when(!ctx.narrow, |d| {
-                    d.on_hover(on_enter(composer, |c, cx| {
-                        if !matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older) {
-                            c.set_model_flyout(ModelFlyout::More, true, cx);
-                        }
-                    }))
-                })
-                .on_click(picks(composer, |c, _, cx| {
-                    let is_open = matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older);
-                    let next = if !c.flyout_from_hover && is_open {
-                        ModelFlyout::None
-                    } else {
-                        ModelFlyout::More
-                    };
-                    c.set_model_flyout(next, false, cx);
+            model_menu_row(
+                more_id,
+                mark,
+                "More models",
+                color,
+                MOST_USED_ORDER,
+                palette,
+            )
+            .aria_expanded(more_open)
+            .when(more_open, |d| d.bg(palette.row_selected))
+            .when(!ctx.narrow, |d| {
+                d.on_hover(on_enter(composer, |c, cx| {
+                    if !matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older) {
+                        c.set_model_flyout(ModelFlyout::More, true, cx);
+                    }
                 }))
-                .child(opens_more(palette)),
+            })
+            .on_click(picks(composer, |c, _, cx| {
+                let is_open = matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older);
+                let next = if !c.flyout_from_hover && is_open {
+                    ModelFlyout::None
+                } else {
+                    ModelFlyout::More
+                };
+                c.set_model_flyout(next, false, cx);
+            }))
+            .child(opens_more(palette)),
         );
     }
 

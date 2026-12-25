@@ -12,7 +12,9 @@ use super::editor_choices::{EditorOption, OptionControl};
 use super::editor_options::{EditorOptions, Layer, OpenMenu, option_box};
 use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenuItem, check_mark, copy_and_toast, ghost_icon_button};
+use crate::ui::{
+    ContextMenuItem, KeyboardStop as _, check_mark, copy_and_toast, ghost_icon_button,
+};
 
 const CONTROL_WIDTH_PX: f32 = 200.0;
 
@@ -175,6 +177,7 @@ impl EditorOptions {
                         .aria_label(format!("{group}: {}", option.title))
                         .aria_toggled(if on { Toggled::True } else { Toggled::False })
                         .tab_index(0)
+                        .show_when_reached()
                         .mt(px(6.0))
                         .gap(px(8.0))
                         .items_start()
@@ -217,6 +220,7 @@ impl EditorOptions {
                         .role(Role::ComboBox)
                         .aria_label(format!("{group}: {}, {label}", option.title))
                         .tab_index(0)
+                        .show_when_reached()
                         .w(px(CONTROL_WIDTH_PX))
                         .justify_between()
                         .cursor_pointer()

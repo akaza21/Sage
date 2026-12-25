@@ -93,6 +93,64 @@ pub(super) fn pane_header(
         )
 }
 
+pub(super) const ROW_HEIGHT: f32 = 22.0;
+
+pub(super) fn side_bar_row(id: String, is_selected: bool, p: SagePalette) -> Stateful<Div> {
+    let selector = id.clone();
+    h_flex()
+        .id(SharedString::from(id))
+        .debug_selector(move || selector)
+        .role(Role::Button)
+        .h(px(ROW_HEIGHT))
+        .w_full()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus_visible(move |row| row.border_color(p.accent))
+        .cursor_pointer()
+        .text_size(px(13.0))
+        .map(|row| {
+            if is_selected {
+                row.bg(p.row_selected)
+            } else {
+                row.hover(move |row| row.bg(p.row_hover))
+            }
+        })
+}
+
+pub(super) fn row_icon(icon: impl Into<Icon>, p: SagePalette) -> Icon {
+    icon.into()
+        .size(px(14.0))
+        .flex_shrink_0()
+        .text_color(p.text_secondary)
+}
+
+pub(super) fn count_pill(count: impl Into<SharedString>, p: SagePalette) -> Div {
+    div()
+        .flex_shrink_0()
+        .min_w(px(18.0))
+        .h(px(18.0))
+        .px(px(5.0))
+        .rounded(px(9.0))
+        .bg(p.row_selected)
+        .text_center()
+        .text_size(px(10.0))
+        .line_height(px(18.0))
+        .child(count.into())
+}
+
+pub(super) fn status_letter(letter: &'static str, color: Hsla) -> Div {
+    div()
+        .w(px(14.0))
+        .flex_shrink_0()
+        .text_center()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(letter)
+}
+
 pub(super) fn render_no_folder_empty_state(
     state: Entity<WorkbenchState>,
     has_recent: bool,
@@ -175,27 +233,19 @@ impl ExplorerState {
         } else {
             IconName::Folder
         };
-        let resource = row.entry.resource.clone();
-        let res_ren = row.entry.resource.clone();
-        let res_trash = row.entry.resource.clone();
-        let for_menu = row.entry.resource.clone();
-        let dragged = row.entry.resource.clone();
+        let [opened, renamed, trashed, for_menu, dragged] =
+            std::array::from_fn(|_| resource.clone());
         let title = SharedString::from(row.entry.name.clone());
         let name_for_ren = row.entry.name.clone();
         let change = self.change_of(&row.entry.resource);
         let change_color = change.map(|(_, tone)| tone.color(&palette));
         let color = if row.entry.ignored || is_cut {
             palette.text_dim
-        } else if let Some(color) = change_color {
-            color
         } else {
-            palette.text_primary
+            change_color.unwrap_or(palette.text_primary)
         };
         let leading_icon: AnyElement = if is_dir {
-            Icon::new(dir_icon)
-                .size(px(14.0))
-                .text_color(palette.text_secondary)
-                .into_any_element()
+            row_icon(dir_icon, palette).into_any_element()
         } else {
             render_file_icon(&row.entry.resource.relative_path, 14.0, &palette)
         };
@@ -246,17 +296,14 @@ impl ExplorerState {
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.explorer.focus, cx);
-                this.explorer.selected_resource = Some(resource.clone());
+                let entry = opened.clone();
+                this.explorer.selected_resource = Some(entry.clone());
                 if is_dir {
-                    this.explorer.toggle_dir(
-                        &this.state,
-                        resource.root_id.clone(),
-                        resource.relative_path.clone(),
-                        cx,
-                    );
+                    let (root_id, path) = (entry.root_id, entry.relative_path);
+                    this.explorer.toggle_dir(&this.state, root_id, path, cx);
                 } else {
-                    let r = resource.clone();
-                    this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
+                    this.state
+                        .update(cx, |state, cx| state.open_file_tab(entry, cx));
                 }
             }))
             .on_mouse_down(
@@ -322,7 +369,7 @@ impl ExplorerState {
                     panel_icon_button(id("rename"), IconName::Settings2, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.explorer
-                                .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
+                                .start_rename(renamed.clone(), name_for_ren.clone(), cx);
                         }),
                     ),
                 )
@@ -333,8 +380,7 @@ impl ExplorerState {
                         format!("Move to {TRASH_NAME}"),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.explorer
-                            .request_trash(&this.state, res_trash.clone(), is_dir, cx);
+                        this.request_trash(trashed.clone(), is_dir, cx);
                     })),
                 )
             })

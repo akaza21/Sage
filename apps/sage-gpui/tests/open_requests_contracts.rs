@@ -9,11 +9,11 @@ use gpui::{
 };
 use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::intent::ImageMediaType;
+use sage_acp_protocol::intent::{ImageMediaType, ImageSource};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText, SageItemId, SageTurnId},
-    lifecycle::ServerRequestState,
+    lifecycle::{ServerRequestState, TurnState},
 };
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
 use sage_core::time::now_millis;
@@ -2736,6 +2736,23 @@ fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_question_in_a_chat_is_shown_whole(cx: &mut TestAppContext) {
+    let long = "Which of the two ways should the login keep the session alive? ".repeat(5);
+    let asked = QUESTION
+        .replace(
+            r#""question":"Which one?""#,
+            &format!(r#""question":"{long}""#),
+        )
+        .replace(r#""description":"""#, &format!(r#""description":"{long}""#));
+    let (_folder, _state, _, vcx) = open_chat_with_a_request(cx, &asked);
+    let question = vcx.debug_bounds("request-question").expect("question");
+    assert!(question.size.height >= px(110.0), "{question:?}");
+    let card = vcx.debug_bounds("perm-card-question").expect("card");
+    let answers = vcx.debug_bounds("perm-actions").expect("answers");
+    assert!(answers.bottom() <= card.bottom(), "{answers:?} {card:?}");
+}
+
+#[gpui::test]
 fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
     let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
@@ -2965,4 +2982,81 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
         s.dispatch_review_intent(EditorReviewIntent::SetScope { scope }, cx);
     });
     assert_eq!(shown_lines(&mut now), 11);
+}
+
+#[gpui::test]
+fn a_finished_turn_without_anything_to_show_has_no_row(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    let empty = Uuid::new_v4().to_string();
+    let row: &'static str = format!("turn-row-{empty}").leak();
+    let picture = ItemContent::Image {
+        media_type: ImageMediaType::Png,
+        data_url: SafeText::new("image", "data:image/png;base64,iVBORw0KGgo=").unwrap(),
+        source: ImageSource::Agent,
+    };
+    let states = [
+        (TurnState::Running, None, true),
+        (TurnState::Completed, None, false),
+        (TurnState::Completed, Some(picture), true),
+    ];
+    for (at, (state, content, is_shown)) in states.into_iter().enumerate() {
+        change_turns(&now.state, &chat, now.cx, |turns| {
+            turns.drain(..at.min(1));
+            let mut reported = turns[0].clone();
+            let mut item = reported.items.as_slice()[0].clone();
+            reported.id = SageTurnId::parse(empty.clone()).unwrap();
+            reported.state = state;
+            let items = content.map(|content| {
+                item.content = content;
+                item
+            });
+            reported.items = BoundedVec::new("items", items.into_iter().collect()).unwrap();
+            turns.insert(0, reported);
+        });
+        assert_eq!(now.shows(row), is_shown, "{state:?}");
+    }
+}
+
+#[gpui::test]
+fn the_only_running_thread_on_now_lists_the_agents_own_subagents(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let ids = seed_turn(&rt, &project, &chat, "running", 10);
+    seed_item(&rt, &chat, &ids, "completed", ASKED, 11);
+    let reader = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
+    let item = seed_item(&rt, &chat, &ids, "completed", reader, 12);
+    (now.state).update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(now.shows("now-only-thread"));
+    assert!(now.shows(format!("now-subagent-{item}").leak()));
+}
+
+#[gpui::test]
+fn a_full_project_says_so_once_and_keeps_the_text(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    while rt.create_chat(&project).is_ok() {}
+    now.cx.simulate_input("Fix the login");
+    now.cx.simulate_keystrokes("enter");
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(now.shows("send-error-banner-new-thread"));
+    now.state.read_with(now.cx, |s, _| {
+        let error = &s.last_send_errors[NEW_THREAD_KEY];
+        assert!(error.contains("Archive a thread"), "{error}");
+        assert!(!error.contains("resource limit"), "{error}");
+        assert!(s.toasts.is_empty(), "the message box already says it");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], "Fix the login");
+    });
 }

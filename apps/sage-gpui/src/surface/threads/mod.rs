@@ -245,7 +245,7 @@ impl ThreadsPage {
     fn show_board(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.board.shown != shown {
             self.board.shown = shown;
-            self.list.refocus();
+            self.take_keyboard(cx);
             self.show_from_top(cx);
         }
     }
@@ -289,8 +289,7 @@ impl ThreadsPage {
 
     fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         toggle_done(&self.state, thread_id, cx);
-        self.list.refocus();
-        cx.notify();
+        self.take_keyboard(cx);
     }
 
     fn open_subagent(

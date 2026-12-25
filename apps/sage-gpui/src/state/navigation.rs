@@ -289,7 +289,9 @@ impl WorkbenchState {
                     self.reload_bootstrap();
                     self.push_toast(format!("Restored {}", undo.title), false);
                 }
-                Err(err) => self.push_toast(format!("Restore failed: {err}"), true),
+                Err(err) => {
+                    self.push_toast(format!("Restore failed. {}", err.public_message()), true)
+                }
             }
             cx.notify();
         }
