@@ -32,7 +32,7 @@ impl CodeDocument {
             && self.dirty
             && !self.confirm_revert
             && !self.asked_to_close
-            && self.conflict_message.is_none()
+            && self.conflict.is_none()
             && self
                 .doc_base
                 .as_ref()

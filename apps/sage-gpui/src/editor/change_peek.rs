@@ -130,11 +130,8 @@ impl CodeTabView {
         let (project_id, resource) = (document.project_id.clone(), document.resource.clone());
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
-        let mut files = state
-            .repositories
-            .roots
-            .iter()
-            .flat_map(|root| &root.changes);
+        let roots = state.repositories.roots.iter();
+        let mut files = roots.flat_map(|root| &root.changes);
         let status = files
             .find(|file| file.resource == resource)
             .map(|file| file.worktree_status.as_str());
@@ -255,30 +252,13 @@ impl CodeTabView {
             let _ = this.update_in(cx, |view, window, cx| {
                 view.change_action = None;
                 view.close_peek(window, cx);
-                let path = &view.document.read(cx).resource.relative_path;
-                let name = file_basename(path).to_owned();
-                match (result, action) {
-                    (Err(err), _) => {
-                        let message = format!("Git action failed: {}", err.public_message());
-                        toast(&view.state, message, true, cx);
-                    }
-                    (Ok(()), BlockAction::Undo) => {
-                        toast(
-                            &view.state,
-                            format!("Undid one change in {name}"),
-                            false,
-                            cx,
-                        );
-                    }
-                    (Ok(()), _) => {
-                        toast(
-                            &view.state,
-                            format!("Staged one change in {name}"),
-                            false,
-                            cx,
-                        );
-                    }
-                }
+                let name = file_basename(&view.document.read(cx).resource.relative_path);
+                let words = match (&result, action) {
+                    (Err(err), _) => format!("Git action failed: {}", err.public_message()),
+                    (Ok(()), BlockAction::Undo) => format!("Undid one change in {name}"),
+                    (Ok(()), _) => format!("Staged one change in {name}"),
+                };
+                toast(&view.state, words, result.is_err(), cx);
             });
         }));
         cx.notify();

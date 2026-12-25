@@ -29,7 +29,6 @@ use super::git_rules::is_safe_discard;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
 use super::review_bar::{ReviewedChat, reviewed_chat};
-use super::tab_strip::open_tab_for_project;
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -297,13 +296,10 @@ impl DiffTabView {
     }
 
     pub(super) fn open_file(&mut self, cx: &mut Context<Self>) {
-        open_tab_for_project(
-            &self.state,
-            self.project_id.clone(),
-            self.resource.clone(),
-            false,
-            cx,
-        );
+        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
+        self.state.update(cx, |state, cx| {
+            state.open_file_tab_for_project(project_id, resource, cx);
+        });
     }
 }
 

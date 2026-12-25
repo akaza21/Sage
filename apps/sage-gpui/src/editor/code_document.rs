@@ -39,7 +39,7 @@ pub(super) struct CodeDocument {
     pub(super) last_edited_in: WeakEntity<CodeTabView>,
     pub(super) saved_content: SharedString,
     pub(super) doc_base: Option<DocumentVersion>,
-    pub(super) conflict_disk: Option<DocumentVersion>,
+    pub(super) conflict: Option<DocumentVersion>,
     pub(super) doc_line_ending: String,
     pub(super) encoding: TextEncoding,
     pub(super) next_encoding: Option<TextEncoding>,
@@ -47,7 +47,6 @@ pub(super) struct CodeDocument {
     pub(super) chosen: ChosenForFile,
     pub(super) doc_revision: u64,
     pub(super) edit_seq: u64,
-    pub(super) conflict_message: Option<String>,
     pub(super) confirm_revert: bool,
     pub(super) is_deleted: bool,
     pub(super) dirty: bool,
@@ -163,7 +162,7 @@ impl CodeDocument {
             last_edited_in: WeakEntity::new_invalid(),
             saved_content: SharedString::default(),
             doc_base: None,
-            conflict_disk: None,
+            conflict: None,
             doc_line_ending: "none".into(),
             encoding: TextEncoding::default(),
             next_encoding: None,
@@ -171,7 +170,6 @@ impl CodeDocument {
             chosen: ChosenForFile::default(),
             doc_revision: 0,
             edit_seq: 0,
-            conflict_message: None,
             confirm_revert: false,
             is_deleted: false,
             dirty: false,
@@ -245,8 +243,7 @@ impl CodeDocument {
     pub(super) fn note_change(&mut self, cx: &mut Context<Self>) {
         self.confirm_revert = false;
         let dirty = self.text != self.saved_content || self.has_other_line_ending();
-        if !dirty && self.conflict_message.take().is_some() {
-            self.conflict_disk = None;
+        if !dirty && self.conflict.take().is_some() {
             self.disk_stale = true;
         }
         if dirty || self.dirty {
@@ -284,11 +281,8 @@ impl CodeDocument {
         }
         self.forget_stored_text(old, cx);
         self.keep_copy_soon(cx);
-        if self.conflict_message.take().is_some() {
-            self.conflict_disk = None;
-            if !std::mem::take(&mut self.is_deleted) {
-                self.save(SaveReason::Asked, cx);
-            }
+        if self.conflict.take().is_some() && !std::mem::take(&mut self.is_deleted) {
+            self.save(SaveReason::Asked, cx);
         }
     }
 

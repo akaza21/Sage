@@ -18,7 +18,7 @@ pub use super::media_av::{
     format_media_duration, render_audio_viewer, render_video_viewer, validate_safe_media_url,
 };
 use crate::agent::chat_pane::decode_data_url_image;
-use crate::editor::image_tab::{format_byte_size, render_checkerboard_backdrop};
+use crate::editor::image_tab::{image_facts, render_checkerboard_backdrop};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -78,12 +78,7 @@ impl RenderOnce for ImageViewerView {
             vp.zoom,
         );
         let (base_w, base_h) = (nat_w, nat_h);
-        let meta = match (self.dimensions, self.byte_len) {
-            (Some((w, h)), n) if n > 0 => format!("{w} × {h} · {}", format_byte_size(n)),
-            (Some((w, h)), _) => format!("{w} × {h}"),
-            (None, n) if n > 0 => format_byte_size(n),
-            _ => String::new(),
-        };
+        let meta = image_facts(self.byte_len, self.dimensions);
         let copy_text = self.data_url.clone().unwrap_or_else(|| self.label.clone());
         let (copy_wb, exp_wb, exp_lbl) =
             (self.state.clone(), self.state.clone(), self.label.clone());
