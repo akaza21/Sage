@@ -317,15 +317,17 @@ pub(super) fn spawn_mention_walk(
             .background_executor()
             .spawn(async move {
                 let project = rt.project_summary(&pid)?;
-                let (files, _) = rt.list_workspace_files_bounded(&pid)?;
+                let Some((files, _)) = rt.list_workspace_files_bounded(&pid)? else {
+                    return Ok(None);
+                };
                 let paths = files
                     .iter()
                     .map(|file| mention_path(Some(&project), &file.resource));
-                Ok(paths.collect())
+                Ok(Some(paths.collect()))
             })
             .await;
         let _ = this.update(cx, |v, cx| {
-            v.finish_mention_walk(&req_pid, paths.ok(), cx);
+            v.finish_mention_walk(&req_pid, paths, cx);
         });
     }))
 }

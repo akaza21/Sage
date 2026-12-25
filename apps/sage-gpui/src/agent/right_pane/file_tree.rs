@@ -150,14 +150,17 @@ impl RightPaneFileTree {
                 pane.file_tree.index_loading = false;
                 pane.file_tree.index_task = None;
                 match result {
-                    Ok((entries, _)) => {
+                    Ok(Some((entries, _))) => {
                         pane.file_tree.flat_index_project = Some(expected_pid);
                         pane.file_tree.flat_index = entries;
                         pane.file_tree.index_error = None;
                     }
-                    Err(err) => {
+                    failed => {
                         pane.file_tree.flat_index_project = None;
-                        pane.file_tree.index_error = Some(err.to_string());
+                        pane.file_tree.index_error = Some(failed.err().map_or_else(
+                            || "Listing the files was interrupted. Try again.".into(),
+                            |err| err.to_string(),
+                        ));
                     }
                 }
                 cx.notify();
