@@ -103,6 +103,29 @@ impl Drop for Bench<'_> {
     }
 }
 
+fn save_artifact(
+    rt: &BackendRuntime,
+    (project_id, chat_id): (&str, &str),
+    id: &str,
+    kind: ArtifactKind,
+    now_ms: i64,
+) {
+    rt.upsert_chat_artifact(&CreateArtifactInput {
+        id: id.into(),
+        project_id: project_id.into(),
+        chat_id: chat_id.into(),
+        turn_id: None,
+        title: id.into(),
+        kind,
+        language: None,
+        summary: String::new(),
+        content: "<html><body>Page</body></html>".into(),
+        actionable: false,
+        now_ms,
+    })
+    .unwrap();
+}
+
 fn open_workbench(cx: &mut TestAppContext, width: f32) -> Bench<'_> {
     cx.background_executor.allow_parking();
     cx.update(|cx| {
@@ -324,9 +347,36 @@ fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn overview_lists_the_saved_artifacts_after_a_restart(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let chat = (bench.project_id.as_str(), bench.chat.as_str());
+    save_artifact(&bench.rt, chat, "note", ArtifactKind::Markdown, 1);
+    let state = bench.vcx.new(|cx| {
+        let mut state = WorkbenchState::new(bench.rt.clone());
+        state.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        state.open_right_pane_lens(RightPaneLens::Files, cx);
+        state.show_overview(cx);
+        state
+    });
+    let shown = state.clone();
+    let (_host, vcx) = bench
+        .vcx
+        .add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(shown, w, cx))));
+    vcx.simulate_resize(size(px(1280.0), px(760.0)));
+    settle(vcx);
+    state.update(vcx, |s, cx| s.handle_backend_events(Vec::new(), cx));
+    settle(vcx);
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.active_chat_id.as_ref(), Some(&bench.chat));
+    });
+    assert!(is_shown(vcx, "ov-art-0"));
+}
+
+#[gpui::test]
 fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
+    let chat = (bench.project_id.as_str(), bench.chat.as_str());
     for (id, kind, now_ms) in [
         ("note-1", ArtifactKind::Markdown, 1),
         ("note-2", ArtifactKind::Markdown, 2),
@@ -335,22 +385,7 @@ fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppCon
         ("page", ArtifactKind::Html, 1_000),
         ("spec", ArtifactKind::Markdown, 2_000),
     ] {
-        bench
-            .rt
-            .upsert_chat_artifact(&CreateArtifactInput {
-                id: id.into(),
-                project_id: bench.project_id.clone(),
-                chat_id: bench.chat.clone(),
-                turn_id: None,
-                title: id.into(),
-                kind,
-                language: None,
-                summary: String::new(),
-                content: "<html><body>Page</body></html>".into(),
-                actionable: false,
-                now_ms,
-            })
-            .unwrap();
+        save_artifact(&bench.rt, chat, id, kind, now_ms);
     }
     let event = BackendEvent::ArtifactsChanged {
         project_id: bench.project_id.clone(),

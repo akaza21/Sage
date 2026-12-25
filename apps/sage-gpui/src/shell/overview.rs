@@ -61,6 +61,7 @@ pub(crate) struct OverviewPanel {
     shown: Shown,
     open_usage: Option<HarnessBrand>,
     thread_chats: Vec<String>,
+    artifacts_of: Option<String>,
     focus: FocusHandle,
     card_focus: FocusHandle,
     focus_before_card: Option<FocusHandle>,
@@ -75,6 +76,7 @@ impl OverviewPanel {
             shown: Shown::new(state.read(cx)),
             open_usage: None,
             thread_chats: Vec::new(),
+            artifacts_of: None,
             focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
             focus_before_card: None,
@@ -86,6 +88,7 @@ impl OverviewPanel {
             }),
             _subscription: cx.observe(&state, |this, _, cx| {
                 this.load_thread_subagents(cx);
+                this.load_artifacts(cx);
                 this.refresh(cx);
             }),
             state,
@@ -125,6 +128,17 @@ impl OverviewPanel {
                 state.ensure_delegated_subthreads_loaded(&project_id, chat_id, cx);
             }
         });
+    }
+
+    fn load_artifacts(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let chat = (state.active_chat_id.as_ref())
+            .filter(|chat| state.overview_visible() && state.chat_pages.contains_key(*chat));
+        if chat.is_some() && chat != self.artifacts_of.as_ref() {
+            self.artifacts_of = chat.cloned();
+            self.state
+                .update(cx, WorkbenchState::sync_overview_db_artifacts_async);
+        }
     }
 
     pub(crate) fn give_up_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
