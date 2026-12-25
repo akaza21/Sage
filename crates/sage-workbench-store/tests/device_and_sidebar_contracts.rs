@@ -196,6 +196,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
             .upsert_browser_tab(&PersistedBrowserTab {
                 id: 2,
                 project_id: Some("proj-a".into()),
+                chat_id: None,
                 url: Some("https://a.example/2".into()),
                 title: Some("Tab B".into()),
                 position: 1,
@@ -205,7 +206,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
             .expect("upsert tab 2")
     );
     migrated
-        .set_active_browser_tab(Some("proj-a"), Some(2))
+        .set_active_browser_tab(Some("proj-a"), None, Some(2))
         .expect("activate tab 2");
     // Upserting tab 2 with is_active: false must NOT clear its active marker (`Y4`).
     assert!(
@@ -213,6 +214,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
             .upsert_browser_tab(&PersistedBrowserTab {
                 id: 2,
                 project_id: Some("proj-a".into()),
+                chat_id: None,
                 url: Some("https://a.example/2-updated".into()),
                 title: Some("Tab B Updated".into()),
                 position: 1,
@@ -226,6 +228,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
             .upsert_browser_tab(&PersistedBrowserTab {
                 id: 3,
                 project_id: Some("proj-gone".into()),
+                chat_id: None,
                 url: Some("https://gone.example/".into()),
                 title: Some("Gone".into()),
                 position: 0,

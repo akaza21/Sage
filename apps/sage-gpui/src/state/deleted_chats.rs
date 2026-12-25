@@ -9,6 +9,7 @@ impl WorkbenchState {
         self.cancel_dictation_for_chat(chat_id, cx);
         self.discard_pending_send(chat_id);
         self.queued_prompts.remove(chat_id);
+        self.async_refresh.unsent.edited_places.remove(chat_id);
         self.chat_selections.remove(chat_id);
         self.composer_attachments.remove(chat_id);
         for mut chip in self
@@ -23,6 +24,7 @@ impl WorkbenchState {
         self.composer_drafts.remove(chat_id);
         self.set_plan_mode(chat_id, false);
         self.pinned_requests.remove(chat_id);
+        self.forget_right_pane_tabs(chat_id, cx);
         self.html_thumb_cache.purge_chat(chat_id, cx);
         self.prune_chat_from_history(chat_id);
         if self.done_chat_ids.remove(chat_id) {

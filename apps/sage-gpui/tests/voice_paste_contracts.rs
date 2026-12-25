@@ -660,6 +660,21 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
         let left = s.queued_prompts_for(&chat).iter().map(|q| q.id);
         assert_eq!(left.collect::<Vec<_>>(), [sending, stays]);
         assert!(s.restored_drafts.is_empty());
+        assert!(s.queue_prompt(&chat, "A comment on an artifact".into(), cx));
+        let better = "Plan it better".to_owned();
+        assert!(s.queue_prompt_with_plan_and_images(&chat, better, true, Vec::new(), cx));
+        assert!(s.queue_prompt_with_plan_and_images(&chat, "New".into(), false, Vec::new(), cx));
+        let texts = s.queued_prompts_for(&chat).iter().map(|q| q.text.as_str());
+        assert_eq!(
+            texts.collect::<Vec<_>>(),
+            [
+                "Plan it better",
+                "On its way",
+                "Stays",
+                "A comment on an artifact",
+                "New"
+            ]
+        );
     });
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);

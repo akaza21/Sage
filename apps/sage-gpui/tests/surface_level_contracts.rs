@@ -15,8 +15,8 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{
-    ActiveOverlay, EditorOriginChat, PendingSendSnapshot, SettingsSection, SurfacePage,
-    WorkbenchState,
+    ActiveOverlay, EditorOriginChat, PendingSendSnapshot, SettingsSection,
+    SubagentTranscriptRequest, SurfacePage, WorkbenchState,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::EditorChatPopoverMode;
@@ -1255,6 +1255,7 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
 
     bench.click("threads-grouping");
     bench.click("threads-grouping-By project");
+    assert!(!bench.shows("threads-grouping-By project"));
     let lane = format!("lane-project-{project_id}").leak();
     assert!(bench.is_card_in("t-2", lane) && bench.is_card_in("t-3", lane));
 }
@@ -1394,7 +1395,7 @@ fn a_side_thread_has_its_own_menu(cx: &mut TestAppContext) {
     bench.click(more);
     bench.click("threads-menu-archive");
     bench.chat_changed(&project_id, "t-1");
-    assert!(!bench.shows(row) && bench.shows("thread-chat-t-1"));
+    assert!(!bench.shows(row) && bench.shows("thread-heading"));
 }
 
 #[gpui::test]
@@ -1597,7 +1598,7 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     assert_eq!(top(&mut bench, "turn-row-t-1-turn-5"), first);
     bench.vcx.simulate_resize(size(px(1440.0), px(900.0)));
     let hover = |bench: &mut Bench<'_>| {
-        let row = bench.vcx.debug_bounds("thread-chat-t-1").unwrap();
+        let row = bench.vcx.debug_bounds("thread-heading").unwrap();
         for at in [point(px(700.0), px(400.0)), row.center()] {
             bench
                 .vcx
@@ -1653,7 +1654,6 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     bench.chat_changed(&project_id, "not-listed");
     let shown = |bench: &mut Bench<'_>| {
         let rows = [
-            "thread-chat-t-1",
             "thread-chat-t-2",
             "thread-chat-t-3",
             "thread-chat-t-4",
@@ -1669,19 +1669,33 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     };
 
     open(&mut bench, "t-4");
-    assert_eq!(shown(&mut bench), [true, true, true, false, false]);
-    for (chat_id, name) in [
-        ("t-1", None),
-        ("t-2", Some("t 2")),
-        ("t-3", Some("t 3")),
-        ("t-4", Some("t 4")),
-    ] {
+    assert_eq!(shown(&mut bench), [true, true, false, false]);
+    for chat_id in ["t-1", "t-2", "t-3", "t-4"] {
         open(&mut bench, chat_id);
-        bench.read(|s| {
-            assert_eq!(s.thread_title(Some(chat_id)), "t 1");
-            assert_eq!(s.name_in_thread(Some(chat_id)).as_deref(), name);
-        });
+        bench.read(|s| assert_eq!(s.thread_title(Some(chat_id)), "t 1"));
+        bench.click("thread-heading");
+        assert_eq!(
+            bench.read(|s| s.active_chat_id.clone()).as_deref(),
+            Some("t-1"),
+            "the heading opens the thread's own chat from {chat_id}"
+        );
     }
+    bench.state.update(bench.vcx, |s, cx| {
+        let subagent = SubagentTranscriptRequest {
+            parent_chat_id: "t-1".into(),
+            item_id: "item".into(),
+            child_thread_id: "child".into(),
+            role_label: "Reader".into(),
+            identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+            ui_state: sage_ui_model::SubagentUiState::Completed,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent_transcript(subagent, cx);
+        assert!(!s.subagent_stack.is_empty());
+    });
+    bench.click("thread-heading");
+    assert!(bench.read(|s| s.subagent_stack.is_empty()));
 
     bench.read(|s| {
         let main_chat = s.chat_status("t-1");
@@ -1694,7 +1708,7 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
         Some("t-3")
     );
     bench.click("thread-side-threads");
-    assert_eq!(shown(&mut bench), [true, false, false, false, false]);
+    assert_eq!(shown(&mut bench), [false; 4]);
     bench.click("thread-side-threads");
     for _ in 0..2 {
         bench.vcx.update(|window, cx| window.focus_next(cx));
@@ -1707,7 +1721,7 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     );
 
     open(&mut bench, "t-5");
-    assert_eq!(shown(&mut bench), [false, false, false, false, true]);
+    assert_eq!(shown(&mut bench), [false; 4]);
 }
 
 #[gpui::test]

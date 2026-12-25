@@ -381,6 +381,7 @@ impl WorkbenchState {
             }
         }
         self.active_chat_id = Some(child_chat_id.to_owned());
+        self.sync_right_pane_tabs();
         self.reload_chat_page(project_id, child_chat_id, cx);
         self.sync_active_selection_fields();
         cx.notify();

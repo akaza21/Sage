@@ -35,8 +35,6 @@ pub(super) fn render_chats(
     let (
         harnesses,
         selected_harness_id,
-        selected_model_id,
-        selected_effort,
         show_timestamps,
         show_badges,
         auto_pin,
@@ -52,8 +50,6 @@ pub(super) fn render_chats(
         (
             s.harnesses.clone(),
             s.selected_harness_id.clone(),
-            s.selected_model_id.clone(),
-            s.selected_effort.clone(),
             s.sidebar_show_timestamps,
             s.sidebar_show_badges,
             s.sidebar_auto_pin,
@@ -131,12 +127,8 @@ pub(super) fn render_chats(
         .when(!harnesses.is_empty(), |el| {
             el.child(render_new_chat_defaults_card(
                 view,
-                ChatDefaultsProps {
-                    harnesses: &harnesses,
-                    selected_harness_id: selected_harness_id.as_deref(),
-                    selected_model_id: selected_model_id.as_deref(),
-                    selected_effort: selected_effort.as_deref(),
-                },
+                &harnesses,
+                selected_harness_id.as_deref(),
                 palette,
                 &mono,
                 cx,
@@ -183,26 +175,14 @@ fn resolve_title_harness_id(
         .or_else(|| harnesses.first().map(|h| h.id.clone()))
 }
 
-struct ChatDefaultsProps<'a> {
-    harnesses: &'a [HarnessDefinition],
-    selected_harness_id: Option<&'a str>,
-    selected_model_id: Option<&'a str>,
-    selected_effort: Option<&'a str>,
-}
-
 fn render_new_chat_defaults_card(
     view: &SettingsView,
-    props: ChatDefaultsProps<'_>,
+    harnesses: &[HarnessDefinition],
+    selected_harness_id: Option<&str>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let ChatDefaultsProps {
-        harnesses,
-        selected_harness_id,
-        selected_model_id,
-        selected_effort,
-    } = props;
     let usable = default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
     let effective_default_id = resolve_displayed_default_harness_id(
         harnesses,
@@ -221,15 +201,8 @@ fn render_new_chat_defaults_card(
     } else {
         &[]
     };
-    let configured_model = view
-        .configured_default_model_id
-        .as_deref()
-        .or(selected_model_id.filter(|_| effective_default_id == selected_harness_id));
-    let configured_effort = view
-        .configured_default_effort
-        .as_deref()
-        .or(selected_effort.filter(|_| effective_default_id == selected_harness_id));
-    let launched_model = ModelOption::launched(models, configured_model);
+    let configured_effort = view.configured_default_effort.as_deref();
+    let launched_model = ModelOption::launched(models, view.configured_default_model_id.as_deref());
     let active_model_id = launched_model.map(|m| m.id.as_str());
     let efforts = launched_model
         .and_then(|m| m.effort_levels.as_ref())

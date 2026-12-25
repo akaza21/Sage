@@ -258,12 +258,22 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("claude.exe"), b"stub").unwrap();
     }
-    let found = discover_windows_claude_desktop_bundle(temp.path()).expect("claude.exe found");
-    assert!(
-        found.ends_with(Path::new("2.10.0").join("cccc3333").join("claude.exe")),
-        "expected highest semver 2.10.0, got {}",
-        found.display()
-    );
+    let roaming = temp.path().join("Roaming");
+    let newest = || discover_windows_claude_desktop_bundle(temp.path(), &roaming).unwrap();
+    assert!(newest().ends_with("2.10.0/cccc3333/claude.exe"));
+    for (data, version) in [
+        (roaming.join("Claude"), "2.11.0"),
+        (
+            temp.path()
+                .join("Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude"),
+            "2.12.0",
+        ),
+    ] {
+        let folder = data.join("claude-code").join(version);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("claude.exe"), b"stub").unwrap();
+        assert_eq!(newest(), folder.join("claude.exe"));
+    }
 
     // S-07: HarnessTurnAccessRegistry isolates per-chat grants across modes.
     let registry = HarnessTurnAccessRegistry::new();

@@ -692,6 +692,134 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui::test]
+fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _serial = serial_shared_host();
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-slow-next", 71);
+    let addr = serve_loopback(|path| {
+        let body = match path {
+            "/next" => {
+                std::thread::sleep(Duration::from_secs(8));
+                "<!doctype html><title>Next</title>"
+            }
+            _ => {
+                "<!doctype html><title>Accounts</title><body style='margin:0'><p id='c'></p><script>\
+                 let n=0;setInterval(()=>{c.textContent=n++},100);\
+                 onclick=()=>{document.title='Waiting';\
+                 location='http://localhost:'+location.port+'/next'}</script></body>"
+            }
+        };
+        ("text/html", body)
+    });
+    vcx.simulate_resize(gpui::size(gpui::px(574.0), gpui::px(800.0)));
+    pump_frame(&mut vcx);
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/accounts"), w, cx)
+    });
+    let title_is = |v: &VisualTestContext, t: &str| {
+        bp.read_with(v, |b, _| b.tab_title().as_deref() == Some(t))
+    };
+    assert!(wait_for(&mut vcx, 20, |v| title_is(v, "Accounts")));
+    let page = vcx.debug_bounds("browser-live-img").expect("live page");
+    vcx.simulate_click(page.center(), Modifiers::none());
+    assert!(wait_for(&mut vcx, 5, |v| title_is(v, "Waiting")));
+
+    vcx.simulate_resize(gpui::size(gpui::px(834.0), gpui::px(800.0)));
+    let page_fills_pane = wait_for(&mut vcx, 2, |v| {
+        v.debug_bounds("browser-live-img")
+            .is_some_and(|b| f32::from(b.size.width) > 800.0)
+    });
+    assert!(page_fills_pane, "the page must follow the wider pane");
+
+    let frame = |v: &VisualTestContext| {
+        bp.read_with(v, |b, _| b.preview_thumbnail())
+            .map(|img| img.id)
+    };
+    let (mut last, mut changed_at, mut longest_pause) =
+        (frame(&vcx), Instant::now(), Duration::ZERO);
+    let watched = Instant::now();
+    while watched.elapsed() < Duration::from_secs(3) {
+        pump_frame(&mut vcx);
+        if frame(&vcx) != last {
+            (last, changed_at) = (frame(&vcx), Instant::now());
+        }
+        longest_pause = longest_pause.max(changed_at.elapsed());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        title_is(&vcx, "Waiting"),
+        "the next page must still be loading"
+    );
+    assert!(
+        longest_pause < Duration::from_secs(1),
+        "the waiting page must keep drawing, it paused for {longest_pause:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn the_last_change_after_a_resize_is_always_drawn(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_shared_host();
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-last-change", 81);
+    let addr = serve_loopback(|_| {
+        (
+            "text/html",
+            "<!doctype html><title>Resize</title><body style='background:#fff'><script>\
+             let wait=70;onresize=()=>{document.body.style.background='#fff';\
+             setTimeout(()=>{document.body.style.background='#00c800'},wait);\
+             wait=wait<190?wait+10:70}</script></body>",
+        )
+    });
+    vcx.simulate_scale_factor_change(1.0);
+    vcx.simulate_resize(gpui::size(gpui::px(700.0), gpui::px(600.0)));
+    pump_frame(&mut vcx);
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/"), w, cx)
+    });
+    assert!(wait_for(&mut vcx, 20, |v| {
+        bp.read_with(v, |b, _| b.tab_title().as_deref() == Some("Resize"))
+    }));
+    let shows_last_change = |v: &VisualTestContext| {
+        bp.read_with(v, |b, _| b.preview_thumbnail())
+            .is_some_and(|img| {
+                let size = img.size(0);
+                let (w, h) = (
+                    u32::from(size.width) as usize,
+                    u32::from(size.height) as usize,
+                );
+                img.as_bytes(0)
+                    .is_some_and(|px| px[(h / 2 * w + w / 2) * 4 + 2] < 60)
+            })
+    };
+    for zoom in [100, 150] {
+        if zoom == 150 {
+            let menu = vcx.debug_bounds("browser-menu-trigger").expect("menu");
+            vcx.simulate_click(menu.center(), Modifiers::none());
+            pump_frame(&mut vcx);
+            for _ in 0..2 {
+                let plus = vcx.debug_bounds("browser-zoom-in").expect("zoom in");
+                vcx.simulate_click(plus.center(), Modifiers::none());
+                pump_frame(&mut vcx);
+            }
+            vcx.simulate_keystrokes("escape");
+        }
+        for step in 0..13 {
+            let width = if step % 2 == 0 { 840.0 } else { 700.0 };
+            vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(600.0)));
+            pump_frame(&mut vcx);
+            vcx.executor().advance_clock(Duration::from_millis(150));
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(
+                wait_for(&mut vcx, 1, |v| shows_last_change(v)),
+                "zoom {zoom}, step {step}: the last change is missing"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, four narrow/wide resize
 /// cycles, each after a Settings round trip (hide, lifecycle freeze of every hidden tab, theme
 /// flip, show + wake, then an immediate resize), keep the page live: its resize handler re-lays it

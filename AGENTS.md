@@ -28,7 +28,9 @@
   diffs, in-app browser Preview, terminal tabs scoped to the chat’s project
   (Editor mode keeps the bottom terminal dock), Changes, Files tree, and
   Artifacts; file content opens in Editor mode with a Back-to-chat control
-  (owner decision 2026-12-15). The right pane also admits closable read-only
+  (owner decision 2026-12-15). Every right-pane tab, pinned sites
+  included, belongs to the chat it was opened in and shows only there (owner
+  decision 2026-12-25). The right pane also admits closable read-only
   Subagent tabs for that chat's subagents, the default target for subagent
   rows (`Settings -> Chats -> Threads` can route them to the center
   breadcrumb view instead; owner decision 2026-12-18). The Overview panel is

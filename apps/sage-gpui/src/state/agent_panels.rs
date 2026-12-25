@@ -135,7 +135,7 @@ impl WorkbenchState {
         }
         if self.right_pane_subagents.tabs.len() >= MAX_RIGHT_PANE_SUBAGENTS {
             let oldest = RightPaneLens::Subagent(self.right_pane_subagents.tabs[0].0);
-            for (_, tabs, active) in &mut self.right_pane_tabs_by_chat {
+            for (_, tabs, active) in &mut self.chat_right_pane_tabs.saved {
                 tabs.retain(|l| *l != oldest);
                 active.take_if(|l| *l == oldest);
             }

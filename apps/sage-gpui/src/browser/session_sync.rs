@@ -377,20 +377,14 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         let opener_tab_id = self.browser_tab_id;
-        let opener_pid = opener_tab_id.and_then(|tid| {
-            self.state
-                .read(cx)
-                .browser_tab_meta(tid)
-                .and_then(|m| m.project_id.clone())
-        });
         for handle in adopted_popups {
             self.state.update(cx, |s, cx| {
-                s.open_popup_browser_tab_after(opener_tab_id, opener_pid.clone(), handle, cx)
+                s.open_popup_browser_tab_after(opener_tab_id, handle, cx)
             });
         }
         for url in new_tab_urls {
             self.state.update(cx, |s, cx| {
-                s.open_browser_tab_after(opener_tab_id, opener_pid.clone(), Some(url), cx)
+                s.open_browser_tab_after(opener_tab_id, Some(url), cx)
             });
         }
     }

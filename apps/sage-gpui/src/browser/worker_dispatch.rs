@@ -136,22 +136,10 @@ impl WorkerCtx {
         is_navigation: bool,
     ) -> bool {
         match res.map(|snap| LiveFrame::decode(snap, self.is_sandbox, &self.svg)) {
-            // The batch holds one frame. A screencast tick (seq 0) must never overwrite a pending
-            // navigation/command frame: the pane drops seq-0 frames until that frame made the
-            // surface live, so a static page would stay blank until its next repaint.
             Ok(Ok(frame)) => self.ok(|b| {
-                if seq != 0 || b.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
-                    b.nav_meta = None;
-                    b.frame = Some((seq, frame));
-                } else {
-                    b.nav_meta = Some((
-                        frame.title,
-                        frame.url,
-                        frame.can_go_back,
-                        frame.can_go_forward,
-                        frame.is_error_page,
-                    ));
-                }
+                let waiting_seq = b.frame.as_ref().map_or(0, |(waiting, _)| *waiting);
+                b.nav_meta = None;
+                b.frame = Some((if seq == 0 { waiting_seq } else { seq }, frame));
             }),
             Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
             Err(err) => self.err(seq, err, is_navigation),
@@ -207,7 +195,10 @@ impl WorkerCtx {
             C::Reload => return self.frame(seq, s.reload(), true),
             C::StopLoading => return self.unit(seq, s.stop_loading()),
             C::SetViewport(vp) => {
-                return self.frame(seq, s.set_viewport(vp), false);
+                return match s.set_viewport(vp) {
+                    Err(CdpError::Timeout(_)) => true,
+                    res => self.frame(seq, res, false),
+                };
             }
             C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
             C::Pointer {
