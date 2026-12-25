@@ -191,7 +191,7 @@ fn mcp_tools_classify_as_mcp_and_project_sanitized_inputs_and_outputs() {
 
 #[test]
 fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
-    let root = TestTempDir::new_canonical("sage-read-loc");
+    let root = TestTempDir::new("sage-read-loc");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), "pub fn hi() {}\n").unwrap();
     let mapper = NativeResourceMapper::new([ConfiguredResourceRoot {
