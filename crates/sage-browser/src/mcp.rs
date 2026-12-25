@@ -280,13 +280,13 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         );
         let mut dispatched = false;
         let result = self.call_inner(params, &mut dispatched);
-        if !dispatched && let Some(request) = refusal {
-            if result
+        if !dispatched
+            && let Some(request) = refusal
+            && result
                 .as_ref()
                 .map_or(true, |response| response["isError"] == true)
-            {
-                self.port.refused(&request, BrowserFailure::Denied);
-            }
+        {
+            self.port.refused(&request, BrowserFailure::Denied);
         }
         result
     }

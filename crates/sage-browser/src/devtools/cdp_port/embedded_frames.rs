@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use crate::devtools::transport::{CdpTransport, OopifSession};
 use crate::{BrowserFailure, redact_console, safe_page_text};
 
-use super::CdpPort;
 use super::world::left;
+use super::{CdpPort, parse};
 
 pub(crate) const MAX_EMBEDDED_FRAMES: usize = 4;
 pub(crate) const OOPIF_CAPTURE_BUDGET: Duration = Duration::from_millis(1_500);
@@ -108,34 +108,28 @@ impl<T: CdpTransport> CdpPort<T> {
             return String::new();
         }
         let active = self.transport.oopif_sessions();
-        let guard = if !active.is_empty() {
-            OopifProbeGuard {
-                transport: &self.transport,
-                sessions: active,
-                probed: false,
-            }
-        } else if !self.transport.annotating() {
-            let probe_timeout = deadline
+        let probed = active.is_empty();
+        let sessions = if !probed {
+            active
+        } else if self.transport.annotating() {
+            return String::new();
+        } else {
+            let timeout = deadline
                 .saturating_duration_since(Instant::now())
                 .min(OOPIF_PROBE_BUDGET);
-            if probe_timeout.is_zero() {
+            if timeout.is_zero() {
                 return String::new();
             }
-            let Ok(discovered) = self.transport.probe_oopifs(probe_timeout) else {
+            let Ok(discovered) = self.transport.probe_oopifs(timeout) else {
                 return String::new();
             };
-            OopifProbeGuard {
-                transport: &self.transport,
-                sessions: discovered,
-                probed: true,
-            }
-        } else {
-            return String::new();
+            discovered
         };
-
-        if guard.sessions.is_empty() {
-            return String::new();
-        }
+        let guard = OopifProbeGuard {
+            transport: &self.transport,
+            sessions,
+            probed,
+        };
 
         let mut sections = Vec::new();
         let mut total_bytes = 0usize;
@@ -143,12 +137,9 @@ impl<T: CdpTransport> CdpPort<T> {
             if Instant::now() >= deadline || self.transport.stopped() || total_bytes >= max_bytes {
                 break;
             }
-            let remaining = max_bytes.saturating_sub(total_bytes);
+            let remaining = max_bytes - total_bytes;
             if let Some(text) = self.read_oopif_visible_text(session, remaining, deadline) {
-                total_bytes = total_bytes
-                    .saturating_add(FRAME_HEADER.len())
-                    .saturating_add(text.len())
-                    .saturating_add(2);
+                total_bytes += FRAME_HEADER.len() + text.len() + 2;
                 sections.push(text);
             }
         }
@@ -200,7 +191,7 @@ impl<T: CdpTransport> CdpPort<T> {
             max_bytes,
             left(deadline)?,
         )?;
-        serde_json::from_str(&raw).map_err(|_| BrowserFailure::Unavailable)
+        parse(&raw)
     }
 
     fn oopif_world(
@@ -245,21 +236,15 @@ impl<T: CdpTransport> CdpPort<T> {
 pub(crate) fn format_embedded_frames(sections: &[String], max_bytes: usize) -> String {
     let mut out = String::new();
     for section in sections {
-        if section.is_empty() {
-            continue;
-        }
-        let prefix = if out.is_empty() {
-            FRAME_HEADER
-        } else {
-            "\n\n[Embedded frame]\n"
-        };
-        let remaining = max_bytes.saturating_sub(out.len().saturating_add(prefix.len()));
+        let gap = if out.is_empty() { "" } else { "\n\n" };
+        let remaining = max_bytes.saturating_sub(out.len() + gap.len() + FRAME_HEADER.len());
         if remaining == 0 {
             break;
         }
         let slice = safe_page_text(section, remaining, true);
         if !slice.is_empty() {
-            out.push_str(prefix);
+            out.push_str(gap);
+            out.push_str(FRAME_HEADER);
             out.push_str(&slice);
         }
     }
