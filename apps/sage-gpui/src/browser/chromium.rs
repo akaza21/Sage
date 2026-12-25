@@ -342,7 +342,6 @@ impl ChromiumSession {
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
     }
 
-    /// The page at its zoom, in the window's own units.
     pub(super) fn drawn_size(&self) -> (u32, u32) {
         let draw = |css: u32| (f64::from(css) * self.zoom).round().max(1.0) as u32;
         (draw(self.viewport_width), draw(self.viewport_height))
