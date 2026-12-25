@@ -4,7 +4,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
-use super::chat_access::{MAX_CHAT_ACCESS_CHOICES, mode_text, read_mode, record, validate_session};
+use super::chat_access::{MAX_CHAT_ACCESS_CHOICES, mode_text, read_mode};
 
 const MAX_CHAT_ID_BYTES: usize = 256;
 const MAX_BINDING_ID_BYTES: usize = 256;
@@ -16,14 +16,6 @@ pub struct ChatDraftAccessChoice {
     pub binding_id: String,
     pub mode: SessionAccessMode,
     pub chosen_at: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DraftSeedOutcome {
-    None,
-    AlreadySet,
-    Applied(SessionAccessMode),
-    RequiresConfirmation(SessionAccessMode),
 }
 
 fn validate_chat(chat_id: &str) -> AppResult<()> {
@@ -114,68 +106,6 @@ impl SettingsStore {
             .db()?
             == 1;
         Ok(cleared)
-    }
-
-    /// Seeds session 1's access choice from a chat's pre-session draft row.
-    ///
-    /// Non-permissive modes are written directly into `chat_access_choices` and
-    /// the draft row is cleared. Permissive modes (`mode.needs_confirmation()`)
-    /// NEVER write `chat_access_choices` directly; they return
-    /// `DraftSeedOutcome::RequiresConfirmation(mode)` so the caller runs the
-    /// mandatory session-keyed `prepare_chat_access` -> native confirm ->
-    /// `grant_chat_access` flow.
-    pub fn seed_session_from_draft_access(
-        &self,
-        chat_id: &str,
-        session_id: &str,
-        binding_id: &str,
-        now: i64,
-    ) -> AppResult<DraftSeedOutcome> {
-        validate_chat(chat_id)?;
-        validate_session(session_id)?;
-        validate_binding(binding_id)?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        let existing: Option<String> = transaction
-            .query_row(
-                "SELECT mode FROM chat_access_choices WHERE session_id=?1",
-                [session_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?;
-        if existing.is_some() {
-            return Ok(DraftSeedOutcome::AlreadySet);
-        }
-        let draft: Option<(String, String)> = transaction
-            .query_row(
-                "SELECT binding_id, mode FROM chat_draft_access_choices WHERE chat_id=?1",
-                [chat_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .db()?;
-        let Some((draft_binding, mode_raw)) = draft else {
-            return Ok(DraftSeedOutcome::None);
-        };
-        if draft_binding != binding_id {
-            return Ok(DraftSeedOutcome::None);
-        }
-        let Some(mode) = read_mode(chat_id, &mode_raw) else {
-            return Ok(DraftSeedOutcome::None);
-        };
-        if mode.needs_confirmation() {
-            return Ok(DraftSeedOutcome::RequiresConfirmation(mode));
-        }
-        record(&transaction, session_id, mode, now)?;
-        transaction
-            .execute(
-                "DELETE FROM chat_draft_access_choices WHERE chat_id=?1",
-                [chat_id],
-            )
-            .db()?;
-        transaction.commit().db()?;
-        Ok(DraftSeedOutcome::Applied(mode))
     }
 
     pub(super) fn retain_chat_draft_access(

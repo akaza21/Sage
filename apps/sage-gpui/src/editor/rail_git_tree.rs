@@ -24,12 +24,6 @@ pub struct ScmFolderGroup<'a> {
     pub default_collapsed: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct ScmTreePartition<'a> {
-    pub folders: Vec<ScmFolderGroup<'a>>,
-    pub root_files: Vec<&'a FileChange>,
-}
-
 /// Recursive folder tree node where child directories (e.g. `dist/assets/`) nest strictly
 /// inside their parent directory (`dist/`) instead of rendering as flat siblings.
 #[derive(Debug, Clone)]
@@ -121,36 +115,6 @@ pub fn filter_change_refs<'a>(changes: &[&'a FileChange], query: &str) -> Vec<&'
         .copied()
         .filter(|ch| change_matches_filter(ch, query))
         .collect()
-}
-
-/// Groups a change slice into deterministic sorted folder buckets plus root-level files.
-pub fn build_folder_groups<'a>(entries: &[&'a FileChange]) -> ScmTreePartition<'a> {
-    let mut by_dir: BTreeMap<&str, Vec<&'a FileChange>> = BTreeMap::new();
-    let mut root_files = Vec::new();
-    for &ch in entries {
-        let dir = parent_dir_of(&ch.resource.relative_path);
-        if dir.is_empty() {
-            root_files.push(ch);
-        } else {
-            by_dir.entry(dir).or_default().push(ch);
-        }
-    }
-    let folders = by_dir
-        .into_iter()
-        .map(|(dir, files)| {
-            let default_collapsed = files.len() >= AUTO_COLLAPSE_FOLDER_THRESHOLD;
-            ScmFolderGroup {
-                dir: dir.to_owned(),
-                display_label: format!("{dir}/"),
-                files,
-                default_collapsed,
-            }
-        })
-        .collect();
-    ScmTreePartition {
-        folders,
-        root_files,
-    }
 }
 
 #[derive(Default)]

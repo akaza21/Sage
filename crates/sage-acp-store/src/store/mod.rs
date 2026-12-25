@@ -10,7 +10,6 @@ pub(crate) mod chat_fork_lineage;
 pub(crate) mod child_transcript;
 pub(crate) mod commands;
 pub(crate) mod database_store;
-pub(crate) mod edit_disposition;
 pub(crate) mod facts;
 pub(crate) mod file_edits;
 pub(crate) mod harness_turn;
@@ -70,7 +69,6 @@ pub(crate) mod workspace_settle;
 use serde::{Deserialize, Serialize};
 
 use sage_acp_core::Prompt;
-use sage_acp_protocol::lifecycle::SessionState;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
@@ -148,10 +146,7 @@ pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
 pub(crate) use terminalize::{terminalize_epoch, terminalize_recovery_epoch};
 pub(crate) use turn_undo::pending_thread_rewind;
 #[cfg(test)]
-pub(crate) use {
-    activity_ingress::apply_activity_ingress, item_ingress::apply_item_ingress,
-    terminal::apply_session_terminal,
-};
+pub(crate) use {activity_ingress::apply_activity_ingress, item_ingress::apply_item_ingress};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareTurnCommand {
@@ -224,15 +219,6 @@ pub struct TurnMutation {
     pub revision: EntityRevision,
     pub projection_revision: ProjectionRevision,
     pub disposition: MutationDisposition,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionTerminalCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub terminal: SessionState,
-    pub now_millis: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -89,45 +89,6 @@ pub fn decode_text_bytes(bytes: Vec<u8>) -> AppResult<String> {
     String::from_utf8(bytes).map_err(|_| AppError::InvalidRequest("file is not valid UTF-8".into()))
 }
 
-/// Selects complete source lines using ACP's 1-based `line` and positive
-/// `limit` semantics, retaining the original bytes (including CRLF and a final newline).
-pub fn select_text_lines(
-    content: &str,
-    line: Option<u64>,
-    limit: Option<u64>,
-) -> AppResult<String> {
-    let line = line.unwrap_or(1);
-    if line == 0 || limit == Some(0) {
-        return Err(AppError::InvalidRequest(
-            "line and limit must be positive ACP integers".into(),
-        ));
-    }
-    let start_line = usize::try_from(line - 1).map_err(|_| {
-        AppError::InvalidRequest("line cannot be represented by this platform".into())
-    })?;
-    let mut starts = Vec::with_capacity(content.lines().count().saturating_add(1));
-    starts.push(0);
-    for (index, byte) in content.bytes().enumerate() {
-        if byte == b'\n' && index + 1 < content.len() {
-            starts.push(index + 1);
-        }
-    }
-    let end_line = match limit {
-        Some(value) => start_line
-            .checked_add(usize::try_from(value).map_err(|_| {
-                AppError::InvalidRequest("limit cannot be represented by this platform".into())
-            })?)
-            .ok_or_else(|| AppError::InvalidRequest("line and limit overflow ACP range".into()))?
-            .min(starts.len()),
-        None => starts.len(),
-    };
-    if start_line >= starts.len() {
-        return Ok(String::new());
-    }
-    let end = starts.get(end_line).copied().unwrap_or(content.len());
-    Ok(content[starts[start_line]..end].to_owned())
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod platform {
     use super::*;
@@ -330,13 +291,6 @@ mod tests {
         bytes[8_192] = 0;
         assert!(matches!(
             decode_text_bytes(bytes),
-            Err(AppError::InvalidRequest(_))
-        ));
-    }
-    #[test]
-    fn rejects_unrepresentable_or_overflowing_ranges_instead_of_eof() {
-        assert!(matches!(
-            select_text_lines("one\n", Some(u64::MAX), Some(u64::MAX)),
             Err(AppError::InvalidRequest(_))
         ));
     }

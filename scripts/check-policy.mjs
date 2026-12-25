@@ -63,10 +63,6 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "Bounded harness version discovery",
   ],
   [
-    "crates/sage-workspace/src/search/helper_process.rs",
-    "Bounded workspace search helper",
-  ],
-  [
     "crates/sage-acp-core/src/system_browser.rs",
     "Validated HTTPS system browser opener on macOS and Linux",
   ],

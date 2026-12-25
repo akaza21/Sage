@@ -159,24 +159,6 @@ impl Database {
             })
     }
 
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.connection.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-        if let Some(pool) = &self.read_pool {
-            pool.shrink_memory();
-        }
-        if let Some(reader) = &self.search_reader
-            && let Ok(guard) = reader.try_lock()
-            && let Some(conn) = guard.as_ref()
-        {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-        self.provider_usage.shrink_memory();
-        self.artifacts.shrink_memory();
-        self.chat_search_index.shrink_memory();
-    }
-
     /// Closes all pooled read-only connections and checkpoints/truncates the WAL
     /// before switching to DELETE mode so clean app exit leaves no `sage.db-wal`.
     pub fn checkpoint_and_close(&self) -> AppResult<()> {

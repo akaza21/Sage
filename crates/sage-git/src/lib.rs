@@ -48,11 +48,6 @@ pub mod test_fixture;
 mod workspace;
 pub mod worktrees;
 
-pub use crate::branch_diff::{
-    BranchDiffGap, BranchDiffResolution, BranchDiffTarget, MAX_BRANCH_DIFF_FILES_PER_ROOT,
-    MAX_BRANCH_DIFF_ROOTS, MultiRepoBranchDiff, RootBranchDiff, multi_repo_branch_diff,
-    root_branch_diff,
-};
 pub use crate::branches::{
     BranchDetail, LocalBranchList, delete_merged_branch, list_branches_by_last_commit,
     list_local_branches,

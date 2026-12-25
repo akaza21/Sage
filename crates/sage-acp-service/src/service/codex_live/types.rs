@@ -2,10 +2,9 @@ use std::sync::Arc;
 
 use crate::{
     bindings::runtime::NativeRuntime,
-    ipc::IntentSnapshot,
     service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
 };
-use sage_acp_core::NativeResourceMapper;
+use sage_acp_core::{IntentSnapshot, NativeResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
     ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle,

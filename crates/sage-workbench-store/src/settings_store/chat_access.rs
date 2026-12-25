@@ -163,26 +163,6 @@ impl SettingsStore {
         Ok(token)
     }
 
-    pub fn chat_access_pending(
-        &self,
-        session_id: &str,
-        mode: SessionAccessMode,
-        token: &str,
-        now: i64,
-    ) -> AppResult<bool> {
-        validate_session(session_id)?;
-        Ok(self
-            .lock()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chat_access_confirmations
-             WHERE session_id=?1 AND mode=?2 AND token=?3 AND expires_at > ?4)",
-                params![session_id, mode_text(mode), token, now],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()?
-            && mode.needs_confirmation())
-    }
-
     pub fn grant_chat_access(
         &self,
         session_id: &str,

@@ -1,7 +1,6 @@
 //! A Project's files on disk: root identity and validated root-relative
 //! paths, bounded text reads, atomic creates, renames and Trash moves,
-//! ignore rules, path globs, Quick Open's path index, and Search with its
-//! helper process.
+//! ignore rules, path globs, Quick Open's path index, and Search.
 //!
 //! Invariant: this crate never imports Tauri, never takes `AppState` and
 //! holds no `#[tauri::command]`. The commands that read the active Project
@@ -43,9 +42,7 @@ mod text_encoding;
 mod text_read;
 pub use text_encoding::{decode_text, encode_text, without_bom};
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
-pub use text_read::{
-    content_fingerprint, decode_text_bytes, open_workspace_text_file, select_text_lines,
-};
+pub use text_read::{content_fingerprint, decode_text_bytes, open_workspace_text_file};
 
 #[cfg(windows)]
 pub use identity::root_identity_file;
@@ -581,19 +578,6 @@ mod tests {
         drop(hook);
         assert!(matches!(result, Err(AppError::ResourceLimit(_))));
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn acp_line_selection_preserves_source_newlines_and_rejects_zero() {
-        let source = "one\r\ntwo\r\nthree";
-        assert_eq!(
-            select_text_lines(source, None, Some(2)).unwrap(),
-            "one\r\ntwo\r\n"
-        );
-        assert_eq!(select_text_lines(source, Some(3), None).unwrap(), "three");
-        assert_eq!(select_text_lines(source, Some(4), None).unwrap(), "");
-        assert!(select_text_lines(source, Some(0), None).is_err());
-        assert!(select_text_lines(source, None, Some(0)).is_err());
     }
 
     #[test]

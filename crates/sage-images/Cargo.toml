@@ -22,11 +22,4 @@ sage-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio.workspace = true
 uuid.workspace = true
-
-[features]
-default = []
-# Test-only helpers the app's tests use. Enabled only from
-# `[dev-dependencies]`, never from `[dependencies]`.
-test-support = []

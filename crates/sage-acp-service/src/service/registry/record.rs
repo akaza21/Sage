@@ -193,13 +193,6 @@ impl AdmittedBindingRecord<'_> {
             .is_some_and(|binding| binding.profile().full_access_arg.is_some())
     }
 
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub(crate) fn codex_binding(
-        &self,
-    ) -> Result<&Arc<AdmittedCodexBinding>, RegistryAdmissionUnavailable> {
-        super::codex::binding(&self.binding).ok_or(RegistryAdmissionUnavailable::Drift)
-    }
-
     pub fn project_root(
         &self,
         database: &sage_db::database::Database,
@@ -217,14 +210,6 @@ impl AdmittedBindingRecord<'_> {
                     .map(BindingProjectRoot::StandardAcp)
             }
         }
-    }
-
-    pub fn into_factory(
-        self,
-        root: BindingProjectRoot,
-        mcp: sage_acp_core::McpAdmission,
-    ) -> Box<dyn RuntimeFactory> {
-        self.into_factory_with_full_access(root, mcp, false)
     }
 
     pub(crate) fn into_factory_with_full_access(

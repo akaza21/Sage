@@ -52,7 +52,7 @@ crates/
   sage-git/               System Git CLI execution boundary and bounded repository queries
   sage-images/            Bounded prompt/artifact image normalization and admission
   sage-project/           Project registry roots, root authority, and path identity keys
-  sage-workspace/         Bounded workspace walks and search helper
+  sage-workspace/         Bounded workspace walks, search and the Quick Open index
   sage-workspace-notify/  Native watcher of project files and their Git folders (workspace-notify-v2)
   sage-voice/             Out-of-process offline voice dictation worker
   sage-resource-monitor/  On-demand process-tree CPU, memory and I/O telemetry (sysinfo, no threads)

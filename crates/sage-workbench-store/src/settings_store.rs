@@ -166,12 +166,6 @@ impl SettingsStore {
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
     }
-
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.0.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-    }
 }
 
 fn connect(path: &Path) -> AppResult<Connection> {

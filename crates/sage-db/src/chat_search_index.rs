@@ -58,12 +58,6 @@ impl ChatSearchIndex {
         })
     }
 
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.connection.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-    }
-
     pub fn watermark(&self, project_id: &str) -> AppResult<(i64, i64)> {
         let conn = self.lock();
         Ok(conn

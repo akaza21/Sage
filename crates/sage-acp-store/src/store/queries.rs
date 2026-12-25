@@ -73,21 +73,6 @@ pub fn session_binding_ids<'a>(
     out
 }
 
-pub fn session_is_live(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-) -> Result<bool, StoreError> {
-    let conn = database.read_connection();
-    let mut stmt = conn.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM agent_sessions
-         WHERE project_id=?1 AND chat_id=?2 AND id=?3
-           AND state IN ('created','starting','recovering','ready','active'))",
-    )?;
-    Ok(stmt.query_row(params![project_id, chat_id, session_id], |row| row.get(0))?)
-}
-
 pub fn latest_active_turn_for_chat(
     database: &Database,
     project_id: &str,
@@ -152,22 +137,6 @@ pub fn undoable_turn_capabilities(
         .optional()?
         .ok_or(StoreError::Conflict { resource: "session" })
         .map(Some)
-}
-
-pub fn delegated_subthread_lineage(
-    database: &Database,
-    project_id: &str,
-    child_chat_id: &str,
-) -> Result<Option<(String, String)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT parent_chat_id, root_chat_id FROM delegated_subthreads
-             WHERE project_id=?1 AND child_chat_id=?2",
-            params![project_id, child_chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
 }
 
 pub fn child_thread_parent_id(
@@ -269,34 +238,6 @@ pub fn background_output_tool_payload(
             |row| row.get(0),
         )
         .optional()?)
-}
-
-pub fn tool_output_spill_digest(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    item_id: &str,
-) -> Result<Option<String>, StoreError> {
-    let encoded: Option<String> = database
-        .read_connection()
-        .query_row(
-            "SELECT payload_json FROM items
-             WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND kind='toolCall'
-             LIMIT 1",
-            params![item_id, project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(json) = encoded else { return Ok(None) };
-    match serde_json::from_str::<sage_acp_protocol::intent::NormalizedPayload>(&json) {
-        Ok(sage_acp_protocol::intent::NormalizedPayload::ToolCall { execution, .. }) => {
-            Ok(execution
-                .output_spill
-                .map(|spill| spill.digest.as_str().to_owned()))
-        }
-        _ => Ok(None),
-    }
 }
 
 pub fn load_chat_statuses(

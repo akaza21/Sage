@@ -19,11 +19,9 @@ memchr.workspace = true
 regex.workspace = true
 sage-core.workspace = true
 sage-domain.workspace = true
-sage-process.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio.workspace = true
 tracing.workspace = true
 # Names the temporary file of a checked write.
 uuid.workspace = true

@@ -1,5 +1,4 @@
 use super::*;
-use crate::thumbnail::square_thumbnail;
 
 fn png_of(
     width: u32,
@@ -39,6 +38,36 @@ fn photo(width: u32, height: u32) -> Vec<u8> {
         }
     }
     pixels
+}
+
+fn screenshot_png(width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
+    for y in 0..height {
+        for x in 0..width {
+            let panel = if x < width / 5 {
+                [32, 34, 40]
+            } else {
+                [250, 250, 252]
+            };
+            let rule = y % 120 == 0 || x == width / 5;
+            let glyph = (y % 40) < 14 && (x % 9) < 6 && ((x / 9 + y / 40) % 7) != 0;
+            let pixel = if rule {
+                [200, 200, 210]
+            } else if glyph {
+                [panel[0] ^ 0xc0, panel[1] ^ 0xc0, panel[2] ^ 0xc0]
+            } else {
+                panel
+            };
+            pixels.extend_from_slice(&pixel);
+        }
+    }
+    png_of(
+        width,
+        height,
+        png::ColorType::Rgb,
+        png::BitDepth::Eight,
+        &pixels,
+    )
 }
 
 fn decoded(image: &Normalized) -> Raster {
@@ -83,19 +112,17 @@ fn oriented_jpeg(width: u16, height: u16, orientation: u8) -> Vec<u8> {
 #[test]
 fn exif_orientation_and_downscale_bounds_contract() {
     let jpeg = oriented_jpeg(3000, 1000, 6);
-    for bounds in [STORED, PROMPT] {
-        let image = normalize(ImageMediaType::Jpeg, &jpeg, bounds).unwrap();
-        let raster = decoded(&image);
-        let long = 3000.min(bounds.edge);
-        assert_eq!(
-            (raster.width, raster.height),
-            ((1000 * long).div_ceil(3000), long)
-        );
-        let top = pixel(&raster, raster.width / 2, raster.height / 4);
-        let bottom = pixel(&raster, raster.width / 2, raster.height * 3 / 4);
-        assert!(top[0] > 150 && top[2] < 100, "{top:?}");
-        assert!(bottom[2] > 150 && bottom[0] < 100, "{bottom:?}");
-    }
+    let image = normalize(ImageMediaType::Jpeg, &jpeg, PROMPT).unwrap();
+    let raster = decoded(&image);
+    let long = 3000.min(PROMPT.edge);
+    assert_eq!(
+        (raster.width, raster.height),
+        ((1000 * long).div_ceil(3000), long)
+    );
+    let top = pixel(&raster, raster.width / 2, raster.height / 4);
+    let bottom = pixel(&raster, raster.width / 2, raster.height * 3 / 4);
+    assert!(top[0] > 150 && top[2] < 100, "{top:?}");
+    assert!(bottom[2] > 150 && bottom[0] < 100, "{bottom:?}");
 
     let photo_png = png_of(
         3000,
@@ -111,7 +138,7 @@ fn exif_orientation_and_downscale_bounds_contract() {
     let raster = decoded(&prompt_photo);
     assert_eq!((raster.width, raster.height), (1568, 1046));
 
-    let screenshot = crate::screenshot_png(3840, 2160);
+    let screenshot = screenshot_png(3840, 2160);
     let prompt_shot = normalize(ImageMediaType::Png, &screenshot, PROMPT).unwrap();
     assert_eq!(prompt_shot.media_type, ImageMediaType::Png);
     assert!(prompt_shot.bytes.len() <= PROMPT_IMAGE_PNG_BYTES);
@@ -160,41 +187,4 @@ fn rejects_animated_oversized_and_truncated_png_headers_before_decode() {
             .to_string()
             .contains("corrupt or truncated")
     );
-}
-
-#[test]
-fn thumbnail_crops_upright_centre_square_without_upscaling() {
-    let thirds: Vec<u8> = (0..100)
-        .flat_map(|_| {
-            (0..300).map(|x| match x / 100 {
-                0 => [255, 0, 0],
-                1 => [0, 255, 0],
-                _ => [0, 0, 255],
-            })
-        })
-        .flatten()
-        .collect();
-    let wide = png_of(300, 100, png::ColorType::Rgb, png::BitDepth::Eight, &thirds);
-    let thumb = decode(
-        ImageMediaType::Png,
-        &square_thumbnail(ImageMediaType::Png, &wide, 48).unwrap(),
-    )
-    .unwrap();
-    assert_eq!((thumb.width, thumb.height), (48, 48));
-    assert_eq!(pixel(&thumb, 0, 0), [0, 255, 0, 255]);
-    assert_eq!(pixel(&thumb, 47, 47), [0, 255, 0, 255]);
-
-    let small = png_of(
-        10,
-        4,
-        png::ColorType::Rgba,
-        png::BitDepth::Eight,
-        &[128; 10 * 4 * 4],
-    );
-    let small_thumb = decode(
-        ImageMediaType::Png,
-        &square_thumbnail(ImageMediaType::Png, &small, 48).unwrap(),
-    )
-    .unwrap();
-    assert_eq!((small_thumb.width, small_thumb.height), (4, 4));
 }

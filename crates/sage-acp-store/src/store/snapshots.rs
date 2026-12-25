@@ -10,7 +10,6 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::DIFFS_PER_TURN;
 
-pub(crate) mod read;
 pub(crate) mod rows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

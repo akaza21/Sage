@@ -106,36 +106,6 @@ pub fn transition_subthread_state(
     })
 }
 
-pub fn acknowledge_subthread_generation(
-    database: &Database,
-    project_id: &str,
-    child_chat_id: &str,
-    generation: i64,
-) -> AppResult<i64> {
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    tx.execute(
-        "UPDATE delegated_subthreads
-         SET acked_generation = MIN(settle_generation, MAX(acked_generation, ?3)),
-             updated_at = ?4
-         WHERE project_id=?1 AND child_chat_id=?2",
-        params![project_id, child_chat_id, generation.max(0), now_millis()],
-    )
-    .db()?;
-    let acked: i64 = tx
-        .query_row(
-            "SELECT acked_generation FROM delegated_subthreads
-             WHERE project_id=?1 AND child_chat_id=?2",
-            params![project_id, child_chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?
-        .unwrap_or(0);
-    tx.commit().db()?;
-    Ok(acked)
-}
-
 pub fn flush_last_progress_at(
     database: &Database,
     project_id: &str,
