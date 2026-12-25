@@ -5,7 +5,8 @@ use sage_db::database::Database;
 use sage_domain::repository::FileChange;
 
 use super::WorkbenchState;
-use super::changes::{ChatTurnFilter, EarlierEdits, EditedFiles, chat_edited_files_for_filter};
+use super::async_refresh::EarlierEdits;
+use super::changes::{ChatTurnFilter, EditedFiles, chat_edited_files_for_filter};
 
 impl WorkbenchState {
     pub(super) fn keep_earlier_edits(
