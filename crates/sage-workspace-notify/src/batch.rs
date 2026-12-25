@@ -1,16 +1,16 @@
 use std::{
     collections::HashMap,
-    sync::{
-        Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     time::Duration,
 };
 
 use serde::Serialize;
 
-use super::git_relevance::{GitRefresh, GitWindow};
-use super::{MAX_ROOTS, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyNotice};
+use super::{
+    MAX_ROOTS, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyNotice,
+    cancel::{ThreadCounter, WatchCancel},
+    git_relevance::{GitRefresh, GitWindow},
+};
 
 /// How long the first notice of a batch waits for others. The WebView's Git
 /// refresh settles for 300 ms anyway, so 100 ms adds no visible delay while
@@ -21,8 +21,6 @@ pub(super) const NOTICE_BATCH_WINDOW: Duration = Duration::from_millis(100);
 /// equal). A folder refresh per notice is the WebView's cost, and a root
 /// with more changes than this in 100 ms is cheaper to resync once.
 pub(super) const MAX_BATCH_NOTICES: usize = 256;
-/// Matches the watcher threads' own wait.
-const CANCEL_CHECK: Duration = Duration::from_millis(100);
 
 // A full batch spreads its paths over at most MAX_ROOTS roots, so its
 // largest root holds several and resyncing it always makes room.
@@ -160,7 +158,7 @@ impl NoticeBatch {
 #[derive(Default)]
 pub(super) struct NoticeSink {
     batch: Mutex<NoticeBatch>,
-    queued: Condvar,
+    queued: Arc<Condvar>,
 }
 
 impl NoticeSink {
@@ -188,25 +186,25 @@ impl NoticeSink {
     /// A window opens with its first notice and lasts as long as `window` blocks.
     pub(super) fn run_emitter(
         &self,
-        cancelled: &AtomicBool,
+        cancel: &WatchCancel,
         mut window: impl FnMut(),
         mut emit: impl FnMut(WorkspaceNotifyBatch, HashMap<String, GitWindow>),
     ) {
+        cancel.register_condvar(&self.queued);
         loop {
             let mut batch = self.lock();
             while batch.is_empty() {
-                if cancelled.load(Ordering::Acquire) {
+                if cancel.is_cancelled() {
                     return;
                 }
                 batch = self
                     .queued
-                    .wait_timeout(batch, CANCEL_CHECK)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .0;
+                    .wait(batch)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
             drop(batch);
             window();
-            if cancelled.load(Ordering::Acquire) {
+            if cancel.is_cancelled() {
                 return;
             }
             let (batch, windows) = {
@@ -214,7 +212,7 @@ impl NoticeSink {
                 let windows = pending.take_git_windows();
                 (pending.take(), windows)
             };
-            if cancelled.load(Ordering::Acquire) {
+            if cancel.is_cancelled() {
                 return;
             }
             emit(batch, windows);
@@ -224,19 +222,22 @@ impl NoticeSink {
 
 pub(super) fn spawn_notice_emitter(
     sink: Arc<NoticeSink>,
-    cancelled: Arc<AtomicBool>,
+    cancel: Arc<WatchCancel>,
+    threads: Arc<ThreadCounter>,
     roots: Vec<(String, std::path::PathBuf)>,
     emit: impl Fn(WorkspaceNotifyBatch) + Send + Sync + 'static,
 ) -> std::io::Result<()> {
+    let guard = threads.enter();
     std::thread::Builder::new()
         .name("sage-workspace-notify-emit".into())
         .spawn(move || {
+            let _guard = guard;
             let git = GitRefresh::new(roots);
             let emit = Arc::new(emit);
             sink.run_emitter(
-                &cancelled,
+                &cancel,
                 || std::thread::sleep(NOTICE_BATCH_WINDOW),
-                |batch, windows| git.emit(batch, windows, &cancelled, emit.clone()),
+                |batch, windows| git.emit(batch, windows, &cancel, emit.clone()),
             )
         })
         .map(|_| ())
@@ -325,16 +326,16 @@ mod tests {
     #[test]
     fn a_burst_within_one_window_reaches_the_webview_as_one_event() {
         let sink = Arc::new(NoticeSink::default());
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let (window_open, window_opened) = mpsc::channel();
-        let (close_window, window_closes) = mpsc::channel::<()>();
-        let (sent, received) = mpsc::channel();
+        let cancel = Arc::new(WatchCancel::new());
+        let (window_open, window_opened) = mpsc::sync_channel(4);
+        let (close_window, window_closes) = mpsc::sync_channel::<()>(4);
+        let (sent, received) = mpsc::sync_channel(4);
         let emitter = std::thread::spawn({
             let sink = Arc::clone(&sink);
-            let cancelled = Arc::clone(&cancelled);
+            let cancel = Arc::clone(&cancel);
             move || {
                 sink.run_emitter(
-                    &cancelled,
+                    &cancel,
                     || {
                         window_open.send(()).unwrap();
                         let _ = window_closes.recv();
@@ -359,7 +360,7 @@ mod tests {
         close_window.send(()).unwrap();
         assert_eq!(received.recv().unwrap().notices, [late]);
 
-        cancelled.store(true, Ordering::Release);
+        cancel.cancel();
         emitter.join().expect("the emitter stops once cancelled");
         assert!(received.try_recv().is_err());
     }

@@ -1,6 +1,7 @@
 //! Explorer rail view rendering: header actions, multi-root sections, and file tree.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, div, prelude::*, px,
@@ -18,11 +19,10 @@ use crate::shell::DismissOverlay;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource, project_and_runtime};
 use super::rail_explorer::{
-    CopyFile, CopyFilePath, CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile,
-    RenameFile, RevealFile,
+    CopyFile, CopyFilePath, CutFile, DeleteEntry, ExplorerRow, ExplorerState, OpenToTheSide,
+    PasteFile, RenameFile, RevealFile, RowsCacheKey,
 };
 use super::rail_explorer_move::top_folder;
 use super::rail_rows::{
@@ -32,21 +32,6 @@ use crate::file_actions::{
     FileMenu, MenuTarget, copy_full_path, hand_to_system, reveal_path_in_folder,
 };
 use crate::ui::{panel_icon_button, words};
-
-pub(super) enum ExplorerRow {
-    Folder(String),
-    Entry(TreeRow),
-    Limit,
-}
-
-impl ExplorerRow {
-    pub(super) fn into_entry(self) -> Option<TreeRow> {
-        match self {
-            Self::Entry(row) => Some(row),
-            Self::Folder(_) | Self::Limit => None,
-        }
-    }
-}
 
 fn line_of_text(text: String, palette: SagePalette) -> Div {
     words(10.5, palette.text_muted, text)
@@ -64,10 +49,23 @@ impl EditorRail {
 }
 
 impl ExplorerState {
-    pub(super) fn rows(&self, state: &WorkbenchState) -> Vec<ExplorerRow> {
-        let project = state.active_project.as_ref();
-        let project = project.filter(|_| !state.is_active_project_private());
+    pub(super) fn rows(&self, state: &WorkbenchState) -> Arc<Vec<ExplorerRow>> {
+        let is_private = state.is_active_project_private();
+        let project = state.active_project.as_ref().filter(|_| !is_private);
         let roots = project.map_or(&[][..], |project| &project.roots);
+        let key = RowsCacheKey {
+            tree_revision: self.tree.revision(),
+            project_id: project.map(|p| p.id.clone()),
+            root_count: roots.len(),
+            is_private,
+            selected: self.selected_resource.clone(),
+            filter: String::new(),
+        };
+        if let Some(cached) = self.cached_rows.try_borrow().ok()
+            && cached.key == key
+        {
+            return Arc::clone(&cached.rows);
+        }
         let (mut rows, mut hit_cap) = (Vec::new(), false);
         for root in roots {
             if roots.len() > 1 {
@@ -78,6 +76,11 @@ impl ExplorerState {
             rows.extend(entries.into_iter().map(ExplorerRow::Entry));
         }
         rows.extend(hit_cap.then_some(ExplorerRow::Limit));
+        let rows = Arc::new(rows);
+        if let Ok(mut cached) = self.cached_rows.try_borrow_mut() {
+            cached.key = key;
+            cached.rows = Arc::clone(&rows);
+        }
         rows
     }
 
@@ -145,7 +148,7 @@ impl ExplorerState {
                                 "Refresh files",
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.explorer.refresh(&this.state, cx);
+                                this.explorer.force_refresh(&this.state, cx);
                             })),
                         ),
                 );

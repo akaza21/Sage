@@ -7,16 +7,15 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 
 use serde::Serialize;
 use serde_json::Value;
 
 mod batch;
+mod cancel;
 mod git_relevance;
 #[cfg(windows)]
 pub mod overlapped;
@@ -31,6 +30,8 @@ pub mod watch;
 mod windows;
 
 pub use batch::WorkspaceNotifyBatch;
+use cancel::ThreadCounter;
+pub use cancel::WatchCancel;
 pub use watch::relative_from_notify_name;
 
 const MAX_IDENTIFIER_BYTES: usize = 512;
@@ -193,7 +194,8 @@ pub fn bind_workspace_notify(
 struct BoundWatch {
     generation: u32,
     session: WorkspaceNotifySession,
-    cancelled: Arc<AtomicBool>,
+    cancel: Arc<WatchCancel>,
+    threads: Arc<ThreadCounter>,
 }
 
 struct NotifyRegistry {
@@ -217,6 +219,7 @@ fn registry() -> std::sync::MutexGuard<'static, NotifyRegistry> {
 pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotifyError> {
     let session = bind_workspace_notify(value)?;
     let project_id = session.project_id.clone();
+    let cancel = Arc::new(WatchCancel::try_new().map_err(|_| reject("notify-unavailable"))?);
     let mut registry = registry();
     if registry.watches.len() >= MAX_WATCHES && !registry.watches.contains_key(&project_id) {
         return Err(reject("notify-overflow"));
@@ -229,14 +232,15 @@ pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotif
         .saturating_add(1);
     registry.generations.insert(project_id.clone(), generation);
     if let Some(previous) = registry.watches.remove(&project_id) {
-        previous.cancelled.store(true, Ordering::Release);
+        previous.cancel.cancel();
     }
     registry.watches.insert(
         project_id,
         BoundWatch {
             generation,
             session,
-            cancelled: Arc::new(AtomicBool::new(false)),
+            cancel,
+            threads: Arc::new(ThreadCounter::default()),
         },
     );
     Ok(generation)
@@ -256,7 +260,7 @@ pub fn apply_unwatch_workspace_notify(value: &Value) -> Result<(), WorkspaceNoti
     let Some(watch) = registry.watches.remove(project_id) else {
         return Err(reject("notify-substituted"));
     };
-    watch.cancelled.store(true, Ordering::Release);
+    watch.cancel.cancel();
     Ok(())
 }
 
@@ -275,8 +279,23 @@ pub fn apply_unwatch_if_generation(
         .watches
         .remove(project_id)
         .expect("generation held");
-    watch.cancelled.store(true, Ordering::Release);
+    watch.cancel.cancel();
     Ok(())
+}
+
+/// Cancels every active workspace watch and drains watcher/emitter threads cleanly on shutdown.
+pub fn cancel_all_workspace_watches() {
+    let watches: Vec<BoundWatch> = {
+        let mut reg = registry();
+        std::mem::take(&mut reg.watches).into_values().collect()
+    };
+    for watch in &watches {
+        watch.cancel.cancel();
+    }
+    tracked::clear_cache();
+    for watch in &watches {
+        watch.threads.wait_zero(Duration::from_millis(500));
+    }
 }
 
 pub fn drain_queued_workspace_notices(project_id: &str) -> Vec<WorkspaceNotifyNotice> {

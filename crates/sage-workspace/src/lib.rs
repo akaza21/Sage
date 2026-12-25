@@ -75,8 +75,19 @@ const OUTSIDE_THE_PROJECT: &str = "This file is behind a link to a folder outsid
 /// Per-directory safety cap for Explorer listings (high enough for huge
 /// real-world folders; `.git` is skipped and the frontend tree is virtualized).
 pub const MAX_DIRECTORY_ENTRIES: usize = 50_000;
+const EXPLORER_LIST_SLACK: usize = 64;
 /// The largest File the editor opens or saves (50 MiB, Zed/VS Code parity).
 pub const MAX_EDITABLE_BYTES: u64 = 50 * 1024 * 1024;
+
+#[derive(Clone, Default)]
+pub struct ListDirectoryOptions<'a> {
+    pub max_entries: Option<usize>,
+    pub include_byte_len: bool,
+    pub hide_ignored: bool,
+    pub excluded: Option<&'a path_glob::PathGlobs>,
+    pub skip_root_target: bool,
+    pub ignore_rules: Option<&'a ignore_rules::IgnoreRules>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -135,65 +146,103 @@ impl Workspace {
     }
 
     pub fn list_directory(&self, resource: &ResourceRef) -> AppResult<DirectoryListing> {
+        self.list_directory_with_options(
+            resource,
+            ListDirectoryOptions {
+                include_byte_len: true,
+                ..ListDirectoryOptions::default()
+            },
+        )
+    }
+
+    pub fn list_directory_with_options(
+        &self,
+        resource: &ResourceRef,
+        options: ListDirectoryOptions<'_>,
+    ) -> AppResult<DirectoryListing> {
         let relative_path = self.validate_resource(resource, true)?;
         let directory = self.resolve_existing(&relative_path, true)?;
-        let mut entries = Vec::new();
-        let mut truncated = false;
+        let listing_dir = fs::read_dir(&directory)?;
+        let loaded_rules = options.ignore_rules.is_none().then(|| {
+            ignore_rules::IgnoreRules::load(
+                &self.root,
+                true,
+                ignore_rules::global_excludes_path().as_deref(),
+            )
+        });
+        let rules = options
+            .ignore_rules
+            .or(loaded_rules.as_ref())
+            .expect("ignore rules");
+        let (chain, folder_ignored) =
+            rules.chain_for(&relative_path, ignore_rules::RuleFiles::probe(&directory));
+        if options.hide_ignored && folder_ignored {
+            return Ok(DirectoryListing {
+                resource: self.resource_unchecked(&relative_path),
+                entries: Vec::new(),
+                truncated: false,
+            });
+        }
+        let cap = options
+            .max_entries
+            .unwrap_or(MAX_DIRECTORY_ENTRIES)
+            .min(MAX_DIRECTORY_ENTRIES);
+        let read_cap = if options.max_entries.is_some() && cap > 0 {
+            cap.saturating_add(EXPLORER_LIST_SLACK)
+                .min(MAX_DIRECTORY_ENTRIES)
+        } else {
+            cap
+        };
+        let (mut entries, mut truncated) = (Vec::new(), false);
 
-        for entry in fs::read_dir(&directory)? {
-            let entry = entry?;
-            if entry.file_name() == ".git" {
+        for entry in listing_dir {
+            let Some(entry) = skip_not_found(entry)? else {
+                continue;
+            };
+            let entry_name = entry.file_name();
+            if directory_skip::skip_workspace_directory_name(&entry_name) {
                 continue;
             }
-            let entry_name = entry.file_name();
             let Some(name) = entry_name.to_str().filter(|name| !name.contains('\\')) else {
                 continue;
             };
-            if entries.len() == MAX_DIRECTORY_ENTRIES {
-                truncated = true;
-                break;
+            if options.skip_root_target
+                && relative_path.is_empty()
+                && ((cfg!(windows) && name.eq_ignore_ascii_case("target")) || name == "target")
+            {
+                continue;
             }
-
-            let file_type = entry.file_type()?;
-            let kind = if file_type.is_dir() {
-                "directory"
-            } else if file_type.is_file() {
-                "file"
-            } else if file_type.is_symlink() {
-                "symlink"
-            } else {
-                "other"
+            let Some(file_type) = skip_not_found(entry.file_type())? else {
+                continue;
             };
             let path = join_contract_path(&relative_path, name);
             validate_relative_path(&path, false)?;
-            let byte_len = if file_type.is_file() {
-                Some(entry.metadata()?.len())
+            if options.excluded.is_some_and(|ex| ex.matches(&path)) {
+                continue;
+            }
+            let ignored = folder_ignored || rules.is_ignored(&chain, &path, file_type.is_dir());
+            if options.hide_ignored && ignored {
+                continue;
+            }
+            if entries.len() >= read_cap {
+                truncated = true;
+                break;
+            }
+            let byte_len = if options.include_byte_len && file_type.is_file() {
+                let Some(meta) = skip_not_found(entry.metadata())? else {
+                    continue;
+                };
+                Some(meta.len())
             } else {
                 None
             };
             entries.push(WorkspaceEntry {
                 name: name.into(),
                 resource: self.resource_unchecked(&path),
-                kind: kind.into(),
+                kind: entry_kind(file_type).into(),
                 byte_len,
-                ignored: false,
+                ignored,
             });
-        }
-        // Explorer dims (or hides) ignored entries regardless of `search.useIgnoreFiles`.
-        let rules = ignore_rules::IgnoreRules::load(
-            &self.root,
-            true,
-            ignore_rules::global_excludes_path().as_deref(),
-        );
-        let (chain, folder_ignored) =
-            rules.chain_for(&relative_path, ignore_rules::RuleFiles::probe(&directory));
-        for entry in &mut entries {
-            entry.ignored = folder_ignored
-                || rules.is_ignored(
-                    &chain,
-                    &entry.resource.relative_path,
-                    entry.kind == "directory",
-                );
         }
 
         entries.sort_unstable_by(|left, right| {
@@ -201,6 +250,10 @@ impl Workspace {
                 .cmp(&entry_rank(&right.kind))
                 .then_with(|| name_order::explorer_name_cmp(&left.name, &right.name))
         });
+        if entries.len() > cap {
+            entries.truncate(cap);
+            truncated = true;
+        }
 
         Ok(DirectoryListing {
             resource: self.resource_unchecked(&relative_path),
@@ -338,6 +391,23 @@ fn validate_relative_path(relative_path: &str, allow_root: bool) -> AppResult<()
 
 pub fn validate_contract_path(relative_path: &str, allow_root: bool) -> AppResult<()> {
     validate_relative_path(relative_path, allow_root)
+}
+
+fn skip_not_found<T>(result: std::io::Result<T>) -> AppResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn entry_kind(ft: fs::FileType) -> &'static str {
+    match (ft.is_dir(), ft.is_file(), ft.is_symlink()) {
+        (true, _, _) => "directory",
+        (_, true, _) => "file",
+        (_, _, true) => "symlink",
+        _ => "other",
+    }
 }
 
 pub(crate) fn entry_rank(kind: &str) -> u8 {

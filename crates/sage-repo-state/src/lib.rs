@@ -28,6 +28,7 @@ pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };
 pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
+pub use watch::WatchDirtyDirs;
 
 /// One verified project root.
 #[derive(Debug, Clone, PartialEq, Eq)]

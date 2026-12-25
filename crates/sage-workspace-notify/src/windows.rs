@@ -1,10 +1,4 @@
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::{path::PathBuf, sync::Arc};
 
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
@@ -12,6 +6,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{
     OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError,
+    cancel::{ThreadCounter, WatchCancel},
     overlapped::{
         open_notify_directory, overflow_watch_completion, parse_notify_records,
         watch_directory_changes,
@@ -20,25 +15,25 @@ use super::{
     watch::WatchedFolder,
 };
 
-const NOTIFY_BUFFER_BYTES: usize = 64 * 1024;
-
-#[repr(C, align(8))]
-struct NotifyBuffer([u8; NOTIFY_BUFFER_BYTES]);
+const NOTIFY_BUFFER_BYTES: usize = 512 * 1024;
 
 pub(super) fn spawn_folder_watch(
     _folder: WatchedFolder,
     path: PathBuf,
-    cancelled: Arc<AtomicBool>,
+    cancel: Arc<WatchCancel>,
+    threads: Arc<ThreadCounter>,
     deliver: impl FnMut(String, u32) + Send + 'static,
     failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
     let directory_handle =
         open_notify_directory(&path).map_err(|_| reject("notify-substituted"))?;
+    let guard = threads.enter();
     std::thread::Builder::new()
         .name("sage-workspace-notify".into())
         .spawn(move || {
-            let result = watch_opened_directory(&cancelled, directory_handle, deliver);
-            if result.is_err() && !cancelled.load(Ordering::Acquire) {
+            let _guard = guard;
+            let result = watch_opened_directory(&cancel, directory_handle, deliver);
+            if result.is_err() && !cancel.is_cancelled() {
                 failed();
             }
         })
@@ -47,19 +42,24 @@ pub(super) fn spawn_folder_watch(
 }
 
 fn watch_opened_directory(
-    cancelled: &AtomicBool,
+    cancel: &WatchCancel,
     directory_handle: std::fs::File,
     mut deliver: impl FnMut(String, u32),
 ) -> std::io::Result<()> {
-    let mut buffer = Box::new(NotifyBuffer([0; NOTIFY_BUFFER_BYTES]));
+    let mut aligned = vec![0_u64; NOTIFY_BUFFER_BYTES / std::mem::size_of::<u64>()];
+    // SAFETY: `aligned` is a heap-allocated `u64` slice of `NOTIFY_BUFFER_BYTES` bytes
+    // with 8-byte alignment, which exceeds `ReadDirectoryChangesW`'s 4-byte requirement.
+    let buffer = unsafe {
+        std::slice::from_raw_parts_mut(aligned.as_mut_ptr().cast::<u8>(), NOTIFY_BUFFER_BYTES)
+    };
     let notify_filter =
         FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
     watch_directory_changes(
         directory_handle,
-        &mut buffer.0,
+        buffer,
         true,
         notify_filter,
-        cancelled,
+        cancel,
         || {},
         |completion, buf| {
             if completion.cancelled {
@@ -133,14 +133,14 @@ mod tests {
     #[test]
     fn workspace_root_watch_reports_create_then_cancels() {
         let directory = TestTempDir::new("sage-workspace-notify");
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let (notices, received) = mpsc::channel();
+        let cancel = Arc::new(WatchCancel::new());
+        let (notices, received) = mpsc::sync_channel(64);
         let worker = std::thread::spawn({
             let directory = directory.to_path_buf();
-            let cancelled = Arc::clone(&cancelled);
+            let cancel = Arc::clone(&cancel);
             move || {
                 let handle = open_notify_directory(&directory)?;
-                watch_opened_directory(&cancelled, handle, |relative, action| {
+                watch_opened_directory(&cancel, handle, |relative, action| {
                     let _ = notices.send((relative, action));
                 })
             }
@@ -154,7 +154,7 @@ mod tests {
         });
         assert!(saw_notice, "a created file is reported");
 
-        cancelled.store(true, Ordering::Release);
+        cancel.cancel();
         worker.join().unwrap().expect("a cancelled watch succeeds");
     }
 }

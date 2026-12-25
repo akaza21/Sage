@@ -5,8 +5,8 @@ use std::{
 };
 
 use sage_workspace::{
-    directory_skip::skip_workspace_directory_name,
-    ignore_rules::{FolderChain, IgnoreRules, RuleFiles},
+    directory_skip::{is_fast_collapse_watch_dir, skip_workspace_directory_name},
+    ignore_rules::{FolderChain, IgnoreRules, RuleFiles, global_excludes_path},
 };
 
 /// Only compact decisions are cached, never descendant folder matchers.
@@ -46,16 +46,11 @@ impl NoticeRelevance {
     pub(super) fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
-            excludes: None,
+            excludes: global_excludes_path(),
             rules: None,
             folders: HashMap::new(),
             folder_bytes: 0,
         }
-    }
-
-    pub(super) fn with_excludes(mut self, excludes: Option<PathBuf>) -> Self {
-        self.excludes = excludes;
-        self
     }
 
     pub(super) fn classify(&mut self, relative: &str, action: u32) -> Relevance {
@@ -72,6 +67,9 @@ impl NoticeRelevance {
         let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
         if skipped(parent) {
             return Relevance::Drop;
+        }
+        if let Some(collapsed) = fast_collapse_folder(parent) {
+            return Relevance::IgnoredBelow(collapsed.to_string());
         }
         if let Some(ignored) = self.ignored_folder(parent) {
             return Relevance::IgnoredBelow(ignored.to_string());
@@ -170,6 +168,21 @@ fn skipped(folder: &str) -> bool {
         && folder
             .split('/')
             .any(|name| skip_workspace_directory_name(OsStr::new(name)))
+}
+
+fn fast_collapse_folder(folder: &str) -> Option<&str> {
+    if folder.is_empty() {
+        return None;
+    }
+    let mut offset = 0;
+    for segment in folder.split('/') {
+        let end = offset + segment.len();
+        if is_fast_collapse_watch_dir(OsStr::new(segment)) {
+            return Some(&folder[..end]);
+        }
+        offset = end + 1;
+    }
+    None
 }
 
 /// The folder holding the repository; empty for the root's own.

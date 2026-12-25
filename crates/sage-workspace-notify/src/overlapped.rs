@@ -2,7 +2,6 @@ use std::{
     fs::OpenOptions,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use windows_sys::Win32::{
@@ -11,12 +10,13 @@ use windows_sys::Win32::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
-    System::Threading::WaitForSingleObject,
+    System::Threading::{INFINITE, WaitForMultipleObjects},
 };
+
+use super::cancel::WatchCancel;
 
 pub const ERROR_NOTIFY_ENUM_DIR: i32 = 1022;
 const WAIT_OBJECT_0: u32 = 0;
-const WAIT_TIMEOUT: u32 = 258;
 
 #[derive(Debug, Clone, Copy)]
 pub struct WatchCompletion {
@@ -103,7 +103,7 @@ pub fn watch_directory_changes(
     buffer: &mut [u8],
     watch_subtree: bool,
     notify_filter: u32,
-    cancelled: &AtomicBool,
+    cancel: &WatchCancel,
     mut on_armed: impl FnMut(),
     mut on_completion: impl FnMut(WatchCompletion, &[u8]) -> std::io::Result<bool>,
 ) -> std::io::Result<()> {
@@ -114,8 +114,9 @@ pub fn watch_directory_changes(
     let event = EventHandle::new()?;
     let handle = directory_handle.as_raw_handle() as HANDLE;
     let subtree = i32::from(watch_subtree);
+    let handles = [event.raw(), cancel.event_raw()];
 
-    while !cancelled.load(Ordering::Acquire) {
+    while !cancel.is_cancelled() {
         let mut overlapped = RawOverlapped::with_event(event.raw());
         // SAFETY: `handle` is an open directory handle with FILE_FLAG_OVERLAPPED,
         // `buffer` is non-empty and DWORD-aligned, and `overlapped` plus `buffer`
@@ -137,22 +138,14 @@ pub fn watch_directory_changes(
         }
         let mut guard = InFlightWatchGuard::new(handle, &overlapped);
         on_armed();
-        let wait_err = loop {
-            // SAFETY: `event.raw()` is a live Win32 event handle owned by `event`.
-            let result = unsafe { WaitForSingleObject(event.raw(), 100) };
-            let is_cancelled = cancelled.load(Ordering::Acquire);
-            if is_cancelled {
-                // SAFETY: `handle` and `overlapped` belong to the active in-flight request.
-                unsafe { cancel_io(handle, &overlapped) };
-            }
-            if result == WAIT_OBJECT_0 || is_cancelled {
-                break None;
-            }
-            if result != WAIT_TIMEOUT {
-                break Some(std::io::Error::last_os_error());
-            }
-        };
-        if let Some(error) = wait_err {
+        // SAFETY: Both `event.raw()` and `cancel.event_raw()` are live Win32 event handles.
+        let wait_result = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+        let is_cancelled = cancel.is_cancelled();
+        if is_cancelled || wait_result == WAIT_OBJECT_0 + 1 {
+            // SAFETY: `handle` and `overlapped` belong to the active in-flight request.
+            unsafe { cancel_io(handle, &overlapped) };
+        } else if wait_result != WAIT_OBJECT_0 {
+            let error = std::io::Error::last_os_error();
             drop(guard);
             return Err(error);
         }
@@ -169,7 +162,7 @@ pub fn watch_directory_changes(
                 completed,
                 received,
                 last_error,
-                cancelled: cancelled.load(Ordering::Acquire),
+                cancelled: cancel.is_cancelled(),
             },
             buffer,
         )?;

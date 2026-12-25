@@ -1,354 +1,393 @@
-use super::{AtomicBool, Ordering, unix_events};
 use std::{
-    ffi::CString,
-    fs::{File, OpenOptions},
+    ffi::CStr,
     io,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        raw::{c_int, c_void},
-        unix::{
-            ffi::OsStrExt,
-            fs::{MetadataExt, OpenOptionsExt},
-        },
-    },
-    path::{Component, Path, PathBuf},
+    os::raw::{c_char, c_void},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
     ptr,
 };
 
-const O_NONBLOCK: c_int = 0x0004;
-const O_NOFOLLOW: c_int = 0x0100;
-const O_DIRECTORY: c_int = 0x10_0000;
-const O_CLOEXEC: c_int = 0x100_0000;
-const EVFILT_VNODE: i16 = -4;
-const EV_ADD: u16 = 0x0001;
-const EV_CLEAR: u16 = 0x0020;
-const EV_ERROR: u16 = 0x4000;
-const NOTE_DELETE: u32 = 0x0000_0001;
-const NOTE_WRITE: u32 = 0x0000_0002;
-const NOTE_EXTEND: u32 = 0x0000_0004;
-const NOTE_ATTRIB: u32 = 0x0000_0008;
-const NOTE_RENAME: u32 = 0x0000_0020;
-const NOTE_REVOKE: u32 = 0x0000_0040;
+use super::super::{
+    OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, cancel::WatchCancel, relative_from_notify_name,
+    unix_events,
+};
+use super::macos_editor::{EditorWatch, prepare_editor as prepare_editor_watch};
+
+type CFIndex = isize;
+type CFAllocatorRef = *const c_void;
+type CFStringRef = *const c_void;
+type CFArrayRef = *const c_void;
+type CFRunLoopRef = *const c_void;
+type CFRunLoopMode = CFStringRef;
+type CFTimeInterval = f64;
+type FSEventStreamRef = *mut c_void;
+type ConstFSEventStreamRef = *const c_void;
+type FSEventStreamEventId = u64;
+type FSEventStreamCreateFlags = u32;
+type FSEventStreamEventFlags = u32;
+
+const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const K_FSEVENT_STREAM_EVENT_ID_SINCE_NOW: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+const K_FSEVENT_STREAM_CREATE_FLAG_NO_DEFER: u32 = 0x0000_0002;
+const K_FSEVENT_STREAM_CREATE_FLAG_FILE_EVENTS: u32 = 0x0000_0010;
+
+const K_FSEVENT_STREAM_EVENT_FLAG_MUST_SCAN_SUB_DIRS: u32 = 0x0000_0001;
+const K_FSEVENT_STREAM_EVENT_FLAG_USER_DROPPED: u32 = 0x0000_0002;
+const K_FSEVENT_STREAM_EVENT_FLAG_KERNEL_DROPPED: u32 = 0x0000_0004;
+const K_FSEVENT_STREAM_EVENT_FLAG_HISTORY_DONE: u32 = 0x0000_0010;
+const K_FSEVENT_STREAM_EVENT_FLAG_ROOT_CHANGED: u32 = 0x0000_0020;
+const K_FSEVENT_STREAM_EVENT_FLAG_MOUNT: u32 = 0x0000_0040;
+const K_FSEVENT_STREAM_EVENT_FLAG_UNMOUNT: u32 = 0x0000_0080;
+const K_FSEVENT_STREAM_EVENT_FLAG_ITEM_CREATED: u32 = 0x0000_0100;
+const K_FSEVENT_STREAM_EVENT_FLAG_ITEM_REMOVED: u32 = 0x0000_0200;
+const K_FSEVENT_STREAM_EVENT_FLAG_ITEM_RENAMED: u32 = 0x0000_0800;
+
+const OVERFLOW_FLAGS: u32 = K_FSEVENT_STREAM_EVENT_FLAG_MUST_SCAN_SUB_DIRS
+    | K_FSEVENT_STREAM_EVENT_FLAG_USER_DROPPED
+    | K_FSEVENT_STREAM_EVENT_FLAG_KERNEL_DROPPED
+    | K_FSEVENT_STREAM_EVENT_FLAG_ROOT_CHANGED
+    | K_FSEVENT_STREAM_EVENT_FLAG_MOUNT
+    | K_FSEVENT_STREAM_EVENT_FLAG_UNMOUNT;
 
 #[repr(C)]
-struct Kevent {
-    ident: usize,
-    filter: i16,
-    flags: u16,
-    fflags: u32,
-    data: isize,
-    udata: *mut c_void,
+struct FSEventStreamContext {
+    version: CFIndex,
+    info: *mut c_void,
+    retain: Option<unsafe extern "C" fn(info: *const c_void) -> *const c_void>,
+    release: Option<unsafe extern "C" fn(info: *const c_void)>,
+    copy_description: Option<unsafe extern "C" fn(info: *const c_void) -> CFStringRef>,
 }
 
-impl Kevent {
-    fn empty() -> Self {
-        Self {
-            ident: 0,
-            filter: 0,
-            flags: 0,
-            fflags: 0,
-            data: 0,
-            udata: ptr::null_mut(),
-        }
-    }
-}
+type FSEventStreamCallback = unsafe extern "C" fn(
+    stream_ref: ConstFSEventStreamRef,
+    client_callback_info: *mut c_void,
+    num_events: usize,
+    event_paths: *mut c_void,
+    event_flags: *const FSEventStreamEventFlags,
+    event_ids: *const FSEventStreamEventId,
+);
+
+type CFRunLoopSourceRef = *const c_void;
 
 #[repr(C)]
-struct Timespec {
-    tv_sec: i64,
-    tv_nsec: i64,
+struct CFRunLoopSourceContext {
+    version: CFIndex,
+    info: *mut c_void,
+    retain: Option<unsafe extern "C" fn(info: *const c_void) -> *const c_void>,
+    release: Option<unsafe extern "C" fn(info: *const c_void)>,
+    copy_description: Option<unsafe extern "C" fn(info: *const c_void) -> CFStringRef>,
+    equal: Option<unsafe extern "C" fn(info1: *const c_void, info2: *const c_void) -> u8>,
+    hash: Option<unsafe extern "C" fn(info: *const c_void) -> usize>,
+    schedule:
+        Option<unsafe extern "C" fn(info: *mut c_void, rl: CFRunLoopRef, mode: CFRunLoopMode)>,
+    cancel: Option<unsafe extern "C" fn(info: *mut c_void, rl: CFRunLoopRef, mode: CFRunLoopMode)>,
+    perform: Option<unsafe extern "C" fn(info: *mut c_void)>,
 }
 
+#[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    fn kqueue() -> c_int;
-    fn openat(fd: c_int, path: *const i8, flags: c_int, ...) -> c_int;
-    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
-    fn kevent(
-        kq: c_int,
-        changelist: *const Kevent,
-        nchanges: c_int,
-        eventlist: *mut Kevent,
-        nevents: c_int,
-        timeout: *const Timespec,
-    ) -> c_int;
+    static kCFTypeArrayCallBacks: u8;
+    static kCFRunLoopDefaultMode: CFStringRef;
+    fn CFStringCreateWithBytes(
+        alloc: CFAllocatorRef,
+        bytes: *const u8,
+        num_bytes: CFIndex,
+        encoding: u32,
+        is_external_rep: u8,
+    ) -> CFStringRef;
+    fn CFArrayCreate(
+        alloc: CFAllocatorRef,
+        values: *const *const c_void,
+        num_values: CFIndex,
+        call_backs: *const c_void,
+    ) -> CFArrayRef;
+    fn CFRelease(cf: *const c_void);
+    fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+    fn CFRunLoopRun();
+    fn CFRunLoopStop(rl: CFRunLoopRef);
+    fn CFRunLoopSourceCreate(
+        allocator: CFAllocatorRef,
+        order: CFIndex,
+        context: *mut CFRunLoopSourceContext,
+    ) -> CFRunLoopSourceRef;
+    fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFRunLoopMode);
+    fn CFRunLoopRemoveSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFRunLoopMode);
 }
 
-struct Target {
-    path: PathBuf,
-    file: Option<File>,
-    missing_notified: bool,
+unsafe extern "C" fn cancel_source_perform(_info: *mut c_void) {
+    // SAFETY: Called on the run loop thread when `WatchCancel::cancel()` signals the source.
+    unsafe {
+        CFRunLoopStop(CFRunLoopGetCurrent());
+    }
 }
 
-pub struct Prepared {
-    kq: OwnedFd,
-    directories: Vec<File>,
-    target: Option<Target>,
-    initial_notice: Option<unix_events::UnixWatchKind>,
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    fn FSEventStreamCreate(
+        allocator: CFAllocatorRef,
+        callback: FSEventStreamCallback,
+        context: *mut FSEventStreamContext,
+        paths_to_watch: CFArrayRef,
+        since_when: FSEventStreamEventId,
+        latency: CFTimeInterval,
+        flags: FSEventStreamCreateFlags,
+    ) -> FSEventStreamRef;
+    fn FSEventStreamScheduleWithRunLoop(
+        stream_ref: FSEventStreamRef,
+        run_loop: CFRunLoopRef,
+        run_loop_mode: CFRunLoopMode,
+    );
+    fn FSEventStreamStart(stream_ref: FSEventStreamRef) -> u8;
+    fn FSEventStreamStop(stream_ref: FSEventStreamRef);
+    fn FSEventStreamInvalidate(stream_ref: FSEventStreamRef);
+    fn FSEventStreamRelease(stream_ref: FSEventStreamRef);
 }
 
-const WORKSPACE_MASK: u32 = NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_RENAME;
-
-fn event_error(editor: bool, event: &Kevent) -> io::Result<()> {
-    if editor && event.flags & EV_ERROR != 0 {
-        return Err(io::Error::from_raw_os_error(event.data as c_int));
-    }
-    Ok(())
+enum PreparedKind {
+    FsEvents(PathBuf),
+    Editor(EditorWatch),
 }
 
-fn register(kq: &OwnedFd, file: &File, editor: bool) -> io::Result<()> {
-    let change = Kevent {
-        ident: file.as_raw_fd() as usize,
-        filter: EVFILT_VNODE,
-        flags: EV_ADD | EV_CLEAR,
-        fflags: WORKSPACE_MASK | if editor { NOTE_REVOKE } else { 0 },
-        ..Kevent::empty()
-    };
-    // SAFETY: `kq` and `file` are live descriptors and `change` is one valid kevent.
-    if unsafe { kevent(kq.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
+pub struct Prepared(PreparedKind);
 
-pub(super) fn prepare(directories: &[PathBuf]) -> io::Result<Prepared> {
-    prepare_mode(directories, false)
-}
-
-fn prepare_mode(directories: &[PathBuf], editor: bool) -> io::Result<Prepared> {
-    // SAFETY: kqueue takes no arguments and returns a new descriptor or -1.
-    let fd = unsafe { kqueue() };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
+pub(super) fn prepare(root: &Path) -> io::Result<Prepared> {
+    let canonical = root.canonicalize()?;
+    if !canonical.is_dir() {
+        return Err(io::Error::other("notify root must be a directory"));
     }
-    // Own every descriptor before another fallible operation (including path conversion).
-    // SAFETY: kqueue returned a new descriptor that nothing else owns.
-    let kq = unsafe { OwnedFd::from_raw_fd(fd) };
-    // SAFETY: `kq` is a live descriptor and F_SETFD takes an integer flag argument.
-    if unsafe {
-        fcntl(
-            kq.as_raw_fd(),
-            2, /* F_SETFD */
-            1, /* FD_CLOEXEC */
-        )
-    } < 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    let mut prepared = Prepared {
-        kq,
-        directories: Vec::new(),
-        target: None,
-        initial_notice: None,
-    };
-    for directory in directories {
-        let file = if editor {
-            open_editor_parent(directory)?
-        } else {
-            OpenOptions::new()
-                .read(true)
-                .custom_flags(O_DIRECTORY | O_CLOEXEC)
-                .open(directory)?
-        };
-        register(&prepared.kq, &file, editor)?;
-        prepared.directories.push(file);
-    }
-    Ok(prepared)
-}
-
-fn open_editor_parent(path: &Path) -> io::Result<File> {
-    if !path.is_absolute() {
-        return Err(io::Error::other("editor parent must be absolute"));
-    }
-    let mut directory = File::open("/")?;
-    for (index, component) in path.components().enumerate() {
-        if index >= 256 {
-            return Err(io::Error::other("editor parent depth bound"));
-        }
-        let Component::Normal(name) = component else {
-            if component == Component::RootDir {
-                continue;
-            }
-            return Err(io::Error::other("editor parent component"));
-        };
-        let name =
-            CString::new(name.as_bytes()).map_err(|_| io::Error::other("editor parent name"))?;
-        // SAFETY: `directory` is a live descriptor and `name` is NUL-terminated for the call.
-        let fd = unsafe {
-            openat(
-                directory.as_raw_fd(),
-                name.as_ptr(),
-                O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: openat returned a new descriptor that nothing else owns.
-        directory = unsafe { File::from_raw_fd(fd) };
-    }
-    Ok(directory)
+    Ok(Prepared(PreparedKind::FsEvents(canonical)))
 }
 
 pub(super) fn prepare_editor(path: &Path) -> io::Result<Prepared> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "editor watch parent"))?;
-    let mut prepared = prepare_mode(&[parent.to_path_buf()], true)?;
-    prepared.target = Some(Target {
-        path: path.to_path_buf(),
-        file: None,
-        missing_notified: false,
-    });
-    // Parent is registered first, so replacement during target registration remains queued.
-    prepared.initial_notice = prepared
-        .reconcile_target()?
-        .filter(|kind| *kind == unix_events::UnixWatchKind::Deleted);
-    Ok(prepared)
+    prepare_editor_watch(path).map(|editor| Prepared(PreparedKind::Editor(editor)))
 }
 
-impl Prepared {
-    fn reconcile_target(&mut self) -> io::Result<Option<unix_events::UnixWatchKind>> {
-        let target = self.target.as_mut().expect("editor target");
-        let parent = &self.directories[0];
-        // Validate the pathname still identifies the held parent. The subsequent open is
-        // relative to that FD, so a rename/symlink swap after this check cannot redirect it.
-        let current = target
-            .path
-            .parent()
-            .expect("editor parent")
-            .symlink_metadata()?;
-        let held = parent.metadata()?;
-        if !current.is_dir() || current.dev() != held.dev() || current.ino() != held.ino() {
-            return Err(io::Error::other("editor watch parent identity changed"));
-        }
-        let name = CString::new(target.path.file_name().expect("editor name").as_bytes())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "editor watch name"))?;
-        // SAFETY: `parent` is a live descriptor and `name` is NUL-terminated for the call.
-        let fd = unsafe {
-            openat(
-                parent.as_raw_fd(),
-                name.as_ptr(),
-                O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::NotFound {
-                return Err(error);
-            }
-            target.file = None;
-            let notify = !target.missing_notified;
-            target.missing_notified = true;
-            return Ok(notify.then_some(unix_events::UnixWatchKind::Deleted));
-        }
-        // SAFETY: openat returned a new descriptor that nothing else owns.
-        let file = unsafe { File::from_raw_fd(fd) };
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "editor watch regular file",
-            ));
-        }
-        let same_file = target
-            .file
-            .as_ref()
-            .map(|old| old.metadata())
-            .transpose()?
-            .is_some_and(|old| old.dev() == metadata.dev() && old.ino() == metadata.ino());
-        if !same_file {
-            // At most one temporary candidate FD; drop the old registration before replacing it.
-            target.file = None;
-            register(&self.kq, &file, true)?;
-            target.file = Some(file);
-        }
-        target.missing_notified = false;
-        Ok(Some(unix_events::UnixWatchKind::Changed))
-    }
+struct CallbackState<'a> {
+    root: &'a Path,
+    cancel: &'a WatchCancel,
+    deliver: &'a mut dyn FnMut(String, u32),
+}
 
-    fn editor_delivery(
-        &self,
-        kind: unix_events::UnixWatchKind,
-    ) -> Result<(String, u32), super::super::WorkspaceNotifyError> {
-        let name = self
-            .target
-            .as_ref()
-            .and_then(|target| target.path.file_name())
-            .and_then(|name| name.to_str());
-        unix_events::unix_watch_delivery(name, kind)
-            .or_else(|_| unix_events::unix_watch_delivery(None, kind))
+unsafe extern "C" fn fsevents_callback(
+    _stream_ref: ConstFSEventStreamRef,
+    client_callback_info: *mut c_void,
+    num_events: usize,
+    event_paths: *mut c_void,
+    event_flags: *const FSEventStreamEventFlags,
+    _event_ids: *const FSEventStreamEventId,
+) {
+    if client_callback_info.is_null() || event_paths.is_null() || event_flags.is_null() {
+        return;
+    }
+    // SAFETY: `client_callback_info` points to the live `CallbackState` on `run`'s stack
+    // for the duration of `CFRunLoopRun()`, and `FSEvents` invokes this callback on that thread.
+    let state = unsafe { &mut *client_callback_info.cast::<CallbackState<'_>>() };
+    if state.cancel.is_cancelled() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Without `kFSEventStreamCreateFlagUseCFTypes`, FSEvents passes `num_events`
+        // NUL-terminated UTF-8 C strings and `num_events` flags.
+        let paths =
+            unsafe { std::slice::from_raw_parts(event_paths.cast::<*const c_char>(), num_events) };
+        // SAFETY: `event_flags` holds `num_events` entries matching `paths`.
+        let flags = unsafe { std::slice::from_raw_parts(event_flags, num_events) };
+        for (&raw_path, &flag) in paths.iter().zip(flags.iter()) {
+            if state.cancel.is_cancelled() {
+                break;
+            }
+            if flag & K_FSEVENT_STREAM_EVENT_FLAG_HISTORY_DONE != 0 {
+                continue;
+            }
+            if flag & OVERFLOW_FLAGS != 0 {
+                (state.deliver)(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
+                continue;
+            }
+            if raw_path.is_null() {
+                continue;
+            }
+            // SAFETY: `raw_path` is a non-null NUL-terminated C string from FSEvents.
+            let Ok(path_str) = unsafe { CStr::from_ptr(raw_path) }.to_str() else {
+                continue;
+            };
+            let abs = Path::new(path_str);
+            let Ok(rel_path) = abs.strip_prefix(state.root) else {
+                continue;
+            };
+            let Some(rel_str) = rel_path.to_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let Ok(relative) = relative_from_notify_name(rel_str) else {
+                continue;
+            };
+            let kind = event_kind_for_flags(flag, abs);
+            if let Ok((_, action)) = unix_events::unix_watch_delivery(Some(&relative), kind) {
+                (state.deliver)(relative, action);
+            }
+        }
+    }));
+}
+
+fn event_kind_for_flags(flag: u32, path: &Path) -> unix_events::UnixWatchKind {
+    if flag & K_FSEVENT_STREAM_EVENT_FLAG_ITEM_REMOVED != 0 {
+        unix_events::UnixWatchKind::Deleted
+    } else if flag & K_FSEVENT_STREAM_EVENT_FLAG_ITEM_CREATED != 0 {
+        unix_events::UnixWatchKind::Created
+    } else if flag & K_FSEVENT_STREAM_EVENT_FLAG_ITEM_RENAMED != 0 {
+        if path.symlink_metadata().is_ok() {
+            unix_events::UnixWatchKind::RenamedNew
+        } else {
+            unix_events::UnixWatchKind::RenamedOld
+        }
+    } else {
+        unix_events::UnixWatchKind::Changed
     }
 }
 
 pub(super) fn run(
-    mut prepared: Prepared,
-    cancelled: &AtomicBool,
+    prepared: Prepared,
+    cancel: &WatchCancel,
     deliver: &mut impl FnMut(String, u32),
 ) -> io::Result<()> {
-    let timeout = Timespec {
-        tv_sec: 0,
-        tv_nsec: 100_000_000,
+    let root = match prepared.0 {
+        PreparedKind::Editor(editor) => return editor.run(cancel, deliver),
+        PreparedKind::FsEvents(root) => root,
     };
-    if !cancelled.load(Ordering::Acquire)
-        && let Some(kind) = prepared.initial_notice.take()
-        && let Ok((relative, action)) = prepared.editor_delivery(kind)
-    {
-        deliver(relative, action);
+    if cancel.is_cancelled() {
+        return Ok(());
     }
-    while !cancelled.load(Ordering::Acquire) {
-        let mut event = Kevent::empty();
-        // SAFETY: `prepared.kq` is live and `event` and `timeout` outlive the call.
-        let ready = unsafe {
-            kevent(
-                prepared.kq.as_raw_fd(),
-                ptr::null(),
-                0,
-                &mut event,
-                1,
-                &timeout,
-            )
-        };
-        if cancelled.load(Ordering::Acquire) {
-            break;
-        }
-        if ready < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error);
-        }
-        if ready == 0 {
-            continue;
-        }
-        event_error(prepared.target.is_some(), &event)?;
-        let delivery = if prepared.target.is_some() {
-            let parent_event = prepared
-                .directories
-                .iter()
-                .any(|file| file.as_raw_fd() as usize == event.ident);
-            if parent_event && event.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE) != 0 {
-                // Do not follow a renamed parent outside the already-resolved editor path.
-                // The editor adapter emits one resync and ends this generation on failure.
-                return Err(io::Error::other("editor watch parent invalidated"));
-            }
-            if event.fflags & NOTE_REVOKE != 0 {
-                return Err(io::Error::other("editor watch target revoked"));
-            }
-            // Reattach BEFORE delivery so a write triggered by resync cannot race readiness.
-            let Some(kind) = prepared.reconcile_target()? else {
-                continue;
-            };
-            prepared.editor_delivery(kind)
-        } else {
-            // Workspace directory events retain the existing unnamed overflow/resync contract.
-            unix_events::unix_watch_delivery(None, unix_events::UnixWatchKind::Changed)
-        };
-        if !cancelled.load(Ordering::Acquire)
-            && let Ok((relative, action)) = delivery
-        {
-            deliver(relative, action);
-        }
+    let root_bytes = root.as_os_str().as_encoded_bytes();
+    // SAFETY: `root_bytes` points to valid UTF-8 bytes of `root`.
+    let cf_path = unsafe {
+        CFStringCreateWithBytes(
+            ptr::null(),
+            root_bytes.as_ptr(),
+            root_bytes.len() as CFIndex,
+            K_CF_STRING_ENCODING_UTF8,
+            0,
+        )
+    };
+    if cf_path.is_null() {
+        return Err(io::Error::other("CFStringCreateWithBytes failed"));
     }
+    let values = [cf_path];
+    // SAFETY: `values` holds 1 valid `CFStringRef` and `kCFTypeArrayCallBacks` is valid.
+    let cf_paths = unsafe {
+        CFArrayCreate(
+            ptr::null(),
+            values.as_ptr(),
+            1,
+            (&raw const kCFTypeArrayCallBacks).cast::<c_void>(),
+        )
+    };
+    // SAFETY: `cf_paths` retained `cf_path` (or failed), so we release our ref here.
+    unsafe { CFRelease(cf_path) };
+    if cf_paths.is_null() {
+        return Err(io::Error::other("CFArrayCreate failed"));
+    }
+
+    let mut source_ctx = CFRunLoopSourceContext {
+        version: 0,
+        info: ptr::null_mut(),
+        retain: None,
+        release: None,
+        copy_description: None,
+        equal: None,
+        hash: None,
+        schedule: None,
+        cancel: None,
+        perform: Some(cancel_source_perform),
+    };
+    // SAFETY: `source_ctx` is initialized with `version = 0` and a valid perform callback.
+    let cancel_source = unsafe { CFRunLoopSourceCreate(ptr::null(), 0, &raw mut source_ctx) };
+    if cancel_source.is_null() {
+        // SAFETY: `cf_paths` is a valid CFArrayRef owned here.
+        unsafe { CFRelease(cf_paths) };
+        return Err(io::Error::other("CFRunLoopSourceCreate failed"));
+    }
+
+    // SAFETY: `CFRunLoopGetCurrent` returns the current thread's non-null run loop.
+    let run_loop = unsafe { CFRunLoopGetCurrent() };
+    // SAFETY: `run_loop`, `cancel_source`, and `kCFRunLoopDefaultMode` are live CF objects.
+    unsafe { CFRunLoopAddSource(run_loop, cancel_source, kCFRunLoopDefaultMode) };
+    if !cancel.register_run_loop(run_loop, cancel_source) {
+        // SAFETY: Clean up owned CF objects before early return.
+        unsafe {
+            CFRunLoopRemoveSource(run_loop, cancel_source, kCFRunLoopDefaultMode);
+            CFRelease(cancel_source);
+            CFRelease(cf_paths);
+        }
+        return Ok(());
+    }
+
+    let mut state = CallbackState {
+        root: &root,
+        cancel,
+        deliver,
+    };
+    let mut context = FSEventStreamContext {
+        version: 0,
+        info: (&raw mut state).cast::<c_void>(),
+        retain: None,
+        release: None,
+        copy_description: None,
+    };
+    // SAFETY: `context` and `cf_paths` are valid; the stream is stopped, invalidated,
+    // and released before `state` and `run_loop` leave scope.
+    let stream = unsafe {
+        FSEventStreamCreate(
+            ptr::null(),
+            fsevents_callback,
+            &raw mut context,
+            cf_paths,
+            K_FSEVENT_STREAM_EVENT_ID_SINCE_NOW,
+            0.1,
+            K_FSEVENT_STREAM_CREATE_FLAG_FILE_EVENTS | K_FSEVENT_STREAM_CREATE_FLAG_NO_DEFER,
+        )
+    };
+    // SAFETY: `FSEventStreamCreate` retained what it needed from `cf_paths`.
+    unsafe { CFRelease(cf_paths) };
+    if stream.is_null() {
+        cancel.unregister_run_loop(run_loop);
+        // SAFETY: Clean up `cancel_source` owned by this frame.
+        unsafe {
+            CFRunLoopRemoveSource(run_loop, cancel_source, kCFRunLoopDefaultMode);
+            CFRelease(cancel_source);
+        }
+        return Err(io::Error::other("FSEventStreamCreate failed"));
+    }
+
+    // SAFETY: `stream`, `run_loop`, and `kCFRunLoopDefaultMode` are valid live CoreFoundation objects.
+    unsafe {
+        FSEventStreamScheduleWithRunLoop(stream, run_loop, kCFRunLoopDefaultMode);
+    }
+    // SAFETY: `stream` is scheduled on `run_loop`.
+    let started = unsafe { FSEventStreamStart(stream) };
+    if started == 0 {
+        // SAFETY: `stream` was created and scheduled; clean up completely on failure.
+        unsafe {
+            FSEventStreamInvalidate(stream);
+            FSEventStreamRelease(stream);
+            CFRunLoopRemoveSource(run_loop, cancel_source, kCFRunLoopDefaultMode);
+            CFRelease(cancel_source);
+        }
+        cancel.unregister_run_loop(run_loop);
+        return Err(io::Error::other("FSEventStreamStart failed"));
+    }
+
+    if !cancel.is_cancelled() {
+        // SAFETY: `run_loop` has `stream` and `cancel_source` scheduled.
+        unsafe { CFRunLoopRun() };
+    }
+
+    // SAFETY: Stop, invalidate, and release `stream` and `cancel_source` before `state` drops.
+    unsafe {
+        FSEventStreamStop(stream);
+        FSEventStreamInvalidate(stream);
+        FSEventStreamRelease(stream);
+        CFRunLoopRemoveSource(run_loop, cancel_source, kCFRunLoopDefaultMode);
+        CFRelease(cancel_source);
+    }
+    cancel.unregister_run_loop(run_loop);
     Ok(())
 }

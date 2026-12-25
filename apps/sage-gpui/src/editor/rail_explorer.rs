@@ -1,17 +1,20 @@
 //! Async workspace file explorer panel for Pure Editor Mode with multi-root headers & CRUD.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui::{
     Context, Entity, FocusHandle, Task, UniformListScrollHandle, Window, actions, prelude::*,
 };
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
+use sage_repo_state::WatchDirtyDirs;
 use sage_workbench_store::EditorValue;
 
 use crate::state::{GitStatusTone, WorkbenchState, git_status_badge};
 
-use super::dir_tree::{DirTreeCache, RootErrorPolicy};
+use super::dir_tree::{DirTreeCache, RootErrorPolicy, TreeRow};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer_move::{folder_of, top_folder};
 
@@ -48,6 +51,37 @@ pub(super) struct FolderLanding {
     pub(super) moves: bool,
 }
 
+pub(super) enum ExplorerRow {
+    Folder(String),
+    Entry(TreeRow),
+    Limit,
+}
+
+impl ExplorerRow {
+    pub(super) fn as_entry(&self) -> Option<&TreeRow> {
+        match self {
+            Self::Entry(row) => Some(row),
+            Self::Folder(_) | Self::Limit => None,
+        }
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct RowsCacheKey {
+    pub(super) tree_revision: u64,
+    pub(super) project_id: Option<String>,
+    pub(super) root_count: usize,
+    pub(super) is_private: bool,
+    pub(super) selected: Option<ResourceRef>,
+    pub(super) filter: String,
+}
+
+#[derive(Default)]
+pub(super) struct CachedExplorerRows {
+    pub(super) key: RowsCacheKey,
+    pub(super) rows: Arc<Vec<ExplorerRow>>,
+}
+
 pub(super) struct ExplorerState {
     pub(super) focus: FocusHandle,
     pub(super) question_focus: FocusHandle,
@@ -66,6 +100,8 @@ pub(super) struct ExplorerState {
     pub(super) focus_crud_pending: bool,
     pub(super) crud_busy: bool,
     pub(super) crud_task: Option<Task<()>>,
+    last_settings_rev: u64,
+    pub(super) cached_rows: RefCell<CachedExplorerRows>,
     changes: HashMap<ResourceRef, (&'static str, GitStatusTone)>,
 }
 
@@ -94,6 +130,8 @@ impl ExplorerState {
             focus_crud_pending: false,
             crud_busy: false,
             crud_task: None,
+            last_settings_rev: 0,
+            cached_rows: RefCell::default(),
             changes: HashMap::new(),
         }
     }
@@ -164,11 +202,52 @@ impl ExplorerState {
         self.file_to_compare = None;
         self.crud_mode = None;
         self.confirm_trash = None;
+        self.last_settings_rev = state.read(cx).editor_settings_revision;
         self.tree.reset(pid);
         self.tree.load_roots(state, &[], explorer_tree, cx);
     }
 
     pub(super) fn refresh(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<EditorRail>) {
+        let (pid, runtime, settings_rev) = {
+            let st = state.read(cx);
+            let pid = (!st.is_active_project_private())
+                .then(|| st.active_project.as_ref().map(|p| p.id.clone()))
+                .flatten();
+            (pid, st.runtime.clone(), st.editor_settings_revision)
+        };
+        let settings_changed =
+            std::mem::replace(&mut self.last_settings_rev, settings_rev) != settings_rev;
+        let Some(pid) = pid else {
+            self.tree.load_roots(state, &[], explorer_tree, cx);
+            cx.notify();
+            return;
+        };
+        let dirty = runtime.repo_state().take_dirty_explorer_dirs(&pid);
+        if self.tree.is_empty() || settings_changed {
+            self.tree.load_roots(state, &[], explorer_tree, cx);
+        } else {
+            match dirty {
+                WatchDirtyDirs::FullResync => {
+                    self.tree.load_roots(state, &[], explorer_tree, cx);
+                }
+                WatchDirtyDirs::Dirs(dirs) => {
+                    self.tree.refresh_dirty(state, &dirs, explorer_tree, cx);
+                }
+                WatchDirtyDirs::None => {}
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn force_refresh(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if let Some((pid, runtime)) = project_and_runtime(state, cx) {
+            let _ = runtime.repo_state().take_dirty_explorer_dirs(&pid);
+        }
+        self.last_settings_rev = state.read(cx).editor_settings_revision;
         self.tree.load_roots(state, &[], explorer_tree, cx);
         cx.notify();
     }

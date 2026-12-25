@@ -1,17 +1,16 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
 };
 
 use super::{
     IGNORED_BELOW_NOTIFY_ACTION, OVERFLOW_NOTIFY_ACTION, WorkspaceNotifyError,
     WorkspaceNotifyNotice, apply_unwatch_if_generation,
     batch::{NoticeSink, WorkspaceNotifyBatch, spawn_notice_emitter},
-    bounded_identifier, registry, reject, relative_path,
+    bounded_identifier,
+    cancel::{ThreadCounter, WatchCancel},
+    registry, reject, relative_path,
     relevance::{NoticeRelevance, Relevance, repository_state},
 };
 
@@ -65,7 +64,7 @@ pub fn deliver_workspace_notify_action(
     let Some(watch) = registry.watches.get_mut(project_id) else {
         return Err(reject("notify-substituted"));
     };
-    if watch.generation != generation || watch.cancelled.load(Ordering::Acquire) {
+    if watch.generation != generation || watch.cancel.is_cancelled() {
         return Ok(None);
     }
     watch.session.classify(root_id, relative, action)
@@ -80,40 +79,37 @@ pub(super) fn root_delivery(
     generation: u32,
     root_id: String,
     root: &Path,
-    cancelled: Arc<AtomicBool>,
+    cancel: Arc<WatchCancel>,
     sink: Arc<NoticeSink>,
 ) -> impl FnMut(String, u32) + Send + 'static {
-    let excludes = super::git_relevance::start_explorer_excludes(root, Arc::clone(&cancelled));
     let mut relevance = NoticeRelevance::new(root);
     let root_path = root.to_path_buf();
     move |relative: String, action: u32| {
-        if cancelled.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             return;
-        }
-        // Config may arrive after early records; those already delivered
-        // ordinary listing notices. Reset folded decisions for later records.
-        if let Ok(excludes) = excludes.try_recv() {
-            relevance = NoticeRelevance::new(&root_path).with_excludes(excludes);
         }
         // Git judges the original path, captured before Explorer folds it.
         let mut original = relative.clone();
-        let directory = root_path.join(&relative).is_dir();
         let moved = matches!(super::kind_for_action(action), Some("created" | "deleted"));
-        let (relative, action) = if action == OVERFLOW_NOTIFY_ACTION {
+        let (relative, action, directory) = if action == OVERFLOW_NOTIFY_ACTION {
             relevance.forget();
-            (relative, action)
+            (relative, action, false)
         } else {
             match relevance.classify(&relative, action) {
-                Relevance::Keep => (relative, action),
                 Relevance::Drop => return,
+                Relevance::Keep => {
+                    let directory = root_path.join(&relative).is_dir();
+                    (relative, action, directory)
+                }
                 Relevance::Resync => (
                     super::OVERFLOW_RELATIVE_PATH.to_string(),
                     OVERFLOW_NOTIFY_ACTION,
+                    false,
                 ),
-                Relevance::IgnoredBelow(folder) => (folder, IGNORED_BELOW_NOTIFY_ACTION),
+                Relevance::IgnoredBelow(folder) => (folder, IGNORED_BELOW_NOTIFY_ACTION, false),
                 Relevance::GitRefs => {
                     original = ".git".to_string();
-                    (original.clone(), GIT_FOLDER_CHANGED)
+                    (original.clone(), GIT_FOLDER_CHANGED, true)
                 }
             }
         };
@@ -168,11 +164,14 @@ pub(super) fn workspace_notify_bound_roots(project_id: &str) -> Option<BTreeSet<
         .map(|watch| watch.session.roots.clone())
 }
 
-fn watch_cancel_flag(project_id: &str, generation: u32) -> Option<Arc<AtomicBool>> {
-    registry()
-        .watches
-        .get(project_id)
-        .and_then(|watch| (watch.generation == generation).then(|| Arc::clone(&watch.cancelled)))
+fn watch_control(
+    project_id: &str,
+    generation: u32,
+) -> Option<(Arc<WatchCancel>, Arc<ThreadCounter>)> {
+    registry().watches.get(project_id).and_then(|watch| {
+        (watch.generation == generation)
+            .then(|| (Arc::clone(&watch.cancel), Arc::clone(&watch.threads)))
+    })
 }
 
 pub(super) fn start_workspace_notify_watchers(
@@ -181,13 +180,14 @@ pub(super) fn start_workspace_notify_watchers(
     paths: Vec<(String, PathBuf)>,
     emit: impl Fn(WorkspaceNotifyBatch) + Send + Sync + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
-    let Some(cancelled) = watch_cancel_flag(project_id, generation) else {
+    let Some((cancel, threads)) = watch_control(project_id, generation) else {
         return Err(reject("notify-substituted"));
     };
     let sink = Arc::new(NoticeSink::default());
     spawn_notice_emitter(
         Arc::clone(&sink),
-        Arc::clone(&cancelled),
+        Arc::clone(&cancel),
+        Arc::clone(&threads),
         paths.clone(),
         emit,
     )
@@ -197,7 +197,8 @@ pub(super) fn start_workspace_notify_watchers(
             let _ = spawn_folder_watch(
                 WatchedFolder::Git,
                 folder,
-                Arc::clone(&cancelled),
+                Arc::clone(&cancel),
+                Arc::clone(&threads),
                 git_delivery(
                     project_id.to_string(),
                     generation,
@@ -212,14 +213,15 @@ pub(super) fn start_workspace_notify_watchers(
             generation,
             root_id,
             &path,
-            Arc::clone(&cancelled),
+            Arc::clone(&cancel),
             Arc::clone(&sink),
         );
         let project_id = project_id.to_string();
         spawn_folder_watch(
             WatchedFolder::Checkout,
             path,
-            Arc::clone(&cancelled),
+            Arc::clone(&cancel),
+            Arc::clone(&threads),
             deliver,
             move || {
                 let _ = apply_unwatch_if_generation(&project_id, generation);
@@ -233,7 +235,8 @@ pub(super) fn start_workspace_notify_watchers(
 fn spawn_folder_watch(
     _folder: WatchedFolder,
     _path: PathBuf,
-    _cancelled: Arc<AtomicBool>,
+    _cancel: Arc<WatchCancel>,
+    _threads: Arc<ThreadCounter>,
     _deliver: impl FnMut(String, u32) + Send + 'static,
     _failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
