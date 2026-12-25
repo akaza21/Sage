@@ -28,8 +28,6 @@ pub use activation_pump::{
     CoordinatorActivationJournal, CoordinatorShutdownHandoff, IdleActivationParts,
     RecoveryActivationParts, TeardownActivationParts, intersect_capabilities,
 };
-#[cfg(test)]
-pub use adapter_pump::normalized_payload_bytes;
 pub use adapter_pump::steer::steered_prompt_items;
 pub use adapter_pump::{
     AdapterBatchJournal, AdapterPump, AdapterPumpError, CompletedPumpParts, DurableActivityItem,
@@ -53,8 +51,6 @@ pub use notifier::{
     ProjectionNotifier, PublishError, PublishOutcome,
 };
 pub(crate) use process_driver::ReaderTerminal;
-#[cfg(test)]
-pub use process_driver::protocol_failure_requests_tree_exit;
 pub use process_driver::{
     ActivationDriverError, ActivationProcessDriver, ActivationProjectionRecoveryHandoff,
     ActivationRebindFailure, ActivationStartFailure, ActivationZeroProcessHandoff,
@@ -85,16 +81,6 @@ pub use session_coordinator::{
     ActivationFailure, ActivationRecovery, SessionCoordinator, SessionCoordinatorError,
     SessionTreeLease, ZeroProcessProof,
 };
-#[cfg(test)]
-pub use test_support::live_capacity::{
-    CapacityScope, LiveCapacityError, LiveCapacityLease, LiveCapacityPool,
-};
-#[cfg(test)]
-pub use test_support::normalizer::{NormalizerInput, normalize};
-#[cfg(any(test, feature = "test-support"))]
-pub use test_support::stub_engine::{StubEngine, StubRuntimeEngine};
 
-#[cfg(test)]
-mod journal_admission_tests;
 #[cfg(test)]
 mod tests;

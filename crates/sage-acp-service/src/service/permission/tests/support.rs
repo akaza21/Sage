@@ -3,11 +3,13 @@ use std::{
     time::Instant,
 };
 
-use crate::test_support::ProjectCreateStore;
-use crate::test_support::WorkbenchStore;
 use sage_acp_core::AdapterCommand;
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
+    contract::{
+        BoundedVec, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
+        SageServerRequestId, SageTurnId,
+    },
+    intent::{NormalizedPayload, PermissionOptionKind, ToolCategory},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
@@ -70,17 +72,14 @@ impl LiveRuntimePort for Port {
         Ok(())
     }
 
-    fn prepare_prompt(
-        &mut self,
-        _: &HostPromptIntent,
-    ) -> Result<sage_acp_protocol::contract::SageTurnId, HostError> {
+    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
         Err(HostError::State)
     }
 
     fn dispatch_prompt(
         &mut self,
         _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
+        _: &SageTurnId,
     ) -> Result<LiveWrite, HostError> {
         Err(HostError::State)
     }
@@ -88,7 +87,7 @@ impl LiveRuntimePort for Port {
     fn observe_send(
         &mut self,
         _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
+        _: &SageTurnId,
         _: SendObservation,
     ) -> Result<(), HostError> {
         Err(HostError::State)
@@ -126,164 +125,85 @@ impl LiveRuntimePort for Port {
 pub(crate) fn service_with_pending_requests(
     commands: Arc<Mutex<Vec<AdapterCommand>>>,
 ) -> (AcpService, RuntimeOwner) {
-    service_with_pending_requests_and_deny_id(commands, "request-deny")
-}
-
-pub(crate) fn service_with_pending_requests_and_deny_id(
-    commands: Arc<Mutex<Vec<AdapterCommand>>>,
-    deny_id: &str,
-) -> (AcpService, RuntimeOwner) {
     let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database
-        .create_project_with_chat(&std::env::current_dir().unwrap())
-        .unwrap();
-    let snapshot = database.bootstrap_snapshot().unwrap();
+    let project =
+        crate::test_support::create_project_with_chat(&database, &std::env::current_dir().unwrap());
     let owner = RuntimeOwner {
-        project_id: sage_acp_protocol::contract::SageProjectId::parse(project.id).unwrap(),
-        chat_id: sage_acp_protocol::contract::SageChatId::parse(snapshot.active_tab_id.unwrap())
-            .unwrap(),
+        project_id: SageProjectId::parse(project.id).unwrap(),
+        chat_id: SageChatId::parse(project.chat_id).unwrap(),
         session_id: SageAgentSessionId::parse("session-permission").unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
     };
     let service = AcpService::new(database.clone()).unwrap();
-    let digest = "a".repeat(64);
+    let ids = [
+        owner.project_id.as_str(),
+        owner.chat_id.as_str(),
+        owner.session_id.as_str(),
+    ];
     let connection = database.connection();
-    connection
-        .execute(
-            "INSERT INTO agent_sessions(
-               id,project_id,chat_id,ordinal,binding_id,binding_digest,harness_version,model_id,
-               external_session_id,capabilities_json,state,residency,legacy,revision,
-               projection_revision,created_at,updated_at,terminal_at
-             ) VALUES(?1,?2,?3,1,'binding',?4,NULL,NULL,NULL,'{}','active','hot',0,0,0,1,1,NULL)",
-            rusqlite::params![
-                owner.session_id.as_str(),
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                &digest,
-            ],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO session_runtime_epochs(
-               project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,
-               terminal_at,exit_kind
-             ) VALUES(?1,?2,?3,1,'running',NULL,1,NULL,NULL)",
-            rusqlite::params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-            ],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO turns(
-               id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,
-               delivery_state,revision,created_at,updated_at,terminal_at
-             ) VALUES('turn-permission',?1,?2,?3,1,0,'intent-permission','running',
-                      'completeBytes',0,1,1,NULL)",
-            rusqlite::params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-            ],
-        )
-        .unwrap();
-    drop(connection);
-    for (request_id, external_request_id) in [
-        (deny_id, "request-deny"),
-        ("request-allow", "request-allow"),
-        ("request-ask", "request-ask"),
-        ("request-refused", "request-refused"),
+    for statement in [
+        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+           capabilities_json,state,residency,created_at,updated_at)
+         VALUES(?3,?1,?2,1,'binding',printf('%064d',0),'{}','active','hot',1,1)",
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+           started_at) VALUES(?1,?2,?3,1,'running',1)",
+        "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,created_at,updated_at)
+         VALUES('turn-permission',?1,?2,?3,1,0,'intent-permission','running','completeBytes',1,1)",
+        "INSERT INTO acp_session_usage VALUES(?1,?2,?3,0,0,0,0,0,0,0)",
     ] {
-        let offered = if external_request_id == "request-allow" {
-            vec![sage_acp_protocol::intent::PermissionOptionKind::AllowOnce]
-        } else {
-            vec![sage_acp_protocol::intent::PermissionOptionKind::RejectOnce]
-        };
-        insert_permission_request(
-            &database,
-            &owner,
-            request_id,
-            external_request_id,
-            &sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
-                user_input: None,
-                category: sage_acp_protocol::intent::ToolCategory::Other,
-                summary: sage_acp_protocol::contract::SafeText::new("summary", "Permission")
-                    .unwrap(),
-                always_allow_scopes: Default::default(),
-                accepts_deny_reason: external_request_id == "request-ask",
-                offered_option_kinds: Some(
-                    sage_acp_protocol::contract::BoundedVec::new("offered", offered).unwrap(),
-                ),
-                reason: None,
-                is_plan_approval: false,
-            },
-        );
+        connection.execute(statement, ids).unwrap();
     }
-    insert_permission_request(
-        &database,
-        &owner,
-        "request-question",
-        "request-question",
-        &sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
-            user_input: Some(Box::new(
+    drop(connection);
+    for (request_id, external_request_id, offered) in [
+        (
+            "scoped-deny",
+            "request-deny",
+            PermissionOptionKind::RejectOnce,
+        ),
+        (
+            "request-allow",
+            "request-allow",
+            PermissionOptionKind::AllowOnce,
+        ),
+        (
+            "request-ask",
+            "request-ask",
+            PermissionOptionKind::RejectOnce,
+        ),
+        (
+            "request-refused",
+            "request-refused",
+            PermissionOptionKind::RejectOnce,
+        ),
+        (
+            "request-question",
+            "request-question",
+            PermissionOptionKind::RejectOnce,
+        ),
+    ] {
+        let user_input = (request_id == "request-question").then(|| {
+            Box::new(
                 serde_json::from_value(serde_json::json!({"questions": [
                     {"id": "framework", "header": "Tests", "question": "Which framework?",
-                     "options": [{"label": "Vitest", "description": ""}, {"label": "Jest", "description": ""}]},
+                     "options": [{"label": "Vitest", "description": ""}]},
                     {"id": "token", "header": "Token", "question": "API token?", "secret": true}
                 ]}))
                 .unwrap(),
-            )),
-            category: sage_acp_protocol::intent::ToolCategory::Other,
-            summary: sage_acp_protocol::contract::SafeText::new("summary", "Question").unwrap(),
+            )
+        });
+        let payload = NormalizedPayload::PermissionRequest {
+            user_input,
+            category: ToolCategory::Other,
+            summary: SafeText::new("summary", "Permission").unwrap(),
             always_allow_scopes: Default::default(),
-            accepts_deny_reason: false,
-            offered_option_kinds: Some(
-                sage_acp_protocol::contract::BoundedVec::new(
-                    "offered",
-                    vec![sage_acp_protocol::intent::PermissionOptionKind::RejectOnce],
-                )
-                .unwrap(),
-            ),
+            accepts_deny_reason: request_id == "request-ask",
+            offered_option_kinds: Some(BoundedVec::new("offered", vec![offered]).unwrap()),
             reason: None,
             is_plan_approval: false,
-        },
-    );
-    let connection = database.connection();
-    connection
-        .execute(
-            "INSERT INTO acp_session_usage(
-               project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,
-               fact_bytes,payload_bytes,revision
-             ) VALUES(?1,?2,?3,0,0,0,0,0,0,0)",
-            rusqlite::params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-            ],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT OR IGNORE INTO acp_project_usage(
-               project_id,chat_count,session_count,turn_count,item_count,fact_count,
-               payload_bytes,revision
-             ) VALUES(?1,0,0,0,0,0,0,0)",
-            [owner.project_id.as_str()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT OR IGNORE INTO acp_store_usage(
-               singleton,chat_count,session_count,turn_count,item_count,item_bytes,fact_count,
-               fact_bytes,shared_payload_bytes,revision
-             ) VALUES(1,0,0,0,0,0,0,0,0,0)",
-            [],
-        )
-        .unwrap();
-    drop(connection);
+        };
+        insert_permission_request(&database, &owner, request_id, external_request_id, &payload);
+    }
     let host = Arc::new(
         RuntimeHost::start(LiveRuntimeEngine::new(Port {
             owner: owner.clone(),
@@ -302,9 +222,9 @@ fn insert_permission_request(
     owner: &RuntimeOwner,
     request_id: &str,
     external_request_id: &str,
-    payload: &sage_acp_protocol::intent::NormalizedPayload,
+    payload: &NormalizedPayload,
 ) {
-    let digest = "a".repeat(64);
+    let digest = "0".repeat(64);
     database
         .connection()
         .execute(
@@ -327,11 +247,7 @@ fn insert_permission_request(
         .unwrap();
 }
 
-pub(super) fn permission_snapshot(service: &AcpService) -> (String, i64, i64, i64) {
-    permission_snapshot_for(service, "request-deny")
-}
-
-pub(super) fn permission_snapshot_for(
+pub(super) fn permission_snapshot(
     service: &AcpService,
     request_id: &str,
 ) -> (String, i64, i64, i64) {

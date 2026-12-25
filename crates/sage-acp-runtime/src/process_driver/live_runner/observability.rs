@@ -60,157 +60,60 @@ pub(super) fn zero_process_terminalized(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ShutdownObservability::{Failure, Intentional};
+    use ZeroProcessDisposition::{Park, Recover, Retain};
 
     #[test]
-    fn finalized_turn_cancelled_by_host_is_reported_as_intentional_shutdown() {
-        assert_eq!(
-            shutdown_observability(TreeExit::Cancelled, true, true),
-            ShutdownObservability::Intentional
-        );
+    fn only_a_clean_cancel_after_a_durable_end_counts_as_intentional() {
+        for (exit, terminated, expected) in [
+            (TreeExit::Cancelled, true, Intentional),
+            (TreeExit::Cancelled, false, Failure),
+            (TreeExit::ProtocolFailure, true, Failure),
+        ] {
+            assert_eq!(
+                shutdown_observability(exit, true, terminated),
+                expected,
+                "{exit:?}, terminated: {terminated}"
+            );
+        }
     }
 
     #[test]
-    fn protocol_failure_after_a_finalized_turn_remains_failure_observable() {
-        assert_eq!(
-            shutdown_observability(TreeExit::ProtocolFailure, true, true),
-            ShutdownObservability::Failure
-        );
-    }
-
-    #[test]
-    fn failed_termination_request_remains_failure_observable() {
-        assert_eq!(
-            shutdown_observability(TreeExit::Cancelled, true, false),
-            ShutdownObservability::Failure
-        );
-    }
-
-    #[test]
-    fn an_intentional_close_after_a_completed_turn_parks_the_runtime_for_reuse() {
-        assert_eq!(
-            zero_process_disposition(
-                TreeExit::Cancelled,
-                ShutdownObservability::Intentional,
-                false,
-                true,
-                false,
+    fn an_unsolicited_exit_recovers_and_a_requested_one_parks_or_leaves_it_to_its_requester() {
+        let died = (TreeExit::ProtocolFailure, Failure);
+        for ((exit, observed), [closed, completed, cancelled], expected) in [
+            (
+                (TreeExit::Cancelled, Intentional),
+                [false, true, false],
+                Park,
             ),
-            ZeroProcessDisposition::Park
-        );
+            ((TreeExit::Cancelled, Failure), [false; 3], Retain),
+            (died, [false; 3], Recover),
+            (died, [false, true, false], Recover),
+            (died, [false, false, true], Recover),
+            (died, [true, false, false], Retain),
+        ] {
+            assert_eq!(
+                zero_process_disposition(exit, observed, closed, completed, cancelled),
+                expected,
+                "{exit:?}, closed: {closed}, completed: {completed}, cancelled: {cancelled}"
+            );
+        }
     }
 
     #[test]
-    fn a_cancelled_tree_without_the_runner_cursor_waits_for_the_cancel_service() {
-        assert_eq!(
-            zero_process_disposition(
-                TreeExit::Cancelled,
-                ShutdownObservability::Failure,
-                false,
-                false,
-                false,
-            ),
-            ZeroProcessDisposition::Retain
-        );
-    }
-
-    #[test]
-    fn an_unsolicited_exit_during_a_turn_recovers_the_runtime() {
-        assert_eq!(
-            zero_process_disposition(
-                TreeExit::ProtocolFailure,
-                ShutdownObservability::Failure,
-                false,
-                false,
-                false,
-            ),
-            ZeroProcessDisposition::Recover
-        );
-    }
-
-    #[test]
-    fn an_unsolicited_exit_after_a_completed_turn_recovers_instead_of_parking() {
-        assert_eq!(
-            zero_process_disposition(
-                TreeExit::ProtocolFailure,
-                ShutdownObservability::Failure,
-                false,
-                true,
-                false,
-            ),
-            ZeroProcessDisposition::Recover
-        );
-    }
-
-    #[test]
-    fn an_unsolicited_exit_after_a_cancelled_turn_recovers_the_runtime() {
-        assert_eq!(
-            zero_process_disposition(
-                TreeExit::ProtocolFailure,
-                ShutdownObservability::Failure,
-                false,
-                false,
-                true,
-            ),
-            ZeroProcessDisposition::Recover
-        );
-    }
-
-    #[test]
-    fn an_explicitly_closed_session_leaves_recovery_to_the_close_path() {
-        assert_eq!(
-            zero_process_disposition(
-                TreeExit::ProtocolFailure,
-                ShutdownObservability::Failure,
-                true,
-                false,
-                false,
-            ),
-            ZeroProcessDisposition::Retain
-        );
-    }
-
-    #[test]
-    fn a_failed_recovery_after_an_unsolicited_exit_is_not_a_settled_runner() {
-        assert!(!zero_process_terminalized(
-            ZeroProcessDisposition::Recover,
-            true,
-            false
-        ));
-    }
-
-    #[test]
-    fn a_successful_recovery_after_an_unsolicited_exit_settles_the_runner() {
-        assert!(zero_process_terminalized(
-            ZeroProcessDisposition::Recover,
-            true,
-            true
-        ));
-    }
-
-    #[test]
-    fn a_failed_recovery_during_a_turn_is_not_a_settled_runner() {
-        assert!(!zero_process_terminalized(
-            ZeroProcessDisposition::Recover,
-            false,
-            false
-        ));
-    }
-
-    #[test]
-    fn an_intentional_park_settles_on_its_durable_cursor() {
-        assert!(zero_process_terminalized(
-            ZeroProcessDisposition::Park,
-            true,
-            false
-        ));
-    }
-
-    #[test]
-    fn a_retained_close_settles_on_its_durable_cursor() {
-        assert!(zero_process_terminalized(
-            ZeroProcessDisposition::Retain,
-            true,
-            false
-        ));
+    fn a_runner_that_must_recover_settles_only_once_recovered() {
+        for (disposition, ended, recovered, settled) in [
+            (Recover, true, false, false),
+            (Recover, true, true, true),
+            (Park, true, false, true),
+            (Retain, true, false, true),
+        ] {
+            assert_eq!(
+                zero_process_terminalized(disposition, ended, recovered),
+                settled,
+                "{disposition:?}, recovered: {recovered}"
+            );
+        }
     }
 }

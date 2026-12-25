@@ -1,264 +1,144 @@
 use std::{
-    sync::{Arc, Condvar, Mutex},
+    collections::VecDeque,
+    sync::{Arc, Mutex, mpsc},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-use crate::LiveRuntimePort;
-use sage_acp_core::Prompt;
+use sage_acp_core::{
+    GoalAction, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, Prompt,
+    PromptSendError,
+};
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
-        SageChatId, SageProjectId, SageTurnId,
+        ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RequiredText,
+        RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
+        SageTurnId,
     },
     lifecycle::{DeliveryState, TurnState},
+    permissions::PermissionDecision,
     scheduler::RuntimeOwner,
+    session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision},
+    session_control::SessionControl,
 };
 use sage_acp_store::AdapterTurnCursor;
 
-use super::types::HostCommand;
+use super::mailbox::{Envelope, HostMailbox};
+use super::types::{HostCommand, HostReply};
 use super::*;
+use sage_test_support::test_wait::until;
 
-type PrepareGate = Arc<(Mutex<(bool, bool)>, Condvar)>;
-type TerminalGate = Arc<(Mutex<(bool, bool)>, Condvar)>;
-type ConfigCompletion = Arc<Mutex<Option<ConfigCompletionSink>>>;
-type NativeCompletion = Arc<Mutex<Option<NativeRpcCompletionSink>>>;
+use crate::{
+    LiveRuntimePort,
+    process_driver::{DriverMailbox, ProcessLivePort},
+};
 
-fn test_deadline() -> Instant {
-    Instant::now() + Duration::from_secs(1)
+type Slot<T> = Arc<Mutex<Option<T>>>;
+type Gate = (mpsc::Sender<()>, mpsc::Receiver<()>);
+
+fn gate() -> (mpsc::Receiver<()>, mpsc::Sender<()>, Gate) {
+    let (reached, entered) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    (entered, release, (reached, released))
 }
 
-#[derive(Clone)]
+#[derive(Default)]
 struct FakeEngine {
     events: Arc<Mutex<Vec<&'static str>>>,
     configured: Arc<Mutex<Vec<String>>>,
-    writes: Arc<Mutex<Vec<PromptWrite>>>,
-    fail_zero: bool,
-    prepare_error: Option<HostError>,
-    dispatch_error: Option<HostError>,
-    retry_error: Option<HostError>,
-    observation_error: Option<HostError>,
-    terminal_errors: Arc<Mutex<Vec<HostError>>>,
-    begin_cancel_errors: Arc<Mutex<Vec<HostError>>>,
-    begin_close_errors: Arc<Mutex<Vec<HostError>>>,
-    prepare_gate: Option<PrepareGate>,
-    terminal_gate: Option<TerminalGate>,
-    config_completion: Option<ConfigCompletion>,
-    native_completion: Option<NativeCompletion>,
-    native_begin_error: Option<HostError>,
-    steer_completion: Option<ConfigCompletion>,
-    steer_port: Option<Arc<Mutex<crate::process_driver::ProcessLivePort>>>,
+    writes: VecDeque<PromptWrite>,
+    failure: Option<(&'static str, HostError)>,
+    prepare_gate: Option<Gate>,
+    held_config: Option<Slot<ConfigCompletionSink>>,
+    native_rpc: Slot<NativeRpcCompletionSink>,
+    steer_port: Option<ProcessLivePort>,
 }
 
 impl FakeEngine {
-    fn new(writes: impl IntoIterator<Item = PromptWrite>) -> Self {
-        let mut writes = writes.into_iter().collect::<Vec<_>>();
-        writes.reverse();
+    fn failing(step: &'static str, error: HostError) -> Self {
         Self {
-            events: Arc::new(Mutex::new(Vec::new())),
-            configured: Arc::new(Mutex::new(Vec::new())),
-            writes: Arc::new(Mutex::new(writes)),
-            fail_zero: false,
-            prepare_error: None,
-            dispatch_error: None,
-            retry_error: None,
-            observation_error: None,
-            terminal_errors: Arc::new(Mutex::new(Vec::new())),
-            begin_cancel_errors: Arc::new(Mutex::new(Vec::new())),
-            begin_close_errors: Arc::new(Mutex::new(Vec::new())),
-            prepare_gate: None,
-            terminal_gate: None,
-            config_completion: None,
-            native_completion: None,
-            native_begin_error: None,
-            steer_completion: None,
-            steer_port: None,
+            failure: Some((step, error)),
+            ..Self::default()
         }
     }
 
-    fn with_zero_failure(mut self) -> Self {
-        self.fail_zero = true;
-        self
+    fn step(&mut self, name: &'static str) -> Result<(), HostError> {
+        self.events.lock().unwrap().push(name);
+        match self.failure.take_if(|(step, _)| *step == name) {
+            Some((_, error)) => Err(error),
+            None => Ok(()),
+        }
     }
 
-    fn with_prepare_error(mut self, error: HostError) -> Self {
-        self.prepare_error = Some(error);
-        self
-    }
-
-    fn with_dispatch_error(mut self, error: HostError) -> Self {
-        self.dispatch_error = Some(error);
-        self
-    }
-
-    fn with_retry_error(mut self, error: HostError) -> Self {
-        self.retry_error = Some(error);
-        self
-    }
-
-    fn with_observation_error(mut self, error: HostError) -> Self {
-        self.observation_error = Some(error);
-        self
-    }
-
-    fn with_terminal_errors(self, errors: impl IntoIterator<Item = HostError>) -> Self {
-        let mut errors = errors.into_iter().collect::<Vec<_>>();
-        errors.reverse();
-        *self.terminal_errors.lock().unwrap() = errors;
-        self
-    }
-
-    fn with_begin_cancel_errors(self, errors: impl IntoIterator<Item = HostError>) -> Self {
-        let mut errors = errors.into_iter().collect::<Vec<_>>();
-        errors.reverse();
-        *self.begin_cancel_errors.lock().unwrap() = errors;
-        self
-    }
-
-    fn with_begin_close_errors(self, errors: impl IntoIterator<Item = HostError>) -> Self {
-        let mut errors = errors.into_iter().collect::<Vec<_>>();
-        errors.reverse();
-        *self.begin_close_errors.lock().unwrap() = errors;
-        self
-    }
-
-    fn with_prepare_gate(mut self, gate: Arc<(Mutex<(bool, bool)>, Condvar)>) -> Self {
-        self.prepare_gate = Some(gate);
-        self
-    }
-
-    fn with_terminal_gate(mut self, gate: TerminalGate) -> Self {
-        self.terminal_gate = Some(gate);
-        self
-    }
-
-    fn with_config_completion(mut self, completion: ConfigCompletion) -> Self {
-        self.config_completion = Some(completion);
-        self
-    }
-
-    fn with_native_completion(mut self, completion: NativeCompletion) -> Self {
-        self.native_completion = Some(completion);
-        self
-    }
-
-    fn with_native_begin_error(mut self, error: HostError) -> Self {
-        self.native_begin_error = Some(error);
-        self
-    }
-
-    fn with_steer_completion(mut self, completion: ConfigCompletion) -> Self {
-        self.steer_completion = Some(completion);
-        self
-    }
-
-    fn with_steer_port(mut self, port: Arc<Mutex<crate::process_driver::ProcessLivePort>>) -> Self {
-        self.steer_port = Some(port);
-        self
-    }
-
-    fn events(&self) -> Vec<&'static str> {
-        self.events.lock().unwrap().clone()
-    }
-
-    fn push(&self, event: &'static str) {
-        self.events.lock().unwrap().push(event);
+    fn write(&mut self, name: &'static str) -> Result<PromptWrite, HostError> {
+        self.step(name)?;
+        let write = self.writes.pop_front();
+        Ok(write.unwrap_or_else(|| PromptWrite::Complete(turn())))
     }
 }
 
 impl RuntimeEngine for FakeEngine {
     fn begin_native_rpc(
         &mut self,
-        _intent: &sage_acp_core::NativeRpcIntent,
-        _deadline: Instant,
+        _: &NativeRpcIntent,
+        _: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
-        self.push("beginNativeRpc");
-        if let Some(error) = self.native_begin_error.clone() {
-            return Err(error);
-        }
-        *self.native_completion.as_ref().unwrap().lock().unwrap() = Some(completion);
+        self.step("beginNativeRpc")?;
+        *self.native_rpc.lock().unwrap() = Some(completion);
         Ok(())
     }
 
     fn begin_configure_session(
         &mut self,
-        intent: &sage_acp_protocol::session_config::ConfigIntent,
-        _deadline: Instant,
+        intent: &ConfigIntent,
+        _: Instant,
         completion: ConfigCompletionSink,
     ) -> Result<(), HostError> {
-        self.push("beginConfigureSession");
-        if let sage_acp_protocol::session_config::ConfigMutation::Mode(mode) = &intent.mutation {
-            self.configured
-                .lock()
-                .unwrap()
-                .push(mode.as_str().to_owned());
+        self.step("beginConfigureSession")?;
+        if let ConfigMutation::Mode(mode) = &intent.mutation {
+            let mut configured = self.configured.lock().unwrap();
+            configured.push(mode.as_str().to_owned());
         }
-        match &self.config_completion {
-            Some(retained) => {
-                *retained.lock().unwrap() = Some(completion);
-            }
+        match &self.held_config {
+            Some(held) => *held.lock().unwrap() = Some(completion),
             None => completion.complete(Ok(())),
         }
         Ok(())
     }
 
-    fn abandon_configuration(&mut self, _deadline: Instant) {
-        self.push("abandonConfiguration");
-        if let Some(retained) = &self.config_completion {
-            retained.lock().unwrap().take();
-        }
+    fn abandon_configuration(&mut self, _: Instant) {
+        let _ = self.step("abandonConfiguration");
     }
 
     fn resolve_permission(
         &mut self,
-        _owner: &RuntimeOwner,
-        _request_id: &sage_acp_protocol::contract::SageServerRequestId,
-        _decision: sage_acp_protocol::permissions::PermissionDecision,
+        _: &RuntimeOwner,
+        _: &SageServerRequestId,
+        _: PermissionDecision,
     ) -> Result<(), HostError> {
-        self.push("resolvePermission");
-        Ok(())
+        self.step("resolvePermission")
     }
 
-    fn activate(&mut self, _owner: &RuntimeOwner) -> Result<(), HostError> {
-        self.push("activate");
-        Ok(())
+    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
+        self.step("activate")
     }
 
-    fn prepare_prompt(&mut self, _intent: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        self.push("preparePrompt");
-        if let Some(gate) = &self.prepare_gate {
-            let (state, ready) = &**gate;
-            let mut state = state.lock().unwrap();
-            state.0 = true;
-            ready.notify_all();
-            while !state.1 {
-                state = ready.wait(state).unwrap();
-            }
+    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
+        if let Some((reached, released)) = self.prepare_gate.take() {
+            reached.send(()).unwrap();
+            let _ = released.recv();
         }
-        if let Some(error) = self.prepare_error.take() {
-            return Err(error);
-        }
+        self.step("preparePrompt")?;
         Ok(turn())
     }
 
     fn dispatch_prompt(
         &mut self,
-        _owner: &RuntimeOwner,
-        _turn_id: &SageTurnId,
+        _: &RuntimeOwner,
+        _: &SageTurnId,
     ) -> Result<PromptWrite, HostError> {
-        self.push("dispatchPrompt");
-        if let Some(error) = self.dispatch_error.take() {
-            return Err(error);
-        }
-        self.next_write()
-    }
-
-    fn dispatch_steer(&mut self, _intent: &HostSteerIntent) -> Result<(), HostError> {
-        self.push("dispatchSteer");
-        if self.steer_completion.is_some() {
-            std::thread::sleep(Duration::from_millis(750));
-        }
-        Ok(())
+        self.write("dispatchPrompt")
     }
 
     fn begin_steer(
@@ -267,125 +147,173 @@ impl RuntimeEngine for FakeEngine {
         deadline: Instant,
         completion: SteerCompletionSink,
     ) -> Result<(), HostError> {
-        self.push("dispatchSteer");
-        if let Some(port) = &self.steer_port {
-            return port
-                .lock()
-                .unwrap()
-                .begin_steer(intent, deadline, completion);
-        }
-        match &self.steer_completion {
-            Some(retained) => *retained.lock().unwrap() = Some(completion),
-            None => completion.complete(Ok(())),
-        }
-        Ok(())
+        self.step("dispatchSteer")?;
+        let port = self.steer_port.as_mut().expect("a worker to steer");
+        port.begin_steer(intent, deadline, completion)
     }
 
-    fn retry_prompt(
-        &mut self,
-        _owner: &RuntimeOwner,
-        _turn_id: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        self.push("retryPrompt");
-        if let Some(error) = self.retry_error.take() {
-            return Err(error);
-        }
-        self.next_write()
+    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
+        self.write("retryPrompt")
     }
 
     fn record_delivery_unknown(
         &mut self,
-        _owner: &RuntimeOwner,
-        _turn_id: &SageTurnId,
+        _: &RuntimeOwner,
+        _: &SageTurnId,
     ) -> Result<(), HostError> {
-        self.push("deliveryUnknown");
-        if let Some(error) = self.observation_error.take() {
-            return Err(error);
-        }
-        Ok(())
+        self.step("deliveryUnknown")
     }
 
     fn record_retry_exhausted(
         &mut self,
-        _owner: &RuntimeOwner,
-        _turn_id: &SageTurnId,
+        _: &RuntimeOwner,
+        _: &SageTurnId,
     ) -> Result<(), HostError> {
-        self.push("retryExhausted");
-        Ok(())
+        self.step("retryExhausted")
     }
 
-    fn begin_cancel(&mut self, _intent: &HostCancelIntent) -> Result<(), HostError> {
-        self.push("beginCancel");
-        if let Some(error) = self.begin_cancel_errors.lock().unwrap().pop() {
-            return Err(error);
-        }
-        Ok(())
+    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
+        self.step("beginCancel")
     }
 
-    fn dispatch_cancel(&mut self, _intent: &HostCancelIntent) -> Result<(), HostError> {
-        self.push("dispatchCancel");
-        Ok(())
+    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
+        self.step("dispatchCancel")
     }
 
-    fn accept_terminal(&mut self, _cursor: &AdapterTurnCursor) -> Result<(), HostError> {
-        self.push("acceptTerminal");
-        if let Some(gate) = &self.terminal_gate {
-            let (state, ready) = &**gate;
-            let mut state = state.lock().unwrap();
-            state.0 = true;
-            ready.notify_all();
-            while !state.1 {
-                state = ready.wait(state).unwrap();
-            }
-        }
-        if let Some(error) = self.terminal_errors.lock().unwrap().pop() {
-            return Err(error);
-        }
-        Ok(())
+    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
+        self.step("acceptTerminal")
     }
 
-    fn begin_close(&mut self, _intent: &HostCloseIntent) -> Result<(), HostError> {
-        self.push("beginClose");
-        if let Some(error) = self.begin_close_errors.lock().unwrap().pop() {
-            return Err(error);
-        }
-        Ok(())
+    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+        self.step("beginClose")
     }
 
-    fn converge_zero(&mut self, _intent: &HostCloseIntent) -> Result<(), HostError> {
-        self.push("convergeZero");
-        if self.fail_zero {
-            Err(HostError::RecoveryRequired)
-        } else {
-            Ok(())
-        }
+    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+        self.step("convergeZero")
     }
 
-    fn finalize_close(&mut self, _intent: &HostCloseIntent) -> Result<(), HostError> {
-        self.push("finalizeClose");
-        Ok(())
+    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+        self.step("finalizeClose")
     }
 
-    fn shutdown(&mut self, _deadline: std::time::Instant) -> Result<(), HostError> {
-        self.push("shutdown");
-        Ok(())
+    fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
+        self.step("shutdown")
     }
 }
 
-impl FakeEngine {
-    fn next_write(&self) -> Result<PromptWrite, HostError> {
-        Ok(self
-            .writes
-            .lock()
-            .unwrap()
-            .pop()
-            .unwrap_or_else(|| PromptWrite::Complete(turn())))
+struct Running {
+    host: Arc<RuntimeHost>,
+    owner: RuntimeOwner,
+    events: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl std::ops::Deref for Running {
+    type Target = RuntimeHost;
+
+    fn deref(&self) -> &RuntimeHost {
+        &self.host
     }
 }
 
-fn owner(project: &str) -> RuntimeOwner {
+impl Running {
+    fn start(engine: FakeEngine) -> Self {
+        let events = Arc::clone(&engine.events);
+        Self::activated(RuntimeHost::start(engine), events)
+    }
+
+    fn start_with_timeout(engine: FakeEngine, timeout: Duration) -> Self {
+        let events = Arc::clone(&engine.events);
+        Self::activated(RuntimeHost::start_with_timeout(engine, timeout), events)
+    }
+
+    fn activated(
+        host: Result<RuntimeHost, HostError>,
+        events: Arc<Mutex<Vec<&'static str>>>,
+    ) -> Self {
+        let host = Arc::new(host.unwrap());
+        let owner = owner("project-a");
+        host.without_timeout_override(|| host.activate(owner.clone()))
+            .unwrap();
+        Self {
+            host,
+            owner,
+            events,
+        }
+    }
+
+    fn events(&self) -> Vec<&'static str> {
+        self.events.lock().unwrap()[1..].to_vec()
+    }
+
+    fn wait_for(&self, event: &'static str) {
+        until(event, || self.events().contains(&event));
+    }
+
+    fn send_prompt(&self) -> Result<HostOutcome, PromptSendError<HostError>> {
+        self.host.send(prompt(&self.owner))
+    }
+
+    fn end_turn(&self, state: TurnState) -> Result<(), HostError> {
+        self.end_turn_as(self.owner.clone(), state)
+    }
+
+    fn end_turn_as(&self, owner: RuntimeOwner, state: TurnState) -> Result<(), HostError> {
+        let cursor = AdapterTurnCursor::test_only(
+            turn(),
+            state,
+            DeliveryState::Correlated,
+            EntityRevision::new(2).unwrap(),
+            ProjectionRevision::new(3).unwrap(),
+        );
+        self.host.try_notify_terminal(owner, cursor)?.wait()
+    }
+
+    fn settled_state(&self) -> HostState {
+        let state = self.host.without_timeout_override(|| self.host.state());
+        state.unwrap()
+    }
+
+    fn native_rpc(&self, request: NativeRpcRequest) -> Result<NativeRpcReply, HostError> {
+        self.host.native_rpc(NativeRpcIntent {
+            owner: self.owner.clone(),
+            request,
+        })
+    }
+
+    fn in_background<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&RuntimeHost, &RuntimeOwner) -> T + Send + 'static,
+    ) -> JoinHandle<T> {
+        let (host, owner) = (Arc::clone(&self.host), self.owner.clone());
+        std::thread::spawn(move || call(&host, &owner))
+    }
+}
+
+fn take<T>(slot: &Slot<T>) -> T {
+    until("the engine never began", || slot.lock().unwrap().is_some());
+    slot.lock().unwrap().take().unwrap()
+}
+
+fn push(
+    mailbox: &HostMailbox,
+    command: HostCommand,
+) -> Result<mpsc::Receiver<Result<HostReply, HostError>>, HostError> {
+    let (reply, response) = mpsc::sync_channel(1);
+    mailbox.try_push(Envelope {
+        command,
+        reply,
+        deadline: Instant::now() + Duration::from_secs(1),
+    })?;
+    Ok(response)
+}
+
+fn project(value: &str) -> SageProjectId {
+    SageProjectId::parse(value).unwrap()
+}
+
+fn owner(value: &str) -> RuntimeOwner {
     RuntimeOwner {
-        project_id: SageProjectId::parse(project).unwrap(),
+        project_id: project(value),
         chat_id: SageChatId::parse("chat-host").unwrap(),
         session_id: SageAgentSessionId::parse("session-host").unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
@@ -413,14 +341,10 @@ fn turn() -> SageTurnId {
     SageTurnId::parse("turn-host").unwrap()
 }
 
-fn other_turn() -> SageTurnId {
-    SageTurnId::parse("turn-other").unwrap()
-}
-
 fn cancel(owner: &RuntimeOwner) -> HostCancelIntent {
     HostCancelIntent {
         owner: owner.clone(),
-        turn_id: SageTurnId::parse("turn-host").unwrap(),
+        turn_id: turn(),
         client_intent_id: ClientIntentId::parse("intent-cancel").unwrap(),
         now_millis: sage_core::time::now_millis(),
     }
@@ -431,18 +355,15 @@ fn steer(owner: &RuntimeOwner) -> HostSteerIntent {
         owner: owner.clone(),
         turn_id: turn(),
         prompt: Prompt::new("prompt", "Change direction").unwrap(),
-        client_message_id: sage_acp_protocol::contract::RequiredText::new("client", "steer-host")
-            .unwrap(),
+        client_message_id: RequiredText::new("client", "steer-host").unwrap(),
     }
 }
 
-fn config(owner: &RuntimeOwner) -> sage_acp_protocol::session_config::ConfigIntent {
-    sage_acp_protocol::session_config::ConfigIntent {
+fn config(owner: &RuntimeOwner, mode: &str) -> ConfigIntent {
+    ConfigIntent {
         owner: owner.clone(),
-        expected_config_revision: sage_acp_protocol::session_config::ConfigRevision::first(),
-        mutation: sage_acp_protocol::session_config::ConfigMutation::Mode(
-            sage_acp_protocol::session_config::ConfigId::new("mode", "ask").unwrap(),
-        ),
+        expected_config_revision: ConfigRevision::first(),
+        mutation: ConfigMutation::Mode(ConfigId::new("mode", mode).unwrap()),
     }
 }
 
@@ -461,1429 +382,578 @@ fn close(owner: &RuntimeOwner) -> HostCloseIntent {
 }
 
 #[test]
-fn stalled_worker_steer_admission_does_not_block_host_cancel() {
-    let runtime = owner("project-a");
-    let mailbox = Arc::new(crate::process_driver::DriverMailbox::new().unwrap());
-    let port = Arc::new(Mutex::new(crate::process_driver::ProcessLivePort::new(
-        runtime.clone(),
-        mailbox,
-        Arc::new(|_| {}),
-    )));
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())]).with_steer_port(port);
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start_with_timeout(engine, Duration::from_secs(1)).unwrap());
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-
-    let pending = {
-        let host = Arc::clone(&host);
-        let intent = steer(&runtime);
-        std::thread::spawn(move || host.steer(intent))
-    };
-    let started = Instant::now();
-    while !observed.events().contains(&"dispatchSteer") {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
-
-    let control_started = Instant::now();
-    assert_eq!(host.cancel(cancel(&runtime)), Ok(HostOutcome::CancelQueued));
-    assert!(control_started.elapsed() < Duration::from_millis(250));
-    assert_eq!(pending.join().unwrap(), Err(HostError::Intent));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
 fn pending_steer_does_not_block_controls_or_admit_a_second_steer() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())])
-        .with_steer_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
+    let worker = Arc::new(DriverMailbox::new().unwrap());
+    let running = Running::start(FakeEngine {
+        steer_port: Some(ProcessLivePort::new(
+            owner("project-a"),
+            worker,
+            Arc::new(|_| {}),
+        )),
+        ..FakeEngine::default()
+    });
+    running.send_prompt().unwrap();
+    let pending = running.in_background(|host, owner| host.steer(steer(owner)));
+    running.wait_for("dispatchSteer");
 
-    let pending = {
-        let host = Arc::clone(&host);
-        let intent = steer(&runtime);
-        std::thread::spawn(move || host.steer(intent))
-    };
     let started = Instant::now();
-    while !observed.events().contains(&"dispatchSteer") {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
-
-    let second = {
-        let host = Arc::clone(&host);
-        let intent = steer(&runtime);
-        std::thread::spawn(move || host.steer(intent))
-    };
-    let control_started = Instant::now();
-    assert_eq!(second.join().unwrap(), Err(HostError::Intent));
-    assert!(control_started.elapsed() < Duration::from_millis(250));
+    assert_eq!(running.steer(steer(&running.owner)), Err(HostError::Intent));
     assert_eq!(
-        host.resolve_permission(
-            runtime.clone(),
-            sage_acp_protocol::contract::SageServerRequestId::parse("request-host").unwrap(),
-            sage_acp_protocol::permissions::PermissionDecision::DENY,
+        running.resolve_permission(
+            running.owner.clone(),
+            SageServerRequestId::parse("request-host").unwrap(),
+            PermissionDecision::DENY,
         ),
         Ok(HostOutcome::PermissionResolved)
     );
-    assert_eq!(host.cancel(cancel(&runtime)), Ok(HostOutcome::CancelQueued));
-    assert!(control_started.elapsed() < Duration::from_millis(250));
-    completion
-        .lock()
-        .unwrap()
-        .take()
-        .expect("pending Steer completion")
-        .complete(Err(HostError::Intent));
+    assert_eq!(
+        running.cancel(cancel(&running.owner)),
+        Ok(HostOutcome::CancelQueued)
+    );
+    assert!(started.elapsed() < Duration::from_millis(250));
     assert_eq!(pending.join().unwrap(), Err(HostError::Intent));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-fn wait_for_slot<T, R>(slot: &Mutex<Option<T>>, asking: &std::thread::JoinHandle<R>) {
-    while slot.lock().unwrap().is_none() {
-        assert!(
-            !asking.is_finished(),
-            "answered before the engine was asked"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-fn spawn_configure_and_wait(
-    host: &Arc<RuntimeHost>,
-    runtime: &RuntimeOwner,
-    completion: &Mutex<Option<ConfigCompletionSink>>,
-) -> std::thread::JoinHandle<Result<HostOutcome, HostError>> {
-    let host = Arc::clone(host);
-    let intent = config(runtime);
-    let handle = std::thread::spawn(move || host.configure_session(intent));
-    wait_for_slot(completion, &handle);
-    handle
-}
-
-fn spawn_native_rpc_and_wait(
-    host: &Arc<RuntimeHost>,
-    intent: sage_acp_core::NativeRpcIntent,
-    completion: &Mutex<Option<NativeRpcCompletionSink>>,
-) -> std::thread::JoinHandle<Result<sage_acp_core::NativeRpcReply, HostError>> {
-    let host = Arc::clone(host);
-    let handle = std::thread::spawn(move || host.native_rpc(intent));
-    wait_for_slot(completion, &handle);
-    handle
-}
-
-fn pause_goal_intent(owner: RuntimeOwner) -> sage_acp_core::NativeRpcIntent {
-    sage_acp_core::NativeRpcIntent {
-        owner,
-        request: sage_acp_core::NativeRpcRequest::Goal(sage_acp_core::GoalAction::PauseExisting),
-    }
 }
 
 #[test]
-fn pending_configuration_does_not_block_permission_resolution() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())])
-        .with_config_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
+fn a_pending_settings_change_lets_an_answer_and_stop_through() {
+    let held = Slot::default();
+    let running = Running::start(FakeEngine {
+        held_config: Some(Arc::clone(&held)),
+        ..FakeEngine::default()
+    });
+    running.send_prompt().unwrap();
+    let configuring =
+        running.in_background(|host, owner| host.configure_session(config(owner, "ask")));
+    let completion = take(&held);
 
-    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
-
-    assert_eq!(
-        host.resolve_permission(
-            runtime,
-            sage_acp_protocol::contract::SageServerRequestId::parse("request-host").unwrap(),
-            sage_acp_protocol::permissions::PermissionDecision::DENY,
+    running
+        .resolve_permission(
+            running.owner.clone(),
+            SageServerRequestId::parse("request-host").unwrap(),
+            PermissionDecision::DENY,
         )
-        .unwrap(),
-        HostOutcome::PermissionResolved
-    );
-    completion.lock().unwrap().take().unwrap().complete(Ok(()));
+        .unwrap();
+    running.cancel(cancel(&running.owner)).unwrap();
+    completion.complete(Ok(()));
     assert_eq!(
-        configuring.join().unwrap().unwrap(),
-        HostOutcome::SessionConfigured
+        configuring.join().unwrap(),
+        Ok(HostOutcome::SessionConfigured)
     );
-    assert!(
-        observed
-            .events()
-            .ends_with(&["beginConfigureSession", "resolvePermission"])
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+    assert!(running.events().ends_with(&[
+        "beginConfigureSession",
+        "resolvePermission",
+        "beginCancel",
+        "dispatchCancel"
+    ]));
 }
 
 #[test]
-fn native_rpc_returns_a_typed_reply_without_coercing_it_to_an_outcome() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_native_completion(Arc::clone(&completion));
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime), &completion);
-    completion
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
+fn a_second_settings_change_is_refused_and_a_rejected_one_leaves_the_chat_idle() {
+    let held = Slot::default();
+    let running = Running::start(FakeEngine {
+        held_config: Some(Arc::clone(&held)),
+        ..FakeEngine::default()
+    });
+    let configuring =
+        running.in_background(|host, owner| host.configure_session(config(owner, "ask")));
+    let completion = take(&held);
     assert_eq!(
-        pending.join().unwrap(),
-        Ok(sage_acp_core::NativeRpcReply::GoalApplied)
+        running.configure_session(config(&running.owner, "ask")),
+        Err(HostError::State)
     );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+    completion.complete(Err(HostError::ConfigMutationRejected));
+    assert_eq!(
+        configuring.join().unwrap(),
+        Err(HostError::ConfigMutationRejected)
+    );
+    assert_eq!(running.state(), Ok(HostState::Idle));
 }
 
 #[test]
-fn native_rpc_rejects_a_foreign_owner_without_dispatch() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_native_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    host.activate(owner("project-a")).unwrap();
-    assert_eq!(
-        host.native_rpc(pause_goal_intent(owner("project-b"))),
-        Err(HostError::Intent)
-    );
-    assert!(completion.lock().unwrap().is_none());
-    assert!(!observed.events().contains(&"beginNativeRpc"));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+fn close_and_shutdown_abandon_a_pending_settings_change_first() {
+    for closes in [true, false] {
+        let held = Slot::default();
+        let running = Running::start(FakeEngine {
+            held_config: Some(Arc::clone(&held)),
+            ..FakeEngine::default()
+        });
+        let configuring =
+            running.in_background(|host, owner| host.configure_session(config(owner, "ask")));
+        let _unanswered = take(&held);
+        let next = if closes {
+            let closed = running.close(close(&running.owner));
+            assert_eq!(closed, Ok(HostOutcome::Closed));
+            "beginClose"
+        } else {
+            running.shutdown(RuntimeHost::close_deadline()).unwrap();
+            "shutdown"
+        };
+        assert_eq!(configuring.join().unwrap(), Err(HostError::Closed));
+        assert_eq!(
+            running.events()[..3],
+            ["beginConfigureSession", "abandonConfiguration", next]
+        );
+    }
 }
 
 #[test]
 fn an_idle_park_waits_out_a_native_rpc_and_refuses_one_while_it_runs() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_native_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    let intent = sage_acp_core::NativeRpcIntent {
-        owner: runtime,
-        request: sage_acp_core::NativeRpcRequest::ForkSession,
+    let engine = FakeEngine::default();
+    let native_rpc = Arc::clone(&engine.native_rpc);
+    let running = Running::start(engine);
+    let foreign = NativeRpcIntent {
+        owner: owner("project-b"),
+        request: NativeRpcRequest::ForkSession,
     };
-    let pending = spawn_native_rpc_and_wait(&host, intent.clone(), &completion);
-    assert!(!host.controls_settled());
-    assert!(host.claim_idle_park().is_none());
-    completion
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .complete(Ok(sage_acp_core::NativeRpcReply::Rejected));
-    assert_eq!(
-        pending.join().unwrap(),
-        Ok(sage_acp_core::NativeRpcReply::Rejected)
-    );
-    assert!(host.controls_settled());
+    assert_eq!(running.host.native_rpc(foreign), Err(HostError::Intent));
+    let pending = running.in_background(|host, owner| {
+        host.native_rpc(NativeRpcIntent {
+            owner: owner.clone(),
+            request: NativeRpcRequest::ForkSession,
+        })
+    });
+    let completion = take(&native_rpc);
+    assert!(!running.controls_settled());
+    assert!(running.host.claim_idle_park().is_none());
+    completion.complete(Ok(NativeRpcReply::Rejected));
+    assert_eq!(pending.join().unwrap(), Ok(NativeRpcReply::Rejected));
+    assert!(running.controls_settled());
 
-    let claim = host.claim_idle_park().expect("a settled runtime can park");
-    assert!(host.claim_idle_park().is_none(), "one park at a time");
-    assert_eq!(host.native_rpc(intent.clone()), Err(HostError::State));
+    let claim = running.host.claim_idle_park();
+    let claim = claim.expect("a settled runtime can park");
+    assert!(
+        running.host.claim_idle_park().is_none(),
+        "one park at a time"
+    );
     assert_eq!(
-        host.configure_session(config(&owner("project-a"))),
+        running.native_rpc(NativeRpcRequest::ForkSession),
         Err(HostError::State)
     );
-    let dispatched = |events: Vec<&'static str>| {
-        events
-            .iter()
-            .filter(|event| **event == "beginNativeRpc" || **event == "beginConfigureSession")
-            .count()
-    };
-    assert_eq!(dispatched(observed.events()), 1);
-    drop(claim);
-    assert!(host.claim_idle_park().is_some());
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn late_native_rpc_completion_cannot_escape_its_deadline() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_native_completion(Arc::clone(&completion));
-    let host =
-        Arc::new(RuntimeHost::start_with_timeout(engine, Duration::from_millis(100)).unwrap());
-    let runtime = owner("project-a");
-    host.without_timeout_override(|| host.activate(runtime.clone()))
-        .unwrap();
-    let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime), &completion);
-    let retained = completion.lock().unwrap().take().unwrap();
-    assert_eq!(pending.join().unwrap(), Err(HostError::Deadline));
-    retained.complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
-    host.without_timeout_override(|| assert_eq!(host.state(), Ok(HostState::Recovery)));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn a_passive_read_that_misses_its_deadline_is_abandoned_without_recovery() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_native_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = RuntimeHost::start_with_timeout(engine, Duration::from_millis(100)).unwrap();
-    let runtime = owner("project-a");
-    host.without_timeout_override(|| host.activate(runtime.clone()))
-        .unwrap();
     assert_eq!(
-        host.native_rpc(sage_acp_core::NativeRpcIntent {
-            owner: runtime,
-            request: sage_acp_core::NativeRpcRequest::UsageRead,
-        }),
-        Err(HostError::Deadline)
+        running.configure_session(config(&running.owner, "ask")),
+        Err(HostError::State)
     );
-    let started = Instant::now();
-    while !observed.events().contains(&"abandonConfiguration") {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
+    assert_eq!(running.events(), ["beginNativeRpc"]);
+    drop(claim);
+    assert!(running.host.claim_idle_park().is_some());
+}
+
+#[test]
+fn an_unanswered_request_is_abandoned_and_only_a_passive_read_keeps_the_chat_usable() {
+    for (request, settled) in [
+        (Some(NativeRpcRequest::UsageRead), HostState::Idle),
+        (
+            Some(NativeRpcRequest::Goal(GoalAction::PauseExisting)),
+            HostState::Recovery,
+        ),
+        (None, HostState::Recovery),
+    ] {
+        let engine = FakeEngine {
+            held_config: Some(Slot::default()),
+            ..FakeEngine::default()
+        };
+        let native_rpc = Arc::clone(&engine.native_rpc);
+        let running = Running::start_with_timeout(engine, Duration::from_millis(100));
+        let answered = match request {
+            Some(request) => running.native_rpc(request).map(|_| ()),
+            None => running
+                .configure_session(config(&running.owner, "ask"))
+                .map(|_| ()),
+        };
+        assert_eq!(answered, Err(HostError::Deadline));
+        running.wait_for("abandonConfiguration");
+        if let Some(late) = native_rpc.lock().unwrap().take() {
+            late.complete(Ok(NativeRpcReply::UsageRead));
+        }
+        assert_eq!(running.settled_state(), settled);
     }
-    completion
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .complete(Ok(sage_acp_core::NativeRpcReply::UsageRead));
-    host.without_timeout_override(|| assert_eq!(host.state(), Ok(HostState::Idle)));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
 #[test]
 fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
+    let title = RequiredText::new("sessionTitle", "Renamed").unwrap();
+    let name = RequiredText::new("serverName", "linear").unwrap();
     for (request, settled) in [
-        (sage_acp_core::NativeRpcRequest::UsageRead, HostState::Idle),
+        (NativeRpcRequest::UsageRead, HostState::Idle),
         (
-            sage_acp_core::NativeRpcRequest::Control(
-                sage_acp_protocol::session_control::SessionControl::SetTitle {
-                    title: sage_acp_protocol::contract::RequiredText::new(
-                        "sessionTitle",
-                        "Renamed",
-                    )
-                    .unwrap(),
-                },
-            ),
+            NativeRpcRequest::Control(SessionControl::SetTitle { title }),
             HostState::Idle,
         ),
         (
-            sage_acp_core::NativeRpcRequest::Control(
-                sage_acp_protocol::session_control::SessionControl::ReadMcpServers,
-            ),
+            NativeRpcRequest::Control(SessionControl::ReadMcpServers),
             HostState::Idle,
         ),
         (
-            sage_acp_core::NativeRpcRequest::Control(
-                sage_acp_protocol::session_control::SessionControl::ReconnectMcpServer {
-                    name: sage_acp_protocol::contract::RequiredText::new("serverName", "linear")
-                        .unwrap(),
-                },
-            ),
+            NativeRpcRequest::Control(SessionControl::ReconnectMcpServer { name }),
             HostState::Idle,
         ),
         (
-            sage_acp_core::NativeRpcRequest::Control(
-                sage_acp_protocol::session_control::SessionControl::ReloadMcpServers,
-            ),
+            NativeRpcRequest::Control(SessionControl::ReloadMcpServers),
             HostState::Recovery,
         ),
         (
-            sage_acp_core::NativeRpcRequest::Read(sage_acp_core::NativeRead::ImportableSessions {
-                cursor: None,
-                excluded: Vec::new(),
-            }),
-            HostState::Idle,
-        ),
-        (
-            sage_acp_core::NativeRpcRequest::Read(sage_acp_core::NativeRead::ImportTurns {
+            NativeRpcRequest::Read(NativeRead::ImportTurns {
                 thread_id: "thread-cli".into(),
                 cursor: None,
             }),
             HostState::Idle,
         ),
         (
-            sage_acp_core::NativeRpcRequest::Read(sage_acp_core::NativeRead::ChildTurns {
-                child_thread_id: "child-1".into(),
-                parent_thread_id: "parent-1".into(),
-                cursor: None,
-            }),
-            HostState::Idle,
-        ),
-        (
-            sage_acp_core::NativeRpcRequest::Goal(sage_acp_core::GoalAction::PauseExisting),
+            NativeRpcRequest::Goal(GoalAction::PauseExisting),
             HostState::Recovery,
         ),
     ] {
-        let engine = FakeEngine::new([]).with_native_begin_error(HostError::Deadline);
-        let host = RuntimeHost::start(engine).unwrap();
-        let runtime = owner("project-a");
-        host.activate(runtime.clone()).unwrap();
-        assert_eq!(
-            host.native_rpc(sage_acp_core::NativeRpcIntent {
-                owner: runtime,
-                request,
-            }),
-            Err(HostError::Deadline)
-        );
-        assert_eq!(host.state(), Ok(settled));
-        host.shutdown(RuntimeHost::close_deadline()).unwrap();
+        let engine = FakeEngine::failing("beginNativeRpc", HostError::Deadline);
+        let running = Running::start(engine);
+        assert_eq!(running.native_rpc(request), Err(HostError::Deadline));
+        assert_eq!(running.state(), Ok(settled));
     }
 }
 
 #[test]
-fn close_settles_pending_native_rpc_and_ignores_its_late_reply() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_native_completion(Arc::clone(&completion));
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime.clone()), &completion);
-    let retained = completion.lock().unwrap().take().unwrap();
-    assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
-    assert_eq!(pending.join().unwrap(), Err(HostError::Closed));
-    retained.complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn pending_configuration_does_not_block_exact_turn_cancellation() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())])
-        .with_config_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-
-    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
-
+fn a_project_switch_leaves_the_turn_running_and_stop_waits_for_its_dispatch() {
+    let running = Running::start(FakeEngine::default());
+    let prepared = running.prepare_prompt(prompt(&running.owner)).unwrap();
     assert_eq!(
-        host.cancel(cancel(&runtime)).unwrap(),
-        HostOutcome::CancelQueued
-    );
-    completion.lock().unwrap().take().unwrap().complete(Ok(()));
-    assert_eq!(
-        configuring.join().unwrap().unwrap(),
-        HostOutcome::SessionConfigured
-    );
-    assert!(observed.events().ends_with(&[
-        "beginConfigureSession",
-        "beginCancel",
-        "dispatchCancel"
-    ]));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn close_abandons_pending_configuration_before_progressing() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_config_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
-
-    assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
-    assert_eq!(configuring.join().unwrap(), Err(HostError::Closed));
-    assert!(observed.events().ends_with(&[
-        "beginConfigureSession",
-        "abandonConfiguration",
-        "beginClose",
-        "convergeZero",
-        "finalizeClose"
-    ]));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn shutdown_abandons_pending_configuration_before_progressing() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_config_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
-
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-    assert_eq!(configuring.join().unwrap(), Err(HostError::Closed));
-    assert!(observed.events().starts_with(&[
-        "activate",
-        "beginConfigureSession",
-        "abandonConfiguration"
-    ]));
-}
-
-#[test]
-fn configuration_deadline_wakes_actor_and_ignores_late_completion() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_config_completion(Arc::clone(&completion));
-    let observed = engine.clone();
-    let host =
-        Arc::new(RuntimeHost::start_with_timeout(engine, Duration::from_millis(25)).unwrap());
-    let runtime = owner("project-a");
-    host.without_timeout_override(|| host.activate(runtime.clone()))
-        .unwrap();
-
-    assert_eq!(
-        host.configure_session(config(&runtime)),
-        Err(HostError::Deadline)
-    );
-    host.without_timeout_override(|| {
-        let settled = Instant::now();
-        loop {
-            match host.state() {
-                Ok(HostState::Recovery) => break,
-                Ok(state) => {
-                    assert!(
-                        settled.elapsed() < sage_test_support::test_wait::BUDGET,
-                        "configuration deadline left host in {state:?}"
-                    );
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("configuration deadline closed host: {error:?}"),
-            }
-        }
-    });
-    assert!(completion.lock().unwrap().is_none());
-    assert_eq!(
-        observed
-            .events()
-            .iter()
-            .filter(|event| **event == "abandonConfiguration")
-            .count(),
-        1
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn second_configuration_cannot_displace_the_pending_exact_owner() {
-    let completion = Arc::new(Mutex::new(None));
-    let engine = FakeEngine::new([]).with_config_completion(Arc::clone(&completion));
-    let host = Arc::new(RuntimeHost::start(engine).unwrap());
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
-    assert_eq!(
-        host.configure_session(config(&runtime)),
-        Err(HostError::State)
-    );
-    completion
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .complete(Err(HostError::ConfigMutationRejected));
-    assert_eq!(
-        configuring.join().unwrap(),
-        Err(HostError::ConfigMutationRejected)
-    );
-    assert_eq!(host.state().unwrap(), HostState::Idle);
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn active_turn_survives_project_switch_and_cancel_commits_before_dispatch() {
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-
-    assert_eq!(
-        host.activate(runtime.clone()).unwrap(),
-        HostOutcome::Activated
+        running.project_switched_until(project("project-b"), RuntimeHost::close_deadline()),
+        Ok(HostOutcome::BackgroundTurnContinues)
     );
     assert_eq!(
-        host.send(prompt(&runtime)).unwrap(),
-        HostOutcome::PromptAccepted
+        running.cancel(cancel(&running.owner)),
+        Err(HostError::Intent)
     );
     assert_eq!(
-        host.project_switched(SageProjectId::parse("project-b").unwrap())
-            .unwrap(),
-        HostOutcome::BackgroundTurnContinues
+        running.dispatch_prepared(running.owner.clone(), prepared),
+        Ok(HostOutcome::PromptAccepted)
     );
-    assert_eq!(host.state().unwrap(), HostState::Running);
+    assert_eq!(running.state(), Ok(HostState::Running));
     assert_eq!(
-        host.cancel(cancel(&runtime)).unwrap(),
-        HostOutcome::CancelQueued
+        running.cancel(cancel(&running.owner)),
+        Ok(HostOutcome::CancelQueued)
     );
     assert_eq!(
-        observed.events(),
+        running.events(),
         [
-            "activate",
             "preparePrompt",
             "dispatchPrompt",
             "beginCancel",
             "dispatchCancel"
         ]
     );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
 #[test]
 fn post_commit_cancel_begin_failure_retries_only_the_exact_begin_intent() {
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())])
-        .with_begin_cancel_errors([HostError::RecoveryRequired]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-    let intent = cancel(&runtime);
+    let engine = FakeEngine::failing("beginCancel", HostError::RecoveryRequired);
+    let running = Running::start(engine);
+    running.send_prompt().unwrap();
+    let intent = cancel(&running.owner);
 
     assert_eq!(
-        host.cancel(intent.clone()),
+        running.cancel(intent.clone()),
         Err(HostError::RecoveryRequired)
     );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    let mut foreign = intent.clone();
-    foreign.client_intent_id = ClientIntentId::parse("intent-cancel-foreign").unwrap();
-    assert_eq!(host.cancel(foreign), Err(HostError::Intent));
-    assert_eq!(host.cancel(intent).unwrap(), HostOutcome::CancelQueued);
-    assert_eq!(host.state().unwrap(), HostState::Running);
+    assert_eq!(running.state(), Ok(HostState::Recovery));
+    let foreign = HostCancelIntent {
+        client_intent_id: ClientIntentId::parse("intent-cancel-foreign").unwrap(),
+        ..intent.clone()
+    };
+    assert_eq!(running.cancel(foreign), Err(HostError::Intent));
+    assert_eq!(running.cancel(intent), Ok(HostOutcome::CancelQueued));
+    assert_eq!(running.state(), Ok(HostState::Running));
     assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
-            "beginCancel",
-            "beginCancel",
-            "dispatchCancel"
-        ]
+        running.events()[2..],
+        ["beginCancel", "beginCancel", "dispatchCancel"]
     );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
 #[test]
-fn project_switch_between_durable_prepare_and_process_dispatch_keeps_exact_turn_intent() {
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    let prepared = host.prepare_prompt(prompt(&runtime)).unwrap();
-    assert_eq!(prepared, turn());
-    assert_eq!(
-        host.project_switched(SageProjectId::parse("project-b").unwrap())
-            .unwrap(),
-        HostOutcome::BackgroundTurnContinues
-    );
-    assert_eq!(host.cancel(cancel(&runtime)), Err(HostError::Intent));
-    assert_eq!(
-        host.dispatch_prepared(runtime, prepared).unwrap(),
-        HostOutcome::PromptAccepted
-    );
-    assert_eq!(
-        observed.events(),
-        ["activate", "preparePrompt", "dispatchPrompt"]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+fn a_prompt_that_may_have_been_sent_is_never_sent_again() {
+    let other_turn = SageTurnId::parse("turn-other").unwrap();
+    let nothing = || PromptWrite::ZeroBytes(turn());
+    let possible = || PromptWrite::PossibleBytes(turn());
+    let all = [
+        "preparePrompt",
+        "dispatchPrompt",
+        "retryPrompt",
+        "retryExhausted",
+    ];
+    let possibly_sent = ["preparePrompt", "dispatchPrompt", "deliveryUnknown"];
+    for (writes, failure, error, events) in [
+        (
+            vec![],
+            Some(("preparePrompt", HostError::RecoveryRequired)),
+            HostError::RecoveryRequired,
+            &all[..1],
+        ),
+        (
+            vec![],
+            Some(("dispatchPrompt", HostError::Unavailable)),
+            HostError::Unavailable,
+            &all[..2],
+        ),
+        (
+            vec![possible()],
+            None,
+            HostError::DeliveryUnknown,
+            &possibly_sent[..],
+        ),
+        (
+            vec![possible()],
+            Some(("deliveryUnknown", HostError::RecoveryRequired)),
+            HostError::DeliveryUnknown,
+            &possibly_sent[..],
+        ),
+        (
+            vec![nothing()],
+            Some(("retryPrompt", HostError::Unavailable)),
+            HostError::Unavailable,
+            &all[..3],
+        ),
+        (
+            vec![nothing(), PromptWrite::Complete(other_turn)],
+            None,
+            HostError::Intent,
+            &all[..3],
+        ),
+        (
+            vec![nothing(), nothing()],
+            None,
+            HostError::RetryExhausted,
+            &all[..],
+        ),
+    ] {
+        let running = Running::start(FakeEngine {
+            writes: writes.into(),
+            failure,
+            ..FakeEngine::default()
+        });
+        assert_eq!(running.send_prompt(), Err(PromptSendError::unknown(error)));
+        assert_eq!(running.state(), Ok(HostState::Recovery));
+        assert!(running.send_prompt().is_err());
+        assert_eq!(running.events(), events);
+    }
 }
 
 #[test]
-fn possible_bytes_are_terminally_recorded_without_prompt_replay() {
-    let engine = FakeEngine::new([
-        PromptWrite::PossibleBytes(turn()),
-        PromptWrite::Complete(turn()),
-    ]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    assert_eq!(
-        host.send(prompt(&runtime)),
-        Err(sage_acp_core::PromptSendError::unknown(
-            HostError::DeliveryUnknown
-        ))
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
-            "deliveryUnknown"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+fn a_prompt_refused_before_it_is_prepared_is_known_not_to_have_started() {
+    for error in [
+        HostError::Capacity,
+        HostError::RepositoryBusy(sage_acp_store::RepositoryPause::ChangingFiles),
+        HostError::PromptRefused("This prompt was not started; ask again once it can run."),
+    ] {
+        let running = Running::start(FakeEngine::failing("preparePrompt", error.clone()));
+        assert_eq!(
+            running.send_prompt(),
+            Err(PromptSendError::not_started(error))
+        );
+        assert_eq!(running.state(), Ok(HostState::Idle));
+        assert_eq!(running.events(), ["preparePrompt"]);
+        assert_eq!(running.send_prompt(), Ok(HostOutcome::PromptAccepted));
+    }
 }
 
 #[test]
-fn failed_first_dispatch_enters_recovery_and_cannot_replay_the_prepared_turn() {
-    let engine = FakeEngine::new([]).with_dispatch_error(HostError::Unavailable);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    let prepared = host.prepare_prompt(prompt(&runtime)).unwrap();
-
+fn a_turns_end_is_retried_exactly_and_close_proves_zero_processes_before_it_finalizes() {
+    let engine = FakeEngine::failing("acceptTerminal", HostError::RecoveryRequired);
+    let running = Running::start(engine);
+    running.send_prompt().unwrap();
     assert_eq!(
-        host.dispatch_prepared(runtime.clone(), prepared.clone()),
-        Err(HostError::Unavailable)
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        host.dispatch_prepared(runtime, prepared),
-        Err(HostError::Intent)
-    );
-    assert_eq!(
-        observed.events(),
-        ["activate", "preparePrompt", "dispatchPrompt"]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn failed_zero_byte_retry_enters_recovery_and_cannot_replay() {
-    let engine =
-        FakeEngine::new([PromptWrite::ZeroBytes(turn())]).with_retry_error(HostError::Unavailable);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    assert_eq!(
-        host.send(prompt(&runtime)),
-        Err(sage_acp_core::PromptSendError::unknown(
-            HostError::Unavailable
-        ))
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        observed.events(),
-        ["activate", "preparePrompt", "dispatchPrompt", "retryPrompt"]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn failed_delivery_unknown_record_enters_recovery_without_replay() {
-    let engine = FakeEngine::new([PromptWrite::PossibleBytes(turn())])
-        .with_observation_error(HostError::RecoveryRequired);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    assert_eq!(
-        host.send(prompt(&runtime)),
-        Err(sage_acp_core::PromptSendError::unknown(
-            HostError::DeliveryUnknown
-        ))
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
-            "deliveryUnknown"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn uncertain_prepare_failure_enters_recovery_and_cannot_prepare_again() {
-    let engine = FakeEngine::new([]).with_prepare_error(HostError::RecoveryRequired);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    assert_eq!(
-        host.prepare_prompt(prompt(&runtime)),
+        running.end_turn(TurnState::Completed),
         Err(HostError::RecoveryRequired)
     );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
+    assert_eq!(running.state(), Ok(HostState::Recovery));
     assert_eq!(
-        host.prepare_prompt(prompt(&runtime)),
+        running.end_turn_as(owner("project-foreign"), TurnState::Completed),
         Err(HostError::Intent)
     );
-    assert_eq!(observed.events(), ["activate", "preparePrompt"]);
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn zero_byte_retry_cannot_substitute_a_different_store_minted_turn() {
-    let engine = FakeEngine::new([
-        PromptWrite::ZeroBytes(turn()),
-        PromptWrite::Complete(other_turn()),
-    ]);
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
+    assert_eq!(running.end_turn(TurnState::Completed), Ok(()));
+    assert_eq!(running.state(), Ok(HostState::Idle));
     assert_eq!(
-        host.send(prompt(&runtime)),
-        Err(sage_acp_core::PromptSendError::unknown(HostError::Intent))
+        running.close(close(&running.owner)),
+        Ok(HostOutcome::Closed)
     );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn zero_bytes_retry_once_and_second_failure_is_durable() {
-    let engine = FakeEngine::new([
-        PromptWrite::ZeroBytes(turn()),
-        PromptWrite::ZeroBytes(turn()),
-    ]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
     assert_eq!(
-        host.send(prompt(&runtime)),
-        Err(sage_acp_core::PromptSendError::unknown(
-            HostError::RetryExhausted
-        ))
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        observed.events(),
+        running.events()[2..],
         [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
-            "retryPrompt",
-            "retryExhausted"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn terminal_cursor_returns_idle_and_close_orders_zero_before_finalize() {
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    let turn_id = SageTurnId::parse("turn-host").unwrap();
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-    let cursor = AdapterTurnCursor::test_only(
-        turn_id,
-        TurnState::Completed,
-        DeliveryState::Correlated,
-        sage_acp_protocol::contract::EntityRevision::new(2).unwrap(),
-        sage_acp_protocol::contract::ProjectionRevision::new(3).unwrap(),
-    );
-
-    assert_eq!(
-        host.accept_terminal(runtime.clone(), cursor).unwrap(),
-        HostOutcome::TurnTerminal
-    );
-    assert_eq!(host.state().unwrap(), HostState::Idle);
-    assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
+            "acceptTerminal",
             "acceptTerminal",
             "beginClose",
             "convergeZero",
             "finalizeClose",
         ]
     );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
-fn settle(started: &StartNotification) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while !started.settled().unwrap() {
-        assert!(Instant::now() < deadline, "the host answers the start");
-        std::thread::yield_now();
+#[test]
+fn a_failed_close_keeps_its_exact_intent_and_resumes_at_the_failed_step() {
+    for (step, before, after) in [
+        (
+            "beginClose",
+            vec!["beginClose"],
+            ["beginClose", "convergeZero", "finalizeClose"].as_slice(),
+        ),
+        (
+            "convergeZero",
+            vec!["beginClose", "convergeZero"],
+            &["convergeZero", "finalizeClose"],
+        ),
+    ] {
+        let running = Running::start(FakeEngine::failing(step, HostError::RecoveryRequired));
+        let intent = close(&running.owner);
+        assert_eq!(
+            running.close(intent.clone()),
+            Err(HostError::RecoveryRequired)
+        );
+        assert_eq!(running.state(), Ok(HostState::Recovery));
+        assert_eq!(
+            running.recover_close(close(&owner("project-foreign"))),
+            Err(HostError::Intent)
+        );
+        assert_eq!(running.events(), before);
+        assert_eq!(running.recover_close(intent), Ok(HostOutcome::Closed));
+        assert_eq!(running.events()[before.len()..], *after);
     }
-}
-
-fn cancelled(turn_id: SageTurnId) -> AdapterTurnCursor {
-    AdapterTurnCursor::test_only(
-        turn_id,
-        TurnState::Cancelled,
-        DeliveryState::Correlated,
-        sage_acp_protocol::contract::EntityRevision::new(2).unwrap(),
-        ProjectionRevision::new(3).unwrap(),
-    )
 }
 
 #[test]
 fn a_turn_the_harness_started_runs_until_stop_and_its_terminal_return_the_host_to_idle() {
-    let engine = FakeEngine::new([]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
+    let running = Running::start(FakeEngine::default());
+    let start = |turn_id| running.try_notify_turn_started(running.owner.clone(), turn_id);
+    let started = start(turn()).unwrap();
+    until("the host answers the start", || started.settled().unwrap());
+    assert_eq!(running.state(), Ok(HostState::Running));
+    assert!(running.send_prompt().is_err(), "the chat is busy");
+    let second = start(SageTurnId::parse("turn-other").unwrap()).unwrap();
+    assert_eq!(running.state(), Ok(HostState::Running));
+    assert_eq!(second.settled(), Err(HostError::Intent));
 
-    let started = host
-        .try_notify_turn_started(runtime.clone(), turn())
-        .unwrap();
-    settle(&started);
-    assert_eq!(host.state().unwrap(), HostState::Running);
-    assert!(host.send(prompt(&runtime)).is_err(), "the chat is busy");
-
-    host.cancel(cancel(&runtime)).unwrap();
+    running.cancel(cancel(&running.owner)).unwrap();
+    running.end_turn(TurnState::Cancelled).unwrap();
+    assert_eq!(running.state(), Ok(HostState::Idle));
     assert_eq!(
-        host.accept_terminal(runtime.clone(), cancelled(turn()))
-            .unwrap(),
-        HostOutcome::TurnTerminal
+        running.events(),
+        ["beginCancel", "dispatchCancel", "acceptTerminal"]
     );
-    assert_eq!(host.state().unwrap(), HostState::Idle);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "beginCancel",
-            "dispatchCancel",
-            "acceptTerminal"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
 #[test]
 fn a_prompt_in_flight_while_a_harness_turn_opens_is_refused_and_the_turn_runs() {
-    use std::sync::mpsc;
-
-    use super::mailbox::Envelope;
-
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let engine = FakeEngine::new([])
-        .with_prepare_gate(Arc::clone(&gate))
-        .with_prepare_error(HostError::Intent);
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    let (prepare_reply, prepare_response) = mpsc::sync_channel(1);
-    host.mailbox
-        .try_push(Envelope {
-            command: HostCommand::PreparePrompt(prompt(&runtime)),
-            reply: prepare_reply,
-            deadline: test_deadline(),
-        })
-        .unwrap();
-    let (state, ready) = &*gate;
-    let mut blocked = state.lock().unwrap();
-    while !blocked.0 {
-        blocked = ready.wait(blocked).unwrap();
-    }
-    let started = host
-        .try_notify_turn_started(runtime.clone(), turn())
+    let (entered, release, gate) = gate();
+    let running = Running::start(FakeEngine {
+        prepare_gate: Some(gate),
+        ..FakeEngine::failing("preparePrompt", HostError::Intent)
+    });
+    let prepare = running.in_background(|host, owner| host.prepare_prompt(prompt(owner)));
+    entered.recv().unwrap();
+    let started = running
+        .try_notify_turn_started(running.owner.clone(), turn())
         .unwrap();
     assert!(!started.settled().unwrap(), "the host is still preparing");
-    blocked.1 = true;
-    ready.notify_all();
-    drop(blocked);
+    drop(release);
 
-    assert!(matches!(
-        prepare_response.recv().unwrap(),
-        Err(HostError::Intent)
-    ));
-    settle(&started);
-    assert_eq!(host.state().unwrap(), HostState::Running);
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn the_host_refuses_a_started_turn_while_another_runs_and_the_worker_reads_it() {
-    let host = RuntimeHost::start(FakeEngine::new([PromptWrite::Complete(turn())])).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-    let started = host
-        .try_notify_turn_started(runtime.clone(), other_turn())
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let refused = loop {
-        match started.settled() {
-            Ok(false) if Instant::now() < deadline => std::thread::yield_now(),
-            outcome => break outcome,
-        }
-    };
-    assert!(matches!(refused, Err(HostError::Intent)));
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn worker_terminal_notification_never_waits_for_the_host_callback() {
-    use std::time::Duration;
-
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let engine =
-        FakeEngine::new([PromptWrite::Complete(turn())]).with_terminal_gate(Arc::clone(&gate));
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-    let cursor = AdapterTurnCursor::test_only(
-        turn(),
-        TurnState::Completed,
-        DeliveryState::Correlated,
-        sage_acp_protocol::contract::EntityRevision::new(2).unwrap(),
-        sage_acp_protocol::contract::ProjectionRevision::new(3).unwrap(),
-    );
-
-    let notification = host.try_notify_terminal(runtime, cursor).unwrap();
-    let (state, ready) = &*gate;
-    let state = state.lock().unwrap();
-    let (mut state, timed) = ready
-        .wait_timeout_while(state, Duration::from_secs(1), |state| !state.0)
-        .unwrap();
-    assert!(!timed.timed_out());
-    state.1 = true;
-    ready.notify_all();
-    drop(state);
-
-    notification.wait().unwrap();
-    assert_eq!(host.state().unwrap(), HostState::Idle);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
-            "acceptTerminal"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn terminal_acceptance_failure_retries_only_the_exact_cursor_and_releases_once() {
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())])
-        .with_terminal_errors([HostError::RecoveryRequired]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-    let cursor = AdapterTurnCursor::test_only(
-        turn(),
-        TurnState::Completed,
-        DeliveryState::Correlated,
-        sage_acp_protocol::contract::EntityRevision::new(2).unwrap(),
-        sage_acp_protocol::contract::ProjectionRevision::new(3).unwrap(),
-    );
-
-    assert_eq!(
-        host.accept_terminal(runtime.clone(), cursor.clone()),
-        Err(HostError::RecoveryRequired)
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        host.accept_terminal(owner("project-foreign"), cursor.clone()),
-        Err(HostError::Intent)
-    );
-    assert_eq!(
-        host.accept_terminal(runtime, cursor).unwrap(),
-        HostOutcome::TurnTerminal
-    );
-    assert_eq!(host.state().unwrap(), HostState::Idle);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "preparePrompt",
-            "dispatchPrompt",
-            "acceptTerminal",
-            "acceptTerminal"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn close_convergence_failure_retains_recovery_and_never_finalizes() {
-    let engine = FakeEngine::new([]).with_zero_failure();
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    assert_eq!(
-        host.close(close(&runtime)),
-        Err(HostError::RecoveryRequired)
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        observed.events(),
-        ["activate", "beginClose", "convergeZero"]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn post_commit_begin_close_failure_retains_exact_intent_and_retries_the_begin_phase() {
-    let engine = FakeEngine::new([]).with_begin_close_errors([HostError::RecoveryRequired]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    let intent = close(&runtime);
-    host.activate(runtime.clone()).unwrap();
-
-    assert_eq!(
-        host.begin_close(intent.clone()),
-        Err(HostError::RecoveryRequired)
-    );
-    assert_eq!(host.state().unwrap(), HostState::Recovery);
-    assert_eq!(
-        host.recover_close(close(&owner("project-foreign"))),
-        Err(HostError::Intent)
-    );
-    assert_eq!(host.recover_close(intent).unwrap(), HostOutcome::Closed);
-    assert_eq!(
-        observed.events(),
-        [
-            "activate",
-            "beginClose",
-            "beginClose",
-            "convergeZero",
-            "finalizeClose"
-        ]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn close_releases_the_caller_between_durable_begin_and_zero_process_wait() {
-    let engine = FakeEngine::new([]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    let intent = close(&runtime);
-    host.activate(runtime).unwrap();
-
-    assert_eq!(
-        host.begin_close(intent.clone()).unwrap(),
-        HostOutcome::CloseStarted
-    );
-    assert_eq!(observed.events(), ["activate", "beginClose"]);
-    assert_eq!(host.finish_close(intent).unwrap(), HostOutcome::Closed);
-    assert_eq!(
-        observed.events(),
-        ["activate", "beginClose", "convergeZero", "finalizeClose"]
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+    assert_eq!(prepare.join().unwrap(), Err(HostError::Intent));
+    until("the host answers the start", || started.settled().unwrap());
+    assert_eq!(running.state(), Ok(HostState::Running));
 }
 
 #[test]
 fn shutdown_is_a_barrier_after_the_in_flight_call_and_rejects_queued_data() {
-    use std::sync::mpsc;
-
-    use super::mailbox::Envelope;
-    use super::types::{HostCommand, HostReply};
-
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let engine = FakeEngine::new([]).with_prepare_gate(Arc::clone(&gate));
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-
-    let (prepare_reply, prepare_response) = mpsc::sync_channel(1);
-    host.mailbox
-        .try_push(Envelope {
-            command: HostCommand::PreparePrompt(prompt(&runtime)),
-            reply: prepare_reply,
-            deadline: test_deadline(),
-        })
-        .unwrap();
-    let (state, ready) = &*gate;
-    let mut blocked = state.lock().unwrap();
-    while !blocked.0 {
-        blocked = ready.wait(blocked).unwrap();
-    }
-
-    let (data_reply, data_response) = mpsc::sync_channel(1);
-    host.mailbox
-        .try_push(Envelope {
-            command: HostCommand::ProjectSwitched(SageProjectId::parse("project-b").unwrap()),
-            reply: data_reply,
-            deadline: test_deadline(),
-        })
-        .unwrap();
-    let (shutdown_reply, shutdown_response) = mpsc::sync_channel(1);
-    host.mailbox
-        .try_push(Envelope {
-            command: HostCommand::Shutdown,
-            reply: shutdown_reply,
-            deadline: test_deadline(),
-        })
-        .unwrap();
-    blocked.1 = true;
-    ready.notify_all();
-    drop(blocked);
+    let (entered, release, gate) = gate();
+    let running = Running::start(FakeEngine {
+        prepare_gate: Some(gate),
+        ..FakeEngine::default()
+    });
+    let mailbox = &running.host.mailbox;
+    let prepared = push(mailbox, HostCommand::PreparePrompt(prompt(&running.owner))).unwrap();
+    entered.recv().unwrap();
+    let data = push(mailbox, HostCommand::ProjectSwitched(project("project-b"))).unwrap();
+    let shutdown = push(mailbox, HostCommand::Shutdown).unwrap();
+    drop(release);
 
     assert!(matches!(
-        prepare_response.recv().unwrap(),
+        prepared.recv().unwrap(),
         Ok(HostReply::Prepared(_))
     ));
     assert!(matches!(
-        shutdown_response.recv().unwrap(),
+        shutdown.recv().unwrap(),
         Ok(HostReply::Outcome(HostOutcome::Shutdown))
     ));
-    assert!(matches!(
-        data_response.recv().unwrap(),
-        Err(HostError::Closed)
-    ));
-    assert_eq!(observed.events(), ["activate", "preparePrompt", "shutdown"]);
-    host.join().unwrap();
+    assert!(matches!(data.recv().unwrap(), Err(HostError::Closed)));
+    assert_eq!(running.events(), ["preparePrompt", "shutdown"]);
 }
 
 #[test]
-fn bounded_data_saturation_cannot_consume_reserved_control_capacity() {
-    use std::sync::mpsc;
-
-    use super::mailbox::{Envelope, HostMailbox};
-    use super::types::HostCommand;
-
+fn a_full_host_mailbox_refuses_data_but_still_takes_controls() {
     let mailbox = HostMailbox::new().unwrap();
-    for index in 0..8 {
-        let (reply, _response) = mpsc::sync_channel(1);
-        mailbox
-            .try_push(Envelope {
-                command: HostCommand::ProjectSwitched(
-                    SageProjectId::parse(format!("project-{index}")).unwrap(),
-                ),
-                reply,
-                deadline: test_deadline(),
-            })
-            .unwrap();
+    let switched = || HostCommand::ProjectSwitched(project("project-b"));
+    for _ in 0..8 {
+        push(&mailbox, switched()).unwrap();
     }
-    let (reply, _response) = mpsc::sync_channel(1);
     assert!(matches!(
-        mailbox.try_push(Envelope {
-            command: HostCommand::ProjectSwitched(SageProjectId::parse("project-full").unwrap()),
-            reply,
-            deadline: test_deadline(),
-        }),
+        push(&mailbox, switched()),
         Err(HostError::Capacity)
     ));
-
-    let (reply, _response) = mpsc::sync_channel(1);
-    mailbox
-        .try_push(Envelope {
-            command: HostCommand::State,
-            reply,
-            deadline: test_deadline(),
-        })
-        .unwrap();
-    mailbox.close();
-}
-
-#[test]
-fn closing_the_host_mailbox_replies_closed_to_every_queued_caller() {
-    use std::{sync::mpsc, time::Duration};
-
-    use super::mailbox::{Envelope, HostMailbox};
-    use super::types::HostCommand;
-
-    let mailbox = HostMailbox::new().unwrap();
-    let mut responses = Vec::new();
-    for command in [
-        HostCommand::ProjectSwitched(SageProjectId::parse("project-queued").unwrap()),
-        HostCommand::State,
-        HostCommand::Shutdown,
-    ] {
-        let (reply, response) = mpsc::sync_channel(1);
-        mailbox
-            .try_push(Envelope {
-                command,
-                reply,
-                deadline: test_deadline(),
-            })
-            .unwrap();
-        responses.push(response);
-    }
-
-    mailbox.close();
-    for response in responses {
-        assert!(matches!(
-            response.recv_timeout(Duration::from_millis(100)).unwrap(),
-            Err(HostError::Closed)
-        ));
-    }
+    push(&mailbox, HostCommand::State).unwrap();
 }
 
 #[test]
 fn nonresponding_actor_returns_at_deadline_and_closes_queued_work() {
-    use std::time::Duration;
-
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let engine = FakeEngine::new([]).with_prepare_gate(Arc::clone(&gate));
-    let host = RuntimeHost::start_with_timeout(engine, Duration::from_millis(20)).unwrap();
-    let runtime = owner("project-a");
-    host.without_timeout_override(|| host.activate(runtime.clone()))
-        .unwrap();
-
+    let (_entered, release, gate) = gate();
+    let engine = FakeEngine {
+        prepare_gate: Some(gate),
+        ..FakeEngine::default()
+    };
+    let running = Running::start_with_timeout(engine, Duration::from_millis(20));
     assert_eq!(
-        host.prepare_prompt(prompt(&runtime)),
+        running.prepare_prompt(prompt(&running.owner)),
         Err(HostError::Deadline)
     );
     assert_eq!(
-        host.without_timeout_override(|| host.state()),
+        running.without_timeout_override(|| running.state()),
         Err(HostError::RecoveryRequired)
     );
-
-    let (state, ready) = &*gate;
-    let mut state = state.lock().unwrap();
-    state.1 = true;
-    ready.notify_all();
-    drop(state);
-    assert_eq!(host.shutdown(RuntimeHost::close_deadline()), Ok(()));
-}
-
-#[test]
-fn command_deadlines_use_the_frozen_operation_classes() {
-    use sage_core::limits::LIMITS;
-
-    let runtime = owner("project-a");
-    assert_eq!(
-        HostCommand::Activate(runtime.clone()).deadline_millis(),
-        LIMITS.deadlines_ms.initialize
-    );
-    assert_eq!(
-        HostCommand::Cancel(cancel(&runtime)).deadline_millis(),
-        LIMITS.deadlines_ms.tree_termination
-    );
-    assert_eq!(
-        HostCommand::PreparePrompt(prompt(&runtime)).deadline_millis(),
-        LIMITS.deadlines_ms.ordinary_rpc
-    );
-    assert_eq!(
-        HostCommand::Shutdown.deadline_millis(),
-        sage_acp_core::close_budget_ms()
-    );
-    let control = |control| {
-        HostCommand::NativeRpc(sage_acp_core::NativeRpcIntent {
-            owner: runtime.clone(),
-            request: sage_acp_core::NativeRpcRequest::Control(control),
-        })
-        .deadline_millis()
-    };
-    use sage_acp_protocol::session_control::SessionControl;
-    assert!(control(SessionControl::ReadMcpServers) < LIMITS.deadlines_ms.ordinary_rpc);
-    assert_eq!(
-        control(SessionControl::ReconnectMcpServer {
-            name: sage_acp_protocol::contract::RequiredText::new("serverName", "linear").unwrap(),
-        }),
-        LIMITS.deadlines_ms.ordinary_rpc
-    );
+    drop(release);
+    assert_eq!(running.shutdown(RuntimeHost::close_deadline()), Ok(()));
 }
 
 #[test]
 fn a_prompt_carrying_the_largest_admitted_images_is_prepared() {
     use sage_acp_core::{ImagePreview, PromptImage, PromptImages};
+    use sage_acp_protocol::intent::ImageMediaType;
 
-    let host = RuntimeHost::start(FakeEngine::new([])).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    let mut intent = prompt(&runtime);
-    let image = |bytes| PromptImage {
-        media_type: sage_acp_protocol::intent::ImageMediaType::Png,
-        bytes: vec![0; bytes],
+    let running = Running::start(FakeEngine::default());
+    let image = || PromptImage {
+        media_type: ImageMediaType::Png,
+        bytes: vec![0; sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES / 2],
         preview: ImagePreview::Thumbnail(
-            sage_acp_protocol::intent::ImageMediaType::Png,
+            ImageMediaType::Png,
             vec![0; sage_core::limits::IMAGE_PREVIEW_BYTES],
         ),
     };
-    let half = sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES / 2;
-    intent.command.prompt.images = PromptImages(Arc::new(vec![image(half), image(half)]));
-    assert!(
-        host.prepare_prompt(intent).is_ok(),
-        "a prompt within the image bounds must reach the engine"
-    );
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
-}
-
-#[test]
-fn a_prompt_refused_before_it_is_prepared_is_known_not_to_have_started() {
-    use sage_acp_core::PromptSendError;
-    for error in [
-        HostError::Capacity,
-        HostError::RepositoryBusy(sage_acp_store::RepositoryPause::ChangingFiles),
-        HostError::RepositoryBusy(sage_acp_store::RepositoryPause::UntilRestart),
-        HostError::PromptRefused("This prompt was not started; ask again once it can run."),
-    ] {
-        let engine =
-            FakeEngine::new([PromptWrite::Complete(turn())]).with_prepare_error(error.clone());
-        let observed = engine.clone();
-        let host = RuntimeHost::start(engine).unwrap();
-        let runtime = owner("project-a");
-        host.activate(runtime.clone()).unwrap();
-        assert_eq!(
-            host.send(prompt(&runtime)),
-            Err(PromptSendError::not_started(error))
-        );
-        assert_eq!(host.state().unwrap(), HostState::Idle);
-        assert_eq!(observed.events(), ["activate", "preparePrompt"]);
-        assert_eq!(
-            host.send(prompt(&runtime)).unwrap(),
-            HostOutcome::PromptAccepted
-        );
-        host.shutdown(RuntimeHost::close_deadline()).unwrap();
-    }
+    let mut intent = prompt(&running.owner);
+    intent.command.prompt.images = PromptImages(Arc::new(vec![image(), image()]));
+    assert_eq!(running.prepare_prompt(intent), Ok(turn()));
 }
 
 #[test]
 fn a_change_asked_while_a_turn_runs_waits_for_its_end_and_the_last_pick_wins() {
-    let engine = FakeEngine::new([PromptWrite::Complete(turn())]);
-    let observed = engine.clone();
-    let host = RuntimeHost::start(engine).unwrap();
-    let runtime = owner("project-a");
-    host.activate(runtime.clone()).unwrap();
-    host.send(prompt(&runtime)).unwrap();
-    assert_eq!(host.state().unwrap(), HostState::Running);
-    let pick = |mode: &str| sage_acp_protocol::session_config::ConfigIntent {
-        mutation: sage_acp_protocol::session_config::ConfigMutation::Mode(
-            sage_acp_protocol::session_config::ConfigId::new("mode", mode).unwrap(),
-        ),
-        ..config(&runtime)
+    let engine = FakeEngine::default();
+    let configured = Arc::clone(&engine.configured);
+    let running = Running::start(engine);
+    running.send_prompt().unwrap();
+    let pick = |mode: &str| {
+        let picked = running.configure_session_next_turn(config(&running.owner, mode));
+        assert_eq!(picked, Ok(HostOutcome::SessionConfigured));
     };
-    for mode in ["first", "second"] {
-        assert_eq!(
-            host.configure_session_next_turn(pick(mode)),
-            Ok(HostOutcome::SessionConfigured)
-        );
-    }
-    assert!(
-        observed.configured.lock().unwrap().is_empty(),
-        "the turn runs on"
-    );
-    let cursor = AdapterTurnCursor::test_only(
-        turn(),
-        TurnState::Completed,
-        DeliveryState::Correlated,
-        sage_acp_protocol::contract::EntityRevision::new(2).unwrap(),
-        sage_acp_protocol::contract::ProjectionRevision::new(3).unwrap(),
-    );
-    host.accept_terminal(runtime.clone(), cursor).unwrap();
-    let started = Instant::now();
-    while observed.configured.lock().unwrap().is_empty() {
-        assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "the pick is sent"
-        );
-        std::thread::yield_now();
-    }
-    assert_eq!(*observed.configured.lock().unwrap(), ["second"]);
-    assert_eq!(
-        host.configure_session_next_turn(pick("third")),
-        Ok(HostOutcome::SessionConfigured)
-    );
-    assert_eq!(*observed.configured.lock().unwrap(), ["second", "third"]);
-    host.shutdown(RuntimeHost::close_deadline()).unwrap();
+    pick("first");
+    pick("second");
+    assert!(configured.lock().unwrap().is_empty(), "the turn runs on");
+    running.end_turn(TurnState::Completed).unwrap();
+    until("the pick is sent", || {
+        !configured.lock().unwrap().is_empty()
+    });
+    assert_eq!(*configured.lock().unwrap(), ["second"]);
+    pick("third");
+    assert_eq!(*configured.lock().unwrap(), ["second", "third"]);
 }

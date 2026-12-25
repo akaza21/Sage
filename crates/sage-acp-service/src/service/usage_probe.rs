@@ -142,16 +142,14 @@ mod tests {
 
     #[test]
     fn live_single_window_rate_limit_event_preserves_stored_weekly_and_scoped_windows() {
-        let dir = std::env::temp_dir().join(format!(
-            "sage-quota-merge-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = open_database(&dir.join("sage.db")).expect("open db");
+        let db = open_database(std::path::Path::new(":memory:")).unwrap();
         let now_ms = 1_700_000_000_000_i64;
+        let stored = |label: Option<&str>, window_minutes, used_percent| QuotaWindowInput {
+            label: label.map(str::to_owned),
+            window_minutes,
+            used_percent,
+            resets_at_ms: Some(now_ms + 3_600_000),
+        };
         db.provider_usage()
             .record_harness_quota(&HarnessQuotaRecord {
                 harness_id: "claude-code-sdk".into(),
@@ -160,80 +158,51 @@ mod tests {
                 remaining_credits: None,
                 updated_at_ms: now_ms,
                 windows: vec![
-                    QuotaWindowInput {
-                        label: None,
-                        window_minutes: 300,
-                        used_percent: 10.0,
-                        resets_at_ms: Some(now_ms + 3_600_000),
-                    },
-                    QuotaWindowInput {
-                        label: None,
-                        window_minutes: 10_080,
-                        used_percent: 42.0,
-                        resets_at_ms: Some(now_ms + 86_400_000),
-                    },
-                    QuotaWindowInput {
-                        label: Some("Fable".into()),
-                        window_minutes: 10_080,
-                        used_percent: 9.0,
-                        resets_at_ms: Some(now_ms + 86_400_000),
-                    },
+                    stored(None, 300, 10.0),
+                    stored(None, 10_080, 42.0),
+                    stored(Some("Fable"), 10_080, 9.0),
                 ],
             })
-            .expect("seed full quota");
+            .unwrap();
 
-        let slot = Arc::new(Mutex::new(None));
-        let observer = quota_observer(db.clone(), "claude-code-sdk".into(), slot);
-        // Drive a real unseeded UsageCell with five_hour THEN seven_day (2 accumulated windows, plan: None).
         let cell = UsageCell::default();
-        cell.set_observer(Some(observer));
-        cell.upsert_window(
-            false,
-            UsageWindow {
-                label: None,
-                used_percent: 27,
-                window_minutes: Some(300),
-                resets_at: Some((now_ms / 1000) + 7200),
-            },
-        );
-        cell.upsert_window(
-            false,
-            UsageWindow {
-                label: None,
-                used_percent: 48,
-                window_minutes: Some(10_080),
-                resets_at: Some((now_ms / 1000) + 86_400),
-            },
-        );
+        cell.set_observer(Some(quota_observer(
+            db.clone(),
+            "claude-code-sdk".into(),
+            Arc::new(Mutex::new(None)),
+        )));
+        for (window_minutes, used_percent) in [(300, 27), (10_080, 48)] {
+            cell.upsert_window(
+                false,
+                UsageWindow {
+                    label: None,
+                    used_percent,
+                    window_minutes: Some(window_minutes),
+                    resets_at: Some(now_ms / 1000 + 7200),
+                },
+            );
+        }
 
-        let summary = db
+        let quotas = db
             .provider_usage()
             .query_summary(now_ms + 1_000)
-            .expect("query");
-        let claude = summary
-            .quotas
-            .iter()
-            .find(|q| q.harness_id == "claude-code-sdk")
-            .expect("claude quota");
+            .unwrap()
+            .quotas;
+        let claude = &quotas[0];
         assert_eq!(claude.plan.as_deref(), Some("max"));
-        assert_eq!(claude.windows.len(), 3, "Weekly and Fable must survive");
-        assert!(
-            claude
-                .windows
-                .iter()
-                .any(|w| w.window_minutes == 300 && w.label.is_none() && w.used_percent == 27.0)
+        let mut windows: Vec<_> = claude
+            .windows
+            .iter()
+            .map(|w| (w.window_minutes, w.label.as_deref(), w.used_percent as i64))
+            .collect();
+        windows.sort_unstable();
+        assert_eq!(
+            windows,
+            [
+                (300, None, 27),
+                (10_080, None, 48),
+                (10_080, Some("Fable"), 9)
+            ]
         );
-        assert!(
-            claude
-                .windows
-                .iter()
-                .any(|w| w.window_minutes == 10_080 && w.label.is_none() && w.used_percent == 48.0)
-        );
-        assert!(claude.windows.iter().any(|w| {
-            w.window_minutes == 10_080
-                && w.label.as_deref() == Some("Fable")
-                && w.used_percent == 9.0
-        }));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,17 +1,16 @@
-use sage_acp_protocol::contract::{
-    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+use sage_acp_core::Prompt;
+use sage_acp_protocol::{
+    contract::{
+        ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    },
+    intent::ExternalId,
+    scheduler::RuntimeOwner,
 };
-use sage_acp_store::StoreError;
-use sage_db::rusqlite::params;
-
-use super::ProjectCreateStore;
-use super::WorkbenchStore;
-use sage_acp_protocol::contract::ProjectionRevision;
-use sage_acp_store::load_chat_page;
 use sage_acp_store::{
-    RecordedUndo, TurnUndoneCommand, UndoneThread, pending_thread_rewind, record_turn_undone,
+    AcpChatPage, AdapterStoreOwner, TurnUndoneCommand, UndoneThread, hex_digest, load_chat_page,
+    pending_thread_rewind, record_turn_undone,
 };
-use sage_db::database::Database;
+use sage_db::{database::Database, rusqlite::params};
 
 pub const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"pending","newSession":false,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":false,"cancel":false,"rewind":{"effects":{"conversation":false,"files":false},"targets":"latestTurn","forkAt":false,"onResume":false},"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 
@@ -24,28 +23,12 @@ pub struct Fixture {
     pub root: sage_test_support::temp_dir::TestTempDir,
 }
 
-impl Default for Fixture {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Fixture {
-    pub fn new() -> Self {
-        Self::on("claude-code-sdk")
-    }
-
-    pub fn on(binding: &str) -> Self {
-        Self::with_thread(binding, "thread-a", CAPABILITIES)
-    }
-
-    pub fn with_thread(binding: &str, external: &str, capabilities: &str) -> Self {
+    pub fn new(binding: &str, capabilities: &str) -> Self {
         let root = sage_test_support::temp_dir::TestTempDir::new("sage-undo");
         let database = super::open_database(&root.join("sage.db")).unwrap();
-        database.create_project_with_chat(root.path()).unwrap();
-        let snapshot = database.bootstrap_snapshot().unwrap();
-        let project = snapshot.project.as_ref().unwrap().id.clone();
-        let chat = snapshot.active_tab_id.clone().unwrap();
+        let seeded = super::create_project_with_chat(&database, root.path());
+        let (project, chat) = (seeded.id, seeded.chat_id);
         database
             .connection()
             .execute_batch(&format!(
@@ -54,7 +37,7 @@ impl Fixture {
                    harness_version,model_id,external_session_id,capabilities_json,state,residency,
                    legacy,revision,projection_revision,created_at,updated_at,terminal_at)
                  VALUES('session-a','{project}','{chat}',0,'{binding}','{DIGEST}','2.1.319',
-                   'opus','{external}','{capabilities}','ready','cold',0,1,1,1,1,NULL);
+                   'opus','thread-a','{capabilities}','ready','cold',0,1,1,1,1,NULL);
                  INSERT INTO acp_session_usage VALUES('{project}','{chat}','session-a',1,0,0,0,0,0,0);
                  INSERT INTO chat_session_heads VALUES('{project}','{chat}','session-a',1,1);
                  INSERT INTO session_runtime_epochs VALUES('{project}','{chat}','session-a',1,
@@ -100,17 +83,6 @@ impl Fixture {
             .unwrap();
     }
 
-    pub fn relaunch(&self) {
-        let epoch = self.epoch() + 1;
-        self.database
-            .connection()
-            .execute(
-                "INSERT INTO session_runtime_epochs VALUES(?1,?2,'session-a',?3,'exited',NULL,3,4,'userClose')",
-                params![self.project.as_str(), self.chat.as_str(), epoch],
-            )
-            .unwrap();
-    }
-
     pub fn run(&self) {
         let epoch = self.epoch() + 1;
         self.database
@@ -125,51 +97,86 @@ impl Fixture {
             .unwrap();
     }
 
-    pub fn undo(&self, turn: &str, harness_reverted: bool) -> RecordedUndo {
-        self.try_undo(turn, harness_reverted).unwrap()
-    }
-
-    pub fn try_undo(&self, turn: &str, harness_reverted: bool) -> Result<RecordedUndo, StoreError> {
-        let has_prior = self.page_turns().iter().any(|id| id != turn);
+    pub fn undo_reverted(&self, turn: &str) {
+        let owner = self.owner();
         let command = TurnUndoneCommand {
             rewind_turns: Vec::new(),
-            project_id: self.project.clone(),
-            chat_id: self.chat.clone(),
-            session_id: SageAgentSessionId::parse("session-a".to_owned()).unwrap(),
-            runtime_epoch: RuntimeEpoch::new(self.epoch() as u64).unwrap(),
-            turn_id: SageTurnId::parse(turn.to_owned()).unwrap(),
-            harness_reverted,
-            cut_at: (has_prior && !harness_reverted)
-                .then(|| "00000000-0000-4000-8000-000000000002".into()),
+            project_id: owner.project_id,
+            chat_id: owner.chat_id,
+            session_id: owner.session_id,
+            runtime_epoch: owner.runtime_epoch,
+            turn_id: SageTurnId::parse(turn).unwrap(),
+            harness_reverted: true,
+            cut_at: None,
             now_millis: 50,
         };
-        record_turn_undone(&self.database, &command)
+        record_turn_undone(&self.database, &command).unwrap();
+    }
+
+    pub fn owner(&self) -> RuntimeOwner {
+        RuntimeOwner {
+            project_id: self.project.clone(),
+            chat_id: self.chat.clone(),
+            session_id: SageAgentSessionId::parse("session-a").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(self.epoch() as u64).unwrap(),
+        }
+    }
+
+    pub fn store_owner(&self, turn_id: &SageTurnId) -> AdapterStoreOwner {
+        let owner = self.owner();
+        AdapterStoreOwner {
+            project_id: owner.project_id,
+            chat_id: owner.chat_id,
+            session_id: owner.session_id,
+            runtime_epoch: owner.runtime_epoch,
+            turn_id: turn_id.clone(),
+            binding_digest: DIGEST.into(),
+            external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),
+        }
+    }
+
+    pub fn user_prompt(&self, turn: &str, prompt: &Prompt) {
+        let payload =
+            serde_json::json!({"kind":"text","payload":prompt.user_payload()}).to_string();
+        let epoch = self.epoch();
+        self.database
+            .connection()
+            .execute(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+                   origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,
+                   created_at,updated_at,terminal_at)
+                 VALUES(?1,?2,?3,'session-a',?1,?4,0,'primary','text','completed',?5,?6,?7,0,1,1,1)",
+                params![
+                    turn,
+                    self.project.as_str(),
+                    self.chat.as_str(),
+                    epoch,
+                    payload,
+                    payload.len() as i64,
+                    hex_digest(payload.as_bytes())
+                ],
+            )
+            .unwrap();
+    }
+
+    fn page(&self) -> AcpChatPage {
+        load_chat_page(
+            &self.database.connection(),
+            self.project.clone(),
+            self.chat.clone(),
+            None,
+        )
+        .unwrap()
     }
 
     pub fn page_turns(&self) -> Vec<String> {
-        load_chat_page(
-            &self.database.connection(),
-            self.project.clone(),
-            self.chat.clone(),
-            None,
-        )
-        .unwrap()
-        .turns
-        .as_slice()
-        .iter()
-        .map(|turn| turn.id.as_str().to_owned())
-        .collect()
+        let page = self.page();
+        let turns = page.turns.as_slice().iter();
+        turns.map(|turn| turn.id.as_str().to_owned()).collect()
     }
 
     pub fn revision(&self) -> ProjectionRevision {
-        load_chat_page(
-            &self.database.connection(),
-            self.project.clone(),
-            self.chat.clone(),
-            None,
-        )
-        .unwrap()
-        .projection_revision
+        self.page().projection_revision
     }
 
     pub fn pending(&self) -> Option<(String, UndoneThread)> {

@@ -13,8 +13,6 @@ use sage_acp_core::IncrementalFrameDecoder;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::PrepareTurnCommand;
 
-#[cfg(test)]
-use super::FirstDeliveryUnknown;
 use super::{
     ActivationDriverError, DriverClock, DriverError, HarnessProcess, PreparedDriverTurn,
     ProcessAdapterDriver, live_worker::RetainedRecoveryGuard,
@@ -263,8 +261,6 @@ impl<H: HarnessProcess> PreparedActivationTurn<H> {
 pub struct ActivationZeroProcessHandoff<H: HarnessProcess, J = CoordinatorActivationJournal> {
     pub parts: TeardownActivationParts<H::Adapter, J, H::Resources>,
     pub proof: ZeroProofOf<H>,
-    #[cfg(test)]
-    pub(crate) _first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }
 
 pub struct ActivationProjectionRecoveryHandoff<H: HarnessProcess, J = CoordinatorActivationJournal>

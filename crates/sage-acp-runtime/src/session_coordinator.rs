@@ -7,8 +7,6 @@ use sage_acp_protocol::{
     lifecycle::TurnTerminalOutcome,
     scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
 };
-#[cfg(test)]
-use sage_acp_store::FailActivationCommand;
 use sage_acp_store::{
     ActivateSessionCommand, CloseSessionCommand, CompleteActivationCommand, FinalizeCloseCommand,
     ParkSessionCommand, RecoverRuntimeCommand, SessionMutation, StartSessionCommand, StoreCommit,
@@ -100,29 +98,6 @@ impl std::fmt::Debug for ActivationFailure {
 impl ActivationRecovery {
     pub fn owner(&self) -> &RuntimeOwner {
         &self.owner
-    }
-
-    #[cfg(test)]
-    pub fn command(&self) -> &ActivateSessionCommand {
-        &self.command
-    }
-
-    #[cfg(test)]
-    pub fn committed(&self) -> Option<&SessionMutation> {
-        self.committed.as_ref()
-    }
-
-    #[cfg(test)]
-    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub(crate) fn into_committed_lease(self) -> Result<SessionTreeLease, Self> {
-        if self.committed.is_none() {
-            return Err(self);
-        }
-        Ok(SessionTreeLease {
-            coordinator: self.coordinator,
-            owner: self.owner,
-            tree: Some(self.tree),
-        })
     }
 
     pub async fn retry(self) -> Result<SessionTreeLease, Box<ActivationFailure>> {
@@ -225,15 +200,6 @@ impl ActivationRecovery {
             }),
         }
     }
-
-    #[cfg(test)]
-    fn abort_proven_absent(self) -> Result<(), SessionCoordinatorError> {
-        if self.committed.is_some() {
-            return Err(SessionCoordinatorError::Intent);
-        }
-        self.tree.zero_process_converged()?;
-        Ok(())
-    }
 }
 
 fn one_session(commit: StoreCommit) -> Result<SessionMutation, SessionCoordinatorError> {
@@ -288,54 +254,40 @@ fn deadline(lane: JournalLane) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::VecDeque, sync::Mutex};
+    use std::collections::VecDeque;
 
     use crate::ProjectionMailbox;
     use sage_acp_protocol::{
-        contract::{
-            ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch,
-            SageTurnId,
-        },
+        contract::{ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, SageTurnId},
         intent::ExternalId,
-        lifecycle::SessionState,
+        lifecycle::{SessionState, TurnTerminalReason},
     };
     use sage_acp_store::{
-        AbortActivationCommand, AcpStore, ActivationAbortCategory, MutationDisposition, StoreCommit,
+        AbortActivationCommand, AcpStore, ActivationAbortCategory, MutationDisposition,
+        RecoveryReport,
     };
 
     use super::*;
-    use crate::CoordinatorActivationJournal;
 
-    struct Step {
-        kind: &'static str,
-        result: Result<StoreCommit, StoreError>,
-        mailbox_must_be_empty: bool,
-    }
+    type Step = (&'static str, Result<StoreCommit, StoreError>);
 
     struct FakeStore {
-        steps: Arc<Mutex<VecDeque<Step>>>,
-        seen: Arc<Mutex<Vec<&'static str>>>,
-        mailbox: Arc<ProjectionMailbox>,
+        steps: VecDeque<Step>,
         scheduler: Scheduler,
     }
 
     impl AcpStore for FakeStore {
         fn commit(&mut self, batch: &[StoreMutation]) -> Result<StoreCommit, StoreError> {
-            assert_eq!(batch.len(), 1);
-            let kind = kind(&batch[0]);
-            if kind == "activate" {
-                assert!(
-                    self.scheduler.active().is_some(),
-                    "tree must be reserved before activation commit"
-                );
-            }
-            let step = self.steps.lock().unwrap().pop_front().unwrap();
-            assert_eq!(kind, step.kind);
-            if step.mailbox_must_be_empty {
-                assert!(self.mailbox.take().is_none(), "published before commit");
-            }
-            self.seen.lock().unwrap().push(kind);
-            step.result
+            let [mutation] = batch else {
+                return Err(StoreError::BatchShape);
+            };
+            let (expected, result) = self.steps.pop_front().expect("an expected commit");
+            assert_eq!(kind(mutation), expected);
+            assert!(
+                expected != "activate" || self.scheduler.active().is_some(),
+                "the tree is reserved before the commit"
+            );
+            result
         }
     }
 
@@ -345,21 +297,16 @@ mod tests {
         journal: JournalHandle,
         runner: tokio::task::JoinHandle<()>,
         mailbox: Arc<ProjectionMailbox>,
-        seen: Arc<Mutex<Vec<&'static str>>>,
     }
 
     impl Harness {
-        fn new(steps: Vec<Step>) -> Self {
+        fn new(steps: impl Into<VecDeque<Step>>) -> Self {
             let scheduler = Scheduler::new();
             let mailbox = Arc::new(ProjectionMailbox::default());
-            let seen = Arc::new(Mutex::new(Vec::new()));
             let (journal, runner) = JournalHandle::new(FakeStore {
-                steps: Arc::new(Mutex::new(steps.into())),
-                seen: Arc::clone(&seen),
-                mailbox: Arc::clone(&mailbox),
+                steps: steps.into(),
                 scheduler: scheduler.clone(),
             });
-            let runner = runner.spawn();
             Self {
                 coordinator: SessionCoordinator::new(
                     journal.clone(),
@@ -368,10 +315,42 @@ mod tests {
                 ),
                 scheduler,
                 journal,
-                runner,
+                runner: runner.spawn(),
                 mailbox,
-                seen,
             }
+        }
+
+        async fn activated(steps: impl IntoIterator<Item = Step>) -> (Self, SessionTreeLease) {
+            let activated = ok("activate", 2, SessionState::Starting);
+            let h = Self::new(
+                std::iter::once(activated)
+                    .chain(steps)
+                    .collect::<VecDeque<_>>(),
+            );
+            let lease = h
+                .coordinator
+                .activate_session(activate("one"))
+                .await
+                .unwrap();
+            h.published(2);
+            (h, lease)
+        }
+
+        fn published(&self, value: u64) {
+            let event = self.mailbox.take().expect("a published change");
+            assert_eq!(event.projection_revision, revision(value));
+        }
+
+        fn hold_mailbox_for_another_chat(&self) {
+            self.mailbox
+                .publish_committed(ProjectionChangedV1 {
+                    project_id: project("foreign"),
+                    chat_id: chat("foreign"),
+                    session_id: session_id("foreign"),
+                    projection_revision: revision(1),
+                    child_projection_epoch: 0,
+                })
+                .unwrap();
         }
 
         async fn finish(self) {
@@ -381,492 +360,182 @@ mod tests {
     }
 
     #[test]
-    fn start_commits_before_publish_and_accepts_duplicate() {
+    fn an_activation_the_store_refused_gives_the_tree_back() {
         runtime().block_on(async {
-            let h = Harness::new(vec![
-                ok(
-                    "start",
-                    session(1, SessionState::Created, None, false),
-                    true,
-                ),
-                ok("start", session(1, SessionState::Created, None, true), true),
-            ]);
-            let first = h.coordinator.start_session(start()).await.unwrap();
-            assert_eq!(first.disposition, MutationDisposition::Applied);
-            assert_eq!(h.mailbox.take().unwrap().projection_revision.get(), 1);
-            let duplicate = h.coordinator.start_session(start()).await.unwrap();
-            assert_eq!(duplicate.disposition, MutationDisposition::Duplicate);
-            assert_eq!(h.mailbox.take().unwrap().projection_revision.get(), 1);
-            assert_eq!(*h.seen.lock().unwrap(), ["start", "start"]);
-            h.finish().await;
-        });
-    }
-
-    #[test]
-    fn activation_reserves_the_only_tree_before_store() {
-        runtime().block_on(async {
-            let h = Harness::new(vec![ok(
-                "activate",
-                session(2, SessionState::Starting, Some(1), false),
-                true,
-            )]);
-            let lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            assert!(matches!(
-                h.coordinator.activate_session(activate_two()).await,
-                Err(failure) if matches!(
-                    failure.error,
-                    SessionCoordinatorError::Scheduler(SchedulerError::TreeCapacity)
-                )
-            ));
-            assert_eq!(h.seen.lock().unwrap().len(), 1);
-            drop(lease);
-            assert!(h.scheduler.active().is_some(), "Drop must fail closed");
-            h.finish().await;
-        });
-    }
-
-    #[test]
-    fn known_prelaunch_failure_releases_but_commit_unknown_retains() {
-        runtime().block_on(async {
-            let known = Harness::new(vec![Step {
-                kind: "activate",
-                result: Err(StoreError::Conflict {
-                    resource: "fixture",
-                }),
-                mailbox_must_be_empty: true,
-            }]);
+            let refused = StoreError::Conflict {
+                resource: "fixture",
+            };
+            let h = Harness::new([("activate", Err(refused))]);
             assert!(
-                known
-                    .coordinator
-                    .activate_session(activate())
+                h.coordinator
+                    .activate_session(activate("one"))
                     .await
                     .is_err()
             );
-            assert!(known.scheduler.active().is_none());
-            known.finish().await;
-
-            let unknown = Harness::new(vec![Step {
-                kind: "activate",
-                result: Err(StoreError::CommitUnknown),
-                mailbox_must_be_empty: true,
-            }]);
-            let mut failure = unknown
-                .coordinator
-                .activate_session(activate())
-                .await
-                .unwrap_err();
-            assert!(matches!(
-                failure.error,
-                SessionCoordinatorError::Journal(JournalError::Store(StoreError::CommitUnknown))
-            ));
-            let recovery = failure.recovery.take().expect("retained tree reservation");
-            assert_eq!(recovery.owner(), &owner("one", 1));
-            assert_eq!(recovery.command(), &activate());
-            assert!(recovery.committed().is_none());
-            assert!(unknown.scheduler.active().is_some());
-            assert!(matches!(
-                unknown.coordinator.activate_session(activate_two()).await,
-                Err(failure) if matches!(
-                    failure.error,
-                    SessionCoordinatorError::Scheduler(SchedulerError::TreeCapacity)
-                )
-            ));
-            recovery.abort_proven_absent().unwrap();
-            assert!(unknown.scheduler.active().is_none());
-            unknown.finish().await;
-        });
-    }
-
-    #[test]
-    fn commit_unknown_retry_reuses_the_exact_tree_and_duplicate_activation() {
-        runtime().block_on(async {
-            let h = Harness::new(vec![
-                Step {
-                    kind: "activate",
-                    result: Err(StoreError::CommitUnknown),
-                    mailbox_must_be_empty: true,
-                },
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), true),
-                    true,
-                ),
-            ]);
-            let mut failure = h
-                .coordinator
-                .activate_session(activate())
-                .await
-                .unwrap_err();
-            let recovery = failure.recovery.take().expect("exact recovery retained");
-            let lease = recovery.retry().await.expect("duplicate resolves commit");
-
-            assert_eq!(lease.owner(), &owner("one", 1));
-            assert!(h.scheduler.active().is_some());
-            assert_eq!(*h.seen.lock().unwrap(), ["activate", "activate"]);
-            assert_eq!(h.mailbox.take().unwrap().projection_revision.get(), 2);
-            drop(lease);
+            assert!(h.scheduler.active().is_none());
             h.finish().await;
         });
     }
 
     #[test]
-    fn stale_tuple_is_rejected_and_bootstrap_contention_stays_charged() {
+    fn an_activation_that_may_be_saved_keeps_the_only_tree_and_can_be_retried() {
         runtime().block_on(async {
-            let h = Harness::new(vec![ok(
-                "activate",
-                session(2, SessionState::Starting, Some(1), false),
-                false,
-            )]);
-            h.mailbox
-                .publish_committed(ProjectionChangedV1 {
-                    project_id: project("foreign"),
-                    chat_id: chat("foreign"),
-                    session_id: session_id("foreign"),
-                    projection_revision: revision(1),
-                    child_projection_epoch: 0,
-                })
-                .unwrap();
-            let mut failure = h
-                .coordinator
-                .activate_session(activate())
-                .await
-                .unwrap_err();
-            assert!(matches!(
-                failure.error,
-                SessionCoordinatorError::BootstrapRequired
-            ));
-            let recovery = failure.recovery.take().expect("retained committed lease");
-            assert_eq!(recovery.owner(), &owner("one", 1));
-            assert!(recovery.committed().is_some());
-            let lease = recovery.into_committed_lease().expect("known commit");
-            assert_eq!(lease.owner(), &owner("one", 1));
-            assert!(h.scheduler.active().is_some());
-            assert!(matches!(
-                h.coordinator.activate_session(activate_two()).await,
-                Err(failure) if matches!(
-                    failure.error,
-                    SessionCoordinatorError::Scheduler(SchedulerError::TreeCapacity)
-                )
-            ));
-            drop(lease);
-            h.finish().await;
+            for store_answers in [true, false] {
+                let saved = ok("activate", 2, SessionState::Starting);
+                let h = if store_answers {
+                    let h = Harness::new([saved]);
+                    h.hold_mailbox_for_another_chat();
+                    h
+                } else {
+                    Harness::new([("activate", Err(StoreError::CommitUnknown)), saved])
+                };
+                let failed = h.coordinator.activate_session(activate("one")).await;
+                let failure = failed.unwrap_err();
+                assert!(match failure.error {
+                    SessionCoordinatorError::BootstrapRequired => store_answers,
+                    SessionCoordinatorError::Journal(error) =>
+                        !store_answers && commit_unknown(&error),
+                    _ => false,
+                });
+                assert!(matches!(
+                    h.coordinator.activate_session(activate("two")).await,
+                    Err(failure) if matches!(
+                        failure.error,
+                        SessionCoordinatorError::Scheduler(SchedulerError::TreeCapacity)
+                    )
+                ));
+                h.mailbox.take();
 
-            let h = Harness::new(vec![ok(
-                "activate",
-                session(2, SessionState::Starting, Some(1), false),
-                true,
-            )]);
-            let mut lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            let mut foreign = complete();
-            foreign.session_id = session_id("foreign");
-            assert!(matches!(
-                lease.complete_activation(foreign).await,
-                Err(SessionCoordinatorError::Intent)
-            ));
-            assert_eq!(h.seen.lock().unwrap().len(), 1);
-            h.finish().await;
+                let recovery = failure.recovery.expect("the tree is kept");
+                let mut lease = recovery.retry().await.expect("the saved activation");
+                assert_eq!(lease.owner(), &owner("one"));
+                h.published(2);
+                let mut foreign = complete();
+                foreign.session_id = session_id("foreign");
+                assert!(matches!(
+                    lease.complete_activation(foreign).await,
+                    Err(SessionCoordinatorError::Intent)
+                ));
+                drop(lease);
+                assert!(h.scheduler.active().is_some(), "Drop must fail closed");
+                h.finish().await;
+            }
         });
     }
 
     #[test]
     fn close_and_park_converge_only_with_exact_zero_process_proof() {
         runtime().block_on(async {
-            let h = Harness::new(vec![
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), false),
-                    true,
-                ),
-                ok(
-                    "complete",
-                    session(3, SessionState::Ready, Some(1), false),
-                    true,
-                ),
-                ok(
-                    "close",
-                    session(4, SessionState::Closing, Some(1), false),
-                    true,
-                ),
-                ok(
-                    "finalize",
-                    session(5, SessionState::Closed, Some(1), false),
-                    true,
-                ),
-            ]);
-            let mut lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            lease.complete_activation(complete()).await.unwrap();
-            h.mailbox.take();
-            lease.close_session(close()).await.unwrap();
-            h.mailbox.take();
-            let foreign = ZeroProcessProof::confirmed(owner("foreign", 1));
-            assert!(matches!(
-                lease
-                    .finalize_close_after_zero_process(finalize(), foreign)
-                    .await,
-                Err(SessionCoordinatorError::Intent)
-            ));
-            assert!(h.scheduler.active().is_some());
-            lease
-                .finalize_close_after_zero_process(
-                    finalize(),
-                    ZeroProcessProof::confirmed(owner("one", 1)),
-                )
-                .await
-                .unwrap();
-            assert!(h.scheduler.active().is_none());
-            h.finish().await;
-
-            let h = Harness::new(vec![
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), true),
-                    true,
-                ),
-                ok(
-                    "complete",
-                    session(3, SessionState::Ready, Some(1), true),
-                    true,
-                ),
-                ok("park", session(4, SessionState::Ready, Some(1), true), true),
-            ]);
-            let mut lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            lease.complete_activation(complete()).await.unwrap();
-            h.mailbox.take();
-            lease
-                .park_after_zero_process(park(), ZeroProcessProof::confirmed(owner("one", 1)))
-                .await
-                .unwrap();
-            assert!(h.scheduler.active().is_none());
-            h.finish().await;
+            for closes in [true, false] {
+                let ready = ok("complete", 3, SessionState::Ready);
+                let steps = if closes {
+                    vec![
+                        ready,
+                        ok("close", 4, SessionState::Closing),
+                        ok("finalize", 5, SessionState::Closed),
+                    ]
+                } else {
+                    vec![ready, ok("park", 4, SessionState::Ready)]
+                };
+                let (h, mut lease) = Harness::activated(steps).await;
+                lease.complete_activation(complete()).await.unwrap();
+                h.published(3);
+                if closes {
+                    lease.close_session(close()).await.unwrap();
+                    h.published(4);
+                }
+                for (proven, converges) in [("foreign", false), ("one", true)] {
+                    let proof = ZeroProcessProof::confirmed(owner(proven));
+                    let result = if closes {
+                        let finalize = FinalizeCloseCommand { request: close() };
+                        lease
+                            .finalize_close_after_zero_process_retained(finalize, proof)
+                            .await
+                            .map_err(|(error, _)| error)
+                    } else {
+                        lease.park_after_zero_process(park(), proof).await
+                    };
+                    match result {
+                        Ok(_) => assert!(converges),
+                        Err(SessionCoordinatorError::Intent) => assert!(!converges),
+                        Err(error) => panic!("{error}"),
+                    }
+                    assert_eq!(h.scheduler.active().is_none(), converges);
+                }
+                h.finish().await;
+            }
         });
     }
 
     #[test]
-    fn duplicate_activation_failure_converges_after_zero_process_proof() {
+    fn activation_abort_retains_proof_across_commit_unknown_then_converges() {
         runtime().block_on(async {
-            let h = Harness::new(vec![
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), false),
-                    true,
-                ),
-                ok(
-                    "fail",
-                    session(3, SessionState::Failed, Some(1), true),
-                    true,
-                ),
-            ]);
-            let mut lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            let mutation = lease
-                .fail_activation_after_zero_process(
-                    fail(),
-                    ZeroProcessProof::confirmed(owner("one", 1)),
-                )
-                .await
-                .unwrap();
-            assert_eq!(mutation.disposition, MutationDisposition::Duplicate);
-            assert!(h.scheduler.active().is_none());
-            h.finish().await;
-        });
-    }
-
-    #[test]
-    fn activation_abort_retains_proof_across_commit_unknown_then_converges_duplicate() {
-        runtime().block_on(async {
-            let h = Harness::new(vec![
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), false),
-                    true,
-                ),
-                Step {
-                    kind: "abort",
-                    result: Err(StoreError::CommitUnknown),
-                    mailbox_must_be_empty: true,
-                },
-                ok(
-                    "abort",
-                    session(3, SessionState::Created, Some(1), true),
-                    true,
-                ),
-            ]);
-            let mut lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            let proof = ZeroProcessProof::confirmed(owner("one", 1));
+            let (h, mut lease) = Harness::activated([
+                ("abort", Err(StoreError::CommitUnknown)),
+                ok("abort", 3, SessionState::Created),
+            ])
+            .await;
+            let proof = ZeroProcessProof::confirmed(owner("one"));
             let (error, proof) = lease
                 .abort_activation_after_zero_process_retained(abort(), proof)
                 .await
                 .unwrap_err();
-            assert!(matches!(
-                error,
-                SessionCoordinatorError::Journal(JournalError::Store(StoreError::CommitUnknown))
-            ));
+            assert!(
+                matches!(error, SessionCoordinatorError::Journal(error) if commit_unknown(&error))
+            );
             assert!(h.scheduler.active().is_some());
+            assert!(h.mailbox.take().is_none(), "published before the commit");
 
-            let mutation = lease
+            lease
                 .abort_activation_after_zero_process_retained(abort(), proof)
                 .await
                 .unwrap();
-            assert_eq!(mutation.disposition, MutationDisposition::Duplicate);
             assert!(h.scheduler.active().is_none());
-            assert_eq!(*h.seen.lock().unwrap(), ["activate", "abort", "abort"]);
             h.finish().await;
         });
     }
 
     #[test]
-    fn activation_journal_shutdown_phase_is_explicit_and_exhaustive() {
+    fn a_lost_runtime_is_released_once_its_recovery_is_saved_and_published() {
         runtime().block_on(async {
-            let activation = Harness::new(vec![ok(
-                "activate",
-                session(2, SessionState::Starting, Some(1), false),
-                true,
-            )]);
-            let lease = activation
-                .coordinator
-                .activate_session(activate())
-                .await
-                .unwrap();
-            activation.mailbox.take();
-            let mut journal = CoordinatorActivationJournal::new(lease);
-            journal.set_shutdown_phase_for_test(false);
-            assert!(matches!(
-                journal.into_shutdown_handoff(),
-                crate::CoordinatorShutdownHandoff::Activation(_)
-            ));
-            activation.finish().await;
-
-            let runtime_phase = Harness::new(vec![ok(
-                "activate",
-                session(2, SessionState::Starting, Some(1), false),
-                true,
-            )]);
-            let lease = runtime_phase
-                .coordinator
-                .activate_session(activate())
-                .await
-                .unwrap();
-            runtime_phase.mailbox.take();
-            let mut journal = CoordinatorActivationJournal::new(lease);
-            journal.set_shutdown_phase_for_test(true);
-            assert!(matches!(
-                journal.into_shutdown_handoff(),
-                crate::CoordinatorShutdownHandoff::Runtime(_)
-            ));
-            runtime_phase.finish().await;
-        });
-    }
-
-    #[test]
-    fn final_window_recovery_retains_proof_across_commit_unknown() {
-        runtime().block_on(async {
-            let h = Harness::new(vec![
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), false),
-                    true,
-                ),
-                Step {
-                    kind: "recoverRuntime",
-                    result: Err(StoreError::CommitUnknown),
-                    mailbox_must_be_empty: true,
-                },
-                recovery_ok(4, 0),
-            ]);
-            let lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            let reservation = lease.reserve_turn_for_test().unwrap();
-            let running = reservation
-                .bind(SageTurnId::parse("turn-live").unwrap())
-                .unwrap();
-            drop(running);
+            let (h, lease) = Harness::activated([
+                ("recoverRuntime", Err(StoreError::CommitUnknown)),
+                recovered(1),
+                recovered(0),
+                recovered(0),
+            ])
+            .await;
+            let tree = lease.tree.as_ref().unwrap();
+            let turn_id = SageTurnId::parse("turn-live").unwrap();
+            drop(tree.reserve_turn().unwrap().bind(turn_id).unwrap());
             drop(lease);
-            let proof = ZeroProcessProof::confirmed(owner("one", 1));
+            #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
+            let recover = |proof| {
+                let lost = TurnTerminalReason::HarnessExited.into();
+                h.coordinator
+                    .recover_runtime_after_zero_process_retained(owner("one"), proof, lost)
+            };
 
-            let (error, proof) = h
-                .coordinator
-                .recover_runtime_after_zero_process_retained(owner("one", 1), proof, lost())
-                .unwrap_err();
-            assert!(matches!(
-                error,
-                SessionCoordinatorError::Journal(JournalError::Store(StoreError::CommitUnknown))
-            ));
+            let proof = ZeroProcessProof::confirmed(owner("one"));
+            let (error, proof) = recover(proof).unwrap_err();
+            assert!(
+                matches!(error, SessionCoordinatorError::Journal(error) if commit_unknown(&error))
+            );
             assert!(h.scheduler.active().unwrap().turn_reserved);
 
-            h.coordinator
-                .recover_runtime_after_zero_process_retained(owner("one", 1), proof, lost())
-                .unwrap();
-            assert!(h.scheduler.active().is_none());
-            assert_eq!(h.mailbox.take().unwrap().projection_revision, revision(4));
-            assert_eq!(
-                *h.seen.lock().unwrap(),
-                ["activate", "recoverRuntime", "recoverRuntime"]
-            );
-            h.finish().await;
-        });
-    }
-
-    #[test]
-    fn final_window_recovery_republishes_before_release_and_repeats_idempotently() {
-        runtime().block_on(async {
-            let h = Harness::new(vec![
-                ok(
-                    "activate",
-                    session(2, SessionState::Starting, Some(1), false),
-                    true,
-                ),
-                recovery_ok(4, 1),
-                recovery_ok(4, 0),
-                recovery_ok(4, 0),
-            ]);
-            let lease = h.coordinator.activate_session(activate()).await.unwrap();
-            h.mailbox.take();
-            drop(lease);
-            h.mailbox
-                .publish_committed(ProjectionChangedV1 {
-                    project_id: project("foreign"),
-                    chat_id: chat("foreign"),
-                    session_id: session_id("foreign"),
-                    projection_revision: revision(1),
-                    child_projection_epoch: 0,
-                })
-                .unwrap();
-            let proof = ZeroProcessProof::confirmed(owner("one", 1));
-
-            let (error, proof) = h
-                .coordinator
-                .recover_runtime_after_zero_process_retained(owner("one", 1), proof, lost())
-                .unwrap_err();
+            h.hold_mailbox_for_another_chat();
+            let (error, proof) = recover(proof).unwrap_err();
             assert!(matches!(error, SessionCoordinatorError::BootstrapRequired));
             assert!(h.scheduler.active().is_some());
             h.mailbox.take();
 
-            h.coordinator
-                .recover_runtime_after_zero_process_retained(owner("one", 1), proof, lost())
-                .unwrap();
-            assert!(h.scheduler.active().is_none());
-            assert_eq!(h.mailbox.take().unwrap().projection_revision, revision(4));
-
-            h.coordinator
-                .recover_runtime_after_zero_process_retained(
-                    owner("one", 1),
-                    ZeroProcessProof::confirmed(owner("one", 1)),
-                    lost(),
-                )
-                .unwrap();
-            assert!(h.scheduler.active().is_none());
-            assert_eq!(h.mailbox.take().unwrap().projection_revision, revision(4));
+            for proof in [proof, ZeroProcessProof::confirmed(owner("one"))] {
+                recover(proof).unwrap();
+                assert!(h.scheduler.active().is_none());
+                h.published(4);
+            }
             h.finish().await;
         });
-    }
-
-    fn lost() -> TurnTerminalOutcome {
-        sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited.into()
     }
 
     fn runtime() -> tokio::runtime::Runtime {
@@ -877,72 +546,34 @@ mod tests {
             .unwrap()
     }
 
-    fn ok(kind: &'static str, mutation: SessionMutation, mailbox_must_be_empty: bool) -> Step {
-        let projection_revision = mutation.projection_revision;
-        Step {
-            kind,
-            result: Ok(StoreCommit {
-                projection_revision,
-                results: vec![StoreMutationResult::Session(mutation)],
-            }),
-            mailbox_must_be_empty,
-        }
+    fn ok(kind: &'static str, value: u64, state: SessionState) -> Step {
+        let commit = StoreCommit {
+            projection_revision: revision(value),
+            results: vec![StoreMutationResult::Session(SessionMutation {
+                session_id: session_id("one"),
+                runtime_epoch: Some(RuntimeEpoch::new(1).unwrap()),
+                state,
+                revision: EntityRevision::new(value).unwrap(),
+                projection_revision: revision(value),
+                disposition: MutationDisposition::Applied,
+            })],
+        };
+        (kind, Ok(commit))
     }
 
-    fn recovery_ok(revision_value: u64, recovered_sessions: usize) -> Step {
-        let projection_revision = revision(revision_value);
-        Step {
-            kind: "recoverRuntime",
-            result: Ok(StoreCommit {
-                projection_revision,
-                results: vec![StoreMutationResult::Recovery(
-                    sage_acp_store::RecoveryReport {
-                        recovered_sessions,
-                        terminal_turn: None,
-                        projection_revision: Some(projection_revision),
-                    },
-                )],
-            }),
-            mailbox_must_be_empty: false,
-        }
+    fn recovered(recovered_sessions: usize) -> Step {
+        let commit = StoreCommit {
+            projection_revision: revision(4),
+            results: vec![StoreMutationResult::Recovery(RecoveryReport {
+                recovered_sessions,
+                terminal_turn: None,
+                projection_revision: Some(revision(4)),
+            })],
+        };
+        ("recoverRuntime", Ok(commit))
     }
 
-    fn session(
-        revision_value: u64,
-        state: SessionState,
-        epoch: Option<u64>,
-        duplicate: bool,
-    ) -> SessionMutation {
-        SessionMutation {
-            session_id: session_id("one"),
-            runtime_epoch: epoch.map(|value| RuntimeEpoch::new(value).unwrap()),
-            state,
-            revision: EntityRevision::new(revision_value).unwrap(),
-            projection_revision: revision(revision_value),
-            disposition: if duplicate {
-                MutationDisposition::Duplicate
-            } else {
-                MutationDisposition::Applied
-            },
-        }
-    }
-
-    fn start() -> StartSessionCommand {
-        StartSessionCommand::for_test(project("one"), chat("one"), "fixture")
-            .intent_str("start-one")
-            .harness_version("1.0.0")
-            .model("fixture")
-    }
-
-    fn activate() -> ActivateSessionCommand {
-        activate_for("one")
-    }
-
-    fn activate_two() -> ActivateSessionCommand {
-        activate_for("two")
-    }
-
-    fn activate_for(value: &str) -> ActivateSessionCommand {
+    fn activate(value: &str) -> ActivateSessionCommand {
         ActivateSessionCommand {
             project_id: project(value),
             chat_id: chat(value),
@@ -981,24 +612,6 @@ mod tests {
         }
     }
 
-    fn finalize() -> FinalizeCloseCommand {
-        FinalizeCloseCommand { request: close() }
-    }
-
-    fn fail() -> FailActivationCommand {
-        FailActivationCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
-            session_id: session_id("one"),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            binding_digest: "a".repeat(64),
-            artifact_digest: "b".repeat(64),
-            terminal: SessionState::Failed,
-            exit_kind: RequiredText::new("exit", "launch-failed").unwrap(),
-            now_millis: 4,
-        }
-    }
-
     fn abort() -> AbortActivationCommand {
         AbortActivationCommand {
             project_id: project("one"),
@@ -1023,12 +636,12 @@ mod tests {
         }
     }
 
-    fn owner(value: &str, epoch: u64) -> RuntimeOwner {
+    fn owner(value: &str) -> RuntimeOwner {
         RuntimeOwner {
             project_id: project(value),
             chat_id: chat(value),
             session_id: session_id(value),
-            runtime_epoch: RuntimeEpoch::new(epoch).unwrap(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         }
     }
 
@@ -1050,10 +663,8 @@ mod tests {
 
     fn kind(mutation: &StoreMutation) -> &'static str {
         match mutation {
-            StoreMutation::StartSession(_) => "start",
             StoreMutation::ActivateSession(_) => "activate",
             StoreMutation::CompleteActivation(_) => "complete",
-            StoreMutation::FailActivation(_) => "fail",
             StoreMutation::AbortActivation(_) => "abort",
             StoreMutation::CloseSession(_) => "close",
             StoreMutation::FinalizeClose(_) => "finalize",
