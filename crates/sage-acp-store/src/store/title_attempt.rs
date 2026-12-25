@@ -6,6 +6,7 @@
 //! explicitly returns a claim to pending.
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
+use sage_core::text::clip_utf8;
 use sage_db::database::Database;
 
 use super::{StoreError, facts};
@@ -206,7 +207,7 @@ fn claim_with_timing(
     };
     attempt.input = format!(
         "Name the chat that starts with the message below. Do not answer it.{attached}\n\nUser:\n{}",
-        prefix(&user, 2000)
+        clip_utf8(&user, 2000)
     );
     append_state(
         &transaction,
@@ -320,14 +321,6 @@ pub fn next_completion(
         .optional()?;
     next.map(|id| SageTurnId::parse(id).map_err(|_| StoreError::Corrupt("title retry turn")))
         .transpose()
-}
-
-pub(crate) fn prefix(text: &str, bytes: usize) -> &str {
-    let mut end = text.len().min(bytes);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 // Runtime ownership belongs to the running epoch. The first exchange belongs

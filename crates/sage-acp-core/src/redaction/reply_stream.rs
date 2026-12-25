@@ -23,6 +23,7 @@
 
 use super::{TOKEN_JOINERS, clip_display, reply_text, reply_text_settling, spans::MAX_SPAN_BYTES};
 use sage_core::limits::LIMITS;
+use sage_core::text::clip_utf8;
 
 /// Bytes that must follow a kept prefix, as far as any rule reads to decide
 /// a span.
@@ -171,10 +172,7 @@ impl ReplyStream {
     /// The end of the last line, or failing that the last word or wide
     /// character, that has [`LOOKAHEAD`] bytes after it.
     fn boundary(&self, end: usize) -> Option<usize> {
-        let mut limit = end.checked_sub(LOOKAHEAD)?;
-        while !self.raw.is_char_boundary(limit) {
-            limit -= 1;
-        }
+        let limit = clip_utf8(&self.raw, end.checked_sub(LOOKAHEAD)?).len();
         let window = self.raw.get(self.kept..limit)?;
         let breaks: [fn(char) -> bool; 3] = [
             |character| character == '\n',

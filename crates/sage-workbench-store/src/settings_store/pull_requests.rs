@@ -8,6 +8,7 @@ mod migrate;
 
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
+use sage_core::text::clip_utf8;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
@@ -127,11 +128,7 @@ fn clip(raw: &str, max: usize) -> String {
         .chars()
         .filter(|c| !c.is_control() || matches!(*c, ' ' | '\n'))
         .collect();
-    let mut end = clean.len().min(max);
-    while !clean.is_char_boundary(end) {
-        end -= 1;
-    }
-    clean[..end].to_owned()
+    clip_utf8(&clean, max).to_owned()
 }
 
 fn clip_opt(raw: Option<&str>, max: usize) -> Option<String> {

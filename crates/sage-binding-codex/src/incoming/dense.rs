@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 
 use sage_core::limits::LIMITS;
+use sage_core::text::truncate_utf8;
 
 use super::{CodexAdapter, IngressError, record_unprojected};
 use sage_acp_core::{
@@ -402,10 +403,6 @@ fn clip_string_field(map: &mut Map<String, Value>, key: &str, max_bytes: usize) 
     if text.len() <= max_bytes {
         return;
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
+    truncate_utf8(text, max_bytes);
     text.push_str(TRUNCATED_PAYLOAD_SUFFIX);
 }

@@ -4,6 +4,7 @@ use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{MAX_WEB_SOURCES, ToolDetail, WebSource},
 };
+use sage_core::text::clip_utf8;
 
 use super::tool_input::{extract_raw_output_text, web_search_query};
 use super::tool_snapshots::content_block_text;
@@ -135,11 +136,8 @@ pub(super) fn clip_clean(raw: &str, limit: usize) -> Option<String> {
         return None;
     }
     let clean = trimmed.replace('\0', "");
-    let mut end = clean.len().min(limit);
-    while end > 0 && !clean.is_char_boundary(end) {
-        end -= 1;
-    }
-    (!clean[..end].is_empty()).then(|| clean[..end].to_owned())
+    let clean = clip_utf8(&clean, limit);
+    (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 pub(super) fn bounded_text<const N: usize>(field: &'static str, raw: &str) -> Option<SafeText<N>> {

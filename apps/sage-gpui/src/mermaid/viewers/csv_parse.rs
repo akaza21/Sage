@@ -1,5 +1,6 @@
 //! Pure-Rust RFC 4180 CSV/TSV parser, bounded table model, and column sorting/filtering.
 
+use sage_core::text::clip_utf8;
 use std::cmp::Ordering;
 
 pub const MAX_CSV_ROWS: usize = 5_000;
@@ -46,11 +47,7 @@ pub fn parse_csv(input: &str, delimiter: Option<char>) -> CsvTable {
     let mut truncated = false;
     let slice = if trimmed.len() > MAX_CSV_BYTES {
         truncated = true;
-        let mut end = MAX_CSV_BYTES;
-        while end > 0 && !trimmed.is_char_boundary(end) {
-            end -= 1;
-        }
-        &trimmed[..end]
+        clip_utf8(trimmed, MAX_CSV_BYTES)
     } else {
         trimmed
     };

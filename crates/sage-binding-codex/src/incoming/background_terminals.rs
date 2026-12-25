@@ -8,6 +8,7 @@ use sage_acp_core::{
     BackgroundTerminal, MAX_BACKGROUND_TERMINALS, NativeRpcReply, TERMINAL_COMMAND_BYTES,
     valid_handle,
 };
+use sage_core::text::truncate_utf8;
 
 pub(super) fn reply<M: ResourceMapper + ?Sized>(
     kind: RequestKind,
@@ -50,11 +51,7 @@ fn listed<M: ResourceMapper + ?Sized>(
     }
     let mut command = sanitized_command_line(terminal.get("command")?.as_str()?).ok()?;
     if command.len() > TERMINAL_COMMAND_BYTES {
-        let mut end = TERMINAL_COMMAND_BYTES;
-        while !command.is_char_boundary(end) {
-            end -= 1;
-        }
-        command.truncate(end);
+        truncate_utf8(&mut command, TERMINAL_COMMAND_BYTES);
     }
     Some(BackgroundTerminal {
         handle: handle.to_owned(),
