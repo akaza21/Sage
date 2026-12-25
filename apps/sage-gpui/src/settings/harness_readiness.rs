@@ -57,14 +57,6 @@ pub enum HarnessCardState {
     NotSupported,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HarnessReadinessGroup {
-    Ready,
-    NeedsAttention,
-    NotInstalled,
-    NotSupported,
-}
-
 pub fn classify_harness_readiness(harness: &HarnessDefinition) -> HarnessCardState {
     if harness.unavailable_reason == Some(HarnessUnavailableReason::ObservationOnly) {
         return HarnessCardState::NotSupported;
@@ -124,23 +116,12 @@ impl ModelMenuEmptyState {
     }
 }
 
-pub const fn readiness_group(state: HarnessCardState) -> HarnessReadinessGroup {
-    match state {
-        HarnessCardState::Ready | HarnessCardState::Detecting => HarnessReadinessGroup::Ready,
-        HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
-            HarnessReadinessGroup::NeedsAttention
-        }
-        HarnessCardState::NotInstalled => HarnessReadinessGroup::NotInstalled,
-        HarnessCardState::NotSupported => HarnessReadinessGroup::NotSupported,
-    }
-}
-
 pub fn is_harness_visible_in_settings(harness: &HarnessDefinition) -> bool {
     harness.unavailable_reason != Some(HarnessUnavailableReason::BindingMissing)
         && harness.source != "development"
 }
 
-pub fn harness_has_live_quota(
+fn harness_has_live_quota(
     harness: &HarnessDefinition,
     usage: Option<&ProviderUsageSummaryDto>,
 ) -> bool {
@@ -175,10 +156,6 @@ pub fn classify_harness_auth(
     }
 }
 
-pub fn is_default_eligible(harness: &HarnessDefinition, disabled_harnesses: &[String]) -> bool {
-    crate::state::is_default_harness_eligible(harness, disabled_harnesses)
-}
-
 /// Resolves the single displayed Default harness ID for Settings (`Harnesses` and `Chats`),
 /// sharing the exact same canonical resolver as `Ctrl+N`:
 /// uses `configured_default_id` when installed/enabled, else falls back consistently to the
@@ -187,7 +164,6 @@ pub fn resolve_displayed_default_harness_id<'a>(
     harnesses: &'a [HarnessDefinition],
     disabled_harnesses: &[String],
     configured_default_id: Option<&str>,
-    _selected_harness_id: Option<&str>,
 ) -> Option<&'a str> {
     crate::state::resolve_default_agent_harness(
         configured_default_id,
@@ -249,27 +225,21 @@ pub fn visible_harnesses_grouped(
     let mut not_installed = Vec::new();
     let mut not_supported = Vec::new();
 
-    for harness in harnesses
+    let mut visible: Vec<_> = harnesses
         .iter()
-        .filter(|h| is_harness_visible_in_settings(h))
-    {
-        match readiness_group(classify_harness_readiness(harness)) {
-            HarnessReadinessGroup::Ready => ready.push(harness),
-            HarnessReadinessGroup::NeedsAttention => needs_attention.push(harness),
-            HarnessReadinessGroup::NotInstalled => not_installed.push(harness),
-            HarnessReadinessGroup::NotSupported => not_supported.push(harness),
+        .filter(|harness| is_harness_visible_in_settings(harness))
+        .collect();
+    visible.sort_by_cached_key(|harness| harness.name.to_ascii_lowercase());
+    for harness in visible {
+        match classify_harness_readiness(harness) {
+            HarnessCardState::Ready | HarnessCardState::Detecting => ready.push(harness),
+            HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
+                needs_attention.push(harness);
+            }
+            HarnessCardState::NotInstalled => not_installed.push(harness),
+            HarnessCardState::NotSupported => not_supported.push(harness),
         }
     }
-
-    let by_name = |a: &&HarnessDefinition, b: &&HarnessDefinition| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-    };
-    ready.sort_by(by_name);
-    needs_attention.sort_by(by_name);
-    not_installed.sort_by(by_name);
-    not_supported.sort_by(by_name);
     (ready, needs_attention, not_installed, not_supported)
 }
 

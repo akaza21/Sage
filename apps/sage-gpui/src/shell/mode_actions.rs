@@ -68,13 +68,13 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn request_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+    pub(super) fn chat_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
         let state = self.state.read(cx);
         let shows_chat = state.window_mode == WorkbenchWindowMode::Agent
             && state.subagent_stack.is_empty()
             && !(state.right_pane_open && state.right_pane_expanded);
         let pane = shows_chat.then(|| self.agent_view.read(cx).active_pane(cx).clone())?;
-        pane.update(cx, |pane, cx| pane.request_to_focus(cx))
+        pane.update(cx, |pane, cx| pane.keyboard_place(cx))
     }
 
     pub(super) fn focus_saved_or_root(
