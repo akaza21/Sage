@@ -93,7 +93,7 @@ impl CodexAuthManager {
             scope,
             root,
             action,
-            deadline: deadline.binding(),
+            deadline,
             operation,
         })
     }
@@ -106,17 +106,12 @@ impl CodexAuthManager {
         let operation_epoch = CodexOperationGate::prepared_epoch(&prepared.operation);
         let active = self.gate.begin(&prepared.operation)?;
         let result = self.run_active(prepared, &active);
-        let settlement = if result == Err(CodexDiscoveryRunError::Cleanup) {
-            Err(CodexDiscoveryRunError::Cleanup)
-        } else {
-            Ok(())
-        };
-        active.settle(settlement);
+        active.settle_run(&result);
         self.clear_cancel();
         if result.is_err() && changes_account && self.gate.is_current(operation_epoch) {
             self.publish(CodexAuthPhase::Recovery);
         }
-        result.map_err(CodexRunError::from)
+        result
     }
 
     fn run_active(
@@ -124,15 +119,7 @@ impl CodexAuthManager {
         prepared: PreparedCodexAuth,
         active: &super::codex_operation::ActiveCodexOperation,
     ) -> Result<CodexAuthResponse, CodexDiscoveryRunError> {
-        let binding = self.registration.refresh().map_err(|error| match error {
-            sage_binding_codex::CodexAdmissionUnavailable::Drift => CodexDiscoveryRunError::Drift,
-            sage_binding_codex::CodexAdmissionUnavailable::Projection(_) => {
-                CodexDiscoveryRunError::CapabilityProjectionUnavailable
-            }
-            sage_binding_codex::CodexAdmissionUnavailable::IndependentAdmission => {
-                CodexDiscoveryRunError::BindingUnavailable
-            }
-        })?;
+        let binding = self.registration.refresh()?;
         if prepared.scope.binding_id.as_str() != binding.binding_id() {
             return Err(CodexDiscoveryRunError::InvalidScope);
         }

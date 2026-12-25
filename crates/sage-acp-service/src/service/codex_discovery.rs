@@ -4,12 +4,11 @@ use std::time::Duration;
 
 use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_binding_codex::{
-    AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexDiscoveryDeadline,
-    CodexDiscoveryRunError, CodexProjectRootAuthority, discover_admitted,
+    AdmittedCodexBinding, CodexBindingRegistration, CodexDiscoveryDeadline, CodexDiscoveryRunError,
+    CodexProjectRootAuthority, discover_admitted,
 };
 
 use super::CodexSessionError;
-use super::codex_boundary::{CodexDiscoveryWindow, CodexRunError};
 
 use super::codex_operation::{ActiveCodexOperation, CodexOperationGate, PreparedCodexOperation};
 
@@ -71,16 +70,6 @@ impl CodexDiscoveryManager {
         &self,
         request: GetCodexDiscoveryRequest,
         project_root: CodexProjectRootAuthority,
-        deadline: CodexDiscoveryWindow,
-    ) -> Result<PreparedCodexDiscovery, CodexRunError> {
-        self.prepare_binding(request, project_root, deadline.binding())
-            .map_err(CodexRunError::from)
-    }
-
-    fn prepare_binding(
-        &self,
-        request: GetCodexDiscoveryRequest,
-        project_root: CodexProjectRootAuthority,
         deadline: CodexDiscoveryDeadline,
     ) -> Result<PreparedCodexDiscovery, CodexDiscoveryRunError> {
         deadline.ensure_operation()?;
@@ -98,60 +87,33 @@ impl CodexDiscoveryManager {
             .flight
             .lock()
             .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-        if let Some(existing) = flight
+        let existing = flight
             .as_ref()
-            .filter(|existing| existing.matches_active(&key))
-        {
-            return Ok(PreparedCodexDiscovery {
-                request,
-                project_root: Some(project_root),
-                operation: None,
-                deadline,
-                invalidation_epoch,
-                catalog_generation,
-                flight: Arc::clone(existing),
-                owns_flight: false,
-                completed: false,
-            });
+            .filter(|existing| existing.matches_active(&key));
+        let (operation, active_flight) = match existing {
+            Some(existing) => (None, Arc::clone(existing)),
+            None => (Some(self.gate.prepare()?), DiscoveryFlight::new(key)),
+        };
+        let owns_flight = operation.is_some();
+        if owns_flight {
+            *flight = Some(Arc::clone(&active_flight));
         }
-        let operation = self.gate.prepare()?;
-        let active_flight = DiscoveryFlight::new(key);
-        *flight = Some(Arc::clone(&active_flight));
         Ok(PreparedCodexDiscovery {
             request,
             project_root: Some(project_root),
-            operation: Some(operation),
+            operation,
             deadline,
             invalidation_epoch,
             catalog_generation,
             flight: active_flight,
-            owns_flight: true,
+            owns_flight,
             completed: false,
         })
     }
 
     pub fn discover(
         &self,
-        prepared: PreparedCodexDiscovery,
-    ) -> Result<CodexDiscoveryResponse, CodexRunError> {
-        self.discover_with(prepared, |binding, root, epoch, deadline, active| {
-            discover_admitted(binding, root, epoch, deadline, |control| {
-                active.register_control(control.into())
-            })
-        })
-        .map_err(CodexRunError::from)
-    }
-
-    fn discover_with(
-        &self,
         mut prepared: PreparedCodexDiscovery,
-        probe: impl FnOnce(
-            Arc<AdmittedCodexBinding>,
-            CodexProjectRootAuthority,
-            sage_acp_protocol::contract::RuntimeEpoch,
-            CodexDiscoveryDeadline,
-            &ActiveCodexOperation,
-        ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError>,
     ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
         if !prepared.owns_flight {
             let joined = prepared
@@ -160,7 +122,7 @@ impl CodexDiscoveryManager {
             return self.revalidate_joined(&prepared, &joined);
         }
         let flight = Arc::clone(&prepared.flight);
-        let result = self.discover_owned(&mut prepared, probe);
+        let result = self.discover_owned(&mut prepared);
         flight.complete(result.clone());
         prepared.completed = true;
         self.clear_flight(&flight);
@@ -170,13 +132,6 @@ impl CodexDiscoveryManager {
     fn discover_owned(
         &self,
         prepared: &mut PreparedCodexDiscovery,
-        probe: impl FnOnce(
-            Arc<AdmittedCodexBinding>,
-            CodexProjectRootAuthority,
-            sage_acp_protocol::contract::RuntimeEpoch,
-            CodexDiscoveryDeadline,
-            &ActiveCodexOperation,
-        ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError>,
     ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
         let operation = prepared
             .operation
@@ -191,13 +146,8 @@ impl CodexDiscoveryManager {
             return Ok(response);
         }
         let active = self.gate.begin(operation)?;
-        let result = self.probe_admitted(prepared, &active, binding, scope, probe);
-        let settlement = if result == Err(CodexDiscoveryRunError::Cleanup) {
-            Err(CodexDiscoveryRunError::Cleanup)
-        } else {
-            Ok(())
-        };
-        active.settle(settlement);
+        let result = self.probe_admitted(prepared, &active, binding, scope);
+        active.settle_run(&result);
         result
     }
 
@@ -234,20 +184,10 @@ impl CodexDiscoveryManager {
         &self,
         prepared: &PreparedCodexDiscovery,
     ) -> Result<(Arc<AdmittedCodexBinding>, CacheScope), CodexDiscoveryRunError> {
-        let binding = self.registration.refresh().map_err(|error| {
-            self.cache.clear();
-            match error {
-                sage_binding_codex::CodexAdmissionUnavailable::Drift => {
-                    CodexDiscoveryRunError::Drift
-                }
-                sage_binding_codex::CodexAdmissionUnavailable::Projection(_) => {
-                    CodexDiscoveryRunError::CapabilityProjectionUnavailable
-                }
-                sage_binding_codex::CodexAdmissionUnavailable::IndependentAdmission => {
-                    CodexDiscoveryRunError::BindingUnavailable
-                }
-            }
-        })?;
+        let binding = self
+            .registration
+            .refresh()
+            .inspect_err(|_| self.cache.clear())?;
         if prepared.request.binding_id.as_str() != binding.binding_id() {
             return Err(CodexDiscoveryRunError::InvalidScope);
         }

@@ -14,6 +14,10 @@ impl CodexProjectRootAuthority {
         Self(authority)
     }
 
+    pub fn authority(&self) -> &ProjectRootAuthority {
+        &self.0
+    }
+
     pub fn project_id(&self) -> &SageProjectId {
         self.0.scope().0
     }

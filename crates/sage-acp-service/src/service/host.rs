@@ -15,6 +15,12 @@ use super::AcpService;
 pub use crate::error::AcpHostError;
 use sage_acp_core::McpAdmission;
 
+type PendingUpdates = (
+    String,
+    String,
+    Vec<sage_workbench_store::ChildGenerationRef>,
+);
+
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 pub trait AcpHost: Send + Sync + 'static {
@@ -133,22 +139,13 @@ impl AcpService {
             Arc::clone(&port) as Arc<dyn sage_acp_core::ArtifactCapability>
         );
 
-        let exe = std::env::current_exe().ok()?.to_str()?.to_owned();
         let host = crate::artifacts_mcp::ArtifactsMcpTcpHost::bind().ok()?;
-        let env = host
-            .child_env()
-            .into_iter()
-            .map(|(name, value)| sage_acp_core::McpEnv::new(name, value))
-            .collect();
-        let descriptor = sage_acp_core::McpServerDescriptor::Stdio {
-            name: crate::artifacts_mcp::ARTIFACTS_MCP_SERVER_NAME.to_owned(),
-            command: exe,
-            args: vec![crate::artifacts_mcp::ARTIFACTS_MCP_BRIDGE_ARG.to_owned()],
-            env,
-        };
-        if admission.push_server(descriptor).is_err() {
-            return None;
-        }
+        push_bridge(
+            admission,
+            crate::artifacts_mcp::ARTIFACTS_MCP_SERVER_NAME,
+            crate::artifacts_mcp::ARTIFACTS_MCP_BRIDGE_ARG,
+            host.child_env(),
+        )?;
         let server = Arc::new(crate::artifacts_mcp::ArtifactsMcpServer::new(port));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
@@ -189,22 +186,13 @@ impl AcpService {
         admission
             .set_agents_capability(Arc::clone(&server) as Arc<dyn sage_acp_core::AgentsCapability>);
 
-        let exe = std::env::current_exe().ok()?.to_str()?.to_owned();
         let host = crate::delegation::mcp_transport::AgentsMcpTcpHost::bind().ok()?;
-        let env = host
-            .child_env()
-            .into_iter()
-            .map(|(name, value)| sage_acp_core::McpEnv::new(name, value))
-            .collect();
-        let descriptor = sage_acp_core::McpServerDescriptor::Stdio {
-            name: sage_acp_core::AGENTS_MCP_SERVER_NAME.to_owned(),
-            command: exe,
-            args: vec![crate::delegation::AGENTS_MCP_BRIDGE_ARG.to_owned()],
-            env,
-        };
-        if admission.push_server(descriptor).is_err() {
-            return None;
-        }
+        push_bridge(
+            admission,
+            sage_acp_core::AGENTS_MCP_SERVER_NAME,
+            crate::delegation::AGENTS_MCP_BRIDGE_ARG,
+            host.child_env(),
+        )?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_handle = host.stop_handle(Arc::clone(&stop));
         let serve_handle = stop_handle.clone();
@@ -245,11 +233,7 @@ impl AcpService {
     pub(super) fn prepare_user_turn_subagent_updates(
         &self,
         intent: &mut sage_acp_runtime::HostPromptIntent,
-    ) -> Option<(
-        String,
-        String,
-        Vec<sage_workbench_store::ChildGenerationRef>,
-    )> {
+    ) -> Option<PendingUpdates> {
         if intent
             .command
             .client_intent_id
@@ -272,14 +256,7 @@ impl AcpService {
         Some((project_id, chat_id, refs))
     }
 
-    pub(super) fn commit_user_turn_subagent_updates(
-        &self,
-        pending: Option<(
-            String,
-            String,
-            Vec<sage_workbench_store::ChildGenerationRef>,
-        )>,
-    ) {
+    pub(super) fn commit_user_turn_subagent_updates(&self, pending: Option<PendingUpdates>) {
         if let Some((project_id, chat_id, refs)) = pending {
             let _ = crate::delegation::wake::commit_pending_subagent_updates(
                 &self.database,
@@ -299,6 +276,24 @@ impl AcpService {
             .as_ref()
             .filter(|_| self.browser_enabled.load(Ordering::Acquire))
     }
+}
+
+fn push_bridge(
+    admission: &mut McpAdmission,
+    name: &str,
+    argument: &str,
+    env: Vec<(String, String)>,
+) -> Option<()> {
+    let descriptor = sage_acp_core::McpServerDescriptor::Stdio {
+        name: name.to_owned(),
+        command: std::env::current_exe().ok()?.to_str()?.to_owned(),
+        args: vec![argument.to_owned()],
+        env: env
+            .into_iter()
+            .map(|(name, value)| sage_acp_core::McpEnv::new(name, value))
+            .collect(),
+    };
+    admission.push_server(descriptor).ok()
 }
 
 fn session_is_alive(database: &Database, owner: &RuntimeOwner) -> bool {

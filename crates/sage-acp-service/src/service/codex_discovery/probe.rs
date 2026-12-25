@@ -7,13 +7,6 @@ impl CodexDiscoveryManager {
         active: &ActiveCodexOperation,
         binding: Arc<AdmittedCodexBinding>,
         scope: CacheScope,
-        probe: impl FnOnce(
-            Arc<AdmittedCodexBinding>,
-            CodexProjectRootAuthority,
-            sage_acp_protocol::contract::RuntimeEpoch,
-            CodexDiscoveryDeadline,
-            &ActiveCodexOperation,
-        ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError>,
     ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
         let operation_epoch = CodexOperationGate::prepared_epoch(
             prepared
@@ -23,7 +16,7 @@ impl CodexDiscoveryManager {
         );
         let runtime_epoch = self.gate.allocate_runtime_epoch()?;
         let account_read_started_at = sage_core::time::now_millis();
-        let discovery = probe(
+        let discovery = discover_admitted(
             binding,
             prepared
                 .project_root
@@ -31,7 +24,7 @@ impl CodexDiscoveryManager {
                 .ok_or(CodexDiscoveryRunError::Cleanup)?,
             runtime_epoch,
             prepared.deadline,
-            active,
+            |control| active.register_control(control.into()),
         )
         .inspect_err(|error| {
             if *error == CodexDiscoveryRunError::Drift {

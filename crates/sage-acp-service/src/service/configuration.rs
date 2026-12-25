@@ -65,21 +65,10 @@ impl AcpService {
         database: Database,
         registry: Arc<BindingRegistry>,
     ) -> Result<Self, StoreError> {
-        let (_supervisor, delegation) =
-            crate::delegation::supervisor_handle::DelegationSupervisor::new(
-                database.clone(),
-                None,
-                None,
-            );
-        Self::build(
+        Self::new_with_registry_publisher_for_test(
             database,
+            registry,
             Arc::new(sage_acp_runtime::ProjectionMailbox::default()),
-            None,
-            delegation,
-            ServiceConfiguration {
-                registry,
-                host_config: ServiceHostConfig::default(),
-            },
         )
     }
 
@@ -91,7 +80,7 @@ impl AcpService {
         Self::new_with_registry_for_test(database, Arc::new(BindingRegistry::with_codex(codex)))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new_with_registry_publisher_for_test(
         database: Database,
         registry: Arc<BindingRegistry>,

@@ -21,6 +21,7 @@ use super::{AuthProvider, ModelProvider, RegistryAdmissionUnavailable, WireIdent
 
 pub use super::record_root::BindingProjectRoot;
 pub(super) use super::record_root::RootPolicy;
+use super::record_root::{codex_root_authority, multi_root_authorities, single_root_authority};
 pub use models::LaunchEffortChoice;
 
 type LaunchFactory =
@@ -153,31 +154,21 @@ impl AdmittedBindingRecord<'_> {
     }
 
     pub fn identity(&self) -> BindingIdentity<'_> {
+        macro_rules! identity {
+            ($binding:ident) => {
+                BindingIdentity {
+                    binding_digest: $binding.binding_digest(),
+                    binding_digest_hex: $binding.binding_digest_hex(),
+                    artifact_digest: $binding.artifact_digest(),
+                    harness_version: $binding.harness_version(),
+                }
+            };
+        }
         match &self.binding {
-            AdmittedBinding::Codex(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::ClaudeSdk(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::PiNative(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::StandardAcp { binding, .. } => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
+            AdmittedBinding::Codex(binding) => identity!(binding),
+            AdmittedBinding::ClaudeSdk(binding) => identity!(binding),
+            AdmittedBinding::PiNative(binding) => identity!(binding),
+            AdmittedBinding::StandardAcp { binding, .. } => identity!(binding),
         }
     }
 
@@ -199,15 +190,15 @@ impl AdmittedBindingRecord<'_> {
         context: &dyn crate::service::project_roots::ProjectRoots,
     ) -> Result<BindingProjectRoot, ProjectRootAcquisitionError> {
         match self.record.root_policy {
-            RootPolicy::Pi => super::record_root::single_root_authority(database, context)
-                .map(BindingProjectRoot::Pi),
-            RootPolicy::Codex => super::record_root::codex_root_authority(database, context)
-                .map(BindingProjectRoot::Codex),
-            RootPolicy::Claude => super::record_root::single_root_authority(database, context)
-                .map(BindingProjectRoot::Claude),
+            RootPolicy::Pi => single_root_authority(database, context).map(BindingProjectRoot::Pi),
+            RootPolicy::Codex => {
+                codex_root_authority(database, context).map(BindingProjectRoot::Codex)
+            }
+            RootPolicy::Claude => {
+                single_root_authority(database, context).map(BindingProjectRoot::Claude)
+            }
             RootPolicy::StandardAcp => {
-                super::record_root::multi_root_authorities(database, context)
-                    .map(BindingProjectRoot::StandardAcp)
+                multi_root_authorities(database, context).map(BindingProjectRoot::StandardAcp)
             }
         }
     }

@@ -97,6 +97,13 @@ impl ActiveCodexOperation {
         }
     }
 
+    pub(super) fn settle_run<T>(self, result: &Result<T, CodexDiscoveryRunError>) {
+        self.settle(match result {
+            Err(CodexDiscoveryRunError::Cleanup) => Err(CodexDiscoveryRunError::Cleanup),
+            _ => Ok(()),
+        });
+    }
+
     pub(super) fn settle(mut self, settlement: Result<(), CodexDiscoveryRunError>) {
         self.gate.finish_active(self.id, settlement);
         self.settled = true;
